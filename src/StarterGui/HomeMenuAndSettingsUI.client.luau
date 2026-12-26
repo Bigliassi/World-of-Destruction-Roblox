@@ -1,26 +1,34 @@
 --!strict
 --[[
 	HomeMenuAndSettingsUI.client.luau
-	World of Destruction (Roblox)
-	
-	Ultra-Clean, Zero-Emoji, Minimal-Text Home Menu & 2x2 Settings Modal:
-	- Home Menu:
-	  * Title: "WORLD OF DESTRUCTION"
-	  * 4 big, clean 3D buttons with ONLY 1-2 words each (no subtitles or paragraphs!):
-	    1. PLAY
-	    2. GARAGE
-	    3. AVATAR
-	    4. SETTINGS
-	- Settings Modal:
-	  * 4 big visual toggle pills in a 2x2 grid (zero explanation sentences!):
-	    1. SOUND: ON / MUTE
-	    2. WEATHER: SNOW / RAIN / CLEAR
-	    3. DRIVING: NORMAL / TURBO
-	    4. CONTROLS: AUTO / PAD / TOUCH
+	World of Destruction: Alien City Defense (Roblox)
+
+	Walkable 3D Command Lobby HUD Strip, First-Deploy Story Cinema Trigger & Large-Text Couch-TV / Tablet Settings:
+	  - Immediate Playable 3D Command Lobby on Join:
+	      * Sets `HomeMenuActive = false`, `HomeMenuCameraActive = false`, `InCommandLobby = true`,
+	        and `ActiveModal = ""` so players drop straight onto their feet inside HQ Command Lobby
+	        Plaza facing the 3 x 4-Player Squad Matchmaking Booths and 4 Walk-Up Shop Rings!
+	      * `HomeMenuOverlay` (`homeRoot`) stays hidden (`Visible = false`, `Active = false`). Any toggle
+	        of `HomeMenuActive`, `ToggleHomeMenu`, `ToggleHomeMenuUI`, `[P]`, or `ButtonStart` (`Options`)
+	        opens the clean, oversized `Settings` Modal without yanking players into a sky title trap.
+	      * PS5 Touchpad virtual cursor remains completely free for clicking shop/upgrade UI buttons.
+	  - Live 4-Player Squad Booth Status & Quick-Deploy Bar (bottom-center while `InCommandLobby == true`):
+	      * Shows live Squad Booth occupancy & countdown (`SQUAD 1 [ 2 / 4 ] - STARTING IN 6s`) + big
+	        `DEPLOY NOW` / `QUICK PLAY` CTA firing `Remotes.SquadDeployNow:FireServer()`.
+	  - First-Deploy Story Cinema Trigger + Giant Skip CTA:
+	      * When `InCommandLobby` transitions from `true` to `false` for the first time in a session
+	        and `shouldAutoTriggerFirstPlayCutscene()` is true, launches `replayFamilyStoryMovie()`
+	        alongside an oversized top-right `SKIP INTRO >>` button so players can watch or jump right in!
+	  - Oversized 10-Foot PS5 TV & Tablet Typography across `Settings` and `Player Feedback` Modals:
+	      * Headers `22px-26px`, row labels `16px-18px`, buttons `18px-20px`, Feedback labels `18px-22px`.
+	      * Includes `RETURN TO LOBBY` (`ReturnToCommandLobby:FireServer()`), `REPLAY INTRO MOVIE`,
+	        `FEEDBACK (+$500)`, `+ INVITE`, camera view & sensitivity, audio sliders, weather, and giant `CLOSE`.
 ]]
 
-local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SocialService = game:GetService("SocialService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
@@ -28,34 +36,78 @@ local Workspace = game:GetService("Workspace")
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
 
--- Initialize default player settings attributes if not yet set
+local Shared = ReplicatedStorage:WaitForChild("Shared", 10)
+local Remotes: any = nil
+if Shared then
+	local remMod = Shared:FindFirstChild("Remotes")
+	if remMod and remMod:IsA("ModuleScript") then
+		local ok, mod = pcall(require, remMod)
+		if ok then
+			Remotes = mod
+		end
+	end
+end
+
+local function fireRemoteServer(remoteName: string, ...: any)
+	local args = { ... }
+	if Remotes and type(Remotes.GetEvent) == "function" then
+		pcall(function()
+			Remotes.GetEvent(remoteName):FireServer(table.unpack(args))
+		end)
+		return
+	end
+	local remFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	local ev = remFolder and remFolder:FindFirstChild(remoteName)
+	if ev and ev:IsA("RemoteEvent") then
+		pcall(function()
+			ev:FireServer(table.unpack(args))
+		end)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Startup Attributes: Drop Straight Into the Walkable 3D Command Lobby!
+--------------------------------------------------------------------------------
 if localPlayer:GetAttribute("SFXVolume") == nil then
 	localPlayer:SetAttribute("SFXVolume", 1.0)
+end
+if localPlayer:GetAttribute("MusicVolume") == nil then
+	localPlayer:SetAttribute("MusicVolume", 1.0)
 end
 if localPlayer:GetAttribute("EngineSoundEnabled") == nil then
 	localPlayer:SetAttribute("EngineSoundEnabled", true)
 end
-if localPlayer:GetAttribute("WeatherPreference") == nil then
-	localPlayer:SetAttribute("WeatherPreference", "Snowy NYC")
-end
-if localPlayer:GetAttribute("TimeOfDayPreference") == nil then
-	localPlayer:SetAttribute("TimeOfDayPreference", "Snowy")
+if localPlayer:GetAttribute("WeatherName") == nil then
+	localPlayer:SetAttribute("WeatherName", "OvercastCold")
 end
 if localPlayer:GetAttribute("DrivingMode") == nil then
 	localPlayer:SetAttribute("DrivingMode", "Progressive")
 end
-if localPlayer:GetAttribute("ControlScheme") == nil then
-	localPlayer:SetAttribute("ControlScheme", "Standard")
+if localPlayer:GetAttribute("ControlSchemeOverride") == nil then
+	localPlayer:SetAttribute("ControlSchemeOverride", "Auto")
+end
+if localPlayer:GetAttribute("GraphicsQuality") == nil then
+	localPlayer:SetAttribute("GraphicsQuality", "Auto")
 end
 if localPlayer:GetAttribute("CameraShakeScale") == nil then
 	localPlayer:SetAttribute("CameraShakeScale", 1.0)
 end
-if localPlayer:GetAttribute("HomeMenuActive") == nil then
-	localPlayer:SetAttribute("HomeMenuActive", true)
+if localPlayer:GetAttribute("OnFootCameraMode") == nil then
+	localPlayer:SetAttribute("OnFootCameraMode", "FirstPerson")
 end
-if localPlayer:GetAttribute("HomeMenuCameraActive") == nil then
-	localPlayer:SetAttribute("HomeMenuCameraActive", true)
+if localPlayer:GetAttribute("CameraSensitivity") == nil then
+	localPlayer:SetAttribute("CameraSensitivity", 1.0)
 end
+
+-- Unconditionally clear any title-screen trap on initial join so the 3D Lobby is live immediately
+localPlayer:SetAttribute("HomeMenuActive", false)
+localPlayer:SetAttribute("HomeMenuCameraActive", false)
+if localPlayer:GetAttribute("HasDeployedOnce") ~= true then
+	localPlayer:SetAttribute("InCommandLobby", true)
+elseif localPlayer:GetAttribute("InCommandLobby") == nil then
+	localPlayer:SetAttribute("InCommandLobby", false)
+end
+localPlayer:SetAttribute("ActiveModal", "")
 
 local existingGui = playerGui:FindFirstChild("WorldOfDestructionHomeMenuGui")
 if existingGui then
@@ -66,7 +118,7 @@ local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "WorldOfDestructionHomeMenuGui"
 screenGui.IgnoreGuiInset = true
 screenGui.ResetOnSpawn = false
-screenGui.DisplayOrder = 25
+screenGui.DisplayOrder = 56
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = playerGui
 
@@ -75,6 +127,63 @@ uiScale.Name = "HomeMenuAutoScale"
 uiScale.Scale = 1.0
 uiScale.Parent = screenGui
 
+--------------------------------------------------------------------------------
+-- High-Contrast Matte Obsidian & Warm Tactical Amber-Gold Palette (100% Pure ASCII)
+--------------------------------------------------------------------------------
+local COL_BACKDROP = Color3.fromRGB(5, 7, 11)
+local COL_COMMAND_GLASS = Color3.fromRGB(11, 14, 20) -- #0B0E14 Matte Obsidian
+local COL_SLATE_PANEL = Color3.fromRGB(16, 21, 30)
+local COL_SLATE_PILL = Color3.fromRGB(22, 28, 39)
+local COL_SLATE_PILL_HOVER = Color3.fromRGB(32, 41, 56)
+local COL_STEEL_BORDER = Color3.fromRGB(42, 52, 70) -- #2A3446 Thin Architectural Border
+local COL_STEEL_BRIGHT = Color3.fromRGB(71, 85, 105)
+local COL_TEXT_MAIN = Color3.fromRGB(248, 250, 252) -- #F8FAFC Pure White
+local COL_TEXT_MUTED = Color3.fromRGB(148, 163, 184) -- #94A3B8 Muted Silver
+local COL_ACCENT_AMBER = Color3.fromRGB(245, 158, 11) -- #F59E0B Warm Tactical Amber-Gold
+local COL_ACCENT_AMBER_HOVER = Color3.fromRGB(251, 191, 36)
+local COL_ACCENT_CYAN = COL_ACCENT_AMBER
+local COL_ACCENT_CYAN_HOVER = COL_ACCENT_AMBER_HOVER
+local COL_ACCENT_EMERALD = COL_ACCENT_AMBER
+local COL_ACCENT_EMERALD_HOVER = COL_ACCENT_AMBER_HOVER
+local COL_CLOSE_CRIMSON = Color3.fromRGB(30, 38, 52)
+local COL_CLOSE_CRIMSON_HOVER = Color3.fromRGB(48, 58, 76)
+
+local SETTINGS_MODAL_W = 920
+local SETTINGS_MODAL_H = 636
+
+local function addCorner(parent: Instance, radius: number): UICorner
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, radius)
+	c.Parent = parent
+	return c
+end
+
+local function addStroke(parent: Instance, color: Color3, thickness: number, trans: number?): UIStroke
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness
+	s.Transparency = trans or 0.18
+	s.Parent = parent
+	return s
+end
+
+local function computeSafeTopOffset(): number
+	local insetY = 58
+	local ok, inset = pcall(function()
+		return GuiService:GetGuiInset()
+	end)
+	if ok and typeof(inset) == "Vector2" and inset.Y > 0 then
+		insetY = math.max(58, inset.Y)
+	end
+	local scale = math.max(0.55, uiScale.Scale)
+	return math.ceil((insetY + 8) / scale)
+end
+
+local settingsModal: Frame
+local skipCutsceneBtn: TextButton
+local lobbySquadBar: Frame
+
+local camConn: RBXScriptConnection? = nil
 local function updateMenuScale()
 	local cam = Workspace.CurrentCamera
 	if not cam then
@@ -82,637 +191,1583 @@ local function updateMenuScale()
 	end
 	local vp = cam.ViewportSize
 	if vp.X > 0 and vp.Y > 0 then
-		uiScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 720), 0.68, 1.05)
+		uiScale.Scale = math.clamp(math.min(vp.X / 1280, vp.Y / 748), 0.56, 1.08)
+	end
+	local safeTop = computeSafeTopOffset()
+	local scaledH = if vp.Y > 0 then (vp.Y / math.max(0.55, uiScale.Scale)) else 748
+
+	if settingsModal then
+		local availCenterY = math.max(
+			safeTop + SETTINGS_MODAL_H * 0.5 + 4,
+			(scaledH + safeTop) * 0.5
+		)
+		local clampedCenterY = math.min(availCenterY, scaledH - SETTINGS_MODAL_H * 0.5 - 6)
+		settingsModal.Position = UDim2.new(0.5, 0, 0, math.floor(math.max(SETTINGS_MODAL_H * 0.5 + 8, clampedCenterY)))
+	end
+	if skipCutsceneBtn then
+		skipCutsceneBtn.Position = UDim2.new(1, -22, 0, safeTop + 10)
+	end
+	if lobbySquadBar then
+		lobbySquadBar.Position = UDim2.new(0.5, 0, 1, -22)
 	end
 end
-Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+
+local function bindCamera()
+	if camConn then
+		camConn:Disconnect()
+		camConn = nil
+	end
 	local cam = Workspace.CurrentCamera
 	if cam then
-		cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateMenuScale)
+		camConn = cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateMenuScale)
 		updateMenuScale()
 	end
-end)
-if Workspace.CurrentCamera then
-	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateMenuScale)
-	updateMenuScale()
 end
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCamera)
 
---------------------------------------------------------------------------------
--- 3D Tactile Beveled UI Helpers (Zero Emojis, Zero Subtitles)
---------------------------------------------------------------------------------
-local function addCorner(parent: Instance, radius: number)
-	local c = Instance.new("UICorner")
-	c.CornerRadius = UDim.new(0, radius)
-	c.Parent = parent
-end
-
-local function addStroke(parent: Instance, color: Color3, thickness: number, trans: number?): UIStroke
-	local s = Instance.new("UIStroke")
-	s.Color = color
-	s.Thickness = thickness
-	s.Transparency = trans or 0.2
-	s.Parent = parent
-	return s
-end
-
-local function darkenColor(c: Color3, factor: number): Color3
-	return Color3.new(
-		math.clamp(c.R * factor, 0, 1),
-		math.clamp(c.G * factor, 0, 1),
-		math.clamp(c.B * factor, 0, 1)
-	)
-end
-
-local function brightenColor(c: Color3, boost: number): Color3
-	return Color3.new(
-		math.clamp(c.R + boost, 0, 1),
-		math.clamp(c.G + boost, 0, 1),
-		math.clamp(c.B + boost, 0, 1)
-	)
-end
-
-local function makeTactile3DButton(params: {
+local function makeLargePillButton(params: {
 	name: string,
-	title: string,
+	label: string,
 	size: UDim2,
 	position: UDim2?,
+	anchorPoint: Vector2?,
 	layoutOrder: number?,
-	baseColor: Color3,
+	bgColor: Color3?,
+	hoverColor: Color3?,
+	textColor: Color3?,
+	borderColor: Color3?,
 	textSize: number?,
+	cornerRadius: number?,
 	zIndex: number?,
 	parent: Instance,
 	onClick: () -> (),
-}): (Frame, TextLabel)
-	local lipDepth = 5
-	local zBase = params.zIndex or 2
-	local container = Instance.new("Frame")
-	container.Name = params.name
-	container.Size = params.size
+}): (TextButton, TextLabel)
+	local zBase = params.zIndex or 33
+	local baseBg = params.bgColor or COL_SLATE_PILL
+	local hoverBg = params.hoverColor or COL_SLATE_PILL_HOVER
+	local textCol = params.textColor or COL_TEXT_MAIN
+	local borderCol = params.borderColor or COL_STEEL_BORDER
+
+	local btn = Instance.new("TextButton")
+	btn.Name = params.name
+	btn.Size = params.size
 	if params.position then
-		container.Position = params.position
+		btn.Position = params.position
+	end
+	if params.anchorPoint then
+		btn.AnchorPoint = params.anchorPoint
 	end
 	if params.layoutOrder then
-		container.LayoutOrder = params.layoutOrder
+		btn.LayoutOrder = params.layoutOrder
 	end
-	container.BackgroundColor3 = darkenColor(params.baseColor, 0.50)
-	container.BorderSizePixel = 0
-	container.ZIndex = zBase
-	container.Parent = params.parent
-	addCorner(container, 12)
-	addStroke(container, darkenColor(params.baseColor, 0.35), 1.5, 0.15)
+	btn.BackgroundColor3 = baseBg
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.Selectable = true
+	btn.ZIndex = zBase
+	btn.Parent = params.parent
+	addCorner(btn, params.cornerRadius or 9)
+	local stroke = addStroke(btn, borderCol, 1.4, 0.16)
 
-	local face = Instance.new("TextButton")
-	face.Name = "ButtonFace"
-	face.Size = UDim2.new(1, 0, 1, -lipDepth)
-	face.Position = UDim2.fromOffset(0, 0)
-	face.BackgroundColor3 = params.baseColor
-	face.BorderSizePixel = 0
-	face.AutoButtonColor = false
-	face.Text = ""
-	face.ZIndex = zBase + 1
-	face.Parent = container
-	addCorner(face, 11)
-	addStroke(face, brightenColor(params.baseColor, 0.28), 1.5, 0.22)
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = "Title"
+	lbl.Size = UDim2.new(1, -16, 1, 0)
+	lbl.Position = UDim2.fromOffset(8, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.Text = params.label
+	lbl.TextColor3 = textCol
+	lbl.TextSize = params.textSize or 18
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.TextXAlignment = Enum.TextXAlignment.Center
+	lbl.ZIndex = zBase + 1
+	lbl.Parent = btn
 
-	local grad = Instance.new("UIGradient")
-	grad.Rotation = 90
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, brightenColor(params.baseColor, 0.18)),
-		ColorSequenceKeypoint.new(1, darkenColor(params.baseColor, 0.86)),
-	})
-	grad.Parent = face
-
-	local gloss = Instance.new("Frame")
-	gloss.Name = "TopGlossSheen"
-	gloss.Size = UDim2.new(1, -6, 0.38, 0)
-	gloss.Position = UDim2.fromOffset(3, 2)
-	gloss.BackgroundColor3 = Color3.new(1, 1, 1)
-	gloss.BackgroundTransparency = 0.84
-	gloss.BorderSizePixel = 0
-	gloss.ZIndex = zBase + 2
-	gloss.Parent = face
-	addCorner(gloss, 8)
-
-	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Name = "Title"
-	titleLbl.Size = UDim2.new(1, -16, 1, 0)
-	titleLbl.Position = UDim2.fromOffset(8, 0)
-	titleLbl.BackgroundTransparency = 1
-	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.Text = params.title
-	titleLbl.TextColor3 = Color3.new(1, 1, 1)
-	titleLbl.TextSize = params.textSize or 20
-	titleLbl.TextXAlignment = Enum.TextXAlignment.Center
-	titleLbl.TextStrokeTransparency = 0.40
-	titleLbl.ZIndex = zBase + 3
-	titleLbl.Parent = face
-
-	face.MouseEnter:Connect(function()
-		TweenService:Create(face, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = UDim2.fromOffset(0, -1),
-			BackgroundColor3 = brightenColor(params.baseColor, 0.08),
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = hoverBg,
 		}):Play()
+		stroke.Color = COL_ACCENT_AMBER
 	end)
-	face.MouseLeave:Connect(function()
-		TweenService:Create(face, TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = UDim2.fromOffset(0, 0),
-			BackgroundColor3 = params.baseColor,
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.10, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundColor3 = baseBg,
 		}):Play()
+		stroke.Color = borderCol
 	end)
-	face.MouseButton1Down:Connect(function()
-		TweenService:Create(face, TweenInfo.new(0.06, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Position = UDim2.fromOffset(0, 3),
-		}):Play()
-	end)
-	face.MouseButton1Up:Connect(function()
-		TweenService:Create(face, TweenInfo.new(0.10, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Position = UDim2.fromOffset(0, 0),
-		}):Play()
-	end)
-	face.MouseButton1Click:Connect(params.onClick)
+	btn.MouseButton1Click:Connect(params.onClick)
 
-	return container, titleLbl
+	return btn, lbl
 end
 
 --------------------------------------------------------------------------------
--- 1. CENTERED HOME CARD (Title: WORLD OF DESTRUCTION + Goal Banner + 5-Tier Strip + 4 Clean Buttons)
+-- 1. HIDDEN `HomeMenuOverlay` COMPATIBILITY SHELL (Never Traps Camera!)
 --------------------------------------------------------------------------------
 local homeRoot = Instance.new("Frame")
 homeRoot.Name = "HomeMenuOverlay"
 homeRoot.Size = UDim2.fromScale(1, 1)
-homeRoot.BackgroundColor3 = Color3.fromRGB(6, 10, 18)
-homeRoot.BackgroundTransparency = 0.35
+homeRoot.BackgroundColor3 = COL_BACKDROP
+homeRoot.BackgroundTransparency = 1
 homeRoot.BorderSizePixel = 0
-homeRoot.Visible = true
+homeRoot.Active = false
+homeRoot.Visible = false
 homeRoot.Parent = screenGui
 
-local homeCard = Instance.new("Frame")
-homeCard.Name = "HomeCard"
-homeCard.Size = UDim2.fromOffset(486, 442)
-homeCard.Position = UDim2.fromScale(0.5, 0.5)
-homeCard.AnchorPoint = Vector2.new(0.5, 0.5)
-homeCard.BackgroundColor3 = Color3.fromRGB(13, 18, 30)
-homeCard.BackgroundTransparency = 0.06
-homeCard.BorderSizePixel = 0
-homeCard.Parent = homeRoot
-addCorner(homeCard, 18)
-addStroke(homeCard, Color3.fromRGB(255, 190, 50), 2.5, 0.12)
+--------------------------------------------------------------------------------
+-- Modal Coordinator & Story Cutscene Helpers
+--------------------------------------------------------------------------------
+local settingsBackdrop: TextButton
+local feedbackBackdrop: TextButton
+local suppressHomeMenuRedirect = false
+local lastMenuToggleAt = 0.0
+local lastSettingsClosedByToggleAt = 0.0
 
-local headerBox = Instance.new("Frame")
-headerBox.Name = "HeaderBanner"
-headerBox.Size = UDim2.new(1, -36, 0, 54)
-headerBox.Position = UDim2.fromOffset(18, 14)
-headerBox.BackgroundColor3 = Color3.fromRGB(20, 27, 44)
-headerBox.BorderSizePixel = 0
-headerBox.Parent = homeCard
-addCorner(headerBox, 12)
-addStroke(headerBox, Color3.fromRGB(255, 200, 65), 1.5, 0.28)
-
-local heroTitle = Instance.new("TextLabel")
-heroTitle.Name = "HeroTitle"
-heroTitle.Size = UDim2.new(1, -24, 1, 0)
-heroTitle.Position = UDim2.fromOffset(12, 0)
-heroTitle.BackgroundTransparency = 1
-heroTitle.Font = Enum.Font.GothamBlack
-heroTitle.Text = "WORLD OF DESTRUCTION"
-heroTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-heroTitle.TextSize = 28
-heroTitle.TextScaled = true
-heroTitle.TextXAlignment = Enum.TextXAlignment.Center
-heroTitle.Parent = headerBox
-
-local heroGrad = Instance.new("UIGradient")
-heroGrad.Color = ColorSequence.new({
-	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 245, 155)),
-	ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 185, 50)),
-	ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 115, 40)),
-})
-heroGrad.Parent = heroTitle
-
--- Crystal-Clear 1-Line Visual Goal Banner right under title
-local goalBannerFrame = Instance.new("Frame")
-goalBannerFrame.Name = "GoalBanner"
-goalBannerFrame.Size = UDim2.new(1, -36, 0, 28)
-goalBannerFrame.Position = UDim2.fromOffset(18, 74)
-goalBannerFrame.BackgroundColor3 = Color3.fromRGB(22, 34, 28)
-goalBannerFrame.BorderSizePixel = 0
-goalBannerFrame.Parent = homeCard
-addCorner(goalBannerFrame, 8)
-addStroke(goalBannerFrame, Color3.fromRGB(95, 245, 145), 1.4, 0.2)
-
-local goalBannerLabel = Instance.new("TextLabel")
-goalBannerLabel.Name = "GoalBannerText"
-goalBannerLabel.Size = UDim2.new(1, -16, 1, 0)
-goalBannerLabel.Position = UDim2.fromOffset(8, 0)
-goalBannerLabel.BackgroundTransparency = 1
-goalBannerLabel.Font = Enum.Font.GothamBlack
-goalBannerLabel.Text = "GOAL: SMASH MANHATTAN FOR CASH -> UNLOCK ALL 8 CARS (TIER 1 TO TIER 5)!"
-goalBannerLabel.TextColor3 = Color3.fromRGB(120, 255, 165)
-goalBannerLabel.TextSize = 11
-goalBannerLabel.TextScaled = true
-goalBannerLabel.TextXAlignment = Enum.TextXAlignment.Center
-goalBannerLabel.Parent = goalBannerFrame
-
--- Visual 5-Tier Car Progression Strip: [T1 COMPACT] -> [T2 SEDAN] -> [T3 SUV] -> [T4 MONSTER] -> [T5 DOZER]
-local tierStripContainer = Instance.new("Frame")
-tierStripContainer.Name = "FiveTierProgressionStrip"
-tierStripContainer.Size = UDim2.new(1, -36, 0, 44)
-tierStripContainer.Position = UDim2.fromOffset(18, 108)
-tierStripContainer.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
-tierStripContainer.BorderSizePixel = 0
-tierStripContainer.Parent = homeCard
-addCorner(tierStripContainer, 10)
-addStroke(tierStripContainer, Color3.fromRGB(255, 200, 55), 1.4, 0.25)
-
-local tierStripSummaryLabel = Instance.new("TextLabel")
-tierStripSummaryLabel.Name = "TierStripSummaryText"
-tierStripSummaryLabel.Size = UDim2.new(1, -12, 0, 14)
-tierStripSummaryLabel.Position = UDim2.fromOffset(6, 2)
-tierStripSummaryLabel.BackgroundTransparency = 1
-tierStripSummaryLabel.Font = Enum.Font.GothamBold
-tierStripSummaryLabel.Text = "[T1 COMPACT] -> [T2 SEDAN] -> [T3 SUV] -> [T4 MONSTER] -> [T5 DOZER]"
-tierStripSummaryLabel.TextColor3 = Color3.fromRGB(255, 220, 85)
-tierStripSummaryLabel.TextSize = 9
-tierStripSummaryLabel.TextScaled = true
-tierStripSummaryLabel.TextXAlignment = Enum.TextXAlignment.Center
-tierStripSummaryLabel.Parent = tierStripContainer
-
-local tierPillsRow = Instance.new("Frame")
-tierPillsRow.Name = "TierPillsRow"
-tierPillsRow.Size = UDim2.new(1, -12, 0, 22)
-tierPillsRow.Position = UDim2.fromOffset(6, 18)
-tierPillsRow.BackgroundTransparency = 1
-tierPillsRow.Parent = tierStripContainer
-
-local tierRowLayout = Instance.new("UIListLayout")
-tierRowLayout.FillDirection = Enum.FillDirection.Horizontal
-tierRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-tierRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-tierRowLayout.Padding = UDim.new(0, 6)
-tierRowLayout.SortOrder = Enum.SortOrder.LayoutOrder
-tierRowLayout.Parent = tierPillsRow
-
-local HOME_TIER_DEFS = {
-	{ tier = 1, label = "T1 COMPACT", matchIds = { "Compact" } },
-	{ tier = 2, label = "T2 SEDAN", matchIds = { "Sedan", "Muscle" } },
-	{ tier = 3, label = "T3 SUV", matchIds = { "SUV", "Pickup", "Sports" } },
-	{ tier = 4, label = "T4 MONSTER", matchIds = { "MonsterTruck" } },
-	{ tier = 5, label = "T5 DOZER", matchIds = { "Bulldozer" } },
-}
-
-local homeTierPills: { { frame: Frame, stroke: UIStroke, label: TextLabel } } = {}
-for idx, tDef in ipairs(HOME_TIER_DEFS) do
-	local pill = Instance.new("Frame")
-	pill.Name = "HomeTierPill_" .. tostring(tDef.tier)
-	pill.LayoutOrder = idx
-	pill.Size = UDim2.fromOffset(82, 20)
-	pill.BackgroundColor3 = Color3.fromRGB(24, 30, 48)
-	pill.BorderSizePixel = 0
-	pill.Parent = tierPillsRow
-	addCorner(pill, 6)
-	local pStroke = addStroke(pill, Color3.fromRGB(75, 95, 135), 1.2, 0.25)
-
-	local pLbl = Instance.new("TextLabel")
-	pLbl.Name = "TierLabel"
-	pLbl.Size = UDim2.new(1, -6, 1, 0)
-	pLbl.Position = UDim2.fromOffset(3, 0)
-	pLbl.BackgroundTransparency = 1
-	pLbl.Font = Enum.Font.GothamBlack
-	pLbl.Text = tDef.label
-	pLbl.TextSize = 9
-	pLbl.TextScaled = true
-	pLbl.TextColor3 = Color3.fromRGB(165, 180, 210)
-	pLbl.Parent = pill
-
-	table.insert(homeTierPills, {
-		frame = pill,
-		stroke = pStroke,
-		label = pLbl,
-	})
+local function syncSettingsVisibility(isOpen: boolean)
+	settingsBackdrop.Visible = isOpen
+	settingsBackdrop.Active = isOpen
+	if settingsModal then
+		settingsModal.Visible = isOpen
+	end
+	localPlayer:SetAttribute("WODModalOpen_Settings", isOpen and screenGui.Enabled)
 end
 
-local function refreshHomeTierStrip()
-	local unlockedStr = tostring(localPlayer:GetAttribute("UnlockedVehicles") or "Compact")
-	local equippedStr = tostring(localPlayer:GetAttribute("EquippedVehicle") or localPlayer:GetAttribute("SelectedVehicle") or "Compact")
-	local activeTier = tonumber(localPlayer:GetAttribute("SmashPowerTier")) or 1
-
-	for idx, tDef in ipairs(HOME_TIER_DEFS) do
-		local isUnlocked = (tDef.tier == 1) or (activeTier >= tDef.tier)
-		if not isUnlocked then
-			for _, id in ipairs(tDef.matchIds) do
-				if string.find(unlockedStr, id, 1, true) ~= nil or equippedStr == id then
-					isUnlocked = true
-					break
-				end
-			end
+local function setSettingsOpen(isOpen: boolean)
+	if not isOpen and feedbackBackdrop and feedbackBackdrop.Visible then
+		feedbackBackdrop.Visible = false
+	end
+	if settingsBackdrop.Visible == isOpen and (not settingsModal or settingsModal.Visible == isOpen) then
+		return
+	end
+	syncSettingsVisibility(isOpen)
+	if isOpen then
+		updateMenuScale()
+		if tostring(localPlayer:GetAttribute("ActiveModal") or "") ~= "Settings" then
+			localPlayer:SetAttribute("ActiveModal", "Settings")
 		end
-		local ui = homeTierPills[idx]
-		if ui then
-			if tDef.tier == activeTier then
-				ui.frame.BackgroundColor3 = Color3.fromRGB(230, 170, 25)
-				ui.stroke.Color = Color3.fromRGB(255, 240, 110)
-				ui.stroke.Transparency = 0
-				ui.label.TextColor3 = Color3.fromRGB(20, 24, 34)
-				ui.label.Text = "[" .. tDef.label .. "]"
-			elseif isUnlocked then
-				ui.frame.BackgroundColor3 = Color3.fromRGB(28, 138, 74)
-				ui.stroke.Color = Color3.fromRGB(95, 245, 145)
-				ui.stroke.Transparency = 0.1
-				ui.label.TextColor3 = Color3.fromRGB(240, 255, 245)
-				ui.label.Text = "[" .. tDef.label .. "]"
-			else
-				ui.frame.BackgroundColor3 = Color3.fromRGB(22, 28, 44)
-				ui.stroke.Color = Color3.fromRGB(70, 88, 125)
-				ui.stroke.Transparency = 0.35
-				ui.label.TextColor3 = Color3.fromRGB(145, 162, 195)
-				ui.label.Text = "[" .. tDef.label .. "]"
-			end
+	else
+		if tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Settings" then
+			localPlayer:SetAttribute("ActiveModal", "")
+		end
+		if GuiService.SelectedObject and GuiService.SelectedObject:IsDescendantOf(screenGui) then
+			GuiService.SelectedObject = nil
 		end
 	end
 end
-refreshHomeTierStrip()
 
-local buttonsStack = Instance.new("Frame")
-buttonsStack.Name = "MainButtonsStack"
-buttonsStack.Size = UDim2.new(1, -36, 0, 256)
-buttonsStack.Position = UDim2.fromOffset(18, 164)
-buttonsStack.BackgroundTransparency = 1
-buttonsStack.Parent = homeCard
-
-local stackLayout = Instance.new("UIListLayout")
-stackLayout.FillDirection = Enum.FillDirection.Vertical
-stackLayout.Padding = UDim.new(0, 10)
-stackLayout.SortOrder = Enum.SortOrder.LayoutOrder
-stackLayout.Parent = buttonsStack
-
-local settingsModal: Frame
-
-local function setHomeMenuOpen(isOpen: boolean)
-	homeRoot.Visible = isOpen
-	localPlayer:SetAttribute("HomeMenuActive", isOpen)
-	localPlayer:SetAttribute("HomeMenuCameraActive", isOpen)
+local function toggleSettingsDebounced()
+	local now = os.clock()
+	if (now - lastMenuToggleAt) < 0.10 then
+		return
+	end
+	lastMenuToggleAt = now
+	local nextOpen = not settingsBackdrop.Visible
+	if not nextOpen then
+		lastSettingsClosedByToggleAt = now
+	end
+	setSettingsOpen(nextOpen)
 end
 
--- 1. PLAY
-makeTactile3DButton({
-	name = "PlayNowBtn",
-	title = "PLAY",
-	size = UDim2.new(1, 0, 0, 58),
-	layoutOrder = 1,
-	baseColor = Color3.fromRGB(28, 190, 92),
-	textSize = 24,
-	parent = buttonsStack,
-	onClick = function()
-		setHomeMenuOpen(false)
-	end,
-})
+local INTRO_CINEMA_VERSION = 17
+local hasAutoTriggeredIntro = false
+local hasPlayedSessionOpeningMovie = false
 
--- 2. GARAGE
-makeTactile3DButton({
-	name = "GarageAndUpgradesBtn",
-	title = "GARAGE",
-	size = UDim2.new(1, 0, 0, 54),
-	layoutOrder = 2,
-	baseColor = Color3.fromRGB(36, 128, 240),
-	textSize = 20,
-	parent = buttonsStack,
-	onClick = function()
-		setHomeMenuOpen(false)
-		localPlayer:SetAttribute("ToggleShopUI", not localPlayer:GetAttribute("ToggleShopUI"))
-	end,
-})
+local function markWave17IntroCinemaSeen()
+	hasAutoTriggeredIntro = true
+	local curVer = tonumber(localPlayer:GetAttribute("IntroCinemaSeenVersion")) or 0
+	if curVer < INTRO_CINEMA_VERSION then
+		localPlayer:SetAttribute("IntroCinemaSeenVersion", INTRO_CINEMA_VERSION)
+	end
+	fireRemoteServer("MarkIntroCinemaSeen", INTRO_CINEMA_VERSION)
+end
 
--- 3. AVATAR
-makeTactile3DButton({
-	name = "AvatarShopBtn",
-	title = "AVATAR",
-	size = UDim2.new(1, 0, 0, 54),
-	layoutOrder = 3,
-	baseColor = Color3.fromRGB(128, 62, 225),
-	textSize = 20,
-	parent = buttonsStack,
-	onClick = function()
-		setHomeMenuOpen(false)
-		localPlayer:SetAttribute("ToggleAvatarUI", not localPlayer:GetAttribute("ToggleAvatarUI"))
-	end,
-})
+local function replayFamilyStoryMovie()
+	hasPlayedSessionOpeningMovie = true
+	markWave17IntroCinemaSeen()
+	if feedbackBackdrop and feedbackBackdrop.Visible then
+		feedbackBackdrop.Visible = false
+	end
+	if settingsBackdrop and settingsBackdrop.Visible then
+		setSettingsOpen(false)
+	end
+	suppressHomeMenuRedirect = true
+	if homeRoot.Visible then
+		homeRoot.Visible = false
+		homeRoot.Active = false
+	end
+	localPlayer:SetAttribute("HomeMenuActive", false)
+	localPlayer:SetAttribute("HomeMenuCameraActive", false)
+	suppressHomeMenuRedirect = false
 
--- 4. SETTINGS
-makeTactile3DButton({
-	name = "SettingsBtn",
-	title = "SETTINGS",
-	size = UDim2.new(1, 0, 0, 54),
-	layoutOrder = 4,
-	baseColor = Color3.fromRGB(64, 78, 104),
-	textSize = 20,
-	parent = buttonsStack,
-	onClick = function()
-		settingsModal.Visible = true
-	end,
-})
+	if localPlayer:GetAttribute("TriggerStoryCutscene") == true then
+		localPlayer:SetAttribute("TriggerStoryCutscene", false)
+	end
+	localPlayer:SetAttribute("StoryCutscenePlaying", true)
+	localPlayer:SetAttribute("TriggerStoryCutscene", true)
+end
+
+local function forceSkipActiveStoryCutscene()
+	markWave17IntroCinemaSeen()
+	suppressHomeMenuRedirect = true
+	-- Pulse HomeMenuActive cleanly to instruct ViralRewardsAndRebirthUI's listener to abort & cleanup the cutscene
+	localPlayer:SetAttribute("HomeMenuActive", true)
+	localPlayer:SetAttribute("HomeMenuActive", false)
+	localPlayer:SetAttribute("HomeMenuCameraActive", false)
+	localPlayer:SetAttribute("TriggerStoryCutscene", false)
+	localPlayer:SetAttribute("StoryCutscenePlaying", false)
+	localPlayer:SetAttribute("WODIntroCamActive", false)
+	suppressHomeMenuRedirect = false
+
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and not hum.Sit and hum.SeatPart == nil then
+			cam.CameraType = Enum.CameraType.Custom
+			cam.CameraSubject = hum
+		end
+	end
+end
 
 --------------------------------------------------------------------------------
--- 2. SETTINGS MODAL (2x2 Grid of 4 Big Visual Toggle Pills, Zero Sentences)
+-- 1B. GIANT TOP-RIGHT `SKIP INTRO >>` CTA (Visible Whenever Story Movie Plays)
 --------------------------------------------------------------------------------
+local initialSafeTop = computeSafeTopOffset()
+
+skipCutsceneBtn = Instance.new("TextButton")
+skipCutsceneBtn.Name = "LargeSkipStoryMovieBtn"
+skipCutsceneBtn.Size = UDim2.fromOffset(292, 54)
+skipCutsceneBtn.Position = UDim2.new(1, -22, 0, initialSafeTop + 10)
+skipCutsceneBtn.AnchorPoint = Vector2.new(1, 0)
+skipCutsceneBtn.BackgroundColor3 = COL_ACCENT_EMERALD
+skipCutsceneBtn.BorderSizePixel = 0
+skipCutsceneBtn.AutoButtonColor = false
+skipCutsceneBtn.Font = Enum.Font.GothamBlack
+skipCutsceneBtn.Text = "SKIP INTRO >>"
+skipCutsceneBtn.TextSize = 20
+skipCutsceneBtn.TextColor3 = Color3.fromRGB(8, 18, 14)
+skipCutsceneBtn.Selectable = true
+skipCutsceneBtn.Visible = false
+skipCutsceneBtn.ZIndex = 50
+skipCutsceneBtn.Parent = screenGui
+addCorner(skipCutsceneBtn, 11)
+addStroke(skipCutsceneBtn, Color3.fromRGB(210, 255, 232), 2.0, 0.08)
+
+skipCutsceneBtn.MouseButton1Click:Connect(function()
+	forceSkipActiveStoryCutscene()
+end)
+
+local function syncSkipCutsceneBtnVisibility()
+	-- ViralRewardsAndRebirthUI owns the enlarged 168x48 SkipIntroButton during cutscenes so zero duplicate skip buttons overlap
+	skipCutsceneBtn.Visible = false
+end
+localPlayer:GetAttributeChangedSignal("StoryCutscenePlaying"):Connect(syncSkipCutsceneBtnVisibility)
+localPlayer:GetAttributeChangedSignal("WODIntroCamActive"):Connect(syncSkipCutsceneBtnVisibility)
+syncSkipCutsceneBtnVisibility()
+
+--------------------------------------------------------------------------------
+-- 1C. BOTTOM-CENTER 3D COMMAND LOBBY & 4-PLAYER SQUAD BOOTH READY BAR
+--------------------------------------------------------------------------------
+lobbySquadBar = Instance.new("Frame")
+lobbySquadBar.Name = "CommandLobbySquadBar"
+lobbySquadBar.Size = UDim2.fromOffset(776, 68)
+lobbySquadBar.Position = UDim2.new(0.5, 0, 1, -22)
+lobbySquadBar.AnchorPoint = Vector2.new(0.5, 1)
+lobbySquadBar.BackgroundColor3 = COL_COMMAND_GLASS
+lobbySquadBar.BackgroundTransparency = 0.08
+lobbySquadBar.BorderSizePixel = 0
+lobbySquadBar.Visible = false
+lobbySquadBar.ZIndex = 14
+lobbySquadBar.Parent = screenGui
+addCorner(lobbySquadBar, 12)
+local lobbyBarStroke = addStroke(lobbySquadBar, COL_ACCENT_EMERALD, 1.8, 0.14)
+
+local lobbyStatusLabel = Instance.new("TextLabel")
+lobbyStatusLabel.Name = "LobbySquadStatusLabel"
+lobbyStatusLabel.Size = UDim2.new(1, -238, 1, -8)
+lobbyStatusLabel.Position = UDim2.fromOffset(18, 4)
+lobbyStatusLabel.BackgroundTransparency = 1
+lobbyStatusLabel.Font = Enum.Font.GothamBlack
+lobbyStatusLabel.Text = "STEP IN A GREEN SQUAD RING (1-4 PLAYERS) OR SHOP RINGS!"
+lobbyStatusLabel.TextSize = 18
+lobbyStatusLabel.TextColor3 = COL_TEXT_MAIN
+lobbyStatusLabel.TextWrapped = true
+lobbyStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+lobbyStatusLabel.ZIndex = 15
+lobbyStatusLabel.Parent = lobbySquadBar
+
+local lobbyDeployNowBtn, lobbyDeployNowLbl = makeLargePillButton({
+	name = "SquadDeployNowBtn",
+	label = "QUICK PLAY >>",
+	size = UDim2.fromOffset(202, 50),
+	position = UDim2.new(1, -12, 0.5, 0),
+	anchorPoint = Vector2.new(1, 0.5),
+	bgColor = COL_ACCENT_EMERALD,
+	hoverColor = COL_ACCENT_EMERALD_HOVER,
+	textColor = Color3.fromRGB(7, 18, 12),
+	borderColor = Color3.fromRGB(200, 255, 224),
+	textSize = 19,
+	cornerRadius = 10,
+	zIndex = 15,
+	parent = lobbySquadBar,
+	onClick = function()
+		local bId = tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0
+		if bId >= 1 then
+			if tostring(localPlayer:GetAttribute("SquadBoothState") or "") == "Countdown"
+				and localPlayer:GetAttribute("SquadBoothIsLeader") == true
+			then
+				fireRemoteServer("SquadDeployNow", "StartNow", bId)
+			end
+		else
+			fireRemoteServer("SquadDeployNow", "InstantSoloDeploy")
+		end
+	end,
+})
+
+local function refreshLobbySquadBar()
+	-- GameHUD owns the unified top-center ActionDirectiveBanner + SquadBoothPartyModal + SquadLaunchCountdownCard and bottom-center QuickGearBar
+	-- so zero duplicate bars overlap QuickGearBar at bottom-center!
+	lobbySquadBar.Visible = false
+end
+
+for _, watchAttr in ipairs({
+	"InCommandLobby",
+	"InSquadBoothId",
+	"SquadBoothState",
+	"SquadBoothIsLeader",
+	"SquadBoothMaxPlayers",
+	"SquadBoothCurrentPlayers",
+	"SquadBoothCount",
+	"SquadBoothMax",
+	"SquadBoothCountdown",
+	"ActiveModal",
+	"UIModalOpen",
+	"WODModalOpen_Garage",
+	"WODModalOpen_Settings",
+	"WODModalOpen_Wardrobe",
+	"WODModalOpen_Map",
+	"StoryCutscenePlaying",
+	"WODIntroCamActive",
+}) do
+	localPlayer:GetAttributeChangedSignal(watchAttr):Connect(refreshLobbySquadBar)
+end
+task.defer(refreshLobbySquadBar)
+
+-- Automatically play the Opening Alien Invasion Story Movie ONCE per fresh game session on join
+-- (~1.0s after DataLoaded / character spawn while InCommandLobby == true; SKIP INTRO visible at 0.2s!)
+task.spawn(function()
+	local readyDeadline = os.clock() + 4.5
+	while (localPlayer:GetAttribute("DataLoaded") ~= true or localPlayer.Character == nil)
+		and os.clock() < readyDeadline
+	do
+		task.wait(0.10)
+	end
+	task.wait(1.0)
+	if not hasPlayedSessionOpeningMovie and localPlayer:GetAttribute("InCommandLobby") == true then
+		hasPlayedSessionOpeningMovie = true
+		if localPlayer:GetAttribute("StoryCutscenePlaying") ~= true then
+			replayFamilyStoryMovie()
+		end
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- 2. LARGE-TEXT COUCH-TV & TABLET `SETTINGS` MODAL (`920 x 636`)
+--------------------------------------------------------------------------------
+settingsBackdrop = Instance.new("TextButton")
+settingsBackdrop.Name = "SettingsModalBackdrop"
+settingsBackdrop.Size = UDim2.fromScale(1, 1)
+settingsBackdrop.BackgroundColor3 = COL_BACKDROP
+settingsBackdrop.BackgroundTransparency = 0.28
+settingsBackdrop.BorderSizePixel = 0
+settingsBackdrop.AutoButtonColor = false
+settingsBackdrop.Text = ""
+settingsBackdrop.Active = false
+settingsBackdrop.Selectable = false
+settingsBackdrop.Visible = false
+settingsBackdrop.ZIndex = 30
+settingsBackdrop.Parent = screenGui
+
+settingsBackdrop.MouseButton1Click:Connect(function()
+	setSettingsOpen(false)
+end)
+
 settingsModal = Instance.new("Frame")
 settingsModal.Name = "SettingsModal"
-settingsModal.Size = UDim2.fromOffset(520, 270)
-settingsModal.Position = UDim2.fromScale(0.5, 0.5)
+settingsModal.Size = UDim2.fromOffset(SETTINGS_MODAL_W, SETTINGS_MODAL_H)
+settingsModal.Position = UDim2.new(0.5, 0, 0.5, 24)
 settingsModal.AnchorPoint = Vector2.new(0.5, 0.5)
-settingsModal.BackgroundColor3 = Color3.fromRGB(14, 18, 30)
-settingsModal.BackgroundTransparency = 0.04
+settingsModal.BackgroundColor3 = COL_COMMAND_GLASS
+settingsModal.BackgroundTransparency = 0.06
 settingsModal.BorderSizePixel = 0
+settingsModal.Active = true
 settingsModal.Visible = false
-settingsModal.ZIndex = 30
-settingsModal.Parent = screenGui
-addCorner(settingsModal, 16)
-addStroke(settingsModal, Color3.fromRGB(95, 135, 220), 2.2, 0.1)
+settingsModal.ZIndex = 31
+settingsModal.Parent = settingsBackdrop
+addCorner(settingsModal, 14)
+addStroke(settingsModal, COL_STEEL_BORDER, 1.4, 0.08)
+
+local settingsTopAccent = Instance.new("Frame")
+settingsTopAccent.Name = "SettingsAmberTopSpine"
+settingsTopAccent.Size = UDim2.new(1, -28, 0, 3)
+settingsTopAccent.Position = UDim2.fromOffset(14, 4)
+settingsTopAccent.BackgroundColor3 = COL_ACCENT_AMBER
+settingsTopAccent.BorderSizePixel = 0
+settingsTopAccent.ZIndex = 33
+settingsTopAccent.Parent = settingsModal
+addCorner(settingsTopAccent, 2)
+
+settingsBackdrop:GetPropertyChangedSignal("Visible"):Connect(function()
+	local vis = settingsBackdrop.Visible
+	settingsBackdrop.Active = vis
+	if settingsModal.Visible ~= vis then
+		settingsModal.Visible = vis
+	end
+	if not vis and localPlayer:GetAttribute("WODModalOpen_Settings") == true then
+		localPlayer:SetAttribute("WODModalOpen_Settings", false)
+	end
+end)
+screenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
+	local vis = settingsBackdrop.Visible and screenGui.Enabled
+	localPlayer:SetAttribute("WODModalOpen_Settings", vis)
+end)
+
+-- Row 0: Oversized Header (`24px` title + `+ INVITE` + Giant `CLOSE` button)
+local settingsHeader = Instance.new("Frame")
+settingsHeader.Name = "SettingsHeaderBar"
+settingsHeader.Size = UDim2.new(1, -28, 0, 58)
+settingsHeader.Position = UDim2.fromOffset(14, 12)
+settingsHeader.BackgroundColor3 = COL_SLATE_PANEL
+settingsHeader.BorderSizePixel = 0
+settingsHeader.ZIndex = 32
+settingsHeader.Parent = settingsModal
+addCorner(settingsHeader, 10)
+addStroke(settingsHeader, COL_STEEL_BORDER, 1.2, 0.22)
 
 local settingsTitle = Instance.new("TextLabel")
-settingsTitle.Size = UDim2.new(1, -140, 0, 38)
-settingsTitle.Position = UDim2.fromOffset(20, 14)
+settingsTitle.Name = "SettingsHeaderTitle"
+settingsTitle.Size = UDim2.new(1, -340, 1, 0)
+settingsTitle.Position = UDim2.fromOffset(18, 0)
 settingsTitle.BackgroundTransparency = 1
 settingsTitle.Font = Enum.Font.GothamBlack
-settingsTitle.Text = "SETTINGS"
-settingsTitle.TextColor3 = Color3.fromRGB(255, 220, 75)
-settingsTitle.TextSize = 22
+settingsTitle.Text = "SETTINGS  //  DEVICE: PC"
+settingsTitle.TextColor3 = COL_TEXT_MAIN
+settingsTitle.TextSize = 24
+settingsTitle.TextTruncate = Enum.TextTruncate.AtEnd
 settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
-settingsTitle.ZIndex = 31
-settingsTitle.Parent = settingsModal
+settingsTitle.ZIndex = 33
+settingsTitle.Parent = settingsHeader
 
-makeTactile3DButton({
-	name = "CloseSettingsBtn",
-	title = "CLOSE",
-	size = UDim2.fromOffset(96, 38),
-	position = UDim2.new(1, -114, 0, 14),
-	baseColor = Color3.fromRGB(215, 55, 65),
-	textSize = 15,
-	zIndex = 32,
-	parent = settingsModal,
+local function syncDetectedDeviceLabels()
+	local devProfile = tostring(localPlayer:GetAttribute("ActiveDeviceProfile") or "")
+	local platform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
+	local badge = if devProfile ~= "" then string.upper(devProfile) else string.upper(platform)
+	settingsTitle.Text = "SETTINGS  //  " .. badge
+end
+localPlayer:GetAttributeChangedSignal("ActiveDeviceProfile"):Connect(syncDetectedDeviceLabels)
+localPlayer:GetAttributeChangedSignal("ActiveInputPlatform"):Connect(syncDetectedDeviceLabels)
+task.defer(syncDetectedDeviceLabels)
+
+local inviteFriendsBtn: TextButton
+local inviteFriendsLbl: TextLabel
+inviteFriendsBtn, inviteFriendsLbl = makeLargePillButton({
+	name = "InviteFriendsBtn",
+	label = "+ INVITE",
+	size = UDim2.fromOffset(142, 44),
+	position = UDim2.new(1, -178, 0.5, 0),
+	anchorPoint = Vector2.new(1, 0.5),
+	bgColor = COL_SLATE_PILL,
+	hoverColor = COL_SLATE_PILL_HOVER,
+	textColor = COL_TEXT_MAIN,
+	borderColor = COL_STEEL_BORDER,
+	textSize = 18,
+	cornerRadius = 9,
+	zIndex = 33,
+	parent = settingsHeader,
 	onClick = function()
-		settingsModal.Visible = false
+		local canSend = false
+		local okCan, resCan = pcall(function()
+			return SocialService:CanSendGameInviteAsync(localPlayer)
+		end)
+		if okCan and resCan == true then
+			canSend = true
+		end
+		local okPrompt = pcall(function()
+			SocialService:PromptGameInvite(localPlayer)
+		end)
+		if game.PlaceId == 0 or not okPrompt or not canSend then
+			inviteFriendsLbl.Text = "IN STUDIO"
+			task.delay(1.6, function()
+				if inviteFriendsBtn and inviteFriendsBtn.Parent then
+					inviteFriendsLbl.Text = "+ INVITE"
+				end
+			end)
+		end
 	end,
 })
 
-local gridFrame = Instance.new("Frame")
-gridFrame.Name = "ToggleGrid2x2"
-gridFrame.Size = UDim2.new(1, -40, 0, 182)
-gridFrame.Position = UDim2.fromOffset(20, 68)
-gridFrame.BackgroundTransparency = 1
-gridFrame.ZIndex = 31
-gridFrame.Parent = settingsModal
+makeLargePillButton({
+	name = "CloseSettingsBtn",
+	label = "CLOSE [X]",
+	size = UDim2.fromOffset(158, 44),
+	position = UDim2.new(1, -10, 0.5, 0),
+	anchorPoint = Vector2.new(1, 0.5),
+	bgColor = COL_CLOSE_CRIMSON,
+	hoverColor = COL_CLOSE_CRIMSON_HOVER,
+	textColor = COL_TEXT_MAIN,
+	borderColor = COL_STEEL_BORDER,
+	textSize = 20,
+	cornerRadius = 9,
+	zIndex = 33,
+	parent = settingsHeader,
+	onClick = function()
+		setSettingsOpen(false)
+	end,
+})
 
-local gridLayout = Instance.new("UIGridLayout")
-gridLayout.CellSize = UDim2.fromOffset(232, 82)
-gridLayout.CellPadding = UDim2.fromOffset(16, 16)
-gridLayout.FillDirection = Enum.FillDirection.Horizontal
-gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
-gridLayout.Parent = gridFrame
+-- Row 1: Prominent Quick Actions (`RETURN TO LOBBY`, `REPLAY INTRO MOVIE`, `FEEDBACK (+$500)`)
+local quickActionsRow = Instance.new("Frame")
+quickActionsRow.Name = "QuickLobbyAndStoryActionsRow"
+quickActionsRow.Size = UDim2.new(1, -28, 0, 54)
+quickActionsRow.Position = UDim2.fromOffset(14, 78)
+quickActionsRow.BackgroundTransparency = 1
+quickActionsRow.ZIndex = 32
+quickActionsRow.Parent = settingsModal
 
-local function makeToggleTile(order: number, initialText: string, baseColor: Color3, onCycle: (TextLabel) -> ())
-	local tileFrame, tileLbl = makeTactile3DButton({
-		name = "SettingTile_" .. tostring(order),
-		title = initialText,
-		size = UDim2.fromOffset(232, 82),
-		layoutOrder = order,
-		baseColor = baseColor,
-		textSize = 18,
-		zIndex = 32,
-		parent = gridFrame,
-		onClick = function() end,
-	})
-	local face = tileFrame:FindFirstChild("ButtonFace") :: TextButton?
-	if face then
-		face.MouseButton1Click:Connect(function()
-			onCycle(tileLbl)
-		end)
+local quickActionsLayout = Instance.new("UIListLayout")
+quickActionsLayout.FillDirection = Enum.FillDirection.Horizontal
+quickActionsLayout.Padding = UDim.new(0, 12)
+quickActionsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+quickActionsLayout.Parent = quickActionsRow
+
+makeLargePillButton({
+	name = "ReturnToLobbyBtn",
+	label = "RETURN TO LOBBY",
+	size = UDim2.fromOffset(296, 52),
+	layoutOrder = 1,
+	bgColor = COL_ACCENT_AMBER,
+	hoverColor = COL_ACCENT_AMBER_HOVER,
+	textColor = Color3.fromRGB(11, 14, 20),
+	borderColor = COL_ACCENT_AMBER_HOVER,
+	textSize = 19,
+	cornerRadius = 10,
+	zIndex = 33,
+	parent = quickActionsRow,
+	onClick = function()
+		setSettingsOpen(false)
+		fireRemoteServer("ReturnToCommandLobby")
+	end,
+})
+
+makeLargePillButton({
+	name = "ReplayIntroMovieBtn",
+	label = "REPLAY INTRO MOVIE",
+	size = UDim2.fromOffset(292, 52),
+	layoutOrder = 2,
+	bgColor = COL_SLATE_PILL,
+	hoverColor = COL_SLATE_PILL_HOVER,
+	textColor = COL_TEXT_MAIN,
+	borderColor = COL_STEEL_BORDER,
+	textSize = 18,
+	cornerRadius = 10,
+	zIndex = 33,
+	parent = quickActionsRow,
+	onClick = function()
+		replayFamilyStoryMovie()
+	end,
+})
+
+local openFeedbackFromSettingsBtn, openFeedbackFromSettingsLbl = makeLargePillButton({
+	name = "OpenFeedbackBtn",
+	label = if localPlayer:GetAttribute("FeedbackRewardClaimed") == true then "FEEDBACK" else "FEEDBACK (+$500)",
+	size = UDim2.fromOffset(280, 52),
+	layoutOrder = 3,
+	bgColor = COL_SLATE_PILL,
+	hoverColor = COL_SLATE_PILL_HOVER,
+	textColor = COL_ACCENT_AMBER,
+	borderColor = COL_STEEL_BORDER,
+	textSize = 18,
+	cornerRadius = 10,
+	zIndex = 33,
+	parent = quickActionsRow,
+	onClick = function()
+		if feedbackBackdrop then
+			feedbackBackdrop.Visible = true
+		end
+	end,
+})
+
+-- Row 2: Camera View (On Foot) + Aim Sensitivity (`16px` section labels, `18px` buttons)
+local cameraSettingsRow = Instance.new("Frame")
+cameraSettingsRow.Name = "CameraViewAndSensitivitySection"
+cameraSettingsRow.Size = UDim2.new(1, -28, 0, 90)
+cameraSettingsRow.Position = UDim2.fromOffset(14, 140)
+cameraSettingsRow.BackgroundColor3 = COL_SLATE_PANEL
+cameraSettingsRow.BorderSizePixel = 0
+cameraSettingsRow.ZIndex = 32
+cameraSettingsRow.Parent = settingsModal
+addCorner(cameraSettingsRow, 10)
+addStroke(cameraSettingsRow, COL_STEEL_BORDER, 1.2, 0.16)
+
+local camViewTitle = Instance.new("TextLabel")
+camViewTitle.Name = "CameraViewTitle"
+camViewTitle.Size = UDim2.fromOffset(480, 24)
+camViewTitle.Position = UDim2.fromOffset(16, 8)
+camViewTitle.BackgroundTransparency = 1
+camViewTitle.Font = Enum.Font.GothamBlack
+camViewTitle.Text = "CAMERA VIEW (ON FOOT)"
+camViewTitle.TextSize = 16
+camViewTitle.TextColor3 = COL_TEXT_MUTED
+camViewTitle.TextXAlignment = Enum.TextXAlignment.Left
+camViewTitle.ZIndex = 33
+camViewTitle.Parent = cameraSettingsRow
+
+local camViewSegHost = Instance.new("Frame")
+camViewSegHost.Name = "CameraViewSegmentedToggle"
+camViewSegHost.Size = UDim2.fromOffset(490, 46)
+camViewSegHost.Position = UDim2.fromOffset(16, 36)
+camViewSegHost.BackgroundTransparency = 1
+camViewSegHost.ZIndex = 33
+camViewSegHost.Parent = cameraSettingsRow
+
+local camViewSegLayout = Instance.new("UIListLayout")
+camViewSegLayout.FillDirection = Enum.FillDirection.Horizontal
+camViewSegLayout.Padding = UDim.new(0, 10)
+camViewSegLayout.SortOrder = Enum.SortOrder.LayoutOrder
+camViewSegLayout.Parent = camViewSegHost
+
+local CAMERA_VIEW_MODES = {
+	{ id = "FirstPerson", label = "FIRST PERSON" },
+	{ id = "ThirdPerson", label = "THIRD PERSON" },
+}
+local camViewButtons: { [string]: { btn: TextButton, stroke: UIStroke } } = {}
+
+local function syncCameraViewToggleUI()
+	local rawMode = tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson")
+	local activeMode = if rawMode == "ThirdPerson" then "ThirdPerson" else "FirstPerson"
+	for _, entry in ipairs(CAMERA_VIEW_MODES) do
+		local ui = camViewButtons[entry.id]
+		local isActive = (entry.id == activeMode)
+		if ui then
+			ui.btn.BackgroundColor3 = if isActive then COL_ACCENT_AMBER else COL_SLATE_PILL
+			ui.btn.TextColor3 = if isActive then Color3.fromRGB(11, 14, 20) else COL_TEXT_MAIN
+			ui.stroke.Color = if isActive then COL_ACCENT_AMBER_HOVER else COL_STEEL_BORDER
+			ui.stroke.Transparency = if isActive then 0.04 else 0.18
+		end
 	end
 end
 
--- Tile 1: SOUND: ON / MUTE
-local soundMuted = (tonumber(localPlayer:GetAttribute("SFXVolume")) or 1.0) <= 0.01
-makeToggleTile(1, if soundMuted then "SOUND: MUTE" else "SOUND: ON", Color3.fromRGB(42, 138, 225), function(lbl)
-	soundMuted = not soundMuted
-	localPlayer:SetAttribute("SFXVolume", if soundMuted then 0.0 else 1.0)
-	localPlayer:SetAttribute("EngineSoundEnabled", not soundMuted)
-	lbl.Text = if soundMuted then "SOUND: MUTE" else "SOUND: ON"
-end)
+for idx, entry in ipairs(CAMERA_VIEW_MODES) do
+	local btn = Instance.new("TextButton")
+	btn.Name = "CameraView_" .. entry.id
+	btn.LayoutOrder = idx
+	btn.Size = UDim2.fromOffset(238, 46)
+	btn.BackgroundColor3 = COL_SLATE_PILL
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.GothamBlack
+	btn.Text = entry.label
+	btn.TextSize = 18
+	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Selectable = true
+	btn.ZIndex = 34
+	btn.Parent = camViewSegHost
+	addCorner(btn, 9)
+	local st = addStroke(btn, COL_STEEL_BORDER, 1.4, 0.22)
+	camViewButtons[entry.id] = { btn = btn, stroke = st }
 
--- Tile 2: WEATHER: SNOW / RAIN / CLEAR
-local weatherModes = {
-	{ label = "WEATHER: SNOW", attr = "Snowy NYC", mode = "Snowy", clock = 16.4, bright = 1.85, fogEnd = 900 },
-	{ label = "WEATHER: RAIN", attr = "Rainy NYC", mode = "Rainy", clock = 16.4, bright = 1.85, fogEnd = 750 },
-	{ label = "WEATHER: CLEAR", attr = "Sunny Day", mode = "Sunny", clock = 13.5, bright = 3.2, fogEnd = 2200 },
+	btn.MouseButton1Click:Connect(function()
+		localPlayer:SetAttribute("OnFootCameraMode", entry.id)
+		syncCameraViewToggleUI()
+	end)
+end
+
+local camDivider = Instance.new("Frame")
+camDivider.Name = "SectionDivider"
+camDivider.Size = UDim2.fromOffset(2, 68)
+camDivider.Position = UDim2.fromOffset(520, 11)
+camDivider.BackgroundColor3 = COL_STEEL_BORDER
+camDivider.BackgroundTransparency = 0.35
+camDivider.BorderSizePixel = 0
+camDivider.ZIndex = 33
+camDivider.Parent = cameraSettingsRow
+
+local aimSensTitle = Instance.new("TextLabel")
+aimSensTitle.Name = "AimSensitivityTitle"
+aimSensTitle.Size = UDim2.fromOffset(336, 24)
+aimSensTitle.Position = UDim2.fromOffset(538, 8)
+aimSensTitle.BackgroundTransparency = 1
+aimSensTitle.Font = Enum.Font.GothamBlack
+aimSensTitle.Text = "AIM SENSITIVITY"
+aimSensTitle.TextSize = 16
+aimSensTitle.TextColor3 = COL_TEXT_MUTED
+aimSensTitle.TextXAlignment = Enum.TextXAlignment.Left
+aimSensTitle.ZIndex = 33
+aimSensTitle.Parent = cameraSettingsRow
+
+local aimSensHost = Instance.new("Frame")
+aimSensHost.Name = "AimSensitivitySelector"
+aimSensHost.Size = UDim2.fromOffset(340, 46)
+aimSensHost.Position = UDim2.fromOffset(538, 36)
+aimSensHost.BackgroundTransparency = 1
+aimSensHost.ZIndex = 33
+aimSensHost.Parent = cameraSettingsRow
+
+local aimSensLayout = Instance.new("UIListLayout")
+aimSensLayout.FillDirection = Enum.FillDirection.Horizontal
+aimSensLayout.Padding = UDim.new(0, 8)
+aimSensLayout.SortOrder = Enum.SortOrder.LayoutOrder
+aimSensLayout.Parent = aimSensHost
+
+local SENSITIVITY_OPTIONS = {
+	{ val = 0.7, label = "0.7x" },
+	{ val = 1.0, label = "1.0x" },
+	{ val = 1.4, label = "1.4x" },
 }
-local weatherIdx = 1
-makeToggleTile(2, weatherModes[1].label, Color3.fromRGB(220, 138, 35), function(lbl)
-	weatherIdx = (weatherIdx % #weatherModes) + 1
-	local wm = weatherModes[weatherIdx]
-	localPlayer:SetAttribute("WeatherPreference", wm.attr)
-	localPlayer:SetAttribute("WeatherMode", wm.mode)
-	localPlayer:SetAttribute("TimeOfDayPreference", wm.mode)
-	Lighting.ClockTime = wm.clock
-	Lighting.Brightness = wm.bright
-	Lighting.FogEnd = wm.fogEnd
-	lbl.Text = wm.label
+local aimSensButtons: { { val: number, btn: TextButton, stroke: UIStroke } } = {}
+
+local function syncAimSensitivityUI()
+	local curVal = tonumber(localPlayer:GetAttribute("CameraSensitivity")) or 1.0
+	local bestIdx = 2
+	local bestDiff = math.huge
+	for i, opt in ipairs(SENSITIVITY_OPTIONS) do
+		local d = math.abs(curVal - opt.val)
+		if d < bestDiff then
+			bestDiff = d
+			bestIdx = i
+		end
+	end
+	for i, ui in ipairs(aimSensButtons) do
+		local isActive = (i == bestIdx)
+		ui.btn.BackgroundColor3 = if isActive then COL_ACCENT_AMBER else COL_SLATE_PILL
+		ui.btn.TextColor3 = if isActive then Color3.fromRGB(11, 14, 20) else COL_TEXT_MAIN
+		ui.stroke.Color = if isActive then COL_ACCENT_AMBER_HOVER else COL_STEEL_BORDER
+		ui.stroke.Transparency = if isActive then 0.04 else 0.18
+	end
+end
+
+for idx, opt in ipairs(SENSITIVITY_OPTIONS) do
+	local btn = Instance.new("TextButton")
+	btn.Name = "AimSens_" .. tostring(idx)
+	btn.LayoutOrder = idx
+	btn.Size = UDim2.fromOffset(106, 46)
+	btn.BackgroundColor3 = COL_SLATE_PILL
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Font = Enum.Font.GothamBlack
+	btn.Text = opt.label
+	btn.TextSize = 18
+	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Selectable = true
+	btn.ZIndex = 34
+	btn.Parent = aimSensHost
+	addCorner(btn, 9)
+	local st = addStroke(btn, COL_STEEL_BORDER, 1.4, 0.22)
+	table.insert(aimSensButtons, { val = opt.val, btn = btn, stroke = st })
+
+	btn.MouseButton1Click:Connect(function()
+		localPlayer:SetAttribute("CameraSensitivity", opt.val)
+		syncAimSensitivityUI()
+	end)
+end
+
+syncCameraViewToggleUI()
+syncAimSensitivityUI()
+localPlayer:GetAttributeChangedSignal("OnFootCameraMode"):Connect(syncCameraViewToggleUI)
+localPlayer:GetAttributeChangedSignal("CameraSensitivity"):Connect(syncAimSensitivityUI)
+
+-- Row 3: Oversized Volume Sliders (`17px` row labels, `20px` `-`/`+` buttons, `18px` readout)
+local activeSliderDrag: ((screenX: number) -> ())? = nil
+
+local function makeVolumeSliderRow(
+	name: string,
+	labelText: string,
+	attrName: string,
+	yOffset: number,
+	fillColor: Color3
+)
+	local row = Instance.new("Frame")
+	row.Name = name
+	row.Size = UDim2.new(1, -28, 0, 52)
+	row.Position = UDim2.fromOffset(14, yOffset)
+	row.BackgroundColor3 = COL_SLATE_PANEL
+	row.BorderSizePixel = 0
+	row.ZIndex = 32
+	row.Parent = settingsModal
+	addCorner(row, 10)
+	addStroke(row, COL_STEEL_BORDER, 1.2, 0.26)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromOffset(256, 52)
+	lbl.Position = UDim2.fromOffset(16, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.Text = labelText
+	lbl.TextSize = 17
+	lbl.TextColor3 = COL_TEXT_MAIN
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.ZIndex = 33
+	lbl.Parent = row
+
+	local minusBtn = Instance.new("TextButton")
+	minusBtn.Name = "StepMinus"
+	minusBtn.Size = UDim2.fromOffset(42, 38)
+	minusBtn.Position = UDim2.fromOffset(280, 7)
+	minusBtn.BackgroundColor3 = COL_SLATE_PILL
+	minusBtn.Font = Enum.Font.GothamBlack
+	minusBtn.Text = "-"
+	minusBtn.TextSize = 20
+	minusBtn.TextColor3 = COL_TEXT_MAIN
+	minusBtn.Selectable = true
+	minusBtn.ZIndex = 33
+	minusBtn.Parent = row
+	addCorner(minusBtn, 8)
+	addStroke(minusBtn, COL_STEEL_BORDER, 1.2, 0.28)
+
+	local trackBtn = Instance.new("TextButton")
+	trackBtn.Name = "SliderTrack"
+	trackBtn.Size = UDim2.fromOffset(400, 16)
+	trackBtn.Position = UDim2.fromOffset(336, 18)
+	trackBtn.BackgroundColor3 = Color3.fromRGB(8, 12, 19)
+	trackBtn.BorderSizePixel = 0
+	trackBtn.AutoButtonColor = false
+	trackBtn.Text = ""
+	trackBtn.Selectable = false
+	trackBtn.ZIndex = 33
+	trackBtn.Parent = row
+	addCorner(trackBtn, 8)
+	addStroke(trackBtn, COL_STEEL_BORDER, 1.2, 0.30)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = fillColor
+	fill.BorderSizePixel = 0
+	fill.ZIndex = 34
+	fill.Parent = trackBtn
+	addCorner(fill, 8)
+
+	local knob = Instance.new("Frame")
+	knob.Size = UDim2.fromOffset(24, 24)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.fromScale(1, 0.5)
+	knob.BackgroundColor3 = COL_TEXT_MAIN
+	knob.BorderSizePixel = 0
+	knob.ZIndex = 35
+	knob.Parent = trackBtn
+	addCorner(knob, 12)
+	addStroke(knob, fillColor, 2.0, 0)
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Name = "StepPlus"
+	plusBtn.Size = UDim2.fromOffset(42, 38)
+	plusBtn.Position = UDim2.fromOffset(750, 7)
+	plusBtn.BackgroundColor3 = COL_SLATE_PILL
+	plusBtn.Font = Enum.Font.GothamBlack
+	plusBtn.Text = "+"
+	plusBtn.TextSize = 20
+	plusBtn.TextColor3 = COL_TEXT_MAIN
+	plusBtn.Selectable = true
+	plusBtn.ZIndex = 33
+	plusBtn.Parent = row
+	addCorner(plusBtn, 8)
+	addStroke(plusBtn, COL_STEEL_BORDER, 1.2, 0.28)
+
+	local pctLbl = Instance.new("TextLabel")
+	pctLbl.Size = UDim2.fromOffset(82, 52)
+	pctLbl.Position = UDim2.new(1, -14, 0, 0)
+	pctLbl.AnchorPoint = Vector2.new(1, 0)
+	pctLbl.BackgroundTransparency = 1
+	pctLbl.Font = Enum.Font.GothamBlack
+	pctLbl.Text = "100%"
+	pctLbl.TextSize = 18
+	pctLbl.TextColor3 = fillColor
+	pctLbl.TextXAlignment = Enum.TextXAlignment.Right
+	pctLbl.ZIndex = 33
+	pctLbl.Parent = row
+
+	local function applyValue(v: number)
+		local clamped = math.clamp(math.round(v * 20) / 20, 0, 1)
+		localPlayer:SetAttribute(attrName, clamped)
+		if attrName == "SFXVolume" then
+			localPlayer:SetAttribute("EngineSoundEnabled", clamped > 0.001)
+		end
+		fill.Size = UDim2.fromScale(clamped, 1)
+		knob.Position = UDim2.fromScale(clamped, 0.5)
+		pctLbl.Text = if clamped <= 0.001 then "MUTE" else string.format("%d%%", math.round(clamped * 100))
+	end
+
+	local function setFromScreenX(screenX: number)
+		local absX = trackBtn.AbsolutePosition.X
+		local absW = math.max(1, trackBtn.AbsoluteSize.X)
+		applyValue((screenX - absX) / absW)
+	end
+
+	trackBtn.InputBegan:Connect(function(inp: InputObject)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			setFromScreenX(inp.Position.X)
+			activeSliderDrag = setFromScreenX
+		end
+	end)
+	minusBtn.MouseButton1Click:Connect(function()
+		local cur = tonumber(localPlayer:GetAttribute(attrName)) or 1.0
+		applyValue(cur - 0.1)
+	end)
+	plusBtn.MouseButton1Click:Connect(function()
+		local cur = tonumber(localPlayer:GetAttribute(attrName)) or 1.0
+		applyValue(cur + 0.1)
+	end)
+
+	applyValue(tonumber(localPlayer:GetAttribute(attrName)) or 1.0)
+end
+
+UserInputService.InputChanged:Connect(function(inp: InputObject)
+	if activeSliderDrag and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+		activeSliderDrag(inp.Position.X)
+	end
+end)
+UserInputService.InputEnded:Connect(function(inp: InputObject)
+	if activeSliderDrag and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then
+		activeSliderDrag = nil
+	end
 end)
 
--- Tile 3: DRIVING: NORMAL / TURBO
-makeToggleTile(3, "DRIVING: NORMAL", Color3.fromRGB(38, 175, 95), function(lbl)
-	local cur = tostring(localPlayer:GetAttribute("DrivingMode") or "Progressive")
-	local nextMode = if cur == "Progressive" then "Arcade" else "Progressive"
-	localPlayer:SetAttribute("DrivingMode", nextMode)
-	lbl.Text = if nextMode == "Progressive" then "DRIVING: NORMAL" else "DRIVING: TURBO"
+makeVolumeSliderRow("SFXSliderRow", "SFX & ENGINE VOLUME", "SFXVolume", 238, COL_ACCENT_CYAN)
+makeVolumeSliderRow("MusicSliderRow", "MUSIC VOLUME", "MusicVolume", 298, COL_ACCENT_AMBER)
+
+-- Row 4: 4 Cold Grey Overcast Weather Modes (`16px` section label, `18px` buttons)
+local weatherSection = Instance.new("Frame")
+weatherSection.Name = "ColdWeatherAtmosphereSection"
+weatherSection.Size = UDim2.new(1, -28, 0, 94)
+weatherSection.Position = UDim2.fromOffset(14, 358)
+weatherSection.BackgroundColor3 = COL_SLATE_PANEL
+weatherSection.BorderSizePixel = 0
+weatherSection.ZIndex = 32
+weatherSection.Parent = settingsModal
+addCorner(weatherSection, 10)
+addStroke(weatherSection, COL_STEEL_BORDER, 1.2, 0.26)
+
+local weatherTitle = Instance.new("TextLabel")
+weatherTitle.Size = UDim2.new(1, -28, 0, 24)
+weatherTitle.Position = UDim2.fromOffset(16, 7)
+weatherTitle.BackgroundTransparency = 1
+weatherTitle.Font = Enum.Font.GothamBlack
+weatherTitle.Text = "CITY WEATHER"
+weatherTitle.TextSize = 16
+weatherTitle.TextColor3 = COL_TEXT_MUTED
+weatherTitle.TextXAlignment = Enum.TextXAlignment.Left
+weatherTitle.ZIndex = 33
+weatherTitle.Parent = weatherSection
+
+local weatherRow = Instance.new("Frame")
+weatherRow.Size = UDim2.new(1, -32, 0, 48)
+weatherRow.Position = UDim2.fromOffset(16, 36)
+weatherRow.BackgroundTransparency = 1
+weatherRow.ZIndex = 33
+weatherRow.Parent = weatherSection
+
+local weatherLayout = Instance.new("UIListLayout")
+weatherLayout.FillDirection = Enum.FillDirection.Horizontal
+weatherLayout.Padding = UDim.new(0, 10)
+weatherLayout.SortOrder = Enum.SortOrder.LayoutOrder
+weatherLayout.Parent = weatherRow
+
+local WEATHER_PRESETS = {
+	{ id = "OvercastCold", label = "OVERCAST", localMode = "Overcast", color = COL_ACCENT_AMBER },
+	{ id = "SnowFlurry", label = "SNOW FLURRY", localMode = "Snowy", color = COL_ACCENT_AMBER },
+	{ id = "HeavySnowCover", label = "HEAVY SNOW", localMode = "Snowy", color = COL_ACCENT_AMBER },
+	{ id = "ColdRainStorm", label = "RAIN STORM", localMode = "Rainy", color = COL_ACCENT_AMBER },
+}
+
+local weatherPillUIs: { [string]: { btn: TextButton, stroke: UIStroke } } = {}
+
+local function normalizeColdWeatherId(raw: string): string
+	if raw == "OvercastCold" or raw == "SnowFlurry" or raw == "HeavySnowCover" or raw == "ColdRainStorm" then
+		return raw
+	elseif raw == "WinterSnow" then
+		return "HeavySnowCover"
+	elseif raw == "RainStorm" then
+		return "ColdRainStorm"
+	end
+	return "OvercastCold"
+end
+
+local function applyWeatherSelection(rawPresetId: string, fireServer: boolean)
+	local presetId = normalizeColdWeatherId(rawPresetId)
+	for _, wp in ipairs(WEATHER_PRESETS) do
+		local ui = weatherPillUIs[wp.id]
+		local active = (wp.id == presetId)
+		if ui then
+			ui.btn.BackgroundColor3 = if active then wp.color else COL_SLATE_PILL
+			ui.btn.TextColor3 = if active then Color3.fromRGB(10, 14, 22) else COL_TEXT_MAIN
+			ui.stroke.Color = if active then Color3.new(1, 1, 1) else COL_STEEL_BORDER
+			ui.stroke.Thickness = if active then 2.0 else 1.3
+		end
+		if active then
+			localPlayer:SetAttribute("WeatherName", wp.id)
+			localPlayer:SetAttribute("WeatherPreference", wp.id)
+			localPlayer:SetAttribute("WeatherMode", wp.localMode)
+		end
+	end
+
+	if fireServer then
+		fireRemoteServer("SelectWeatherPreset", presetId)
+	end
+end
+
+for idx, wp in ipairs(WEATHER_PRESETS) do
+	local btn = Instance.new("TextButton")
+	btn.Name = "WeatherPreset_" .. wp.id
+	btn.LayoutOrder = idx
+	btn.Size = UDim2.fromOffset(207, 48)
+	btn.BackgroundColor3 = COL_SLATE_PILL
+	btn.BorderSizePixel = 0
+	btn.Font = Enum.Font.GothamBlack
+	btn.Text = wp.label
+	btn.TextSize = 18
+	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Selectable = true
+	btn.ZIndex = 34
+	btn.Parent = weatherRow
+	addCorner(btn, 9)
+	local st = addStroke(btn, COL_STEEL_BORDER, 1.3, 0.22)
+	weatherPillUIs[wp.id] = { btn = btn, stroke = st }
+
+	btn.MouseButton1Click:Connect(function()
+		applyWeatherSelection(wp.id, true)
+	end)
+end
+
+applyWeatherSelection(
+	tostring(Workspace:GetAttribute("WeatherName") or localPlayer:GetAttribute("WeatherName") or "OvercastCold"),
+	false
+)
+Workspace:GetAttributeChangedSignal("WeatherName"):Connect(function()
+	local serverWeather = Workspace:GetAttribute("WeatherName")
+	if type(serverWeather) == "string" and serverWeather ~= "" then
+		applyWeatherSelection(serverWeather, false)
+	end
 end)
 
--- Tile 4: CONTROLS: AUTO / PAD / TOUCH
-local controlModes = {
-	{ label = "CONTROLS: AUTO", val = "Standard" },
-	{ label = "CONTROLS: PAD", val = "Gamepad" },
-	{ label = "CONTROLS: TOUCH", val = "Touch" },
+-- Row 5: Bottom 2x2 Option Tiles (`438 x 68` cells, `18px` button text)
+local bottomRow = Instance.new("Frame")
+bottomRow.Name = "BottomSettingsGrid"
+bottomRow.Size = UDim2.new(1, -28, 0, 152)
+bottomRow.Position = UDim2.fromOffset(14, 464)
+bottomRow.BackgroundTransparency = 1
+bottomRow.ZIndex = 32
+bottomRow.Parent = settingsModal
+
+local bottomGrid = Instance.new("UIGridLayout")
+bottomGrid.CellSize = UDim2.fromOffset(438, 68)
+bottomGrid.CellPadding = UDim2.fromOffset(16, 12)
+bottomGrid.SortOrder = Enum.SortOrder.LayoutOrder
+bottomGrid.Parent = bottomRow
+
+local CONTROL_SCHEMES = {
+	{ val = "Auto", label = "CONTROLS: AUTO" },
+	{ val = "PC Keyboard", label = "CONTROLS: PC KEYBOARD" },
+	{ val = "Console Gamepad", label = "CONTROLS: GAMEPAD" },
+	{ val = "iPad / Touch", label = "CONTROLS: TOUCH / TABLET" },
 }
 local controlIdx = 1
-makeToggleTile(4, controlModes[1].label, Color3.fromRGB(125, 78, 220), function(lbl)
-	controlIdx = (controlIdx % #controlModes) + 1
-	local cm = controlModes[controlIdx]
-	localPlayer:SetAttribute("ControlScheme", cm.val)
-	lbl.Text = cm.label
+do
+	local currentOverride = tostring(localPlayer:GetAttribute("ControlSchemeOverride") or "Auto")
+	for i, cs in ipairs(CONTROL_SCHEMES) do
+		if cs.val == currentOverride then
+			controlIdx = i
+			break
+		end
+	end
+end
+do
+	local btn, lbl
+	btn, lbl = makeLargePillButton({
+		name = "ControlSchemeTile",
+		label = CONTROL_SCHEMES[controlIdx].label,
+		size = UDim2.fromOffset(438, 68),
+		layoutOrder = 1,
+		textSize = 18,
+		zIndex = 33,
+		parent = bottomRow,
+		onClick = function()
+			controlIdx = (controlIdx % #CONTROL_SCHEMES) + 1
+			local cs = CONTROL_SCHEMES[controlIdx]
+			localPlayer:SetAttribute("ControlSchemeOverride", cs.val)
+			lbl.Text = cs.label
+		end,
+	})
+	local _ = btn
+end
+
+do
+	local isArcade = tostring(localPlayer:GetAttribute("DrivingMode") or "Progressive") == "Arcade"
+	local btn, lbl
+	btn, lbl = makeLargePillButton({
+		name = "DrivingModeTile",
+		label = if isArcade then "DRIVING: TURBO ARCADE" else "DRIVING: STANDARD",
+		size = UDim2.fromOffset(438, 68),
+		layoutOrder = 2,
+		textSize = 18,
+		zIndex = 33,
+		parent = bottomRow,
+		onClick = function()
+			local cur = tostring(localPlayer:GetAttribute("DrivingMode") or "Progressive")
+			local nextMode = if cur == "Progressive" then "Arcade" else "Progressive"
+			localPlayer:SetAttribute("DrivingMode", nextMode)
+			lbl.Text = if nextMode == "Arcade" then "DRIVING: TURBO ARCADE" else "DRIVING: STANDARD"
+		end,
+	})
+	local _ = btn
+end
+
+local GRAPHICS_MODES = { "Auto", "High", "Medium", "Low" }
+local gfxIdx = 1
+do
+	local curGfx = tostring(localPlayer:GetAttribute("GraphicsQuality") or "Auto")
+	for i, g in ipairs(GRAPHICS_MODES) do
+		if g == curGfx then
+			gfxIdx = i
+			break
+		end
+	end
+end
+do
+	local btn, lbl
+	btn, lbl = makeLargePillButton({
+		name = "GraphicsQualityTile",
+		label = "GRAPHICS: " .. string.upper(GRAPHICS_MODES[gfxIdx]),
+		size = UDim2.fromOffset(438, 68),
+		layoutOrder = 3,
+		textSize = 18,
+		zIndex = 33,
+		parent = bottomRow,
+		onClick = function()
+			gfxIdx = (gfxIdx % #GRAPHICS_MODES) + 1
+			local gm = GRAPHICS_MODES[gfxIdx]
+			localPlayer:SetAttribute("GraphicsQuality", gm)
+			lbl.Text = "GRAPHICS: " .. string.upper(gm)
+		end,
+	})
+	local _ = btn
+end
+
+do
+	local shakeOn = (tonumber(localPlayer:GetAttribute("CameraShakeScale")) or 1.0) > 0.05
+	local btn, lbl
+	btn, lbl = makeLargePillButton({
+		name = "CameraShakeTile",
+		label = if shakeOn then "IMPACT SHAKE: ON" else "IMPACT SHAKE: OFF",
+		size = UDim2.fromOffset(438, 68),
+		layoutOrder = 4,
+		textSize = 18,
+		zIndex = 33,
+		parent = bottomRow,
+		onClick = function()
+			shakeOn = not shakeOn
+			localPlayer:SetAttribute("CameraShakeScale", if shakeOn then 1.0 else 0.0)
+			lbl.Text = if shakeOn then "IMPACT SHAKE: ON" else "IMPACT SHAKE: OFF"
+		end,
+	})
+	local _ = btn
+end
+
+--------------------------------------------------------------------------------
+-- 2B. LARGE-TEXT PLAYER FEEDBACK MODAL (`780 x 512`, `18px-22px` Labels & Buttons)
+--------------------------------------------------------------------------------
+feedbackBackdrop = Instance.new("TextButton")
+feedbackBackdrop.Name = "FeedbackModalBackdrop"
+feedbackBackdrop.Size = UDim2.fromScale(1, 1)
+feedbackBackdrop.BackgroundColor3 = COL_BACKDROP
+feedbackBackdrop.BackgroundTransparency = 0.22
+feedbackBackdrop.BorderSizePixel = 0
+feedbackBackdrop.AutoButtonColor = false
+feedbackBackdrop.Text = ""
+feedbackBackdrop.Active = true
+feedbackBackdrop.Selectable = false
+feedbackBackdrop.Visible = false
+feedbackBackdrop.ZIndex = 42
+feedbackBackdrop.Parent = screenGui
+
+local feedbackCard = Instance.new("Frame")
+feedbackCard.Name = "FeedbackModalCard"
+feedbackCard.Size = UDim2.fromOffset(780, 512)
+feedbackCard.Position = UDim2.fromScale(0.5, 0.5)
+feedbackCard.AnchorPoint = Vector2.new(0.5, 0.5)
+feedbackCard.BackgroundColor3 = COL_COMMAND_GLASS
+feedbackCard.BackgroundTransparency = 0.06
+feedbackCard.BorderSizePixel = 0
+feedbackCard.Active = true
+feedbackCard.ZIndex = 43
+feedbackCard.Parent = feedbackBackdrop
+addCorner(feedbackCard, 14)
+addStroke(feedbackCard, COL_STEEL_BORDER, 1.4, 0.08)
+
+local feedbackTopAccent = Instance.new("Frame")
+feedbackTopAccent.Name = "FeedbackAmberTopSpine"
+feedbackTopAccent.Size = UDim2.new(1, -28, 0, 3)
+feedbackTopAccent.Position = UDim2.fromOffset(14, 4)
+feedbackTopAccent.BackgroundColor3 = COL_ACCENT_AMBER
+feedbackTopAccent.BorderSizePixel = 0
+feedbackTopAccent.ZIndex = 45
+feedbackTopAccent.Parent = feedbackCard
+addCorner(feedbackTopAccent, 2)
+
+local fbHeader = Instance.new("Frame")
+fbHeader.Size = UDim2.new(1, -28, 0, 56)
+fbHeader.Position = UDim2.fromOffset(14, 12)
+fbHeader.BackgroundColor3 = COL_SLATE_PANEL
+fbHeader.BorderSizePixel = 0
+fbHeader.ZIndex = 44
+fbHeader.Parent = feedbackCard
+addCorner(fbHeader, 10)
+addStroke(fbHeader, COL_STEEL_BORDER, 1.2, 0.22)
+
+local fbTitle = Instance.new("TextLabel")
+fbTitle.Size = UDim2.new(1, -162, 1, 0)
+fbTitle.Position = UDim2.fromOffset(18, 0)
+fbTitle.BackgroundTransparency = 1
+fbTitle.Font = Enum.Font.GothamBlack
+fbTitle.Text = "PLAYER FEEDBACK  //  +$500 & +5 CORES"
+fbTitle.TextSize = 22
+fbTitle.TextColor3 = COL_TEXT_MAIN
+fbTitle.TextTruncate = Enum.TextTruncate.AtEnd
+fbTitle.TextXAlignment = Enum.TextXAlignment.Left
+fbTitle.ZIndex = 45
+fbTitle.Parent = fbHeader
+
+local fbCloseBtn = Instance.new("TextButton")
+fbCloseBtn.Name = "CloseFeedbackBtn"
+fbCloseBtn.Size = UDim2.fromOffset(132, 42)
+fbCloseBtn.Position = UDim2.new(1, -142, 0.5, -21)
+fbCloseBtn.BackgroundColor3 = COL_CLOSE_CRIMSON
+fbCloseBtn.BorderSizePixel = 0
+fbCloseBtn.Font = Enum.Font.GothamBlack
+fbCloseBtn.Text = "CLOSE"
+fbCloseBtn.TextSize = 18
+fbCloseBtn.TextColor3 = COL_TEXT_MAIN
+fbCloseBtn.Selectable = true
+fbCloseBtn.ZIndex = 45
+fbCloseBtn.Parent = fbHeader
+addCorner(fbCloseBtn, 8)
+addStroke(fbCloseBtn, COL_STEEL_BORDER, 1.3, 0.16)
+
+local selectedStars = 5
+local selectedTopic = "LOVE THE ACTION"
+
+local starRowLbl = Instance.new("TextLabel")
+starRowLbl.Size = UDim2.new(1, -32, 0, 26)
+starRowLbl.Position = UDim2.fromOffset(18, 78)
+starRowLbl.BackgroundTransparency = 1
+starRowLbl.Font = Enum.Font.GothamBold
+starRowLbl.Text = "1. HOW FUN IS ALIEN CITY DEFENSE?"
+starRowLbl.TextSize = 18
+starRowLbl.TextColor3 = COL_TEXT_MUTED
+starRowLbl.TextXAlignment = Enum.TextXAlignment.Left
+starRowLbl.ZIndex = 44
+starRowLbl.Parent = feedbackCard
+
+local starRow = Instance.new("Frame")
+starRow.Size = UDim2.new(1, -32, 0, 52)
+starRow.Position = UDim2.fromOffset(16, 108)
+starRow.BackgroundTransparency = 1
+starRow.ZIndex = 44
+starRow.Parent = feedbackCard
+local starLayout = Instance.new("UIListLayout")
+starLayout.FillDirection = Enum.FillDirection.Horizontal
+starLayout.Padding = UDim.new(0, 10)
+starLayout.SortOrder = Enum.SortOrder.LayoutOrder
+starLayout.Parent = starRow
+
+local starButtons: { { idx: number, btn: TextButton, st: UIStroke } } = {}
+local function refreshStarsUI()
+	for _, item in ipairs(starButtons) do
+		local lit = item.idx <= selectedStars
+		item.btn.BackgroundColor3 = if lit then Color3.fromRGB(245, 184, 42) else COL_SLATE_PILL
+		item.btn.TextColor3 = if lit then Color3.fromRGB(14, 18, 26) else COL_TEXT_MAIN
+		item.st.Color = if lit then Color3.fromRGB(255, 226, 120) else COL_STEEL_BORDER
+	end
+end
+for sIdx = 1, 5 do
+	local sb = Instance.new("TextButton")
+	sb.Name = "StarBtn_" .. tostring(sIdx)
+	sb.LayoutOrder = sIdx
+	sb.Size = UDim2.fromOffset(141, 48)
+	sb.BorderSizePixel = 0
+	sb.Font = Enum.Font.GothamBlack
+	sb.Text = tostring(sIdx) .. (if sIdx == 1 then " STAR" else " STARS")
+	sb.TextSize = 18
+	sb.Selectable = true
+	sb.ZIndex = 45
+	sb.Parent = starRow
+	addCorner(sb, 9)
+	local sst = addStroke(sb, COL_STEEL_BORDER, 1.4, 0.18)
+	table.insert(starButtons, { idx = sIdx, btn = sb, st = sst })
+	sb.MouseButton1Click:Connect(function()
+		selectedStars = sIdx
+		refreshStarsUI()
+	end)
+end
+refreshStarsUI()
+
+local topicLbl = Instance.new("TextLabel")
+topicLbl.Size = UDim2.new(1, -32, 0, 26)
+topicLbl.Position = UDim2.fromOffset(18, 170)
+topicLbl.BackgroundTransparency = 1
+topicLbl.Font = Enum.Font.GothamBold
+topicLbl.Text = "2. PICK A TOPIC:"
+topicLbl.TextSize = 18
+topicLbl.TextColor3 = COL_TEXT_MUTED
+topicLbl.TextXAlignment = Enum.TextXAlignment.Left
+topicLbl.ZIndex = 44
+topicLbl.Parent = feedbackCard
+
+local topicGridHost = Instance.new("Frame")
+topicGridHost.Size = UDim2.new(1, -32, 0, 108)
+topicGridHost.Position = UDim2.fromOffset(16, 200)
+topicGridHost.BackgroundTransparency = 1
+topicGridHost.ZIndex = 44
+topicGridHost.Parent = feedbackCard
+local topicGrid = Instance.new("UIGridLayout")
+topicGrid.CellSize = UDim2.fromOffset(241, 46)
+topicGrid.CellPadding = UDim2.fromOffset(12, 10)
+topicGrid.SortOrder = Enum.SortOrder.LayoutOrder
+topicGrid.Parent = topicGridHost
+
+local TOPICS = {
+	"LOVE THE ACTION",
+	"ALIENS & BOSSES",
+	"GUNS & VESTS",
+	"CARS & DRIVING",
+	"TOO HARD / EASY",
+	"FOUND A BUG",
+}
+local topicButtons: { { topic: string, btn: TextButton, st: UIStroke } } = {}
+local function refreshTopicsUI()
+	for _, item in ipairs(topicButtons) do
+		local active = (item.topic == selectedTopic)
+		item.btn.BackgroundColor3 = if active then COL_ACCENT_AMBER else COL_SLATE_PILL
+		item.btn.TextColor3 = if active then Color3.fromRGB(11, 14, 20) else COL_TEXT_MAIN
+		item.st.Color = if active then COL_ACCENT_AMBER_HOVER else COL_STEEL_BORDER
+	end
+end
+for tIdx, tName in ipairs(TOPICS) do
+	local tb = Instance.new("TextButton")
+	tb.Name = "TopicBtn_" .. tostring(tIdx)
+	tb.LayoutOrder = tIdx
+	tb.BorderSizePixel = 0
+	tb.Font = Enum.Font.GothamBlack
+	tb.Text = tName
+	tb.TextSize = 18
+	tb.Selectable = true
+	tb.ZIndex = 45
+	tb.Parent = topicGridHost
+	addCorner(tb, 9)
+	local tst = addStroke(tb, COL_STEEL_BORDER, 1.3, 0.22)
+	table.insert(topicButtons, { topic = tName, btn = tb, st = tst })
+	tb.MouseButton1Click:Connect(function()
+		selectedTopic = tName
+		refreshTopicsUI()
+	end)
+end
+refreshTopicsUI()
+
+local fbNoteBox = Instance.new("TextBox")
+fbNoteBox.Name = "FeedbackNoteInput"
+fbNoteBox.Size = UDim2.new(1, -32, 0, 96)
+fbNoteBox.Position = UDim2.fromOffset(16, 318)
+fbNoteBox.BackgroundColor3 = COL_SLATE_PANEL
+fbNoteBox.BorderSizePixel = 0
+fbNoteBox.ClearTextOnFocus = false
+fbNoteBox.Font = Enum.Font.GothamMedium
+fbNoteBox.PlaceholderText = "Optional: Tell us what you liked or what to add next (max 180 chars)..."
+fbNoteBox.PlaceholderColor3 = COL_TEXT_MUTED
+fbNoteBox.Text = ""
+fbNoteBox.TextSize = 18
+fbNoteBox.TextColor3 = COL_TEXT_MAIN
+fbNoteBox.TextWrapped = true
+fbNoteBox.TextXAlignment = Enum.TextXAlignment.Left
+fbNoteBox.TextYAlignment = Enum.TextYAlignment.Top
+fbNoteBox.ZIndex = 45
+fbNoteBox.Parent = feedbackCard
+addCorner(fbNoteBox, 10)
+addStroke(fbNoteBox, COL_STEEL_BORDER, 1.2, 0.24)
+local fbPad = Instance.new("UIPadding")
+fbPad.PaddingLeft = UDim.new(0, 12)
+fbPad.PaddingRight = UDim.new(0, 12)
+fbPad.PaddingTop = UDim.new(0, 10)
+fbPad.Parent = fbNoteBox
+
+local fbStatusLbl = Instance.new("TextLabel")
+fbStatusLbl.Size = UDim2.new(1, -286, 0, 56)
+fbStatusLbl.Position = UDim2.fromOffset(18, 432)
+fbStatusLbl.BackgroundTransparency = 1
+fbStatusLbl.Font = Enum.Font.GothamBold
+fbStatusLbl.Text = "Tap stars & send! Filtered safely by Roblox TextService."
+fbStatusLbl.TextSize = 18
+fbStatusLbl.TextColor3 = COL_TEXT_MUTED
+fbStatusLbl.TextWrapped = true
+fbStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+fbStatusLbl.ZIndex = 45
+fbStatusLbl.Parent = feedbackCard
+
+local fbSubmitBtn = Instance.new("TextButton")
+fbSubmitBtn.Name = "SubmitFeedbackBtn"
+fbSubmitBtn.Size = UDim2.fromOffset(244, 56)
+fbSubmitBtn.Position = UDim2.new(1, -260, 0, 432)
+fbSubmitBtn.BackgroundColor3 = COL_ACCENT_AMBER
+fbSubmitBtn.BorderSizePixel = 0
+fbSubmitBtn.Font = Enum.Font.GothamBlack
+fbSubmitBtn.Text = "SEND FEEDBACK"
+fbSubmitBtn.TextSize = 19
+fbSubmitBtn.TextColor3 = Color3.fromRGB(11, 14, 20)
+fbSubmitBtn.Selectable = true
+fbSubmitBtn.ZIndex = 45
+fbSubmitBtn.Parent = feedbackCard
+addCorner(fbSubmitBtn, 10)
+addStroke(fbSubmitBtn, COL_ACCENT_AMBER_HOVER, 1.4, 0.12)
+
+fbCloseBtn.MouseButton1Click:Connect(function()
+	feedbackBackdrop.Visible = false
+end)
+feedbackBackdrop.MouseButton1Click:Connect(function()
+	feedbackBackdrop.Visible = false
 end)
 
---------------------------------------------------------------------------------
--- 3. VICTORY MODAL (Minimal Text, Zero Emojis)
---------------------------------------------------------------------------------
-local victoryModal = Instance.new("Frame")
-victoryModal.Name = "GrandFinaleVictoryModal"
-victoryModal.Size = UDim2.fromOffset(460, 220)
-victoryModal.Position = UDim2.fromScale(0.5, 0.5)
-victoryModal.AnchorPoint = Vector2.new(0.5, 0.5)
-victoryModal.BackgroundColor3 = Color3.fromRGB(16, 20, 34)
-victoryModal.BorderSizePixel = 0
-victoryModal.Visible = false
-victoryModal.ZIndex = 40
-victoryModal.Parent = screenGui
-addCorner(victoryModal, 18)
-addStroke(victoryModal, Color3.fromRGB(255, 215, 55), 3, 0)
+local submittingFeedback = false
+fbSubmitBtn.MouseButton1Click:Connect(function()
+	if submittingFeedback then
+		return
+	end
+	submittingFeedback = true
+	fbSubmitBtn.Text = "SENDING..."
+	task.spawn(function()
+		local ok, res = pcall(function()
+			local fn = Remotes and Remotes.GetFunction and Remotes.GetFunction("SubmitPlayerFeedback")
+			if fn then
+				return fn:InvokeServer({
+					Rating = selectedStars,
+					Topic = selectedTopic,
+					Note = string.sub(fbNoteBox.Text or "", 1, 180),
+				})
+			end
+			return { Success = false, Message = "Feedback service warming up." }
+		end)
+		submittingFeedback = false
+		fbSubmitBtn.Text = "SEND FEEDBACK"
+		if ok and type(res) == "table" then
+			fbStatusLbl.Text = tostring(res.Message or "Thank you for your feedback!")
+			if res.Success then
+				fbNoteBox.Text = ""
+				if localPlayer:GetAttribute("FeedbackRewardClaimed") == true then
+					local _ = openFeedbackFromSettingsBtn
+					openFeedbackFromSettingsLbl.Text = "FEEDBACK"
+					fbTitle.Text = "PLAYER FEEDBACK  //  THANK YOU DEFENDER!"
+				end
+			end
+		else
+			fbStatusLbl.Text = "Could not send right now -- try again shortly."
+		end
+	end)
+end)
 
-local vicHeader = Instance.new("TextLabel")
-vicHeader.Size = UDim2.new(1, -32, 0, 48)
-vicHeader.Position = UDim2.fromOffset(16, 24)
-vicHeader.BackgroundTransparency = 1
-vicHeader.Font = Enum.Font.GothamBlack
-vicHeader.Text = "VICTORY • +$50,000 JACKPOT"
-vicHeader.TextColor3 = Color3.fromRGB(255, 220, 65)
-vicHeader.TextSize = 24
-vicHeader.TextScaled = true
-vicHeader.ZIndex = 41
-vicHeader.Parent = victoryModal
-
-makeTactile3DButton({
-	name = "ContinueOverdriveBtn",
-	title = "PLAY",
-	size = UDim2.fromOffset(260, 58),
-	position = UDim2.new(0.5, -130, 1, -82),
-	baseColor = Color3.fromRGB(35, 195, 95),
-	textSize = 22,
-	zIndex = 42,
-	parent = victoryModal,
-	onClick = function()
-		victoryModal.Visible = false
-	end,
-})
+bindCamera()
 
 --------------------------------------------------------------------------------
--- 4. ATTRIBUTE WATCHERS & KEYBOARD SHORTCUTS ([P] Settings, [Tab] Home Menu)
+-- 3. `ActiveModal` & `HomeMenuActive` REDIRECTS (Never Show Old Title Trap!)
 --------------------------------------------------------------------------------
-local wasCompleted = localPlayer:GetAttribute("CampaignCompleted") == true
+homeRoot:GetPropertyChangedSignal("Visible"):Connect(function()
+	if homeRoot.Visible then
+		homeRoot.Visible = false
+		homeRoot.Active = false
+		if not suppressHomeMenuRedirect and (os.clock() - lastSettingsClosedByToggleAt) > 0.10 then
+			setSettingsOpen(true)
+		end
+	end
+end)
+
+localPlayer:GetAttributeChangedSignal("ActiveModal"):Connect(function()
+	local active = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+	if active == "Settings" then
+		if not settingsBackdrop.Visible then
+			setSettingsOpen(true)
+		end
+	elseif active == "HomeMenu" then
+		-- Redirect any legacy HomeMenu request straight into the large-text Settings Modal
+		setSettingsOpen(true)
+	else
+		if settingsBackdrop.Visible or (settingsModal and settingsModal.Visible) then
+			syncSettingsVisibility(false)
+		end
+		if feedbackBackdrop.Visible then
+			feedbackBackdrop.Visible = false
+		end
+	end
+end)
 
 localPlayer.AttributeChanged:Connect(function(attr: string)
-	if attr == "CampaignCompleted" then
-		local nowCompleted = localPlayer:GetAttribute("CampaignCompleted") == true
-		if nowCompleted and not wasCompleted then
-			wasCompleted = true
-			victoryModal.Visible = true
+	if attr == "ToggleSettingsUI" or attr == "ToggleHomeMenuUI" or attr == "ToggleHomeMenu" then
+		toggleSettingsDebounced()
+	elseif attr == "HomeMenuActive" then
+		if localPlayer:GetAttribute("HomeMenuActive") == true then
+			if suppressHomeMenuRedirect then
+				return
+			end
+			localPlayer:SetAttribute("HomeMenuActive", false)
+			localPlayer:SetAttribute("HomeMenuCameraActive", false)
+			if (os.clock() - lastSettingsClosedByToggleAt) > 0.10 then
+				setSettingsOpen(true)
+			end
 		end
-	elseif attr == "ToggleSettingsUI" then
-		settingsModal.Visible = not settingsModal.Visible
-	elseif attr == "ToggleHomeMenuUI" then
-		setHomeMenuOpen(not homeRoot.Visible)
-	elseif attr == "UnlockedVehicles" or attr == "EquippedVehicle" or attr == "SelectedVehicle" or attr == "SmashPowerTier" then
-		refreshHomeTierStrip()
+	elseif attr == "HomeMenuCameraActive" then
+		if localPlayer:GetAttribute("HomeMenuCameraActive") == true then
+			localPlayer:SetAttribute("HomeMenuCameraActive", false)
+		end
 	end
 end)
 
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed or UserInputService:GetFocusedTextBox() then
+	if UserInputService:GetFocusedTextBox() then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.P then
-		settingsModal.Visible = not settingsModal.Visible
-	elseif input.KeyCode == Enum.KeyCode.Tab then
-		setHomeMenuOpen(not homeRoot.Visible)
-	elseif input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Backspace then
-		if settingsModal.Visible then
-			settingsModal.Visible = false
+
+	local kc = input.KeyCode
+	if kc == Enum.KeyCode.Escape then
+		if feedbackBackdrop.Visible then
+			feedbackBackdrop.Visible = false
+			return
+		elseif settingsBackdrop.Visible then
+			setSettingsOpen(false)
+			return
+		end
+	end
+
+	if kc == Enum.KeyCode.ButtonStart then
+		local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
+		local tutorialRunning = (localPlayer:GetAttribute("TutorialActive") == true) or (tutStage ~= nil and tutStage < 5)
+		if not tutorialRunning then
+			toggleSettingsDebounced()
+		end
+		return
+	end
+
+	if processed then
+		return
+	end
+
+	if kc == Enum.KeyCode.P then
+		toggleSettingsDebounced()
+	elseif kc == Enum.KeyCode.Return then
+		local activeBoothId = tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0
+		if
+			localPlayer:GetAttribute("InCommandLobby") == true
+			and activeBoothId >= 1
+			and tostring(localPlayer:GetAttribute("SquadBoothState") or "") == "Countdown"
+			and localPlayer:GetAttribute("SquadBoothIsLeader") == true
+			and not settingsBackdrop.Visible
+			and not feedbackBackdrop.Visible
+			and localPlayer:GetAttribute("StoryCutscenePlaying") ~= true
+		then
+			fireRemoteServer("SquadDeployNow", "StartNow", activeBoothId)
 		end
 	end
 end)

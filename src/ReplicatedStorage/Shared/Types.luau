@@ -1,18 +1,53 @@
 --!strict
 --[[
 	Types.luau
-	Shared Luau type definitions for World of Destruction (Roblox Edition).
+	Shared Luau type definitions for World of Destruction (Ironhaven Edition v1.0).
 ]]
 
-export type VehicleClass =
+export type CanonicalVehicleId =
 	"Compact"
 	| "Sedan"
 	| "Muscle"
+	| "Rally"
 	| "SUV"
-	| "Sports"
 	| "Pickup"
+	| "Sports"
+	| "Van"
 	| "MonsterTruck"
-	| "Tank"
+	| "SemiTruck"
+	| "DumpTruck"
+	| "Bulldozer"
+	| "WreckerCrane"
+	| "ApexLeviathan"
+
+export type RobuxVehicleId =
+	"CyberHover"
+	| "PhantomBuggy"
+	| "GoldenDozer"
+	| "AlienMechAPC"
+	| "ValkyrieBuggy"
+	| "InterceptorAPC"
+	| "CryoHalftrack"
+	| "RailgunTank"
+	| "NebulaHypercar"
+	| "OverlordCrawler"
+
+export type ArmorVestId =
+	"StarterTacShirt"
+	| "LightKevlarVest"
+	| "RiotPlateCarrier"
+	| "HazmatBioVest"
+	| "ShockTrooperRig"
+	| "ExoShieldHarness"
+	| "CryoReactiveArmor"
+	| "TitanDefenderSuit"
+	| "QuantumAegisRig"
+	| "ApexCommanderExo"
+
+export type VehicleClass =
+	CanonicalVehicleId
+	| RobuxVehicleId
+	| "Tank" -- legacy alias of "Bulldozer"
 
 export type DestructibleTierId =
 	"Hydrant"
@@ -26,10 +61,56 @@ export type DestructibleTierId =
 
 export type UpgradeTrackId =
 	"Engine"
+	| "Turbo"
 	| "Armor"
-	| "Nitro"
 	| "Plow"
-	| "CashMagnet"
+	| "Nitro"
+	| "Tires"
+	| "BountyMagnet"
+	| "Rollcage"
+	| "ExoShield"
+	| "WeaponOverclock"
+	| "RoofTurretCore"
+	| "CoreExtractor"
+	| "VestPlating"
+	| "DashThrusters"
+	| "WeakpointOptics"
+	| "ReloadServos"
+	| "CashMagnet" -- legacy alias of "BountyMagnet"
+
+export type GadgetSlot =
+	"Active"
+	| "Passive"
+
+export type GadgetId =
+	"ShockwaveSlam"
+	| "EMPJammer"
+	| "RamJet"
+	| "LootMagnetPulse"
+	| "ChainDetonator"
+	| "SpikedDozerBlade"
+
+export type GadgetConfig = {
+	Id: GadgetId | string,
+	Order: number,
+	Slot: GadgetSlot,
+	Keybind: string?,
+	Name: string,
+	DisplayName: string,
+	ShortName: string,
+	Price: number,
+	Cooldown: number?,
+	Duration: number?,
+	Radius: number?,
+	BoostImpulse: number?,
+	CritChanceBonus: number?,
+	MagnetRadius: number?,
+	BlastRadius: number?,
+	BlastDamage: number?,
+	StructureDamageBonus: number?,
+	Description: string,
+	Color: Color3,
+}
 
 export type PoliceUnitType =
 	"Cruiser"
@@ -38,20 +119,110 @@ export type PoliceUnitType =
 	| "Enforcer"
 
 export type DistrictId =
-	"Plaza"
+	"CentralPlaza"
+	| "NeonArcade"
+	| "ScrapyardFoundry"
+	| "GoldVaultRow"
+	| "TechDome"
+	| "FrostpeakPark"
+	| "NorthridgeQuarry"
+	| "DeepwaterHarbor"
+	| "Plaza"
 	| "Downtown"
 	| "Suburbs"
 	| "Industrial"
 	| "Park"
+
+export type FinishId =
+	"Metallic"
+	| "Gloss"
+	| "MatteArmor"
+	| "NeonTrim"
+
+export type PaintOption = {
+	Index: number,
+	Id: string,
+	Name: string,
+	Color: Color3,
+	Price: number,
+}
+
+export type FinishOption = {
+	Index: number,
+	Id: string,
+	Name: string,
+	Price: number,
+	Material: Enum.Material,
+	Reflectance: number,
+}
+
+export type RimOption = {
+	Index: number,
+	Id: string,
+	Name: string,
+	Color: Color3,
+	Material: Enum.Material,
+	Price: number,
+}
+
+export type UnderglowOption = {
+	Index: number,
+	Id: string,
+	Name: string,
+	Color: Color3,
+	Enabled: boolean,
+	Price: number,
+}
+
+export type SmashTierVisualConfig = {
+	Tier: number,
+	Id: string,
+	Name: string,
+	ColorName: string,
+	ShortLabel: string,
+	TargetHint: string,
+	Color: Color3,
+	GlowColor: Color3,
+	Pips: number,
+}
+
+export type DistrictStageConfig = {
+	Stage: number,
+	Order: number,
+	Id: string,
+	DistrictId: string,
+	Title: string,
+	ShortTitle: string,
+	LandmarkName: string,
+	MapPinLabel: string,
+	Theme: string,
+	ObjectiveVerb: string,
+	RecommendedTier: number,
+	RequiredTier: number,
+	Goal: number,
+	Reward: number,
+	RewardCash: number,
+	RewardXP: number,
+	Position: Vector3,
+	BeaconPos: Vector3?,
+	Radius: number?,
+	TeleportPos: Vector3,
+	TeleportLookAt: Vector3,
+	Color: Color3,
+}
 
 export type VehicleConfigData = {
 	Id: VehicleClass,
 	Class: VehicleClass,
 	Name: string,
 	DisplayName: string,
+	ShortName: string,
+	Tagline: string,
 	Description: string,
 	Order: number,
 	Tier: number,
+	SmashTier: number,
+	BaseSmashTier: number,
 	Cost: number,
 	Price: number,
 	UnlockCost: number,
@@ -89,6 +260,76 @@ export type VehicleConfigData = {
 	Color: Color3,
 	SecondaryColor: Color3,
 	AccentColor: Color3,
+	IsRobuxExotic: boolean?,
+	IsSpecialVehicle: boolean?,
+	Currency: string?,
+	CoreCost: number?,
+	MilestoneLevel: number?,
+	StoryArcUnlock: string?,
+	GamePassKey: string?,
+	RobuxPrice: number?,
+	ProductKey: string?,
+	MeshTemplate: string?,
+	ExoticPerk: string?,
+	BuildArchetypeFallback: string?,
+}
+
+export type ArmorVestConfig = {
+	Id: ArmorVestId | string,
+	Order: number,
+	Name: string,
+	DisplayName: string,
+	ShortName: string,
+	Tier: number,
+	Price: number,
+	Cost: number,
+	CoreCost: number,
+	RobuxPrice: number?,
+	GamePassKey: string?,
+	MilestoneLevel: number?,
+	MeshTemplate: string,
+	BonusShield: number,
+	DamageReduction: number,
+	MoveSpeedBonus: number,
+	HazardResist: number,
+	OverclockBonus: number,
+	RecommendedWave: number,
+	PrimaryColor: Color3,
+	AccentColor: Color3,
+	Description: string,
+}
+
+export type SideStoryChapterConfig = {
+	Chapter: number,
+	Index: number,
+	Id: string,
+	Title: string,
+	District: string,
+	ObjectiveText: string,
+	Goal: number,
+	TargetType: string,
+	DialogueIntro: string,
+	DialogueComplete: string,
+	RewardCash: number,
+	RewardCores: number,
+	RewardXP: number,
+}
+
+export type SideStoryArcConfig = {
+	Id: string,
+	Order: number,
+	Title: string,
+	ShortTitle: string,
+	Speaker: string,
+	SpeakerRole: string,
+	District: string,
+	PermanentBonusText: string,
+	PermanentBonusStat: string?,
+	PermanentBonusValue: number?,
+	UnlockVehicleId: string?,
+	AccentColor: Color3,
+	Description: string,
+	Chapters: { SideStoryChapterConfig },
 }
 
 export type DestructibleConfigData = {
@@ -169,35 +410,77 @@ export type PoliceUnitConfig = {
 
 export type UpgradeTrackConfig = {
 	Id: UpgradeTrackId,
+	Category: ("VEHICLE" | "DEFENDER")?,
 	Name: string,
 	DisplayName: string,
 	Description: string,
+	HowItHelps: string?,
 	StatLabel: string,
 	Icon: string,
 	MaxLevel: number,
 	Costs: { number },
+	LevelCosts: { number },
 	BonusPerLevel: number,
+	FlatBonusPerLevel: number?,
+	RangeBonusMetersPerLevel: number?,
 	Multipliers: { [number]: number },
 	Values: { number },
 }
 
 export type UpgradeLevels = {
 	Engine: number,
+	Turbo: number?,
 	Armor: number,
-	Nitro: number,
 	Plow: number,
-	CashMagnet: number,
+	Nitro: number,
+	Tires: number?,
+	BountyMagnet: number?,
+	Rollcage: number?,
+	ExoShield: number?,
+	WeaponOverclock: number?,
+	RoofTurretCore: number?,
+	CoreExtractor: number?,
+	VestPlating: number?,
+	DashThrusters: number?,
+	WeakpointOptics: number?,
+	ReloadServos: number?,
+	CashMagnet: number?,
+	Magnet: number?,
 }
 
 export type PlayerProfileData = {
 	Cash: number,
-	LifetimeCash: number,
+	LifetimeCash: number?,
+	Level: number?,
+	XP: number?,
+	TotalXP: number?,
 	TotalDestructions: number,
-	BestComboChain: number,
-	PoliceWrecked: number,
+	BestComboChain: number?,
+	PoliceWrecked: number?,
+	CopTakedowns: number?,
 	SelectedVehicle: VehicleClass,
+	EquippedVehicle: string?,
 	OwnedVehicles: { [string]: boolean },
+	UnlockedVehicles: { [string]: boolean }?,
 	Upgrades: UpgradeLevels,
+	UnlockedGadgets: { [string]: boolean }?,
+	EquippedActiveGadget: string?,
+	EquippedPassiveGadget: string?,
+	OwnedWeapons: { [string]: boolean }?,
+	EquippedWeapon: string?,
+	OwnedArmorVests: { [string]: boolean }?,
+	EquippedArmorVest: string?,
+	AlienCores: number?,
+	VehiclePaintIndex: number?,
+	UnlockedPaints: { [number]: boolean }?,
+	VehicleFinish: string?,
+	UnlockedFinishes: { [string]: boolean }?,
+	VehicleRimIndex: number?,
+	UnlockedRims: { [number]: boolean }?,
+	VehicleUnderglowIndex: number?,
+	UnlockedUnderglows: { [number]: boolean }?,
+	MainMissionIndex: number?,
+	ChampionshipsCompleted: number?,
 }
 
 export type ComboStatePayload = {
@@ -247,11 +530,20 @@ export type VehicleStatePayload = {
 	Model: Model?,
 }
 
+export type OverdriveStatePayload = {
+	Active: boolean,
+	Charge: number,
+	MaxCharge: number,
+	Remaining: number,
+	Duration: number,
+	CashMultiplier: number,
+}
+
 export type NotificationPayload = {
 	Title: string?,
 	Message: string,
 	Text: string?,
-	Category: ("Info" | "Success" | "Warning" | "Danger" | "Reward" | "Police" | "Combo")?,
+	Category: ("Info" | "Success" | "Warning" | "Danger" | "Reward" | "Police" | "Combo" | "Overdrive" | "Gadget")?,
 	Color: Color3?,
 	Duration: number?,
 }

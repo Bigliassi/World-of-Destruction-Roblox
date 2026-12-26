@@ -1,28 +1,49 @@
 --!strict
 --[[
 	VehicleCatalog.luau
-	Shared definition & procedural 3D model builder for all 8 playable & traffic vehicle archetypes
-	in World of Destruction (Leo City).
+	Shared definition, customization engine & contoured procedural 3D model builder
+	for all 14 playable & traffic vehicle archetypes across 6 Smash Tiers in
+	World of Destruction (Ironhaven City).
 
-	Archetypes:
-	  1. Compact      - Starter nimble hatchback ("TURBO POCKET")
-	  2. Sedan        - Balanced city cruiser ("CRUISER V8")
-	  3. Muscle       - High-torque drift machine with blower hood ("HELLFIRE GT")
-	  4. SUV          - Heavy off-road rammer ("TITAN 4x4")
-	  5. Pickup       - Utility truck with open bed ("RANCH RAMMER")
-	  6. Sports       - Superfast aerodynamic coupe with spoiler & neon accents ("APEX GT")
-	  7. MonsterTruck - Massive tires, high suspension, crushes smaller objects ("CRUSHER XL")
-	  8. Bulldozer    - Ultimate destruction vehicle with heavy front blade ("GOLIATH DOZER" / ArmoredTank)
+	Canonical 14-Vehicle Fleet:
+	  1.  Compact       - Ironhaven Turbo Hatch   (T1) Hot-hatch with roof spoiler, raked windshield, flared arches
+	  2.  Sedan         - Street Bruiser V6       (T1) Sleek 4-door sport saloon with front splitter & twin exhausts
+	  3.  Muscle        - Tempest V8 Muscle       (T2) Fastback coupe, recessed muscle grille, subtle satin hood cowl
+	  4.  Rally         - Frostbite AWD Rally     (T2) Widebody rally car, roof air scoop, 4 rally fog pods, high wing
+	  5.  SUV           - Sentinel 4x4 Armored    (T3) Tactical armored SUV, roof rack, angled bullbar, off-road tires
+	  6.  Pickup        - Tundra Rammer 6x6       (T3) Extended heavy 6x6 pickup with 6 wheels, rollbar & open bed
+	  7.  Sports        - Vortex GT Hypercar      (T3) Low-slung wedge supercar, tear-drop canopy, diffuser & GT wing
+	  8.  Van           - Vaultbreaker Heavy Rig  (T4) Armored tactical transport truck, sloped visor, side armor plates
+	  9.  MonsterTruck  - Glacier XL Monster      (T4) High-clearance tubular suspension struts, deep-tread monster tires
+	  10. SemiTruck     - Colossal Wedge Semi     (T4) Long-nose heavy semi tractor, twin chrome stacks & steel wedge plow
+	  11. DumpTruck     - Quarry Titan Hauler     (T5) Massive mining dump truck, angled ribbed dump bed & cab stone-guard
+	  12. Bulldozer     - Goliath Tracked Dozer   (T5) Heavy dark-gunmetal tracked dozer, ROPS cab, ripper & front blade
+	  13. WreckerCrane  - Ironclad Siege Wrecker  (T6) Heavy 6-wheel armored demolition crane rig, rear boom & battering ram
+	  14. ApexLeviathan - Leviathan Twin-Track    (T6) Flagship futuristic twin-track siege crawler, stealth armor & turbines
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Palette = require(script.Parent:WaitForChild("MaterialPalette"))
+
+local GameConfig: any = nil
+pcall(function()
+	local gcMod = script.Parent:FindFirstChild("GameConfig")
+	if gcMod and gcMod:IsA("ModuleScript") then
+		GameConfig = require(gcMod)
+	end
+end)
 
 export type VehicleArchetypeConfig = {
 	Id: string,
 	DisplayName: string,
+	ShortDisplayName: string?,
 	Tagline: string,
 	Category: string,
+	BaseSmashTier: number,
 	UnlockCost: number,
+	Price: number?,
 	CoinReward: number,
 	SpawnWeight: number,
 
@@ -46,372 +67,1320 @@ export type VehicleArchetypeConfig = {
 	WheelbaseOffsetZ: number,
 	TrackOffsetX: number,
 
-	-- Default styling
+	-- Default styling & silhouette flags
 	PrimaryColor: Color3,
 	SecondaryColor: Color3,
 	AccentColor: Color3,
-	HasBlower: boolean?,
+	DefaultFinish: string?,
+	HasMuscleCowl: boolean?,
+	HasRallyKit: boolean?,
 	HasSpoiler: boolean?,
-	HasNeonAccents: boolean?,
+	HasHypercarAero: boolean?,
 	HasTruckBed: boolean?,
 	HasRoofRails: boolean?,
+	HasSixWheels: boolean?,
+	HasDeepTreadLugs: boolean?,
+	HasArmoredVanBody: boolean?,
 	HasMonsterSuspension: boolean?,
+	HasSemiRig: boolean?,
+	HasDumpBed: boolean?,
+	HasTracks: boolean?,
 	HasBulldozerBlade: boolean?,
+	HasWreckerBoom: boolean?,
+	HasLeviathanArmor: boolean?,
+	IsRobuxExotic: boolean?,
+	IsSpecialVehicle: boolean?,
+	CoreCost: number?,
+	MilestoneLevel: number?,
+	StoryArcUnlock: string?,
+	GamePassKey: string?,
+	RobuxPrice: number?,
+	TopSpeed: number?,
+	HasCyberHoverPods: boolean?,
+	HasPhantomStealthKit: boolean?,
+	HasGoldenSiegeKit: boolean?,
+	HasAlienMechKit: boolean?,
+	HasValkyrieBuggyKit: boolean?,
+	HasInterceptorAPCKit: boolean?,
+	HasCryoHalftrackKit: boolean?,
+	HasRailgunTankKit: boolean?,
+	HasNebulaHypercarKit: boolean?,
+	HasOverlordCrawlerKit: boolean?,
+	HasBuiltInAutoTurretPerk: boolean?,
+}
+
+export type CustomizationOptions = {
+	PaintIndex: number?,     -- 1..16 (GameConfig.PaintPalette / Palette.VehiclePaints)
+	PrimaryColor: Color3?,   -- optional explicit Color3 fallback
+	Finish: string?,         -- "Metallic" | "Gloss" | "MatteArmor" | "NeonTrim"
+	RimIndex: number?,       -- 1..6 (Alloy Silver, Carbon Black, 24K Gold, Cyber Cyan, Forged Bronze, Heavy Gunmetal)
+	UnderglowIndex: number?, -- 0..5 (0=Off, 1=Cyan, 2=Solar Gold, 3=Hyper Magenta, 4=Emerald, 5=Crimson)
 }
 
 export type BuildOptions = {
 	PrimaryColor: Color3?,
 	SecondaryColor: Color3?,
 	AccentColor: Color3?,
+	PaintIndex: number?,
+	Finish: string?,
+	RimIndex: number?,
+	UnderglowIndex: number?,
 	OwnerUserId: number?,
+	OwnerName: string?,
 	IsTraffic: boolean?,
 	EngineLevel: number?,
 	ArmorLevel: number?,
 	NitroLevel: number?,
 	PlowLevel: number?,
+	MagnetLevel: number?,
+	SpikedDozerBlade: boolean?,
+	PassiveGadget: string?,
+	IsZeroBasedUpgrades: boolean?,
 	BulkScale: number?,
 	HasRamPlow: boolean?,
+	IsShowcaseDisplay: boolean?,
 	CFrame: CFrame?,
+	SkinColor: Color3?,
 }
 
 local VehicleCatalog = {}
 
--- Ordered list of canonical archetype IDs
+-- Seated-driver parts welded to DriveSeat (hidden on foot, shown when occupied)
+VehicleCatalog.DriverPartNames = {
+	"DriverSilhouetteHelmet",
+	"DriverSilhouetteTorso",
+	"DriverArmL",
+	"DriverArmR",
+	"DriverHandL",
+	"DriverHandR",
+}
+VehicleCatalog.DriverSkinPartNames = { "DriverSilhouetteHelmet", "DriverHandL", "DriverHandR" }
+VehicleCatalog.DefaultDriverSkin = Color3.fromRGB(217, 160, 115)
+VehicleCatalog.SteeringPartNames = { "SteeringWheel", "SteeringColumn" }
+VehicleCatalog.WheelColliderNames = {
+	"WheelCollider_FL",
+	"WheelCollider_FR",
+	"WheelCollider_RL",
+	"WheelCollider_RR",
+}
+
+-- Ordered list of all 14 canonical cash vehicles + 4 exclusive Robux Exotic combat vehicles (18 total)
+VehicleCatalog.CashOrderedIds = {
+	"Compact",
+	"Sedan",
+	"Muscle",
+	"Rally",
+	"SUV",
+	"Pickup",
+	"Sports",
+	"Van",
+	"MonsterTruck",
+	"SemiTruck",
+	"DumpTruck",
+	"Bulldozer",
+	"WreckerCrane",
+	"ApexLeviathan",
+}
+
+VehicleCatalog.RobuxExoticIds = {
+	"CyberHover",
+	"PhantomBuggy",
+	"GoldenDozer",
+	"AlienMechAPC",
+	"ValkyrieBuggy",
+	"InterceptorAPC",
+	"CryoHalftrack",
+	"RailgunTank",
+	"NebulaHypercar",
+	"OverlordCrawler",
+}
+VehicleCatalog.SpecialVehicleIds = VehicleCatalog.RobuxExoticIds
+
 VehicleCatalog.OrderedIds = {
 	"Compact",
 	"Sedan",
 	"Muscle",
+	"Rally",
 	"SUV",
 	"Pickup",
 	"Sports",
+	"Van",
 	"MonsterTruck",
+	"SemiTruck",
+	"DumpTruck",
 	"Bulldozer",
+	"WreckerCrane",
+	"ApexLeviathan",
+	"CyberHover",
+	"PhantomBuggy",
+	"GoldenDozer",
+	"AlienMechAPC",
+	"ValkyrieBuggy",
+	"InterceptorAPC",
+	"CryoHalftrack",
+	"RailgunTank",
+	"NebulaHypercar",
+	"OverlordCrawler",
 }
+VehicleCatalog.AllOrderedIds = VehicleCatalog.OrderedIds
 
--- Color palettes for player & traffic vehicles
+-- Tone-mapped player & commuter traffic palettes (styled through MaterialPalette)
 VehicleCatalog.PlayerPalette = {
-	CrimsonRed = Color3.fromRGB(220, 32, 32),
-	ElectricBlue = Color3.fromRGB(28, 120, 245),
-	SolarOrange = Color3.fromRGB(250, 125, 20),
-	ToxicGreen = Color3.fromRGB(50, 225, 85),
-	CyberPurple = Color3.fromRGB(150, 45, 240),
-	GoldRush = Color3.fromRGB(245, 195, 35),
-	StealthBlack = Color3.fromRGB(26, 29, 36),
-	PearlWhite = Color3.fromRGB(238, 242, 248),
+	ApexRacingRed = Palette.VehiclePaints[1],
+	ElectricCobalt = Palette.VehiclePaints[2],
+	SolarGold = Palette.VehiclePaints[3],
+	HyperLime = Palette.VehiclePaints[4],
+	SunsetOrange = Palette.VehiclePaints[5],
+	CyberCyan = Palette.VehiclePaints[6],
+	RoyalViolet = Palette.VehiclePaints[7],
+	HotMagenta = Palette.VehiclePaints[8],
+	ArcticPearl = Palette.VehiclePaints[9],
+	EmeraldSurge = Palette.VehiclePaints[10],
+	TitaniumSilver = Palette.VehiclePaints[11],
+	ChampionGold24K = Palette.VehiclePaints[12],
+	StealthObsidian = Palette.VehiclePaints[13],
+	TacticalOlive = Palette.VehiclePaints[14],
+	FrostbiteBlue = Palette.VehiclePaints[15],
+	MoltenCopper = Palette.VehiclePaints[16],
 }
 
 VehicleCatalog.TrafficPalette = {
-	Color3.fromRGB(28, 33, 41),   -- Obsidian Black
-	Color3.fromRGB(48, 54, 66),   -- Shadow Charcoal
-	Color3.fromRGB(72, 78, 92),   -- Dark Gunmetal
-	Color3.fromRGB(115, 122, 134),-- Smoked Pewter
-	Color3.fromRGB(32, 52, 96),   -- Midnight Blue
-	Color3.fromRGB(110, 32, 38),  -- Dark Oxblood
-	Color3.fromRGB(38, 66, 56),   -- Dark Pine
-	Color3.fromRGB(210, 215, 222),-- City Silver
-	Color3.fromRGB(195, 150, 42), -- Taxi Ochre
+	Color3.fromRGB(28, 33, 41),    -- Obsidian Black
+	Color3.fromRGB(48, 54, 66),    -- Shadow Charcoal
+	Color3.fromRGB(72, 78, 92),    -- Dark Gunmetal
+	Color3.fromRGB(115, 122, 134), -- Smoked Pewter
+	Color3.fromRGB(32, 52, 96),    -- Midnight Blue
+	Color3.fromRGB(110, 32, 38),   -- Dark Oxblood
+	Color3.fromRGB(38, 66, 56),    -- Dark Pine
+	Color3.fromRGB(204, 210, 218), -- Metro Silver
+	Color3.fromRGB(208, 160, 42),  -- Ironhaven Cab Ochre
 }
 
 VehicleCatalog.Archetypes = {
+	-- ==================== TIER 1 ====================
 	Compact = {
 		Id = "Compact",
-		DisplayName = "TURBO POCKET",
-		Tagline = "Nimble starter hatchback + drift pro",
+		DisplayName = "Ironhaven Turbo Hatch",
+		ShortDisplayName = "Turbo Hatch",
+		Tagline = "Agile hot-hatch with roof aero wing, raked windshield & flared arches",
 		Category = "Starter",
+		BaseSmashTier = 1,
 		UnlockCost = 0,
+		Price = 0,
 		CoinReward = 16,
-		SpawnWeight = 5,
+		SpawnWeight = 6,
 
 		MaxHealth = 100,
-		Mass = 950,
-		MaxSpeed = 58,
+		Mass = 1100,
+		MaxSpeed = 60,
 		ReverseSpeed = 26,
-		Acceleration = 26,
-		BrakeDecel = 95,
-		TurnSpeed = 2.5,
+		Acceleration = 28,
+		BrakeDecel = 96,
+		TurnSpeed = 2.55,
 		DriftFactor = 1.35,
-		RamMultiplier = 0.95,
-		NitroCapacity = 4.0,
-		HoverHeight = 2.0,
+		RamMultiplier = 1.00,
+		NitroCapacity = 3.8,
+		HoverHeight = 1.95,
 
-		Size = Vector3.new(6.2, 2.2, 12.6),
-		WheelRadius = 1.4,
-		WheelWidth = 0.95,
-		WheelbaseOffsetZ = 4.0,
-		TrackOffsetX = 3.15,
+		Size = Vector3.new(6.3, 2.05, 12.6),
+		WheelRadius = 1.38,
+		WheelWidth = 0.94,
+		WheelbaseOffsetZ = 4.05,
+		TrackOffsetX = 3.16,
 
-		PrimaryColor = Color3.fromRGB(225, 42, 42),
-		SecondaryColor = Color3.fromRGB(30, 34, 42),
-		AccentColor = Color3.fromRGB(255, 195, 45),
+		PrimaryColor = Color3.fromRGB(214, 38, 44),
+		SecondaryColor = Color3.fromRGB(26, 30, 38),
+		AccentColor = Color3.fromRGB(224, 178, 48),
+		DefaultFinish = "Metallic",
 	},
 
 	Sedan = {
 		Id = "Sedan",
-		DisplayName = "CRUISER V8",
-		Tagline = "Balanced city cruiser all-rounder",
+		DisplayName = "Street Bruiser V6",
+		ShortDisplayName = "Bruiser V6",
+		Tagline = "Sleek 4-door sport saloon with front aero splitter & twin exhausts",
 		Category = "Street",
-		UnlockCost = 250,
+		BaseSmashTier = 1,
+		UnlockCost = 650,
+		Price = 650,
 		CoinReward = 18,
-		SpawnWeight = 6,
+		SpawnWeight = 7,
 
-		MaxHealth = 125,
-		Mass = 1150,
-		MaxSpeed = 64,
+		MaxHealth = 130,
+		Mass = 1420,
+		MaxSpeed = 66,
 		ReverseSpeed = 28,
-		Acceleration = 28,
-		BrakeDecel = 95,
-		TurnSpeed = 2.4,
-		DriftFactor = 1.20,
-		RamMultiplier = 1.08,
-		NitroCapacity = 4.2,
-		HoverHeight = 2.1,
+		Acceleration = 30,
+		BrakeDecel = 96,
+		TurnSpeed = 2.44,
+		DriftFactor = 1.22,
+		RamMultiplier = 1.15,
+		NitroCapacity = 4.0,
+		HoverHeight = 2.05,
 
-		Size = Vector3.new(6.6, 2.2, 14.8),
-		WheelRadius = 1.45,
-		WheelWidth = 1.0,
-		WheelbaseOffsetZ = 4.8,
-		TrackOffsetX = 3.35,
+		Size = Vector3.new(6.7, 2.08, 14.8),
+		WheelRadius = 1.44,
+		WheelWidth = 0.98,
+		WheelbaseOffsetZ = 4.85,
+		TrackOffsetX = 3.36,
 
-		PrimaryColor = Color3.fromRGB(36, 118, 235),
+		PrimaryColor = Color3.fromRGB(35, 114, 232),
 		SecondaryColor = Color3.fromRGB(24, 28, 36),
-		AccentColor = Color3.fromRGB(220, 230, 245),
+		AccentColor = Color3.fromRGB(196, 206, 220),
+		DefaultFinish = "Metallic",
 	},
 
+	-- ==================== TIER 2 ====================
 	Muscle = {
 		Id = "Muscle",
-		DisplayName = "HELLFIRE GT",
-		Tagline = "High-torque drift machine with supercharger blower",
+		DisplayName = "Tempest V8 Muscle",
+		ShortDisplayName = "Tempest V8",
+		Tagline = "Fastback V8 coupe with recessed muscle grille & satin cowl hood",
 		Category = "Muscle",
-		UnlockCost = 650,
-		CoinReward = 24,
-		SpawnWeight = 3,
-
-		MaxHealth = 140,
-		Mass = 1350,
-		MaxSpeed = 72,
-		ReverseSpeed = 28,
-		Acceleration = 32,
-		BrakeDecel = 98,
-		TurnSpeed = 2.35,
-		DriftFactor = 1.55,
-		RamMultiplier = 1.25,
-		NitroCapacity = 4.8,
-		HoverHeight = 2.1,
-
-		Size = Vector3.new(7.0, 2.2, 15.4),
-		WheelRadius = 1.5,
-		WheelWidth = 1.15,
-		WheelbaseOffsetZ = 5.0,
-		TrackOffsetX = 3.55,
-
-		PrimaryColor = Color3.fromRGB(245, 110, 20),
-		SecondaryColor = Color3.fromRGB(20, 22, 26),
-		AccentColor = Color3.fromRGB(235, 235, 240),
-		HasBlower = true,
-		HasSpoiler = true,
-	},
-
-	SUV = {
-		Id = "SUV",
-		DisplayName = "TITAN 4x4",
-		Tagline = "Heavy off-road armor + strong impact",
-		Category = "Heavy",
-		UnlockCost = 900,
+		BaseSmashTier = 2,
+		UnlockCost = 2200,
+		Price = 2200,
 		CoinReward = 24,
 		SpawnWeight = 4,
 
-		MaxHealth = 175,
-		Mass = 1650,
-		MaxSpeed = 62,
-		ReverseSpeed = 26,
-		Acceleration = 27,
-		BrakeDecel = 92,
-		TurnSpeed = 2.2,
-		DriftFactor = 1.10,
+		MaxHealth = 165,
+		Mass = 1680,
+		MaxSpeed = 74,
+		ReverseSpeed = 29,
+		Acceleration = 34,
+		BrakeDecel = 98,
+		TurnSpeed = 2.38,
+		DriftFactor = 1.52,
 		RamMultiplier = 1.40,
+		NitroCapacity = 4.4,
+		HoverHeight = 2.05,
+
+		Size = Vector3.new(7.1, 2.06, 15.4),
+		WheelRadius = 1.48,
+		WheelWidth = 1.12,
+		WheelbaseOffsetZ = 5.05,
+		TrackOffsetX = 3.56,
+
+		PrimaryColor = Color3.fromRGB(232, 108, 26),
+		SecondaryColor = Color3.fromRGB(22, 24, 30),
+		AccentColor = Color3.fromRGB(204, 210, 220),
+		DefaultFinish = "Metallic",
+		HasMuscleCowl = true,
+		HasSpoiler = true,
+	},
+
+	Rally = {
+		Id = "Rally",
+		DisplayName = "Frostbite AWD Rally",
+		ShortDisplayName = "Frostbite AWD",
+		Tagline = "Widebody AWD rally weapon with roof scoop, 4 fog pods & high wing",
+		Category = "Rally",
+		BaseSmashTier = 2,
+		UnlockCost = 5000,
+		Price = 5000,
+		CoinReward = 26,
+		SpawnWeight = 3,
+
+		MaxHealth = 160,
+		Mass = 1540,
+		MaxSpeed = 77,
+		ReverseSpeed = 30,
+		Acceleration = 36,
+		BrakeDecel = 104,
+		TurnSpeed = 2.58,
+		DriftFactor = 1.48,
+		RamMultiplier = 1.35,
+		NitroCapacity = 4.6,
+		HoverHeight = 2.10,
+
+		Size = Vector3.new(6.9, 2.12, 13.8),
+		WheelRadius = 1.45,
+		WheelWidth = 1.08,
+		WheelbaseOffsetZ = 4.45,
+		TrackOffsetX = 3.52,
+
+		PrimaryColor = Color3.fromRGB(112, 176, 224),
+		SecondaryColor = Color3.fromRGB(26, 30, 38),
+		AccentColor = Color3.fromRGB(234, 178, 32),
+		DefaultFinish = "Gloss",
+		HasRallyKit = true,
+	},
+
+	-- ==================== TIER 3 ====================
+	SUV = {
+		Id = "SUV",
+		DisplayName = "Sentinel 4x4 Armored",
+		ShortDisplayName = "Sentinel 4x4",
+		Tagline = "Tactical armored 4x4 with expedition rack, angled bullbar & off-road tires",
+		Category = "Armored",
+		BaseSmashTier = 3,
+		UnlockCost = 11000,
+		Price = 11000,
+		CoinReward = 28,
+		SpawnWeight = 4,
+
+		MaxHealth = 235,
+		Mass = 2420,
+		MaxSpeed = 66,
+		ReverseSpeed = 27,
+		Acceleration = 29,
+		BrakeDecel = 94,
+		TurnSpeed = 2.24,
+		DriftFactor = 1.12,
+		RamMultiplier = 1.75,
 		NitroCapacity = 4.5,
-		HoverHeight = 2.5,
+		HoverHeight = 2.48,
 
-		Size = Vector3.new(7.2, 2.8, 16.0),
-		WheelRadius = 1.7,
-		WheelWidth = 1.2,
-		WheelbaseOffsetZ = 5.2,
-		TrackOffsetX = 3.65,
+		Size = Vector3.new(7.4, 2.72, 16.0),
+		WheelRadius = 1.72,
+		WheelWidth = 1.20,
+		WheelbaseOffsetZ = 5.25,
+		TrackOffsetX = 3.72,
 
-		PrimaryColor = Color3.fromRGB(42, 85, 68),
-		SecondaryColor = Color3.fromRGB(26, 30, 34),
-		AccentColor = Color3.fromRGB(200, 208, 215),
+		PrimaryColor = Color3.fromRGB(72, 88, 62),
+		SecondaryColor = Color3.fromRGB(28, 31, 38),
+		AccentColor = Color3.fromRGB(186, 194, 206),
+		DefaultFinish = "MatteArmor",
 		HasRoofRails = true,
 	},
 
 	Pickup = {
 		Id = "Pickup",
-		DisplayName = "RANCH RAMMER",
-		Tagline = "High-torque utility ramming truck",
+		DisplayName = "Tundra Rammer 6x6",
+		ShortDisplayName = "Rammer 6x6",
+		Tagline = "Extended heavy 6x6 off-road pickup with tandem rear axles & rollbar",
 		Category = "Heavy",
-		UnlockCost = 1200,
-		CoinReward = 26,
-		SpawnWeight = 4,
+		BaseSmashTier = 3,
+		UnlockCost = 22000,
+		Price = 22000,
+		CoinReward = 30,
+		SpawnWeight = 3,
 
-		MaxHealth = 185,
-		Mass = 1750,
-		MaxSpeed = 64,
-		ReverseSpeed = 26,
-		Acceleration = 28,
-		BrakeDecel = 94,
-		TurnSpeed = 2.2,
-		DriftFactor = 1.18,
-		RamMultiplier = 1.50,
+		MaxHealth = 265,
+		Mass = 2880,
+		MaxSpeed = 69,
+		ReverseSpeed = 27,
+		Acceleration = 31,
+		BrakeDecel = 95,
+		TurnSpeed = 2.22,
+		DriftFactor = 1.16,
+		RamMultiplier = 1.95,
 		NitroCapacity = 4.6,
 		HoverHeight = 2.55,
 
-		Size = Vector3.new(7.2, 2.6, 17.2),
-		WheelRadius = 1.72,
+		Size = Vector3.new(7.6, 2.62, 18.6),
+		WheelRadius = 1.74,
 		WheelWidth = 1.22,
-		WheelbaseOffsetZ = 5.6,
-		TrackOffsetX = 3.65,
+		WheelbaseOffsetZ = 6.30,
+		TrackOffsetX = 3.84,
 
-		PrimaryColor = Color3.fromRGB(185, 38, 42),
-		SecondaryColor = Color3.fromRGB(32, 35, 42),
-		AccentColor = Color3.fromRGB(235, 190, 50),
+		PrimaryColor = Color3.fromRGB(186, 86, 38),
+		SecondaryColor = Color3.fromRGB(28, 31, 38),
+		AccentColor = Color3.fromRGB(224, 178, 48),
+		DefaultFinish = "Metallic",
 		HasTruckBed = true,
+		HasSixWheels = true,
 	},
 
 	Sports = {
 		Id = "Sports",
-		DisplayName = "APEX GT",
-		Tagline = "Superfast aerodynamic coupe with neon accents",
-		Category = "Super",
-		UnlockCost = 2000,
-		CoinReward = 32,
+		DisplayName = "Vortex GT Hypercar",
+		ShortDisplayName = "Vortex GT",
+		Tagline = "Low-slung wedge hypercar with tear-drop canopy, rear diffuser & GT wing",
+		Category = "Hypercar",
+		BaseSmashTier = 3,
+		UnlockCost = 42000,
+		Price = 42000,
+		CoinReward = 36,
 		SpawnWeight = 2,
 
-		MaxHealth = 130,
-		Mass = 1100,
-		MaxSpeed = 82,
-		ReverseSpeed = 30,
-		Acceleration = 36,
-		BrakeDecel = 110,
-		TurnSpeed = 2.6,
-		DriftFactor = 1.42,
-		RamMultiplier = 1.15,
-		NitroCapacity = 5.5,
-		HoverHeight = 1.85,
+		MaxHealth = 190,
+		Mass = 1520,
+		MaxSpeed = 88,
+		ReverseSpeed = 32,
+		Acceleration = 39,
+		BrakeDecel = 112,
+		TurnSpeed = 2.66,
+		DriftFactor = 1.40,
+		RamMultiplier = 1.85,
+		NitroCapacity = 5.4,
+		HoverHeight = 1.82,
 
-		Size = Vector3.new(7.0, 1.9, 15.2),
-		WheelRadius = 1.45,
-		WheelWidth = 1.15,
-		WheelbaseOffsetZ = 4.9,
-		TrackOffsetX = 3.55,
+		Size = Vector3.new(7.3, 1.82, 15.4),
+		WheelRadius = 1.44,
+		WheelWidth = 1.16,
+		WheelbaseOffsetZ = 4.95,
+		TrackOffsetX = 3.66,
 
-		PrimaryColor = Color3.fromRGB(22, 25, 34),
-		SecondaryColor = Color3.fromRGB(15, 17, 22),
-		AccentColor = Color3.fromRGB(0, 235, 255),
+		PrimaryColor = Color3.fromRGB(28, 32, 42),
+		SecondaryColor = Color3.fromRGB(18, 20, 26),
+		AccentColor = Color3.fromRGB(54, 174, 196),
+		DefaultFinish = "Metallic",
 		HasSpoiler = true,
-		HasNeonAccents = true,
+		HasHypercarAero = true,
+	},
+
+	-- ==================== TIER 4 ====================
+	Van = {
+		Id = "Van",
+		DisplayName = "Vaultbreaker Heavy Rig",
+		ShortDisplayName = "Vaultbreaker",
+		Tagline = "Armored tactical transport rig with sloped ballistic visor & side plating",
+		Category = "Tactical",
+		BaseSmashTier = 4,
+		UnlockCost = 48000,
+		Price = 48000,
+		CoinReward = 40,
+		SpawnWeight = 2,
+
+		MaxHealth = 340,
+		Mass = 3650,
+		MaxSpeed = 63,
+		ReverseSpeed = 25,
+		Acceleration = 28,
+		BrakeDecel = 96,
+		TurnSpeed = 2.12,
+		DriftFactor = 1.02,
+		RamMultiplier = 2.35,
+		NitroCapacity = 4.8,
+		HoverHeight = 2.55,
+
+		Size = Vector3.new(7.8, 3.35, 17.4),
+		WheelRadius = 1.78,
+		WheelWidth = 1.24,
+		WheelbaseOffsetZ = 5.65,
+		TrackOffsetX = 3.90,
+
+		PrimaryColor = Color3.fromRGB(44, 50, 62),
+		SecondaryColor = Color3.fromRGB(24, 27, 34),
+		AccentColor = Color3.fromRGB(214, 168, 44),
+		DefaultFinish = "MatteArmor",
+		HasArmoredVanBody = true,
 	},
 
 	MonsterTruck = {
 		Id = "MonsterTruck",
-		DisplayName = "CRUSHER XL",
-		Tagline = "Massive tires, high suspension, crushes obstacles",
+		DisplayName = "Glacier XL Monster",
+		ShortDisplayName = "Glacier XL",
+		Tagline = "Towering tubular suspension struts & deep-lug oversized monster tires",
 		Category = "Demolition",
-		UnlockCost = 3500,
-		CoinReward = 42,
-		SpawnWeight = 1,
+		BaseSmashTier = 4,
+		UnlockCost = 88000,
+		Price = 88000,
+		CoinReward = 46,
+		SpawnWeight = 0,
 
-		MaxHealth = 250,
-		Mass = 2600,
-		MaxSpeed = 60,
-		ReverseSpeed = 26,
-		Acceleration = 29,
+		MaxHealth = 370,
+		Mass = 4150,
+		MaxSpeed = 66,
+		ReverseSpeed = 27,
+		Acceleration = 31,
 		BrakeDecel = 92,
-		TurnSpeed = 2.1,
-		DriftFactor = 1.15,
-		RamMultiplier = 2.10,
-		NitroCapacity = 5.2,
-		HoverHeight = 4.2,
+		TurnSpeed = 2.14,
+		DriftFactor = 1.14,
+		RamMultiplier = 2.65,
+		NitroCapacity = 5.0,
+		HoverHeight = 4.15,
 
-		Size = Vector3.new(8.2, 2.8, 16.8),
+		Size = Vector3.new(8.2, 2.75, 17.0),
 		WheelRadius = 2.85,
-		WheelWidth = 2.1,
-		WheelbaseOffsetZ = 5.4,
-		TrackOffsetX = 4.5,
+		WheelWidth = 2.10,
+		WheelbaseOffsetZ = 5.45,
+		TrackOffsetX = 4.52,
 
-		PrimaryColor = Color3.fromRGB(130, 35, 225),
-		SecondaryColor = Color3.fromRGB(28, 30, 38),
-		AccentColor = Color3.fromRGB(65, 255, 110),
+		PrimaryColor = Color3.fromRGB(132, 52, 218),
+		SecondaryColor = Color3.fromRGB(26, 29, 36),
+		AccentColor = Color3.fromRGB(72, 206, 62),
+		DefaultFinish = "Metallic",
 		HasTruckBed = true,
 		HasMonsterSuspension = true,
+		HasDeepTreadLugs = true,
+	},
+
+	SemiTruck = {
+		Id = "SemiTruck",
+		DisplayName = "Colossal Wedge Semi",
+		ShortDisplayName = "Wedge Semi",
+		Tagline = "Long-nose 6x4 heavy semi tractor with twin chrome stacks & steel wedge plow",
+		Category = "HeavyHaul",
+		BaseSmashTier = 4,
+		UnlockCost = 130000,
+		Price = 130000,
+		CoinReward = 52,
+		SpawnWeight = 0,
+
+		MaxHealth = 450,
+		Mass = 5400,
+		MaxSpeed = 65,
+		ReverseSpeed = 24,
+		Acceleration = 28,
+		BrakeDecel = 98,
+		TurnSpeed = 1.98,
+		DriftFactor = 0.96,
+		RamMultiplier = 2.95,
+		NitroCapacity = 5.2,
+		HoverHeight = 2.65,
+
+		Size = Vector3.new(8.4, 3.45, 20.6),
+		WheelRadius = 1.88,
+		WheelWidth = 1.28,
+		WheelbaseOffsetZ = 7.10,
+		TrackOffsetX = 4.18,
+
+		PrimaryColor = Color3.fromRGB(196, 36, 42),
+		SecondaryColor = Color3.fromRGB(26, 29, 36),
+		AccentColor = Color3.fromRGB(196, 204, 214),
+		DefaultFinish = "Metallic",
+		HasSemiRig = true,
+		HasSixWheels = true,
+	},
+
+	-- ==================== TIER 5 ====================
+	DumpTruck = {
+		Id = "DumpTruck",
+		DisplayName = "Quarry Titan Hauler",
+		ShortDisplayName = "Titan Hauler",
+		Tagline = "Massive mining hauler with angled ribbed dump bed & cab stone-guard canopy",
+		Category = "Siege",
+		BaseSmashTier = 5,
+		UnlockCost = 180000,
+		Price = 180000,
+		CoinReward = 62,
+		SpawnWeight = 0,
+
+		MaxHealth = 550,
+		Mass = 6600,
+		MaxSpeed = 57,
+		ReverseSpeed = 23,
+		Acceleration = 26,
+		BrakeDecel = 102,
+		TurnSpeed = 1.92,
+		DriftFactor = 0.88,
+		RamMultiplier = 3.55,
+		NitroCapacity = 5.0,
+		HoverHeight = 3.35,
+
+		Size = Vector3.new(9.6, 3.60, 19.6),
+		WheelRadius = 2.55,
+		WheelWidth = 1.88,
+		WheelbaseOffsetZ = 6.10,
+		TrackOffsetX = 4.78,
+
+		PrimaryColor = Color3.fromRGB(234, 178, 32),
+		SecondaryColor = Color3.fromRGB(32, 35, 42),
+		AccentColor = Color3.fromRGB(224, 108, 28),
+		DefaultFinish = "Metallic",
+		HasDumpBed = true,
+		HasDeepTreadLugs = true,
 	},
 
 	Bulldozer = {
 		Id = "Bulldozer",
-		DisplayName = "GOLIATH DOZER",
-		Tagline = "Ultimate armored destruction vehicle with heavy front plow",
-		Category = "Demolition",
-		UnlockCost = 5500,
-		CoinReward = 60,
-		SpawnWeight = 1,
+		DisplayName = "Goliath Tracked Dozer",
+		ShortDisplayName = "Goliath Dozer",
+		Tagline = "Heavy dark-gunmetal tracked siege dozer with ROPS cab, ripper & front blade",
+		Category = "Siege",
+		BaseSmashTier = 5,
+		UnlockCost = 420000,
+		Price = 420000,
+		CoinReward = 70,
+		SpawnWeight = 0,
 
-		MaxHealth = 380,
-		Mass = 4200,
-		MaxSpeed = 50,
+		MaxHealth = 620,
+		Mass = 7200,
+		MaxSpeed = 54,
 		ReverseSpeed = 22,
-		Acceleration = 24,
-		BrakeDecel = 105,
+		Acceleration = 25,
+		BrakeDecel = 108,
 		TurnSpeed = 1.95,
-		DriftFactor = 0.95,
-		RamMultiplier = 3.00,
+		DriftFactor = 0.85,
+		RamMultiplier = 4.00,
 		NitroCapacity = 5.0,
-		HoverHeight = 2.9,
+		HoverHeight = 2.90,
 
-		Size = Vector3.new(8.8, 3.4, 17.6),
-		WheelRadius = 2.1,
-		WheelWidth = 1.65,
-		WheelbaseOffsetZ = 5.6,
-		TrackOffsetX = 4.4,
+		Size = Vector3.new(8.8, 3.40, 17.8),
+		WheelRadius = 2.10,
+		WheelWidth = 1.75,
+		WheelbaseOffsetZ = 5.60,
+		TrackOffsetX = 4.45,
 
-		PrimaryColor = Color3.fromRGB(235, 175, 25),
-		SecondaryColor = Color3.fromRGB(32, 34, 38),
-		AccentColor = Color3.fromRGB(255, 85, 20),
+		PrimaryColor = Color3.fromRGB(228, 172, 30),
+		SecondaryColor = Color3.fromRGB(32, 35, 42),
+		AccentColor = Color3.fromRGB(218, 96, 28),
+		DefaultFinish = "Metallic",
+		HasTracks = true,
 		HasBulldozerBlade = true,
 	},
-}
 
--- Alias support so `ArmoredTank`, `Hatchback`, `BoxTruck`, etc. resolve cleanly
+	-- ==================== TIER 6 ====================
+	WreckerCrane = {
+		Id = "WreckerCrane",
+		DisplayName = "Ironclad Siege Wrecker",
+		ShortDisplayName = "Siege Wrecker",
+		Tagline = "Heavy 6x6 armored recovery & demolition crane rig with front battering ram",
+		Category = "ApexSiege",
+		BaseSmashTier = 6,
+		UnlockCost = 820000,
+		Price = 820000,
+		CoinReward = 85,
+		SpawnWeight = 0,
+
+		MaxHealth = 700,
+		Mass = 7900,
+		MaxSpeed = 59,
+		ReverseSpeed = 24,
+		Acceleration = 27,
+		BrakeDecel = 108,
+		TurnSpeed = 1.94,
+		DriftFactor = 0.88,
+		RamMultiplier = 4.65,
+		NitroCapacity = 5.4,
+		HoverHeight = 2.85,
+
+		Size = Vector3.new(8.8, 3.50, 21.2),
+		WheelRadius = 2.02,
+		WheelWidth = 1.42,
+		WheelbaseOffsetZ = 7.20,
+		TrackOffsetX = 4.38,
+
+		PrimaryColor = Color3.fromRGB(58, 66, 78),
+		SecondaryColor = Color3.fromRGB(26, 29, 36),
+		AccentColor = Color3.fromRGB(224, 156, 36),
+		DefaultFinish = "MatteArmor",
+		HasSixWheels = true,
+		HasWreckerBoom = true,
+	},
+
+	ApexLeviathan = {
+		Id = "ApexLeviathan",
+		DisplayName = "Leviathan Twin-Track",
+		ShortDisplayName = "Leviathan",
+		Tagline = "Flagship futuristic twin-track siege crawler with stealth armor & rear turbines",
+		Category = "ApexSiege",
+		BaseSmashTier = 6,
+		UnlockCost = 1350000,
+		Price = 1350000,
+		CoinReward = 110,
+		SpawnWeight = 0,
+
+		MaxHealth = 820,
+		Mass = 8800,
+		MaxSpeed = 63,
+		ReverseSpeed = 26,
+		Acceleration = 30,
+		BrakeDecel = 115,
+		TurnSpeed = 2.05,
+		DriftFactor = 0.92,
+		RamMultiplier = 5.40,
+		NitroCapacity = 5.8,
+		HoverHeight = 2.85,
+
+		Size = Vector3.new(9.6, 3.25, 20.4),
+		WheelRadius = 2.08,
+		WheelWidth = 1.85,
+		WheelbaseOffsetZ = 6.45,
+		TrackOffsetX = 4.78,
+
+		PrimaryColor = Color3.fromRGB(32, 36, 46),
+		SecondaryColor = Color3.fromRGB(20, 23, 30),
+		AccentColor = Color3.fromRGB(54, 174, 196),
+		DefaultFinish = "MatteArmor",
+		HasTracks = true,
+		HasLeviathanArmor = true,
+	},
+
+	-- ==================== ROBUX EXOTIC COMBAT VEHICLES ====================
+	CyberHover = {
+		Id = "CyberHover",
+		DisplayName = "Cyber Hover-Interceptor",
+		ShortDisplayName = "Cyber Hover",
+		Tagline = "Vector-thrust cyber interceptor with 4 plasma hover pods & rapid auto-turret link",
+		Category = "RobuxExotic",
+		IsRobuxExotic = true,
+		RobuxPrice = 399,
+		BaseSmashTier = 5,
+		UnlockCost = 0,
+		Price = 0,
+		CoinReward = 85,
+		SpawnWeight = 0,
+
+		MaxHealth = 1450,
+		Mass = 2150,
+		MaxSpeed = 172,
+		TopSpeed = 172,
+		ReverseSpeed = 46,
+		Acceleration = 56,
+		BrakeDecel = 128,
+		TurnSpeed = 2.82,
+		DriftFactor = 1.44,
+		RamMultiplier = 3.95,
+		NitroCapacity = 6.2,
+		HoverHeight = 2.05,
+
+		Size = Vector3.new(7.4, 1.95, 15.2),
+		WheelRadius = 1.46,
+		WheelWidth = 1.14,
+		WheelbaseOffsetZ = 4.85,
+		TrackOffsetX = 3.68,
+
+		PrimaryColor = Color3.fromRGB(38, 56, 84),
+		SecondaryColor = Color3.fromRGB(20, 26, 36),
+		AccentColor = Color3.fromRGB(48, 224, 248),
+		DefaultFinish = "Metallic",
+		HasCyberHoverPods = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	PhantomBuggy = {
+		Id = "PhantomBuggy",
+		DisplayName = "Phantom Stealth Striker",
+		ShortDisplayName = "Phantom Striker",
+		Tagline = "Obsidian-carbon stealth striker with violet core vents & twin rear rocket thrusters",
+		Category = "RobuxExotic",
+		IsRobuxExotic = true,
+		RobuxPrice = 499,
+		BaseSmashTier = 5,
+		UnlockCost = 0,
+		Price = 0,
+		CoinReward = 92,
+		SpawnWeight = 0,
+
+		MaxHealth = 1650,
+		Mass = 1980,
+		MaxSpeed = 184,
+		TopSpeed = 184,
+		ReverseSpeed = 48,
+		Acceleration = 60,
+		BrakeDecel = 132,
+		TurnSpeed = 2.86,
+		DriftFactor = 1.48,
+		RamMultiplier = 4.20,
+		NitroCapacity = 6.6,
+		HoverHeight = 1.88,
+
+		Size = Vector3.new(7.5, 1.86, 15.6),
+		WheelRadius = 1.46,
+		WheelWidth = 1.18,
+		WheelbaseOffsetZ = 5.00,
+		TrackOffsetX = 3.72,
+
+		PrimaryColor = Color3.fromRGB(26, 30, 38),
+		SecondaryColor = Color3.fromRGB(18, 21, 28),
+		AccentColor = Color3.fromRGB(148, 76, 248),
+		DefaultFinish = "Metallic",
+		HasSpoiler = true,
+		HasHypercarAero = true,
+		HasPhantomStealthKit = true,
+	},
+
+	GoldenDozer = {
+		Id = "GoldenDozer",
+		DisplayName = "Sovereign 24K Siege Dozer",
+		ShortDisplayName = "24K Gold Dozer",
+		Tagline = "Solid 24K metallic-gold siege dozer with electrified plasma V-plow & royal floodlights",
+		Category = "RobuxExotic",
+		IsRobuxExotic = true,
+		RobuxPrice = 799,
+		BaseSmashTier = 6,
+		UnlockCost = 0,
+		Price = 0,
+		CoinReward = 115,
+		SpawnWeight = 0,
+
+		MaxHealth = 2600,
+		Mass = 8400,
+		MaxSpeed = 142,
+		TopSpeed = 142,
+		ReverseSpeed = 38,
+		Acceleration = 46,
+		BrakeDecel = 124,
+		TurnSpeed = 2.22,
+		DriftFactor = 0.96,
+		RamMultiplier = 5.85,
+		NitroCapacity = 6.0,
+		HoverHeight = 2.95,
+
+		Size = Vector3.new(9.0, 3.45, 18.2),
+		WheelRadius = 2.12,
+		WheelWidth = 1.80,
+		WheelbaseOffsetZ = 5.70,
+		TrackOffsetX = 4.50,
+
+		PrimaryColor = Color3.fromRGB(238, 188, 56),
+		SecondaryColor = Color3.fromRGB(26, 29, 36),
+		AccentColor = Color3.fromRGB(56, 226, 250),
+		DefaultFinish = "Metallic",
+		HasTracks = true,
+		HasBulldozerBlade = true,
+		HasGoldenSiegeKit = true,
+	},
+
+	AlienMechAPC = {
+		Id = "AlienMechAPC",
+		DisplayName = "Xeno-Tech Dreadnought APC",
+		ShortDisplayName = "Xeno Mech APC",
+		Tagline = "Armored 6x6 xeno-tech dreadnought APC with emerald reactor conduits & heavy auto-turret",
+		Category = "RobuxExotic",
+		IsRobuxExotic = true,
+		RobuxPrice = 999,
+		BaseSmashTier = 6,
+		UnlockCost = 0,
+		Price = 0,
+		CoinReward = 130,
+		SpawnWeight = 0,
+
+		MaxHealth = 3200,
+		Mass = 8900,
+		MaxSpeed = 156,
+		TopSpeed = 156,
+		ReverseSpeed = 42,
+		Acceleration = 50,
+		BrakeDecel = 128,
+		TurnSpeed = 2.34,
+		DriftFactor = 1.04,
+		RamMultiplier = 6.25,
+		NitroCapacity = 6.5,
+		HoverHeight = 2.75,
+
+		Size = Vector3.new(8.6, 3.30, 18.8),
+		WheelRadius = 1.92,
+		WheelWidth = 1.38,
+		WheelbaseOffsetZ = 6.35,
+		TrackOffsetX = 4.28,
+
+		PrimaryColor = Color3.fromRGB(40, 52, 58),
+		SecondaryColor = Color3.fromRGB(22, 28, 34),
+		AccentColor = Color3.fromRGB(46, 236, 164),
+		DefaultFinish = "Metallic",
+		HasSixWheels = true,
+		HasArmoredVanBody = true,
+		HasAlienMechKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	-- ==================== WAVE 18 SPECIAL / MILESTONE / VIP EXOTIC VEHICLES ====================
+	ValkyrieBuggy = {
+		Id = "ValkyrieBuggy",
+		DisplayName = "Valkyrie Recon Buggy",
+		ShortDisplayName = "Valkyrie Buggy",
+		Tagline = "High-mobility AWD armored recon buggy with off-road tread tires & roof twin rapid turret",
+		Category = "SpecialCombat",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = false,
+		BaseSmashTier = 5,
+		UnlockCost = 95000,
+		Price = 95000,
+		CoreCost = 75,
+		MilestoneLevel = 20,
+		StoryArcUnlock = "RogueMechSignal",
+		CoinReward = 78,
+		SpawnWeight = 0,
+
+		MaxHealth = 640,
+		Mass = 2650,
+		MaxSpeed = 102,
+		TopSpeed = 102,
+		ReverseSpeed = 36,
+		Acceleration = 47,
+		BrakeDecel = 116,
+		TurnSpeed = 2.78,
+		DriftFactor = 1.38,
+		RamMultiplier = 4.10,
+		NitroCapacity = 5.6,
+		HoverHeight = 2.38,
+
+		Size = Vector3.new(7.4, 2.35, 14.8),
+		WheelRadius = 1.66,
+		WheelWidth = 1.22,
+		WheelbaseOffsetZ = 4.85,
+		TrackOffsetX = 3.74,
+
+		PrimaryColor = Color3.fromRGB(68, 86, 64),
+		SecondaryColor = Color3.fromRGB(26, 31, 38),
+		AccentColor = Color3.fromRGB(64, 224, 255),
+		DefaultFinish = "MatteArmor",
+		HasValkyrieBuggyKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	InterceptorAPC = {
+		Id = "InterceptorAPC",
+		DisplayName = "Vanguard 6x6 Tactical APC",
+		ShortDisplayName = "Vanguard APC",
+		Tagline = "Sloped-armor 6x6 tactical APC with reactive ERA skirts & heavy twin flak turret",
+		Category = "SpecialCombat",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = false,
+		BaseSmashTier = 5,
+		UnlockCost = 185000,
+		Price = 185000,
+		CoreCost = 140,
+		CoinReward = 88,
+		SpawnWeight = 0,
+
+		MaxHealth = 820,
+		Mass = 6400,
+		MaxSpeed = 92,
+		TopSpeed = 92,
+		ReverseSpeed = 32,
+		Acceleration = 41,
+		BrakeDecel = 114,
+		TurnSpeed = 2.36,
+		DriftFactor = 1.06,
+		RamMultiplier = 4.55,
+		NitroCapacity = 5.8,
+		HoverHeight = 2.68,
+
+		Size = Vector3.new(8.5, 3.20, 18.4),
+		WheelRadius = 1.88,
+		WheelWidth = 1.34,
+		WheelbaseOffsetZ = 6.20,
+		TrackOffsetX = 4.22,
+
+		PrimaryColor = Color3.fromRGB(54, 68, 84),
+		SecondaryColor = Color3.fromRGB(24, 29, 38),
+		AccentColor = Color3.fromRGB(92, 218, 255),
+		DefaultFinish = "MatteArmor",
+		HasSixWheels = true,
+		HasArmoredVanBody = true,
+		HasInterceptorAPCKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	CryoHalftrack = {
+		Id = "CryoHalftrack",
+		DisplayName = "Frostbite Armored Halftrack",
+		ShortDisplayName = "Cryo Halftrack",
+		Tagline = "Armored cab halftrack with rear articulated crawler bogies & glowing cryo-beam turret",
+		Category = "SpecialCombat",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = false,
+		BaseSmashTier = 5,
+		UnlockCost = 320000,
+		Price = 320000,
+		CoreCost = 240,
+		CoinReward = 96,
+		SpawnWeight = 0,
+
+		MaxHealth = 920,
+		Mass = 7100,
+		MaxSpeed = 88,
+		TopSpeed = 88,
+		ReverseSpeed = 30,
+		Acceleration = 39,
+		BrakeDecel = 118,
+		TurnSpeed = 2.32,
+		DriftFactor = 1.02,
+		RamMultiplier = 4.85,
+		NitroCapacity = 5.9,
+		HoverHeight = 2.62,
+
+		Size = Vector3.new(8.2, 2.95, 18.6),
+		WheelRadius = 1.78,
+		WheelWidth = 1.30,
+		WheelbaseOffsetZ = 6.10,
+		TrackOffsetX = 4.10,
+
+		PrimaryColor = Color3.fromRGB(66, 118, 156),
+		SecondaryColor = Color3.fromRGB(24, 32, 44),
+		AccentColor = Color3.fromRGB(115, 238, 255),
+		DefaultFinish = "Metallic",
+		HasTruckBed = true,
+		HasCryoHalftrackKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	RailgunTank = {
+		Id = "RailgunTank",
+		DisplayName = "Aegis Twin-Rail Battle Tank",
+		ShortDisplayName = "Railgun Tank",
+		Tagline = "Composite-armored tracked battle tank with rotating twin electromagnetic railgun turret",
+		Category = "SpecialCombat",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = false,
+		BaseSmashTier = 6,
+		UnlockCost = 620000,
+		Price = 620000,
+		CoreCost = 420,
+		MilestoneLevel = 40,
+		CoinReward = 118,
+		SpawnWeight = 0,
+
+		MaxHealth = 1120,
+		Mass = 9800,
+		MaxSpeed = 84,
+		TopSpeed = 84,
+		ReverseSpeed = 30,
+		Acceleration = 38,
+		BrakeDecel = 122,
+		TurnSpeed = 2.24,
+		DriftFactor = 0.90,
+		RamMultiplier = 5.45,
+		NitroCapacity = 6.0,
+		HoverHeight = 2.88,
+
+		Size = Vector3.new(9.4, 3.25, 19.6),
+		WheelRadius = 2.10,
+		WheelWidth = 1.85,
+		WheelbaseOffsetZ = 6.15,
+		TrackOffsetX = 4.65,
+
+		PrimaryColor = Color3.fromRGB(46, 56, 72),
+		SecondaryColor = Color3.fromRGB(22, 27, 36),
+		AccentColor = Color3.fromRGB(72, 212, 255),
+		DefaultFinish = "MatteArmor",
+		HasTracks = true,
+		HasRailgunTankKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	NebulaHypercar = {
+		Id = "NebulaHypercar",
+		DisplayName = "Nebula Plasma Hypercar",
+		ShortDisplayName = "Nebula Hypercar",
+		Tagline = "Ultra-sleek carbon-and-cyan hypercar with active swan-neck aero wing & dual plasma repeaters",
+		Category = "RobuxExotic",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = true,
+		RobuxPrice = 349,
+		GamePassKey = "NebulaHypercar",
+		BaseSmashTier = 6,
+		UnlockCost = 850000,
+		Price = 850000,
+		CoreCost = 550,
+		CoinReward = 125,
+		SpawnWeight = 0,
+
+		MaxHealth = 780,
+		Mass = 2350,
+		MaxSpeed = 118,
+		TopSpeed = 118,
+		ReverseSpeed = 42,
+		Acceleration = 56,
+		BrakeDecel = 132,
+		TurnSpeed = 2.98,
+		DriftFactor = 1.46,
+		RamMultiplier = 5.15,
+		NitroCapacity = 6.6,
+		HoverHeight = 1.86,
+
+		Size = Vector3.new(7.6, 1.84, 15.6),
+		WheelRadius = 1.46,
+		WheelWidth = 1.18,
+		WheelbaseOffsetZ = 5.05,
+		TrackOffsetX = 3.74,
+
+		PrimaryColor = Color3.fromRGB(16, 22, 36),
+		SecondaryColor = Color3.fromRGB(10, 14, 24),
+		AccentColor = Color3.fromRGB(48, 238, 255),
+		DefaultFinish = "Metallic",
+		HasSpoiler = true,
+		HasHypercarAero = true,
+		HasNebulaHypercarKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+
+	OverlordCrawler = {
+		Id = "OverlordCrawler",
+		DisplayName = "Overlord Siege Crawler",
+		ShortDisplayName = "Overlord Crawler",
+		Tagline = "Massive quad-track mobile siege fortress with dorsal orbital beam cannon & deflector trim",
+		Category = "RobuxExotic",
+		IsSpecialVehicle = true,
+		IsRobuxExotic = true,
+		RobuxPrice = 599,
+		GamePassKey = "OverlordCrawler",
+		MilestoneLevel = 100,
+		BaseSmashTier = 6,
+		UnlockCost = 1450000,
+		Price = 1450000,
+		CoreCost = 900,
+		CoinReward = 150,
+		SpawnWeight = 0,
+
+		MaxHealth = 1500,
+		Mass = 10000,
+		MaxSpeed = 86,
+		TopSpeed = 86,
+		ReverseSpeed = 32,
+		Acceleration = 42,
+		BrakeDecel = 128,
+		TurnSpeed = 2.28,
+		DriftFactor = 0.94,
+		RamMultiplier = 6.80,
+		NitroCapacity = 6.8,
+		HoverHeight = 3.05,
+
+		Size = Vector3.new(10.6, 3.60, 22.4),
+		WheelRadius = 2.22,
+		WheelWidth = 1.98,
+		WheelbaseOffsetZ = 7.05,
+		TrackOffsetX = 5.15,
+
+		PrimaryColor = Color3.fromRGB(26, 22, 38),
+		SecondaryColor = Color3.fromRGB(16, 14, 24),
+		AccentColor = Color3.fromRGB(255, 198, 56),
+		DefaultFinish = "MatteArmor",
+		HasTracks = true,
+		HasLeviathanArmor = true,
+		HasOverlordCrawlerKit = true,
+		HasBuiltInAutoTurretPerk = true,
+	},
+} :: { [string]: VehicleArchetypeConfig }
+
+-- Comprehensive alias table for all 14 vehicles + legacy names
 local ALIAS_MAP: { [string]: string } = {
 	compact = "Compact",
 	hatchback = "Compact",
+	starter = "Compact",
+	ironhaventurbohatch = "Compact",
+	leoturbohatch = "Compact",
+	turbopocket = "Compact",
+
 	sedan = "Sedan",
+	taxi = "Sedan",
+	streetbruiserv6 = "Sedan",
+	cruiserv8 = "Sedan",
+	cruiserv8sedan = "Sedan",
+
 	muscle = "Muscle",
+	tempestv8muscle = "Muscle",
+	thunderv8muscle = "Muscle",
+	hellfiregt = "Muscle",
+
+	rally = "Rally",
+	frostbiteawdrally = "Rally",
+	rallycar = "Rally",
+	awdrally = "Rally",
+
 	suv = "SUV",
+	sentinel4x4armored = "SUV",
+	titan4x4 = "SUV",
+	titan4x4offroad = "SUV",
+	armoredsuv = "SUV",
+
 	pickup = "Pickup",
+	tundrarammer6x6 = "Pickup",
+	ranchrammer = "Pickup",
+	ranchrammer4x4 = "Pickup",
+	pickup6x6 = "Pickup",
+
 	sports = "Sports",
+	supercar = "Sports",
+	hypercar = "Sports",
+	vortexgthypercar = "Sports",
+	apexgt = "Sports",
+	apexgtsupercar = "Sports",
+
+	van = "Van",
+	armoredvan = "Van",
+	swatvan = "Van",
+	vaultbreakerheavyrig = "Van",
+	boxtruck = "Van",
+
 	monstertruck = "MonsterTruck",
 	monster = "MonsterTruck",
+	glacierxlmonster = "MonsterTruck",
+	crusherxl = "MonsterTruck",
+	crusherxlmonster = "MonsterTruck",
+
+	semitruck = "SemiTruck",
+	semi = "SemiTruck",
+	truck = "SemiTruck",
+	colossalwedgesemi = "SemiTruck",
+	wedgesemi = "SemiTruck",
+
+	dumptruck = "DumpTruck",
+	hauler = "DumpTruck",
+	quarrytitanhauler = "DumpTruck",
+	miningtruck = "DumpTruck",
+
 	bulldozer = "Bulldozer",
-	armoredtank = "Bulldozer",
-	tank = "Bulldozer",
-	boxtruck = "Bulldozer",
-	van = "SUV",
+	dozer = "Bulldozer",
+	goliathtrackeddozer = "Bulldozer",
+
+	wreckercrane = "WreckerCrane",
+	wrecker = "WreckerCrane",
+	crane = "WreckerCrane",
+	ironcladsiegewrecker = "WreckerCrane",
+
+	apexleviathan = "ApexLeviathan",
+	leviathan = "ApexLeviathan",
+	leviathantwintrack = "ApexLeviathan",
+	tank = "ApexLeviathan",
+	armoredtank = "ApexLeviathan",
+
+	cyberhover = "CyberHover",
+	cyberhoverinterceptor = "CyberHover",
+	hoverinterceptor = "CyberHover",
+	hovercar = "CyberHover",
+
+	phantombuggy = "PhantomBuggy",
+	phantomstealthstriker = "PhantomBuggy",
+	phantomstriker = "PhantomBuggy",
+	stealthstriker = "PhantomBuggy",
+
+	goldendozer = "GoldenDozer",
+	goldenbulldozer = "GoldenDozer",
+	sovereign24ksiegedozer = "GoldenDozer",
+	["24kgolddozer"] = "GoldenDozer",
+	golddozer = "GoldenDozer",
+
+	alienmechapc = "AlienMechAPC",
+	xenotechdreadnoughtapc = "AlienMechAPC",
+	xenomechapc = "AlienMechAPC",
+	xenoapc = "AlienMechAPC",
+	alienapc = "AlienMechAPC",
+	mechapc = "AlienMechAPC",
+
+	valkyriebuggy = "ValkyrieBuggy",
+	valkyriereconbuggy = "ValkyrieBuggy",
+	armoredreconbuggy = "ValkyrieBuggy",
+
+	interceptorapc = "InterceptorAPC",
+	vanguard6x6tacticalapc = "InterceptorAPC",
+	vanguardapc = "InterceptorAPC",
+
+	cryohalftrack = "CryoHalftrack",
+	frostbitearmoredhalftrack = "CryoHalftrack",
+	frostbitehalftrack = "CryoHalftrack",
+
+	railguntank = "RailgunTank",
+	aegistwinrailbattletank = "RailgunTank",
+	battletank = "RailgunTank",
+
+	nebulahypercar = "NebulaHypercar",
+	nebulaplasmahypercar = "NebulaHypercar",
+
+	overlordcrawler = "OverlordCrawler",
+	overlordsiegecrawler = "OverlordCrawler",
 }
 
--- Also expose ArmoredTank and Tank directly in Archetypes table for direct indexing
-VehicleCatalog.Archetypes.ArmoredTank = VehicleCatalog.Archetypes.Bulldozer
-VehicleCatalog.Archetypes.Tank = VehicleCatalog.Archetypes.Bulldozer
+VehicleCatalog.Archetypes.ArmoredTank = VehicleCatalog.Archetypes.ApexLeviathan
+VehicleCatalog.Archetypes.Tank = VehicleCatalog.Archetypes.ApexLeviathan
 VehicleCatalog.Vehicles = VehicleCatalog.Archetypes
 
 function VehicleCatalog.ResolveArchetypeId(vehicleType: string?): string
 	if not vehicleType or vehicleType == "" then
 		return "Compact"
 	end
-	if VehicleCatalog.Archetypes[vehicleType] then
-		return VehicleCatalog.Archetypes[vehicleType].Id
+	local direct = VehicleCatalog.Archetypes[vehicleType]
+	if direct then
+		return direct.Id
 	end
 	local lowered = string.lower(vehicleType)
 	if ALIAS_MAP[lowered] then
 		return ALIAS_MAP[lowered]
+	end
+	local stripped = string.lower((string.gsub(vehicleType, "[^%w]", "")))
+	if ALIAS_MAP[stripped] then
+		return ALIAS_MAP[stripped]
+	end
+	if GameConfig and type(GameConfig.ResolveVehicleId) == "function" then
+		local ok, gcId = pcall(GameConfig.ResolveVehicleId, vehicleType)
+		if ok and type(gcId) == "string" and VehicleCatalog.Archetypes[gcId] then
+			return VehicleCatalog.Archetypes[gcId].Id
+		end
 	end
 	return "Compact"
 end
@@ -421,21 +1390,127 @@ function VehicleCatalog.GetConfig(vehicleType: string?): VehicleArchetypeConfig
 	return VehicleCatalog.Archetypes[resolved] or VehicleCatalog.Archetypes.Compact
 end
 
+-- Exact vertical distance from Chassis center down to the bottom of the tires/tracks (+0.05 clearance)
+function VehicleCatalog.GetRideClearance(vehicleType: string?, bulkScale: number?): number
+	local cfg = VehicleCatalog.GetConfig(vehicleType)
+	local scale = math.clamp(tonumber(bulkScale) or 1.0, 0.75, 2.0)
+	local h = cfg.Size.Y * scale
+	local wheelR = cfg.WheelRadius * scale
+	local wheelY = -(cfg.HoverHeight * scale) + wheelR - h * 0.15
+	local tireBottomY = wheelY - wheelR
+	return math.max(-tireBottomY + 0.05, h * 0.5 + 0.12)
+end
+
+-- Resolves PaintIndex (1..16) from GameConfig.PaintPalette first (if available), else Palette.VehiclePaints
+function VehicleCatalog.GetPaintColor(paintIndex: number?, fallback: Color3?): Color3
+	local n = tonumber(paintIndex)
+	if n then
+		local idx = math.floor(n)
+		if GameConfig and type(GameConfig.PaintPalette) == "table" then
+			local entry = GameConfig.PaintPalette[idx]
+			if typeof(entry) == "Color3" then
+				return entry
+			elseif type(entry) == "table" and typeof(entry.Color) == "Color3" then
+				return entry.Color
+			end
+		end
+		local fromPalette = Palette.getVehiclePaint(idx)
+		if fromPalette then
+			return fromPalette
+		end
+	end
+	return fallback or Palette.VehiclePaints[1]
+end
+
+local function normalizeFinishName(rawFinish: any, defaultFinish: string?): string
+	if type(rawFinish) == "number" then
+		local idx = math.floor(rawFinish)
+		if GameConfig and type(GameConfig.Finishes) == "table" and GameConfig.Finishes[idx] then
+			local fId = GameConfig.Finishes[idx].Id
+			if type(fId) == "string" and fId ~= "" then
+				rawFinish = fId
+			end
+		else
+			if idx == 1 then
+				return "Metallic"
+			elseif idx == 2 then
+				return "Gloss"
+			elseif idx == 3 then
+				return "MatteArmor"
+			elseif idx == 4 then
+				return "NeonTrim"
+			end
+		end
+	end
+	if rawFinish == nil or rawFinish == "" then
+		rawFinish = defaultFinish or "Metallic"
+	end
+	local lowered = string.lower(tostring(rawFinish))
+	if lowered == "metallic" or lowered == "metal" then
+		return "Metallic"
+	elseif lowered == "mattearmor" or lowered == "matte_armor" or lowered == "matte" or lowered == "satin" then
+		return "MatteArmor"
+	elseif lowered == "neontrim" or lowered == "neon" or lowered == "neon_trim" then
+		return "NeonTrim"
+	elseif lowered == "gloss" or lowered == "showroom" then
+		return "Gloss"
+	end
+	return "Metallic"
+end
+
+-- Normalizes upgrade levels across 1..5, 1..10, and 1..30 scales into 4 clean, subtle visual stages (0..4):
+--   * nil or <= 0 -> 0 (stock clean silhouette, zero extra parts)
+--   * 1-based levels: Lv.1 -> 0; Lv.2..6 -> 1; Lv.7..14 -> 2; Lv.15..22 -> 3; Lv.23..30 -> 4
+--   * 0-based delta steps (isZeroBased == true): 0 -> 0; 1..4 -> 1..4; 5+ -> scaled 3..4
+local function normalizeUpgradeVisualTier(rawLevel: any, isZeroBased: boolean?): number
+	if rawLevel == nil then
+		return 0
+	end
+	local n = math.floor(tonumber(rawLevel) or 0)
+	if n <= 0 then
+		return 0
+	end
+	if isZeroBased then
+		if n <= 4 then
+			return n
+		end
+		return math.clamp(math.ceil(n * 4 / 29), 1, 4)
+	end
+	local step = n - 1
+	if step <= 0 then
+		return 0
+	elseif step <= 3 then
+		return 1
+	elseif step <= 7 then
+		return 2
+	elseif step <= 16 then
+		return 3
+	else
+		return 4
+	end
+end
+
 function VehicleCatalog.GetRandomTrafficArchetype(rng: Random?): string
 	local r = rng or Random.new()
 	local totalWeight = 0
 	for _, id in ipairs(VehicleCatalog.OrderedIds) do
 		local cfg = VehicleCatalog.Archetypes[id]
-		-- Keep MonsterTruck & Bulldozer rare in regular traffic
-		totalWeight += cfg.SpawnWeight
+		if cfg.SpawnWeight > 0 then
+			totalWeight += cfg.SpawnWeight
+		end
+	end
+	if totalWeight <= 0 then
+		return "Sedan"
 	end
 	local pick = r:NextInteger(1, totalWeight)
 	for _, id in ipairs(VehicleCatalog.OrderedIds) do
 		local cfg = VehicleCatalog.Archetypes[id]
-		if pick <= cfg.SpawnWeight then
-			return id
+		if cfg.SpawnWeight > 0 then
+			if pick <= cfg.SpawnWeight then
+				return id
+			end
+			pick -= cfg.SpawnWeight
 		end
-		pick -= cfg.SpawnWeight
 	end
 	return "Sedan"
 end
@@ -483,18 +1558,18 @@ local function makeWedge(
 	parent: Instance,
 	transparency: number?
 ): WedgePart
-	local wp = Instance.new("WedgePart")
-	wp.Name = name
-	wp.Size = size
-	wp.Color = color
-	wp.Material = material
-	wp.TopSurface = Enum.SurfaceType.Smooth
-	wp.BottomSurface = Enum.SurfaceType.Smooth
-	wp.CanCollide = false
-	wp.Massless = true
-	wp.Transparency = transparency or 0
-	wp.Parent = parent
-	return wp
+	local w = Instance.new("WedgePart")
+	w.Name = name
+	w.Size = size
+	w.Color = color
+	w.Material = material
+	w.TopSurface = Enum.SurfaceType.Smooth
+	w.BottomSurface = Enum.SurfaceType.Smooth
+	w.CanCollide = false
+	w.Massless = true
+	w.Transparency = transparency or 0
+	w.Parent = parent
+	return w
 end
 
 local function weldParts(part0: BasePart, part1: BasePart, c0: CFrame?, c1: CFrame?): Weld
@@ -514,113 +1589,156 @@ local function placeAndWeld(chassis: BasePart, part: BasePart, offsetCFrame: CFr
 	return weldParts(chassis, part, offsetCFrame, CFrame.identity)
 end
 
--- Builds or upgrades the front Ramming Plow / Dozer Blade on a vehicle model
-function VehicleCatalog.AttachRamPlow(model: Model, plowLevel: number, accentColor: Color3?)
+--------------------------------------------------------------------------------
+-- Front Ramming Plow / Dozer Blade / Spiked Wedge Builder (MaterialPalette-styled)
+--------------------------------------------------------------------------------
+function VehicleCatalog.AttachRamPlow(
+	model: Model,
+	plowLevel: number,
+	accentColor: Color3?,
+	isSpikedGadget: boolean?
+)
 	local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
 	if not chassis then
 		return
 	end
 
-	-- Remove any existing plow first
 	local existing = model:FindFirstChild("RamPlow")
 	if existing then
 		existing:Destroy()
 	end
 
-	if plowLevel <= 0 then
-		model:SetAttribute("PlowLevel", 0)
+	if plowLevel <= 0 and not isSpikedGadget then
+		model:SetAttribute("PlowVisualTier", 0)
 		return
 	end
 
-	model:SetAttribute("PlowLevel", plowLevel)
+	local effTier = math.max(plowLevel, if isSpikedGadget then 2 else 1)
+	model:SetAttribute("PlowVisualTier", effTier)
 
 	local plowModel = Instance.new("Model")
 	plowModel.Name = "RamPlow"
 	plowModel.Parent = model
 
+	local vType = VehicleCatalog.ResolveArchetypeId(tostring(model:GetAttribute("VehicleType") or model.Name))
+	local isDozer = (vType == "Bulldozer")
+	local isVeeWedge = (vType == "SemiTruck" or vType == "ApexLeviathan" or vType == "WreckerCrane")
+	local hasSculptedMesh = (model:GetAttribute("HasWODSculptedMesh") == true)
+		or (model:FindFirstChild("WODSculptedBodyMesh") ~= nil)
 	local size = chassis.Size
-	local w = size.X * (1.08 + math.min(plowLevel, 5) * 0.04)
-	local h = math.clamp(size.Y * 0.85, 2.0, 3.6)
-	local frontZ = -(size.Z * 0.5) - 0.85
+	local effW = if hasSculptedMesh then (tonumber(model:GetAttribute("WODMeshWidth")) or size.X) else size.X
+	local effLen = if hasSculptedMesh then (tonumber(model:GetAttribute("WODMeshLength")) or size.Z) else size.Z
+	local w = effW * (if isDozer then (1.14 + math.min(effTier, 4) * 0.03) else (1.03 + math.min(effTier, 4) * 0.03))
+	local h = if isDozer then math.clamp(size.Y * 0.98, 2.7, 4.2) else math.clamp(size.Y * 0.72, 1.55, 2.95)
+	local frontZ = if hasSculptedMesh
+		then -(effLen * 0.5) - (if isDozer then 0.68 else 0.54)
+		else -(size.Z * 0.5) - (if isDozer then 1.25 else 0.76)
 
-	local bladeColor = accentColor or Color3.fromRGB(235, 175, 25)
-	local steelColor = Color3.fromRGB(45, 48, 55)
+	local bladeColor = Palette.realisticPaint(accentColor or Color3.fromRGB(72, 78, 90))
 
-	-- Main heavy curved plow blade (lower angled scoop + upper deflector)
-	local mainBlade = makePart(
-		"PlowBlade",
-		Vector3.new(w, h * 0.68, 0.75),
-		steelColor,
-		Enum.Material.DiamondPlate,
-		plowModel,
-		false,
-		true
-	)
-	placeAndWeld(chassis, mainBlade, CFrame.new(0, -size.Y * 0.12, frontZ) * CFrame.Angles(math.rad(14), 0, 0))
+	if isVeeWedge and not isDozer then
+		-- Angled twin-wing steel V-plow cowcatcher for SemiTruck, WreckerCrane & Leviathan
+		for _, sx in ipairs({ -1, 1 }) do
+			local wing = makeWedge("PlowBlade", Vector3.new(w * 0.52, h * 0.74, 1.15), Palette.Colors.WetMetal, Enum.Material.DiamondPlate, plowModel)
+			Palette.applyDiamondPlate(wing)
+			placeAndWeld(
+				chassis,
+				wing,
+				CFrame.new(sx * (w * 0.23), -size.Y * 0.14, frontZ + 0.16)
+					* CFrame.Angles(0, math.rad(-sx * 20), 0)
+			)
+			local trimBar = makePart("PlowWingTrim", Vector3.new(w * 0.50, 0.20, 0.24), bladeColor, Enum.Material.Metal, plowModel, false, true)
+			Palette.applyVehicleFinish(trimBar, bladeColor, "Metallic")
+			placeAndWeld(
+				chassis,
+				trimBar,
+				CFrame.new(sx * (w * 0.23), -size.Y * 0.14 + h * 0.36, frontZ + 0.20)
+					* CFrame.Angles(0, math.rad(-sx * 20), 0)
+			)
+		end
+		local prowSpine = makeWedge("PlowCenterSpine", Vector3.new(0.46, h * 0.80, 1.45), Palette.Styles.Chrome.Color, Enum.Material.Metal, plowModel)
+		Palette.applyChrome(prowSpine)
+		placeAndWeld(chassis, prowSpine, CFrame.new(0, -size.Y * 0.12, frontZ - 0.18))
+	else
+		-- Curved heavy moldboard blade (lower angled scoop + upper curved deflector)
+		local mainBlade = makePart("PlowBlade", Vector3.new(w, h * 0.62, 0.64), Palette.Colors.WetMetal, Enum.Material.DiamondPlate, plowModel, false, true)
+		Palette.applyDiamondPlate(mainBlade)
+		placeAndWeld(chassis, mainBlade, CFrame.new(0, -size.Y * 0.15, frontZ) * CFrame.Angles(math.rad(12), 0, 0))
 
-	local lowerScoop = makePart(
-		"PlowScoop",
-		Vector3.new(w * 1.02, h * 0.42, 0.85),
-		bladeColor,
-		Enum.Material.Metal,
-		plowModel,
-		false,
-		true
-	)
-	placeAndWeld(chassis, lowerScoop, CFrame.new(0, -size.Y * 0.42, frontZ - 0.45) * CFrame.Angles(math.rad(-28), 0, 0))
+		local upperCurl = makeWedge("PlowUpperDeflector", Vector3.new(w * 0.98, h * 0.22, 0.52), bladeColor, Enum.Material.Metal, plowModel)
+		Palette.applyVehicleFinish(upperCurl, bladeColor, if isDozer then "Metallic" else "MatteArmor")
+		placeAndWeld(chassis, upperCurl, CFrame.new(0, -size.Y * 0.15 + h * 0.38, frontZ + 0.10) * CFrame.Angles(math.rad(-18), math.rad(180), 0))
 
-	-- Side cheek plates to funnel debris outward
+		local lowerScoop = makePart("PlowScoop", Vector3.new(w * 1.01, h * 0.34, 0.72), bladeColor, Enum.Material.Metal, plowModel, false, true)
+		Palette.applyDarkSteel(lowerScoop)
+		placeAndWeld(chassis, lowerScoop, CFrame.new(0, -size.Y * 0.43, frontZ - 0.38) * CFrame.Angles(math.rad(-28), 0, 0))
+	end
+
+	-- Side cheek spill-plates + push struts (+ hydraulic lift cylinders on Bulldozer)
 	for _, sx in ipairs({ -1, 1 }) do
-		local cheek = makePart(
-			"PlowCheek",
-			Vector3.new(0.45, h * 0.75, 1.8),
-			bladeColor,
-			Enum.Material.Metal,
-			plowModel,
-			false,
-			true
-		)
+		local cheek = makePart("PlowCheek", Vector3.new(0.36, h * 0.68, 1.55), bladeColor, Enum.Material.Metal, plowModel, false, true)
+		Palette.applyDarkSteel(cheek)
 		placeAndWeld(
 			chassis,
 			cheek,
-			CFrame.new(sx * (w * 0.5 - 0.15), -size.Y * 0.15, frontZ + 0.1) * CFrame.Angles(0, math.rad(-sx * 18), 0)
+			CFrame.new(sx * (w * 0.5 - 0.14), -size.Y * 0.16, frontZ + 0.10) * CFrame.Angles(0, math.rad(-sx * 15), 0)
 		)
 
-		-- Support push-beams connecting chassis frame to blade
-		local strut = makePart(
-			"PlowStrut",
-			Vector3.new(0.55, 0.55, 2.2),
-			steelColor,
-			Enum.Material.Metal,
-			plowModel,
-			false,
-			true
-		)
-		placeAndWeld(chassis, strut, CFrame.new(sx * (size.X * 0.32), -size.Y * 0.2, frontZ + 0.8))
+		local strut = makePart("PlowStrut", Vector3.new(0.46, 0.46, 2.1), Palette.Colors.DarkSteel, Enum.Material.Metal, plowModel, false, true)
+		Palette.applyDarkSteel(strut)
+		placeAndWeld(chassis, strut, CFrame.new(sx * (size.X * 0.34), -size.Y * 0.24, frontZ + 0.88))
+
+		if isDozer then
+			local cylBarrel = makePart("PlowHydraulicBarrel", Vector3.new(2.1, 0.42, 0.42), Palette.Colors.DarkSteel, Enum.Material.Metal, plowModel, false, true, 0, Enum.PartType.Cylinder)
+			Palette.applyDarkSteel(cylBarrel)
+			placeAndWeld(
+				chassis,
+				cylBarrel,
+				CFrame.new(sx * (size.X * 0.26), size.Y * 0.24, frontZ + 1.42)
+					* CFrame.Angles(math.rad(28), 0, 0)
+					* CFrame.Angles(0, math.rad(90), 0)
+			)
+			local cylRod = makePart("PlowHydraulicRod", Vector3.new(1.45, 0.24, 0.24), Palette.Styles.Chrome.Color, Enum.Material.Metal, plowModel, false, true, 0, Enum.PartType.Cylinder)
+			Palette.applyChrome(cylRod)
+			placeAndWeld(
+				chassis,
+				cylRod,
+				CFrame.new(sx * (size.X * 0.26), size.Y * 0.02, frontZ + 0.60)
+					* CFrame.Angles(math.rad(28), 0, 0)
+					* CFrame.Angles(0, math.rad(90), 0)
+			)
+		end
 	end
 
-	-- Hazard teeth along the bottom edge for higher levels
-	local numTeeth = math.clamp(3 + plowLevel, 4, 8)
+	-- Hardened cutting-edge teeth (+ extra upper breaching spikes when SpikedDozerBlade gadget is equipped!)
+	local numTeeth = math.clamp(3 + effTier, 4, 8)
 	for i = 1, numTeeth do
 		local frac = (i - 0.5) / numTeeth - 0.5
-		local tooth = makePart(
-			"PlowTooth",
-			Vector3.new((w / numTeeth) * 0.55, 0.45, 0.9),
-			Color3.fromRGB(240, 240, 245),
-			Enum.Material.Metal,
-			plowModel,
-			false,
-			true
-		)
+		local toothLen = if isSpikedGadget then 1.15 else 0.78
+		local tooth = makeWedge("PlowTooth", Vector3.new((w / numTeeth) * 0.48, 0.34, toothLen), Palette.Styles.Chrome.Color, Enum.Material.Metal, plowModel)
+		Palette.applyChrome(tooth)
 		placeAndWeld(
 			chassis,
 			tooth,
-			CFrame.new(frac * (w * 0.88), -size.Y * 0.54, frontZ - 0.75) * CFrame.Angles(math.rad(-20), 0, 0)
+			CFrame.new(frac * (w * 0.88), -size.Y * 0.50, frontZ - 0.64) * CFrame.Angles(math.rad(-12), 0, 0)
 		)
+		if isSpikedGadget and (i % 2 == 1) then
+			local spike = makeWedge("SpikedGadgetTooth", Vector3.new(0.28, 0.30, 0.95), Palette.Styles.Chrome.Color, Enum.Material.Metal, plowModel)
+			Palette.applyChrome(spike)
+			placeAndWeld(
+				chassis,
+				spike,
+				CFrame.new(frac * (w * 0.84), -size.Y * 0.12, frontZ - 0.56)
+			)
+		end
 	end
 end
 
--- Attaches or updates all 5 3D visual upgrade tracks (Engine, Armor, Nitro, Plow, Magnet) on a vehicle Model
+--------------------------------------------------------------------------------
+-- 5-Track 3D Visual Upgrades (Levels 1..10 -> 4 Subtle Realistic Stages,
+-- Rear-Mounted Dark Carbon-Steel Nitro, SpikedDozerBlade Gadget Support,
+-- ZERO Front Blue Cylinders, ZERO Double-Blower Clipping)
+--------------------------------------------------------------------------------
 function VehicleCatalog.AttachVisualUpgrades(
 	model: Model,
 	upgrades: {
@@ -629,6 +1747,14 @@ function VehicleCatalog.AttachVisualUpgrades(
 		Nitro: number?,
 		Plow: number?,
 		Magnet: number?,
+		EngineLevel: number?,
+		ArmorLevel: number?,
+		NitroLevel: number?,
+		PlowLevel: number?,
+		MagnetLevel: number?,
+		SpikedDozerBlade: boolean?,
+		PassiveGadget: string?,
+		IsZeroBased: boolean?,
 		AccentColor: Color3?,
 	}?
 )
@@ -638,89 +1764,265 @@ function VehicleCatalog.AttachVisualUpgrades(
 	end
 
 	local upg = upgrades or {}
-	local engineLvl = math.clamp(tonumber(upg.Engine or model:GetAttribute("EngineLevel")) or 0, 0, 5)
-	local armorLvl = math.clamp(tonumber(upg.Armor or model:GetAttribute("ArmorLevel")) or 0, 0, 5)
-	local nitroLvl = math.clamp(tonumber(upg.Nitro or model:GetAttribute("NitroLevel")) or 0, 0, 5)
-	local plowLvl = math.clamp(tonumber(upg.Plow or model:GetAttribute("PlowLevel")) or 0, 0, 5)
-	local magnetLvl = math.clamp(tonumber(upg.Magnet or model:GetAttribute("MagnetLevel")) or 0, 0, 5)
+	local isZeroBased = upg.IsZeroBased == true
+	local vehicleType = VehicleCatalog.ResolveArchetypeId(tostring(model:GetAttribute("VehicleType") or model.Name))
+	local cfg = VehicleCatalog.GetConfig(vehicleType)
+
+	local rawEngine = if upg.Engine ~= nil then upg.Engine elseif upg.EngineLevel ~= nil then upg.EngineLevel else model:GetAttribute("EngineLevel")
+	local rawArmor = if upg.Armor ~= nil then upg.Armor elseif upg.ArmorLevel ~= nil then upg.ArmorLevel else model:GetAttribute("ArmorLevel")
+	local rawNitro = if upg.Nitro ~= nil then upg.Nitro elseif upg.NitroLevel ~= nil then upg.NitroLevel else model:GetAttribute("NitroLevel")
+	local rawPlow = if upg.Plow ~= nil then upg.Plow elseif upg.PlowLevel ~= nil then upg.PlowLevel else model:GetAttribute("PlowLevel")
+	local rawMagnet = if upg.Magnet ~= nil then upg.Magnet elseif upg.MagnetLevel ~= nil then upg.MagnetLevel else model:GetAttribute("MagnetLevel")
+
+	local engineTier = normalizeUpgradeVisualTier(rawEngine, isZeroBased)
+	local armorTier = normalizeUpgradeVisualTier(rawArmor, isZeroBased)
+	local nitroTier = normalizeUpgradeVisualTier(rawNitro, isZeroBased)
+	local plowTier = normalizeUpgradeVisualTier(rawPlow, isZeroBased)
+	local magnetTier = normalizeUpgradeVisualTier(rawMagnet, isZeroBased)
+
+	local gadgetStr = tostring(upg.PassiveGadget or model:GetAttribute("PassiveGadget") or model:GetAttribute("EquippedGadget") or "")
+	local hasSpikedGadget = (upg.SpikedDozerBlade == true)
+		or (model:GetAttribute("SpikedDozerBlade") == true)
+		or (string.find(string.lower(gadgetStr), "spikeddozerblade", 1, true) ~= nil)
+
+	local hasSculptedMesh = (model:GetAttribute("HasWODSculptedMesh") == true)
+		or (model:FindFirstChild("WODSculptedBodyMesh") ~= nil)
+
+	-- Native front wedge/blade vehicles keep their procedural plow geometry when WODSculptedBodyMesh is absent;
+	-- when 3D MeshParts are active (which already have sculpted front blades/bumpers), only attach RamPlow on Lv.2+ or SpikedDozerBlade
+	if not hasSculptedMesh then
+		if cfg.HasBulldozerBlade and plowTier < 2 then
+			plowTier = 2
+		elseif (cfg.HasSemiRig or cfg.HasWreckerBoom or cfg.HasLeviathanArmor) and plowTier < 1 then
+			plowTier = 1
+		end
+	end
 
 	local oldContainer = model:FindFirstChild("VisualUpgradesContainer")
 	if oldContainer then
 		oldContainer:Destroy()
 	end
 
+	-- Toggle Muscle's native hood cowl so upgraded intake replaces rather than double-stacking
+	local hideNativeCowl = (vehicleType == "Muscle" and engineTier >= 1)
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") and desc:GetAttribute("NativeMuscleBlower") == true then
+			desc.Transparency = if hideNativeCowl then 1 else 0
+		end
+	end
+
 	local container = Instance.new("Model")
 	container.Name = "VisualUpgradesContainer"
 	container.Parent = model
 
+	local scale = tonumber(model:GetAttribute("BulkScale")) or 1.0
+	local s = scale
 	local size = chassis.Size
-	local w = size.X
+	local w = if hasSculptedMesh then (tonumber(model:GetAttribute("WODMeshWidth")) or size.X) else size.X
 	local h = size.Y
-	local len = size.Z
-	local accentColor = upg.AccentColor or Color3.fromRGB(255, 195, 45)
+	local len = if hasSculptedMesh then (tonumber(model:GetAttribute("WODMeshLength")) or size.Z) else size.Z
+	local halfH = h * 0.5
+	local halfL = len * 0.5
+	local accentColor = upg.AccentColor or cfg.AccentColor
 
-	-- 1. ENGINE TRACK (Twin-Turbo Supercharger Scoop & Chrome Intake Manifold on Hood)
-	if engineLvl >= 1 then
-		local boostScale = 0.85 + engineLvl * 0.08
-		local blowerBase = makePart(
-			"EngineSuperchargerBlock",
-			Vector3.new(w * 0.34 * boostScale, h * 0.28 * boostScale, len * 0.16),
-			Color3.fromRGB(195, 204, 218),
-			Enum.Material.Metal,
-			container,
-			false,
-			true
-		)
-		placeAndWeld(chassis, blowerBase, CFrame.new(0, h * 0.58, -len * 0.24))
+	local hoodTopY = tonumber(model:GetAttribute("HoodTopY")) or (halfH + h * 0.30)
+	local roofTopY = tonumber(model:GetAttribute("RoofTopY")) or (halfH + h * 0.62)
+	local bodyBottomY = tonumber(model:GetAttribute("BodyBottomY")) or (-halfH + 0.1 * s)
+	local cabFrontZ = tonumber(model:GetAttribute("CabinFrontZ")) or (-len * 0.15)
+	local cabRearZ = tonumber(model:GetAttribute("CabinRearZ")) or (len * 0.11)
+	local rearGlassEndZ = tonumber(model:GetAttribute("RearGlassEndZ")) or (cabRearZ + 1.2 * s)
+	local bedFloorY = tonumber(model:GetAttribute("BedFloorY")) or (halfH + 0.18 * s)
+	local bedFrontZ = tonumber(model:GetAttribute("BedFrontZ")) or (rearGlassEndZ + 0.2 * s)
 
-		local intakeScoop = makePart(
-			"EngineIntakeScoop",
-			Vector3.new(w * 0.38 * boostScale, h * 0.16 * boostScale, len * 0.14),
-			Color3.fromRGB(255, 115, 35),
-			Enum.Material.Neon,
-			container,
-			false,
-			true
-		)
-		placeAndWeld(chassis, intakeScoop, CFrame.new(0, h * 0.74, -len * 0.26))
-	end
+	-- 1. ENGINE TRACK (Subtle satin hood extractors or rear-cab industrial air-cleaners -- NO garish front cylinders)
+	if engineTier >= 1 then
+		local boostScale = 0.88 + engineTier * 0.06
+		local hoodCenterZ = (-halfL * 0.82 + cabFrontZ) * 0.5
+		local isHeavyIndustrial = cfg.HasBulldozerBlade
+			or cfg.HasDumpBed
+			or cfg.HasSemiRig
+			or cfg.HasWreckerBoom
+			or cfg.HasLeviathanArmor
+			or cfg.HasArmoredVanBody
 
-	-- 2. ARMOR TRACK (Heavy Steel Exo-Rollcage & Side Impact Bull-Bars)
-	local roofTopY = h * 0.5 + h * 0.62
-	if armorLvl >= 1 then
-		local armorColor = if armorLvl >= 4 then Color3.fromRGB(235, 190, 50) else Color3.fromRGB(95, 108, 128)
-		for _, sx in ipairs({ -1, 1 }) do
-			local sidePlate = makePart(
-				"ArmorSideBar_" .. tostring(sx),
-				Vector3.new(0.38, h * 0.45, len * 0.58),
-				armorColor,
-				Enum.Material.DiamondPlate,
-				container,
-				false,
-				true
-			)
-			placeAndWeld(chassis, sidePlate, CFrame.new(sx * (w * 0.52), 0.1, 0))
-
-			local roofRail = makePart(
-				"ArmorRoofCage_" .. tostring(sx),
-				Vector3.new(0.24, 0.24, len * 0.34),
-				armorColor,
+		if isHeavyIndustrial then
+			-- Heavy rigs: compact dark-steel twin air-intake canisters tucked BEHIND the cab (never on front hood!)
+			local rearIntakeZ = math.clamp(cabRearZ + 0.65 * s, 0.4 * s, halfL * 0.72)
+			for _, sx in ipairs({ -1, 1 }) do
+				local canister = makePart(
+					"RearAirFilterCanister_" .. tostring(sx),
+					Vector3.new(0.85 * s * boostScale, 0.46 * s, 0.46 * s),
+					Palette.Colors.DarkSteel,
+					Enum.Material.Metal,
+					container,
+					false,
+					true,
+					0,
+					Enum.PartType.Cylinder
+				)
+				Palette.applyCarbonSteel(canister)
+				placeAndWeld(chassis, canister, CFrame.new(sx * (w * 0.30), hoodTopY + 0.26 * s, rearIntakeZ) * CFrame.Angles(0, 0, math.rad(90)))
+			end
+		elseif vehicleType == "Sports" or vehicleType == "Rally" then
+			-- Sports / Rally: low-profile satin gunmetal twin hood aero extractors + rear intercooler core
+			for _, sx in ipairs({ -1, 1 }) do
+				local ventWedge = makeWedge(
+					"EngineAeroExtractor_" .. tostring(sx),
+					Vector3.new(w * 0.15 * boostScale, 0.14 * s, len * 0.15),
+					Palette.Colors.DarkSteel,
+					Enum.Material.Metal,
+					container
+				)
+				Palette.applyCarbonSteel(ventWedge)
+				placeAndWeld(chassis, ventWedge, CFrame.new(sx * (w * 0.21), hoodTopY + 0.05 * s, hoodCenterZ))
+			end
+			local intercooler = makePart(
+				"RearTwinTurboCore",
+				Vector3.new(w * 0.48, 0.28 * s, 0.22 * s),
+				Palette.Styles.Chrome.Color,
 				Enum.Material.Metal,
-				container,
-				false,
-				true
+				container
 			)
-			placeAndWeld(chassis, roofRail, CFrame.new(sx * (w * 0.34), roofTopY + 0.14, 0.0))
+			Palette.applyChrome(intercooler)
+			placeAndWeld(chassis, intercooler, CFrame.new(0, -h * 0.24, halfL * 0.98 + 0.10 * s))
+		elseif vehicleType == "Muscle" then
+			-- Muscle: low-slung satin-carbon cowl induction hood scoop with brushed aluminum intake lip
+			local cowlWedge = makeWedge(
+				"EngineCowlScoop",
+				Vector3.new(w * 0.34 * boostScale, 0.24 * s * boostScale, len * 0.22),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyCarbonSteel(cowlWedge)
+			placeAndWeld(chassis, cowlWedge, CFrame.new(0, hoodTopY + 0.11 * s * boostScale, hoodCenterZ + len * 0.03) * CFrame.Angles(0, math.rad(180), 0))
+
+			local intakeLip = makePart(
+				"EngineIntakeScoop",
+				Vector3.new(w * 0.32 * boostScale, 0.18 * s * boostScale, 0.28 * s),
+				Palette.Styles.Chrome.Color,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyChrome(intakeLip)
+			placeAndWeld(chassis, intakeLip, CFrame.new(0, hoodTopY + 0.10 * s * boostScale, hoodCenterZ - len * 0.07))
+		else
+			-- Compact / Sedan / SUV / Pickup / MonsterTruck: sleek low-profile satin hood heat-extractor scoop
+			local scoopRamp = makeWedge(
+				"EngineCowlRamp",
+				Vector3.new(w * 0.32 * boostScale, 0.18 * s * boostScale, len * 0.16),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyCarbonSteel(scoopRamp)
+			placeAndWeld(chassis, scoopRamp, CFrame.new(0, hoodTopY + 0.08 * s * boostScale, hoodCenterZ + len * 0.03) * CFrame.Angles(0, math.rad(180), 0))
+
+			local scoopGrille = makePart(
+				"EngineIntakeGrille",
+				Vector3.new(w * 0.30 * boostScale, 0.14 * s * boostScale, 0.18 * s),
+				Palette.Styles.Chrome.Color,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyDarkSteel(scoopGrille)
+			placeAndWeld(chassis, scoopGrille, CFrame.new(0, hoodTopY + 0.07 * s * boostScale, hoodCenterZ - len * 0.05))
 		end
 	end
 
-	-- 3. NITRO TRACK (Dual Glowing Liquid-Nitrous Bottles Mounted on Rear Deck)
-	if nitroLvl >= 1 then
+	-- 2. ARMOR TRACK (Sleek dark-gunmetal / diamond-plate side rocker armor & low-profile roof rails)
+	if armorTier >= 1 then
+		local isEliteArmor = armorTier >= 4
 		for _, sx in ipairs({ -1, 1 }) do
+			local sideSlider = makePart(
+				"ArmorSideBar_" .. tostring(sx),
+				Vector3.new(0.24 * s, h * 0.30, len * 0.52),
+				Palette.Colors.WetMetal,
+				Enum.Material.DiamondPlate,
+				container
+			)
+			if isEliteArmor then
+				Palette.applyVehicleFinish(sideSlider, Color3.fromRGB(196, 162, 54), "Metallic")
+			else
+				Palette.applyDiamondPlate(sideSlider)
+			end
+			placeAndWeld(chassis, sideSlider, CFrame.new(sx * (w * 0.502), -h * 0.08, 0))
+
+			if armorTier >= 2 then
+				local roofRail = makePart(
+					"ArmorRoofCage_" .. tostring(sx),
+					Vector3.new(0.16 * s, 0.15 * s, math.max(1.8 * s, (cabRearZ - cabFrontZ) * 0.86)),
+					Palette.Colors.DarkSteel,
+					Enum.Material.Metal,
+					container
+				)
+				if isEliteArmor then
+					Palette.applyVehicleFinish(roofRail, Color3.fromRGB(196, 162, 54), "Metallic")
+				else
+					Palette.applyCarbonSteel(roofRail)
+				end
+				placeAndWeld(chassis, roofRail, CFrame.new(sx * (w * 0.33), roofTopY + 0.08 * s, (cabFrontZ + cabRearZ) * 0.5))
+			end
+		end
+	end
+
+	-- 3. NITRO TRACK (Compact steel-cased dark-carbon auxiliary tanks tucked subtly at the REAR -- NEVER bright blue tubes!)
+	if nitroTier >= 1 then
+		local bottleLen = (1.35 + nitroTier * 0.08) * s
+		local bottleDia = (0.44 + nitroTier * 0.03) * s
+		local mountY: number
+		local mountZ: number
+		local spreadX: number
+		local tiltPitch = 0
+
+		if hasSculptedMesh then
+			-- 3D MeshPart bodies: tuck compact dark-carbon steel canisters cleanly at the rear valance so they remain visible outside the shell
+			mountY = bodyBottomY + math.clamp((roofTopY - bodyBottomY) * 0.28, 0.95 * s, 2.35 * s)
+			mountZ = halfL - bottleDia * 0.16
+			spreadX = w * 0.21
+		elseif cfg.HasTruckBed then
+			-- Pickup & MonsterTruck: tucked low inside the open cargo bed against the rear bulkhead
+			mountY = bedFloorY + bottleDia * 0.62
+			mountZ = math.clamp(bedFrontZ + 1.65 * s, math.max(0.6 * s, cabRearZ + 1.2 * s), halfL - bottleLen * 0.65 - 0.5 * s)
+			spreadX = w * 0.20
+		elseif cfg.HasDumpBed then
+			-- DumpTruck: tucked low under the rear chassis frame rails between the rear wheels
+			mountY = bodyBottomY + bottleDia * 0.60
+			mountZ = math.clamp(halfL - bottleLen * 0.70 - 0.6 * s, 1.5 * s, halfL - 0.9 * s)
+			spreadX = w * 0.22
+		elseif cfg.HasBulldozerBlade or cfg.HasLeviathanArmor or cfg.HasSemiRig or cfg.HasWreckerBoom or cfg.HasArmoredVanBody then
+			-- Bulldozer / Leviathan / Semi / Wrecker / Van: tucked strictly at the REAR counterweight/engine deck (Z > 0!)
+			mountY = halfH - bottleDia * 0.10
+			mountZ = math.clamp(halfL - bottleLen * 0.68 - 0.45 * s, math.max(1.2 * s, cabRearZ + 0.9 * s), halfL - 0.6 * s)
+			spreadX = w * 0.22
+		elseif vehicleType == "SUV" then
+			-- SUV: low-profile dark carbon tanks recessed at the rear of the roof expedition rack
+			mountY = roofTopY + bottleDia * 0.58 + 0.08 * s
+			mountZ = math.clamp(cabRearZ - bottleLen * 0.35, 0.5 * s, halfL - bottleLen * 0.6)
+			spreadX = w * 0.26
+		else
+			-- Compact / Sedan / Muscle / Rally / Sports: compact dark-carbon canisters recessed low at the rear valance/trunk bay
+			mountY = -h * 0.18
+			mountZ = math.clamp(halfL - bottleLen * 0.62 - 0.25 * s, math.max(1.0 * s, cabRearZ + 0.6 * s), halfL - 0.4 * s)
+			spreadX = w * 0.18
+		end
+
+		local cradle = makePart(
+			"NitroMountCradle",
+			Vector3.new(spreadX * 2 + bottleDia * 0.85, 0.12 * s, bottleLen * 0.68),
+			Palette.Colors.DarkSteel,
+			Enum.Material.Metal,
+			container
+		)
+		Palette.applyDarkSteel(cradle)
+		placeAndWeld(chassis, cradle, CFrame.new(0, mountY - bottleDia * 0.44, mountZ))
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local bottleCF = CFrame.new(sx * spreadX, mountY, mountZ) * CFrame.Angles(tiltPitch, math.rad(90), 0)
 			local bottle = makePart(
 				"NitroBottle_" .. tostring(sx),
-				Vector3.new(2.2, 0.85, 0.85),
-				Color3.fromRGB(35, 165, 255),
+				Vector3.new(bottleLen, bottleDia, bottleDia),
+				Palette.Styles.CarbonSteel.Color,
 				Enum.Material.Metal,
 				container,
 				false,
@@ -728,64 +2030,605 @@ function VehicleCatalog.AttachVisualUpgrades(
 				0,
 				Enum.PartType.Cylinder
 			)
-			placeAndWeld(
-				chassis,
-				bottle,
-				CFrame.new(sx * (w * 0.24), h * 0.66, len * 0.32) * CFrame.Angles(0, math.rad(90), math.rad(12))
-			)
+			Palette.applyCarbonSteel(bottle)
+			placeAndWeld(chassis, bottle, bottleCF)
 
-			local glowBand = makePart(
-				"NitroGlowBand_" .. tostring(sx),
-				Vector3.new(0.55, 0.92, 0.92),
-				Color3.fromRGB(95, 230, 255),
-				Enum.Material.Neon,
+			-- Subtle non-blooming brushed steel/slate-cyan pressure collar (zero nuclear neon!)
+			local collar = makePart(
+				"NitroCollarBand_" .. tostring(sx),
+				Vector3.new(bottleLen * 0.16, bottleDia + 0.03 * s, bottleDia + 0.03 * s),
+				Color3.fromRGB(68, 142, 168),
+				Enum.Material.Metal,
 				container,
 				false,
 				true,
 				0,
 				Enum.PartType.Cylinder
 			)
-			placeAndWeld(
-				chassis,
-				glowBand,
-				CFrame.new(sx * (w * 0.24), h * 0.66, len * 0.32) * CFrame.Angles(0, math.rad(90), math.rad(12))
+			collar.Reflectance = 0.16
+			placeAndWeld(chassis, collar, bottleCF)
+
+			local valve = makePart(
+				"NitroValve_" .. tostring(sx),
+				Vector3.new(0.22 * s, bottleDia * 0.34, bottleDia * 0.34),
+				Palette.Styles.Chrome.Color,
+				Enum.Material.Metal,
+				container,
+				false,
+				true,
+				0,
+				Enum.PartType.Cylinder
 			)
+			Palette.applyChrome(valve)
+			placeAndWeld(chassis, valve, CFrame.new(sx * spreadX, mountY, mountZ - bottleLen * 0.52) * CFrame.Angles(0, math.rad(90), 0))
 		end
 	end
 
-	-- 4. PLOW TRACK (Heavy Demolition Wedge Ram Plow on Front Bumper)
-	VehicleCatalog.AttachRamPlow(model, plowLvl, accentColor)
+	-- 4. PLOW TRACK + SPIKED DOZER BLADE PASSIVE GADGET
+	VehicleCatalog.AttachRamPlow(model, plowTier, accentColor, hasSpikedGadget)
 
-	-- 5. MAGNET TRACK (Golden Electromagnetic Cash-Attractor Coil & Halo on Roof)
-	if magnetLvl >= 1 then
-		local magPedestal = makePart(
-			"MagnetPedestal",
-			Vector3.new(0.85, 0.36, 0.85),
-			Color3.fromRGB(45, 52, 65),
-			Enum.Material.Metal,
-			container,
-			false,
-			true
-		)
-		placeAndWeld(chassis, magPedestal, CFrame.new(0, roofTopY + 0.18, 0.2))
+	-- 5. MAGNET TRACK (Sleek Lower-Chassis Electromagnetic Flux Rails with soft non-blooming warm-amber core)
+	if magnetTier >= 1 then
+		local railLen = len * (0.42 + magnetTier * 0.04)
+		local railGlowColor = Palette.Styles.AmberSignal.Color
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			local housing = makePart(
+				"MagnetRailHousing" .. tag,
+				Vector3.new(0.22 * s, 0.18 * s, railLen),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyCarbonSteel(housing)
+			placeAndWeld(chassis, housing, CFrame.new(sx * (w * 0.50 + 0.04 * s), bodyBottomY + 0.15 * s, 0))
 
-		local magHalo = makePart(
-			"MagnetGoldCoil",
-			Vector3.new(0.26, 1.85, 1.85),
-			Color3.fromRGB(255, 215, 40),
-			Enum.Material.Neon,
-			container,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
-		)
-		placeAndWeld(chassis, magHalo, CFrame.new(0, roofTopY + 0.38, 0.2) * CFrame.Angles(0, 0, math.rad(90)))
+			local fluxStrip = makePart(
+				"MagnetFluxRail" .. tag,
+				Vector3.new(0.07 * s, 0.08 * s, railLen * 0.90),
+				railGlowColor,
+				Enum.Material.Neon,
+				container
+			)
+			placeAndWeld(chassis, fluxStrip, CFrame.new(sx * (w * 0.50 + 0.14 * s), bodyBottomY + 0.15 * s, 0))
+		end
+
+		if plowTier == 0 and not hasSpikedGadget then
+			local frontHousing = makePart(
+				"MagnetFrontCoreHousing",
+				Vector3.new(w * 0.58, 0.16 * s, 0.24 * s),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				container
+			)
+			Palette.applyCarbonSteel(frontHousing)
+			placeAndWeld(chassis, frontHousing, CFrame.new(0, bodyBottomY + 0.12 * s, -halfL * 0.98 - 0.18 * s))
+
+			local frontCore = makePart(
+				"MagnetFrontFluxCore",
+				Vector3.new(w * 0.50, 0.07 * s, 0.08 * s),
+				railGlowColor,
+				Enum.Material.Neon,
+				container
+			)
+			placeAndWeld(chassis, frontCore, CFrame.new(0, bodyBottomY + 0.12 * s, -halfL * 0.98 - 0.28 * s))
+		end
 	end
 end
 
--- Builds a standalone 3D preview model for any of the 5 upgrade tracks (Engine, Armor, Nitro, Plow, Magnet)
--- or a full upgraded vehicle preview if passed a vehicle archetype + upgrades table.
+--------------------------------------------------------------------------------
+-- Live Customization Engine (Paint 1..16, Finish 1..4, Rims 1..6, Underglow 0..5)
+--------------------------------------------------------------------------------
+VehicleCatalog.CustomWheelStyles = {
+	[1] = { Index = 1, Name = "Stock Alloy", Color = Color3.fromRGB(202, 210, 222), Material = Enum.Material.Metal, Reflectance = 0.24 },
+	[2] = { Index = 2, Name = "Carbon Black", Color = Color3.fromRGB(36, 40, 48), Material = Enum.Material.Metal, Reflectance = 0.14 },
+	[3] = { Index = 3, Name = "24K Gold", Color = Color3.fromRGB(255, 204, 42), Material = Enum.Material.Metal, Reflectance = 0.34 },
+	[4] = { Index = 4, Name = "Neon Cyan", Color = Color3.fromRGB(40, 228, 255), Material = Enum.Material.Neon, Reflectance = 0.0 },
+	[5] = { Index = 5, Name = "Crimson Blaze", Color = Color3.fromRGB(242, 46, 62), Material = Enum.Material.Metal, Reflectance = 0.22 },
+	[6] = { Index = 6, Name = "Emerald Plasma", Color = Color3.fromRGB(46, 238, 116), Material = Enum.Material.Neon, Reflectance = 0.0 },
+}
+
+local function resolveCustomWheelColor(rimIndex: number): (Color3, number)
+	local wheelEntry = VehicleCatalog.CustomWheelStyles[rimIndex]
+	if wheelEntry then
+		local refl = if rimIndex == 3 then 0.28 elseif rimIndex == 4 or rimIndex == 6 then 0.18 else 0.12
+		return wheelEntry.Color, refl
+	end
+	local palEntry = Palette.RimStyles and Palette.RimStyles[rimIndex]
+	if palEntry and palEntry.Style then
+		return palEntry.Style.Color, palEntry.Style.Reflectance
+	end
+	return Color3.fromRGB(202, 210, 222), 0.16
+end
+
+local function clearMeshTextureForClearcoat(part: BasePart)
+	if part:IsA("MeshPart") then
+		pcall(function()
+			local existingSA = part:FindFirstChildOfClass("SurfaceAppearance")
+			if existingSA then
+				existingSA:Destroy()
+			end
+		end)
+		pcall(function()
+			part.TextureID = ""
+		end)
+	end
+end
+
+local function applyMeshSurfaceTint(part: BasePart, tintColor: Color3, lerpAlpha: number)
+	local blended = Color3.new(1, 1, 1):Lerp(tintColor, math.clamp(lerpAlpha, 0, 1))
+	clearMeshTextureForClearcoat(part)
+	part.Color = blended
+end
+
+local function resolveRimStyle(rimIndex: number): Palette.Style?
+	if GameConfig and type(GameConfig.RimPalette) == "table" then
+		local entry = GameConfig.RimPalette[rimIndex]
+		if type(entry) == "table" and typeof(entry.Color) == "Color3" then
+			local mat = if typeof(entry.Material) == "EnumItem" then entry.Material else Enum.Material.Metal
+			local refl = if mat == Enum.Material.Neon then 0.0 else (tonumber(entry.Reflectance) or 0.24)
+			return {
+				Material = mat,
+				Color = if mat == Enum.Material.Neon then Palette.desaturate(Palette.darken(entry.Color, 0.80), 0.15) else entry.Color,
+				Reflectance = refl,
+			}
+		end
+	end
+	return nil
+end
+
+local function resolveUnderglowColor(underglowIndex: number): Color3?
+	if underglowIndex <= 0 then
+		return nil
+	end
+	if GameConfig and type(GameConfig.UnderglowPalette) == "table" then
+		for _, opt in ipairs(GameConfig.UnderglowPalette) do
+			if type(opt) == "table" and opt.Index == underglowIndex and opt.Enabled ~= false and typeof(opt.Color) == "Color3" then
+				return Palette.darken(opt.Color, 0.84)
+			end
+		end
+	end
+	return Palette.getUnderglowColor(underglowIndex)
+end
+
+function VehicleCatalog.ApplyCustomization(model: Model, opts: CustomizationOptions?)
+	if not model then
+		return
+	end
+	local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
+	if not chassis then
+		return
+	end
+
+	local cOpts: CustomizationOptions = opts or {}
+	local vehicleType = VehicleCatalog.ResolveArchetypeId(tostring(model:GetAttribute("VehicleType") or model.Name))
+	local cfg = VehicleCatalog.GetConfig(vehicleType)
+
+	local paintIndex = tonumber(cOpts.PaintIndex)
+	if paintIndex == nil then
+		paintIndex = tonumber(model:GetAttribute("PaintIndex") or model:GetAttribute("VehiclePaintIndex"))
+	end
+	local baseColor: Color3
+	if paintIndex and paintIndex >= 1 then
+		baseColor = VehicleCatalog.GetPaintColor(paintIndex, cOpts.PrimaryColor or cfg.PrimaryColor)
+	elseif typeof(cOpts.PrimaryColor) == "Color3" then
+		baseColor = cOpts.PrimaryColor
+	else
+		local saved = model:GetAttribute("CustomPrimaryColor")
+		baseColor = if typeof(saved) == "Color3" then saved else cfg.PrimaryColor
+	end
+
+	local finish = normalizeFinishName(
+		if cOpts.Finish ~= nil then cOpts.Finish else (model:GetAttribute("Finish") or model:GetAttribute("VehicleFinish")),
+		cfg.DefaultFinish
+	)
+	local rimIndex = math.clamp(
+		math.floor(tonumber(if cOpts.RimIndex ~= nil then cOpts.RimIndex else (model:GetAttribute("RimIndex") or model:GetAttribute("VehicleRimIndex"))) or 1),
+		1,
+		6
+	)
+	local underglowIndex = math.clamp(
+		math.floor(tonumber(if cOpts.UnderglowIndex ~= nil then cOpts.UnderglowIndex else (model:GetAttribute("UnderglowIndex") or model:GetAttribute("VehicleUnderglowIndex"))) or 0),
+		0,
+		5
+	)
+
+	local resolvedPaintIdx = if paintIndex then math.clamp(math.floor(paintIndex), 0, 16) else 0
+	model:SetAttribute("PaintIndex", resolvedPaintIdx)
+	model:SetAttribute("VehiclePaintIndex", resolvedPaintIdx)
+	model:SetAttribute("CustomPrimaryColor", baseColor)
+	model:SetAttribute("Finish", finish)
+	model:SetAttribute("VehicleFinish", finish)
+	model:SetAttribute("RimIndex", rimIndex)
+	model:SetAttribute("VehicleRimIndex", rimIndex)
+	model:SetAttribute("UnderglowIndex", underglowIndex)
+	model:SetAttribute("VehicleUnderglowIndex", underglowIndex)
+
+	-- Soft non-blooming LED trim colour for "NeonTrim" finish (capped brightness so it never nuclear-blooms!)
+	local hHue, hSat, _ = baseColor:ToHSV()
+	local neonTrimColor = if hSat > 0.22
+		then Color3.fromHSV(hHue, math.clamp(hSat * 0.78, 0.45, 0.85), 0.78)
+		else Palette.darken(cfg.AccentColor, 0.82)
+
+	local customRimStyle = resolveRimStyle(rimIndex)
+
+	-- Clearcoat metallic finish helper (lifts sheen & avoids flat matte plastic look)
+	local function applyVehicleClearcoat(part: BasePart, color: Color3, fin: string): BasePart
+		Palette.applyVehicleFinish(part, color, fin)
+		local f = string.lower(fin)
+		if f == "metallic" or f == "metal" then
+			part.Material = Enum.Material.Metal
+			part.Reflectance = 0.28
+		elseif f == "mattearmor" or f == "matte_armor" or f == "matte" or f == "satin" then
+			part.Material = Enum.Material.Metal
+			part.Reflectance = 0.08
+		elseif f == "neontrim" or f == "neon_trim" or f == "neon" then
+			part.Material = Enum.Material.Metal
+			part.Reflectance = 0.24
+		else
+			-- Gloss clearcoat
+			part.Material = Enum.Material.Metal
+			part.Reflectance = 0.22
+		end
+		return part
+	end
+
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			if desc:GetAttribute("WODBodyMesh") == true then
+				local isNeutral = desc:GetAttribute("WODNeutralTexture") == true
+				local defaultTint = desc:GetAttribute("WODDefaultTint")
+				local origColAttr = desc:GetAttribute("WODOrigColor")
+				local origCol = if typeof(origColAttr) == "Color3" then origColAttr else Color3.fromRGB(163, 162, 165)
+				local isGoldenDozer = (vehicleType == "GoldenDozer")
+				local isPhantomBuggy = (vehicleType == "PhantomBuggy")
+
+				local targetMeshColor: Color3
+				if resolvedPaintIdx >= 2 then
+					targetMeshColor = Palette.realisticPaint(baseColor)
+				elseif isGoldenDozer then
+					targetMeshColor = Color3.fromRGB(238, 188, 56)
+				elseif isPhantomBuggy then
+					targetMeshColor = Color3.fromRGB(26, 30, 38)
+				elseif isNeutral then
+					targetMeshColor = Palette.realisticPaint(baseColor)
+				elseif typeof(defaultTint) == "Color3" then
+					targetMeshColor = defaultTint
+				else
+					targetMeshColor = origCol
+				end
+
+				local shouldTintClearcoat = isNeutral
+					or (resolvedPaintIdx >= 2)
+					or (typeof(defaultTint) == "Color3")
+					or isGoldenDozer
+					or isPhantomBuggy
+
+				local meshMat: Enum.Material = if isGoldenDozer
+					then Enum.Material.Metal
+					elseif shouldTintClearcoat
+					then (if finish == "Gloss" then Enum.Material.SmoothPlastic else Enum.Material.Metal)
+					else Enum.Material.SmoothPlastic
+
+				local meshRefl = if isGoldenDozer and resolvedPaintIdx <= 1
+					then 0.28
+					elseif finish == "MatteArmor"
+					then 0.12
+					elseif finish == "Gloss"
+					then 0.22
+					elseif finish == "NeonTrim"
+					then 0.20
+					else 0.20
+
+				if desc:GetAttribute("RebirthGoldApplied") == true then
+					if shouldTintClearcoat then
+						clearMeshTextureForClearcoat(desc)
+					end
+					desc:SetAttribute("RebirthRestColor", targetMeshColor)
+					desc:SetAttribute("RebirthRestMaterial", meshMat.Name)
+					desc:SetAttribute("RebirthRestReflectance", meshRefl)
+				else
+					if shouldTintClearcoat then
+						clearMeshTextureForClearcoat(desc)
+					elseif desc:IsA("MeshPart") then
+						pcall(function()
+							local existingSA = desc:FindFirstChildOfClass("SurfaceAppearance")
+							if existingSA then
+								existingSA:Destroy()
+							end
+						end)
+					end
+					desc.Color = targetMeshColor
+					desc.Material = meshMat
+					desc.Reflectance = meshRefl
+				end
+			elseif desc:GetAttribute("WODAlloyWheel") == true then
+				local wheelCol, wheelRefl = resolveCustomWheelColor(rimIndex)
+				local alpha = if rimIndex <= 1 then 0.94 elseif rimIndex == 2 then 0.90 else 0.94
+				desc.Material = Enum.Material.Metal
+				desc.Reflectance = math.clamp(wheelRefl, 0.14, 0.28)
+				applyMeshSurfaceTint(desc, wheelCol, alpha)
+			elseif desc:GetAttribute("BodyPaint") == true then
+				if desc:GetAttribute("RebirthGoldApplied") == true then
+					local toned = Palette.realisticPaint(baseColor)
+					desc:SetAttribute("RebirthRestColor", toned)
+					desc:SetAttribute("RebirthRestMaterial", "Metal")
+					desc:SetAttribute("RebirthRestReflectance", if finish == "MatteArmor" then 0.08 elseif finish == "Metallic" then 0.28 elseif finish == "NeonTrim" then 0.24 else 0.22)
+				else
+					applyVehicleClearcoat(desc, baseColor, finish)
+				end
+			elseif desc:GetAttribute("NeonTrimCandidate") == true then
+				if finish == "NeonTrim" then
+					desc.Material = Enum.Material.Neon
+					desc.Color = neonTrimColor
+					desc.Reflectance = 0
+				elseif desc:GetAttribute("AlwaysNeon") == true then
+					desc.Material = Enum.Material.Neon
+					desc.Color = Palette.darken(cfg.AccentColor, 0.82)
+					desc.Reflectance = 0
+				else
+					local trimKind = tostring(desc:GetAttribute("RestTrimKind") or "DarkSteel")
+					if trimKind == "Chrome" then
+						Palette.applyChrome(desc)
+					else
+						desc.Material = Enum.Material.Metal
+						desc.Color = Color3.fromRGB(42, 46, 54)
+						desc.Reflectance = 0.12
+					end
+				end
+			elseif desc:GetAttribute("VehicleRim") == true or desc:GetAttribute("VehicleSpoke") == true then
+				if customRimStyle then
+					Palette.apply(desc, customRimStyle)
+				else
+					Palette.applyRimStyle(desc, rimIndex)
+				end
+			end
+		end
+	end
+
+	-- 3D Roof Personalization Kits & 3D Custom Alloy Wheels (active when HasWODSculptedMesh == true & WODMeshTemplates exists)
+	local bulkScale = math.clamp(tonumber(model:GetAttribute("BulkScale")) or 1.0, 0.75, 2.0)
+	local hasSculptedMeshAttr = (model:GetAttribute("HasWODSculptedMesh") == true)
+	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
+
+	while true do
+		local oldRoofKit = model:FindFirstChild("WODCustomRoofKit")
+		if not oldRoofKit then
+			break
+		end
+		oldRoofKit:Destroy()
+	end
+
+	for _, child in ipairs(model:GetChildren()) do
+		if child:IsA("BasePart") and string.sub(child.Name, 1, 16) == "WODCustomRimCap_" then
+			child:Destroy()
+		end
+	end
+
+	local meshW = tonumber(model:GetAttribute("WODMeshWidth")) or (cfg.Size.X * bulkScale)
+	local meshH = tonumber(model:GetAttribute("WODMeshHeight")) or (cfg.Size.Y * bulkScale)
+	local meshL = tonumber(model:GetAttribute("WODMeshLength")) or (cfg.Size.Z * bulkScale)
+	local wheelR = cfg.WheelRadius * bulkScale
+	local wheelDia = wheelR * 2
+	local fallbackWheelY = -(cfg.HoverHeight * bulkScale) + wheelR - (cfg.Size.Y * bulkScale) * 0.15
+	local tireBottomY = tonumber(model:GetAttribute("TireBottomY")) or (fallbackWheelY - wheelR)
+	local roofTopY = tonumber(model:GetAttribute("RoofTopY")) or (tireBottomY + meshH)
+
+	if hasSculptedMeshAttr and meshTemplates ~= nil then
+		-- Hide Rally's native procedural wing when a 3D Roof Kit is bolted on so wings never double-stack
+		local hideNativeRallyWing = (finish ~= "Metallic")
+		for _, rPartName in ipairs({ "RallyWingUpper", "RallyWingLower", "RallyWingSidePlate_-1", "RallyWingSidePlate_1" }) do
+			local rp = model:FindFirstChild(rPartName)
+			if rp and rp:IsA("BasePart") then
+				rp.Transparency = if hideNativeRallyWing then 1 else 0
+			end
+		end
+
+		-- 1. 3D Roof / Body Personalization Kits mapped to canonical Finish IDs ("Metallic", "Gloss", "MatteArmor", "NeonTrim")
+		local kitTemplateName: string? = nil
+		local kitSize: Vector3? = nil
+		local kitOffset: CFrame? = nil
+		local kitMarkerCount = 0
+
+		if finish == "Gloss" then
+			kitTemplateName = "Kit_RacingSpoilerWing"
+			kitSize = Vector3.new(meshW * 0.76, 1.35 * bulkScale, 1.75 * bulkScale)
+			kitOffset = CFrame.new(0, roofTopY + 0.42 * bulkScale, meshL * 0.30)
+			kitMarkerCount = 0
+		elseif finish == "MatteArmor" then
+			kitTemplateName = "Kit_BattleArmorRack"
+			kitSize = Vector3.new(meshW * 0.70, 1.25 * bulkScale, meshL * 0.32)
+			kitOffset = CFrame.new(0, roofTopY + 0.45 * bulkScale, -meshL * 0.02)
+			kitMarkerCount = 1
+		elseif finish == "NeonTrim" then
+			kitTemplateName = "Kit_TwinRocketBoosters"
+			kitSize = Vector3.new(meshW * 0.64, 1.45 * bulkScale, meshL * 0.28)
+			kitOffset = CFrame.new(0, roofTopY + 0.52 * bulkScale, meshL * 0.08) * CFrame.Angles(0, math.rad(180), 0)
+			kitMarkerCount = 2
+		end
+
+		if kitTemplateName and kitSize and kitOffset then
+			local tpl = meshTemplates:FindFirstChild(kitTemplateName)
+			if tpl and tpl:IsA("BasePart") then
+				local roofKit = tpl:Clone()
+				roofKit.Name = "WODCustomRoofKit"
+				roofKit.Size = kitSize
+				roofKit.Anchored = chassis.Anchored
+				roofKit.CanCollide = false
+				roofKit.CanQuery = false
+				roofKit.CanTouch = false
+				roofKit.Massless = true
+				roofKit.CastShadow = false
+				roofKit.CFrame = chassis.CFrame * kitOffset
+				roofKit:SetAttribute("BaseC0", kitOffset)
+				for mIdx = 1, kitMarkerCount do
+					local marker = Instance.new("Attachment")
+					marker.Name = "KitMountNode_" .. tostring(mIdx)
+					marker.Parent = roofKit
+				end
+				roofKit.Parent = model
+				if not chassis.Anchored then
+					placeAndWeld(chassis, roofKit, kitOffset)
+				end
+			end
+		end
+
+		-- 2. Visible 3D Custom Alloy Wheels (rimIndex 1..6) across wheeled non-hover playable vehicles
+		--    * Vehicles with UseAlloyWheels already have spinning Wheel*_SportAlloy tinted via WODAlloyWheel = true (skip duplicate cap).
+		--    * Vehicles with UseOffroadWheels preserve their dark treaded Wheel_OffroadTreadTire texture at stock rimIndex == 1,
+		--      and mount a compact recessed center beadlock hub rim (0.48x diameter) when rimIndex >= 2!
+		local hasDedicatedAlloyWheels = (model:FindFirstChild("WheelFL_SportAlloy") ~= nil)
+		local hasDedicatedOffroadWheels = (model:FindFirstChild("WheelFL_OffroadTreadTire") ~= nil)
+		local wheelTpl = meshTemplates:FindFirstChild("Wheel_SportAlloy")
+		local shouldMountRimCap = (not hasDedicatedAlloyWheels)
+			and (if hasDedicatedOffroadWheels then (rimIndex >= 2) else (rimIndex >= 1))
+		if shouldMountRimCap and wheelTpl and wheelTpl:IsA("BasePart") and not cfg.HasTracks and not cfg.HasCyberHoverPods then
+			local capDiaScale = if hasDedicatedOffroadWheels then 0.48 else 0.72
+			local capThick = if hasDedicatedOffroadWheels then (0.18 * bulkScale) else (0.28 * bulkScale)
+			local capSize = Vector3.new(wheelDia * capDiaScale, wheelDia * capDiaScale, capThick)
+			local outerAbsX = if hasDedicatedOffroadWheels then (meshW * 0.5 + 0.05 * bulkScale) else (meshW * 0.5 - 0.05)
+			local wheelCol, wheelRefl = resolveCustomWheelColor(rimIndex)
+			local tintAlpha = if rimIndex == 2 then 0.90 else 0.94
+			local fallbackWbZ = math.min(cfg.WheelbaseOffsetZ * bulkScale, meshL * 0.355)
+			local fallbackCenterY = tireBottomY + wheelR
+
+			local rimCapSpecs = {
+				{ Suffix = "FL", Side = -1, IsFront = true },
+				{ Suffix = "FR", Side = 1, IsFront = true },
+				{ Suffix = "RL", Side = -1, IsFront = false },
+				{ Suffix = "RR", Side = 1, IsFront = false },
+			}
+			if model:FindFirstChild("WheelML") ~= nil and model:FindFirstChild("WheelMR") ~= nil then
+				table.insert(rimCapSpecs, { Suffix = "ML", Side = -1, IsFront = false })
+				table.insert(rimCapSpecs, { Suffix = "MR", Side = 1, IsFront = false })
+			end
+
+			for _, rSpec in ipairs(rimCapSpecs) do
+				local rimCap = wheelTpl:Clone()
+				rimCap.Name = "WODCustomRimCap_" .. rSpec.Suffix
+				rimCap.Size = capSize
+				rimCap.Anchored = chassis.Anchored
+				rimCap.CanCollide = false
+				rimCap.CanQuery = false
+				rimCap.CanTouch = false
+				rimCap.Massless = true
+				rimCap.CastShadow = false
+				rimCap.Material = Enum.Material.Metal
+				rimCap.Reflectance = math.clamp(wheelRefl, 0.14, 0.28)
+				applyMeshSurfaceTint(rimCap, wheelCol, tintAlpha)
+
+				local targetX = rSpec.Side * outerAbsX
+				local wheelPart = model:FindFirstChild("Wheel" .. rSpec.Suffix)
+				if wheelPart and wheelPart:IsA("BasePart") then
+					local wheelBaseX = tonumber(wheelPart:GetAttribute("BaseX")) or chassis.CFrame:PointToObjectSpace(wheelPart.Position).X
+					local localDx = targetX - wheelBaseX
+					local capOffset = CFrame.new(localDx, 0, 0) * CFrame.Angles(0, math.rad(90 * rSpec.Side), 0)
+					rimCap.CFrame = wheelPart.CFrame * capOffset
+					rimCap.Parent = model
+					if not chassis.Anchored and not wheelPart.Anchored then
+						weldParts(wheelPart, rimCap, capOffset, CFrame.identity)
+					end
+				else
+					local fallbackZ = if rSpec.IsFront then -fallbackWbZ else fallbackWbZ
+					local fallbackOffset = CFrame.new(targetX, fallbackCenterY, fallbackZ) * CFrame.Angles(0, math.rad(90 * rSpec.Side), 0)
+					rimCap.CFrame = chassis.CFrame * fallbackOffset
+					rimCap:SetAttribute("BaseC0", fallbackOffset)
+					rimCap.Parent = model
+					if not chassis.Anchored then
+						placeAndWeld(chassis, rimCap, fallbackOffset)
+					end
+				end
+			end
+		end
+	end
+
+	-- 3. Underglow Neon Bars, Visible 3D Floor Halo ("WODUnderglowFloorHalo") + downward PointLight
+	local oldBarL = model:FindFirstChild("UnderglowNeonBarL")
+	if oldBarL then
+		oldBarL:Destroy()
+	end
+	local oldBarR = model:FindFirstChild("UnderglowNeonBarR")
+	if oldBarR then
+		oldBarR:Destroy()
+	end
+	local oldHalo = model:FindFirstChild("WODUnderglowFloorHalo")
+	if oldHalo then
+		oldHalo:Destroy()
+	end
+	local oldAtt = chassis:FindFirstChild("UnderglowLightAttachment")
+	if oldAtt then
+		oldAtt:Destroy()
+	end
+
+	local glowColor = resolveUnderglowColor(underglowIndex)
+	if underglowIndex >= 1 and glowColor then
+		local scale = bulkScale
+		local hasSculptedMesh = hasSculptedMeshAttr or (model:FindFirstChild("WODSculptedBodyMesh") ~= nil)
+		local effW = if hasSculptedMesh then meshW else chassis.Size.X
+		local effLen = if hasSculptedMesh then meshL else chassis.Size.Z
+		local bodyBottomY = tonumber(model:GetAttribute("BodyBottomY")) or (-chassis.Size.Y * 0.5 + 0.1 * scale)
+		local tireBottomAttr = tonumber(model:GetAttribute("TireBottomY"))
+		local barLen = effLen * 0.62
+		local barX = effW * 0.41
+		local barY = if hasSculptedMesh and tireBottomAttr
+			then math.max(bodyBottomY - 0.02 * scale, tireBottomAttr + 0.12 * scale)
+			else (bodyBottomY - 0.04 * scale)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local barName = if sx < 0 then "UnderglowNeonBarL" else "UnderglowNeonBarR"
+			local barOffset = CFrame.new(sx * barX, barY, 0)
+			local bar = makePart(barName, Vector3.new(0.16 * scale, 0.07 * scale, barLen), glowColor, Enum.Material.Neon, model, false, true)
+			bar.Anchored = chassis.Anchored
+			bar.CanQuery = false
+			bar.CanTouch = false
+			bar.CastShadow = false
+			bar.CFrame = chassis.CFrame * barOffset
+			bar:SetAttribute("BaseC0", barOffset)
+			if not chassis.Anchored then
+				placeAndWeld(chassis, bar, barOffset)
+			end
+		end
+
+		local haloOffset = CFrame.new(0, tireBottomY + 0.05, 0) * CFrame.Angles(0, 0, math.rad(90))
+		local floorHalo = makePart(
+			"WODUnderglowFloorHalo",
+			Vector3.new(0.06, effW * 1.18, effLen * 0.92),
+			glowColor,
+			Enum.Material.Neon,
+			model,
+			false,
+			true,
+			0.38,
+			Enum.PartType.Cylinder
+		)
+		floorHalo.Anchored = chassis.Anchored
+		floorHalo.CanQuery = false
+		floorHalo.CanTouch = false
+		floorHalo.CastShadow = false
+		floorHalo.CFrame = chassis.CFrame * haloOffset
+		floorHalo:SetAttribute("BaseC0", haloOffset)
+		if not chassis.Anchored then
+			placeAndWeld(chassis, floorHalo, haloOffset)
+		end
+
+		local att = Instance.new("Attachment")
+		att.Name = "UnderglowLightAttachment"
+		att.Position = Vector3.new(0, barY - 0.14 * scale, 0)
+		att.Parent = chassis
+
+		local pt = Instance.new("PointLight")
+		pt.Name = "UnderglowPointLight"
+		pt.Color = glowColor
+		pt.Range = 14 * scale
+		pt.Brightness = 1.35
+		pt.Shadows = false
+		pt.Parent = att
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Standalone 3D Upgrade Shop Preview Builder
+--------------------------------------------------------------------------------
 function VehicleCatalog.BuildUpgradePreviewModel(
 	trackOrVehicle: string?,
 	levelOrOptions: any,
@@ -797,21 +2640,14 @@ function VehicleCatalog.BuildUpgradePreviewModel(
 
 	local track = tostring(trackOrVehicle or "Engine")
 	local lowered = string.lower(track)
-	local level = math.clamp(tonumber(levelOrOptions) or 1, 1, 5)
-	local accent = accentColorOpt or Color3.fromRGB(255, 195, 45)
+	local level = math.clamp(tonumber(levelOrOptions) or 1, 1, 10)
+	local accent = accentColorOpt or Color3.fromRGB(224, 178, 48)
 
 	local model = Instance.new("Model")
 	model.Name = "UpgradePreview_" .. track
 
-	local root = makePart(
-		"PreviewRoot",
-		Vector3.new(3.2, 0.35, 3.2),
-		Color3.fromRGB(28, 32, 42),
-		Enum.Material.Metal,
-		model,
-		false,
-		true
-	)
+	local root = makePart("PreviewRoot", Vector3.new(3.2, 0.35, 3.2), Palette.Colors.DarkSteel, Enum.Material.Metal, model, false, true)
+	Palette.applyDarkSteel(root)
 	root.Anchored = true
 	root.CFrame = CFrame.identity
 	model.PrimaryPart = root
@@ -831,109 +2667,65 @@ function VehicleCatalog.BuildUpgradePreviewModel(
 	end
 
 	if lowered == "engine" then
-		addPreviewPart(
-			"EngineBlock",
-			Vector3.new(2.2, 1.2, 2.6),
-			Color3.fromRGB(185, 195, 210),
-			Enum.Material.Metal,
-			CFrame.new(0, 0.75, 0)
-		)
-		addPreviewPart(
-			"SuperchargerBlower",
-			Vector3.new(1.6, 0.65, 1.8),
-			Color3.fromRGB(220, 226, 236),
-			Enum.Material.Metal,
-			CFrame.new(0, 1.65, 0)
-		)
-		addPreviewPart(
-			"TurboIntakeGlow",
-			Vector3.new(1.4, 0.32, 0.35),
-			Color3.fromRGB(255, 110, 30),
-			Enum.Material.Neon,
-			CFrame.new(0, 1.68, -0.82)
-		)
+		local block = addPreviewPart("EngineBlock", Vector3.new(2.2, 1.2, 2.6), Palette.Styles.Chrome.Color, Enum.Material.Metal, CFrame.new(0, 0.75, 0))
+		Palette.applyChrome(block)
+		local cowl = addPreviewPart("CowlScoop", Vector3.new(1.6, 0.55, 1.9), Palette.Styles.CarbonSteel.Color, Enum.Material.Metal, CFrame.new(0, 1.60, 0))
+		Palette.applyCarbonSteel(cowl)
+		addPreviewPart("TurboIntakeLip", Vector3.new(1.4, 0.28, 0.30), Palette.Styles.Chrome.Color, Enum.Material.Metal, CFrame.new(0, 1.62, -0.84))
 	elseif lowered == "armor" then
-		local armorColor = if level >= 4 then Color3.fromRGB(235, 190, 50) else Color3.fromRGB(95, 108, 128)
-		addPreviewPart(
-			"ArmorCenterShield",
-			Vector3.new(2.8, 1.5, 0.45),
-			armorColor,
-			Enum.Material.DiamondPlate,
-			CFrame.new(0, 0.95, 0)
-		)
+		local armorColor = if level >= 7 then Color3.fromRGB(214, 172, 48) else Color3.fromRGB(78, 86, 100)
+		local shield = addPreviewPart("ArmorCenterShield", Vector3.new(2.8, 1.5, 0.45), armorColor, Enum.Material.DiamondPlate, CFrame.new(0, 0.95, 0))
+		Palette.applyVehicleFinish(shield, armorColor, "Metallic")
 		for _, sx in ipairs({ -1, 1 }) do
-			addPreviewPart(
-				"ArmorBullBar_" .. tostring(sx),
-				Vector3.new(0.35, 1.7, 2.2),
-				armorColor,
-				Enum.Material.Metal,
-				CFrame.new(sx * 1.35, 1.0, 0)
-			)
+			local bar = addPreviewPart("ArmorBullBar_" .. tostring(sx), Vector3.new(0.35, 1.7, 2.2), armorColor, Enum.Material.Metal, CFrame.new(sx * 1.35, 1.0, 0))
+			Palette.applyVehicleFinish(bar, armorColor, "Metallic")
 		end
 	elseif lowered == "nitro" then
 		for _, sx in ipairs({ -1, 1 }) do
-			addPreviewPart(
+			local cyl = addPreviewPart(
 				"NitroCylinder_" .. tostring(sx),
-				Vector3.new(2.6, 0.95, 0.95),
-				Color3.fromRGB(35, 165, 255),
+				Vector3.new(2.4, 0.85, 0.85),
+				Palette.Styles.CarbonSteel.Color,
 				Enum.Material.Metal,
-				CFrame.new(sx * 0.72, 0.85, 0) * CFrame.Angles(0, math.rad(90), math.rad(14)),
+				CFrame.new(sx * 0.68, 0.85, 0) * CFrame.Angles(0, math.rad(90), math.rad(12)),
 				Enum.PartType.Cylinder
 			)
-			addPreviewPart(
+			Palette.applyCarbonSteel(cyl)
+			local band = addPreviewPart(
 				"NitroBand_" .. tostring(sx),
-				Vector3.new(0.6, 1.02, 1.02),
-				Color3.fromRGB(95, 235, 255),
-				Enum.Material.Neon,
-				CFrame.new(sx * 0.72, 0.85, 0) * CFrame.Angles(0, math.rad(90), math.rad(14)),
+				Vector3.new(0.45, 0.90, 0.90),
+				Color3.fromRGB(68, 142, 168),
+				Enum.Material.Metal,
+				CFrame.new(sx * 0.68, 0.85, 0) * CFrame.Angles(0, math.rad(90), math.rad(12)),
 				Enum.PartType.Cylinder
 			)
+			band.Reflectance = 0.16
 		end
 	elseif lowered == "plow" then
-		addPreviewPart(
-			"PlowMainBlade",
-			Vector3.new(3.4, 1.4, 0.65),
-			Color3.fromRGB(48, 52, 60),
-			Enum.Material.DiamondPlate,
-			CFrame.new(0, 0.95, -0.2) * CFrame.Angles(math.rad(14), 0, 0)
-		)
-		addPreviewPart(
-			"PlowLowerScoop",
-			Vector3.new(3.5, 0.75, 0.75),
-			accent,
-			Enum.Material.Metal,
-			CFrame.new(0, 0.45, -0.55) * CFrame.Angles(math.rad(-26), 0, 0)
-		)
-	elseif lowered == "magnet" then
-		addPreviewPart(
-			"MagnetBasePedestal",
-			Vector3.new(1.2, 0.55, 1.2),
-			Color3.fromRGB(45, 52, 65),
-			Enum.Material.Metal,
-			CFrame.new(0, 0.45, 0)
-		)
-		addPreviewPart(
-			"MagnetGoldenCoil",
-			Vector3.new(0.38, 2.3, 2.3),
-			Color3.fromRGB(255, 215, 40),
-			Enum.Material.Neon,
-			CFrame.new(0, 1.15, 0) * CFrame.Angles(0, 0, math.rad(90)),
-			Enum.PartType.Cylinder
-		)
+		local mainB = addPreviewPart("PlowMainBlade", Vector3.new(3.4, 1.4, 0.65), Palette.Colors.WetMetal, Enum.Material.DiamondPlate, CFrame.new(0, 0.95, -0.2) * CFrame.Angles(math.rad(14), 0, 0))
+		Palette.applyDiamondPlate(mainB)
+		local scoop = addPreviewPart("PlowLowerScoop", Vector3.new(3.5, 0.75, 0.75), accent, Enum.Material.Metal, CFrame.new(0, 0.45, -0.55) * CFrame.Angles(math.rad(-26), 0, 0))
+		Palette.applyDarkSteel(scoop)
+	elseif lowered == "magnet" or lowered == "cashmagnet" then
+		for _, sx in ipairs({ -1, 1 }) do
+			local rail = addPreviewPart("MagnetRailHousing_" .. tostring(sx), Vector3.new(0.38, 0.36, 2.6), Palette.Colors.DarkSteel, Enum.Material.Metal, CFrame.new(sx * 1.05, 0.65, 0))
+			Palette.applyCarbonSteel(rail)
+			addPreviewPart("MagnetFluxBar_" .. tostring(sx), Vector3.new(0.12, 0.14, 2.4), Palette.Styles.AmberSignal.Color, Enum.Material.Neon, CFrame.new(sx * 1.24, 0.65, 0))
+		end
+		addPreviewPart("MagnetFrontFluxCore", Vector3.new(2.1, 0.16, 0.20), Palette.Styles.AmberSignal.Color, Enum.Material.Neon, CFrame.new(0, 0.65, -1.2))
 	end
 
 	return model
 end
 
 -- Creates particle emitters used for Nitro, Drift Tire Smoke, and Low-Health Engine Damage
-local function attachVehicleVFX(model: Model, chassis: BasePart, cfg: VehicleArchetypeConfig)
-	local halfL = cfg.Size.Z * 0.5
-	local halfW = cfg.Size.X * 0.5
+local function attachVehicleVFX(chassis: BasePart, cfg: VehicleArchetypeConfig, scale: number)
+	local halfL = cfg.Size.Z * 0.5 * scale
+	local halfW = cfg.Size.X * 0.5 * scale
 
-	-- Engine bay attachment (front hood) for smoke & fire when damaged
 	local engineAttachment = Instance.new("Attachment")
 	engineAttachment.Name = "EngineVFXAttachment"
-	engineAttachment.Position = Vector3.new(0, cfg.Size.Y * 0.45, -halfL * 0.65)
+	engineAttachment.Position = Vector3.new(0, cfg.Size.Y * 0.45 * scale, -halfL * 0.62)
 	engineAttachment.Parent = chassis
 
 	local damageSmoke = Instance.new("ParticleEmitter")
@@ -960,52 +2752,51 @@ local function attachVehicleVFX(model: Model, chassis: BasePart, cfg: VehicleArc
 	local damageFire = Instance.new("ParticleEmitter")
 	damageFire.Name = "DamageFire"
 	damageFire.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 230, 80)),
-		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 95, 15)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 20, 10)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(240, 210, 80)),
+		ColorSequenceKeypoint.new(0.5, Color3.fromRGB(230, 90, 20)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(115, 22, 12)),
 	})
 	damageFire.Size = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 1.0),
 		NumberSequenceKeypoint.new(1, 0.2),
 	})
 	damageFire.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.1),
+		NumberSequenceKeypoint.new(0, 0.12),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	damageFire.LightEmission = 1
+	damageFire.LightEmission = 0.85
 	damageFire.Lifetime = NumberRange.new(0.3, 0.6)
-	damageFire.Rate = 35
+	damageFire.Rate = 34
 	damageFire.Speed = NumberRange.new(5, 10)
 	damageFire.SpreadAngle = Vector2.new(18, 18)
 	damageFire.Enabled = false
 	damageFire.Parent = engineAttachment
 
-	-- Dual rear exhaust attachments for Nitro flames & exhaust puffs
 	for _, sx in ipairs({ -1, 1 }) do
 		local exhaustAtt = Instance.new("Attachment")
 		exhaustAtt.Name = if sx < 0 then "ExhaustAttachmentL" else "ExhaustAttachmentR"
-		exhaustAtt.Position = Vector3.new(sx * (halfW * 0.52), -cfg.Size.Y * 0.28, halfL + 0.3)
+		exhaustAtt.Position = Vector3.new(sx * (halfW * 0.50), -cfg.Size.Y * 0.26 * scale, halfL + 0.3 * scale)
 		exhaustAtt.Parent = chassis
 
 		local nitroFlame = Instance.new("ParticleEmitter")
 		nitroFlame.Name = "NitroFlame"
 		nitroFlame.Color = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, Color3.fromRGB(120, 220, 255)),
-			ColorSequenceKeypoint.new(0.4, Color3.fromRGB(40, 120, 255)),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 90, 20)),
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(115, 198, 232)),
+			ColorSequenceKeypoint.new(0.4, Color3.fromRGB(48, 118, 224)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(232, 92, 26)),
 		})
 		nitroFlame.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.95),
-			NumberSequenceKeypoint.new(0.5, 1.35),
+			NumberSequenceKeypoint.new(0, 0.88),
+			NumberSequenceKeypoint.new(0.5, 1.25),
 			NumberSequenceKeypoint.new(1, 0.1),
 		})
 		nitroFlame.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0, 0.10),
 			NumberSequenceKeypoint.new(1, 1.0),
 		})
-		nitroFlame.LightEmission = 1
+		nitroFlame.LightEmission = 0.85
 		nitroFlame.Lifetime = NumberRange.new(0.12, 0.24)
-		nitroFlame.Rate = 65
+		nitroFlame.Rate = 62
 		nitroFlame.Speed = NumberRange.new(22, 36)
 		nitroFlame.EmissionDirection = Enum.NormalId.Back
 		nitroFlame.SpreadAngle = Vector2.new(8, 8)
@@ -1013,21 +2804,24 @@ local function attachVehicleVFX(model: Model, chassis: BasePart, cfg: VehicleArc
 		nitroFlame.Parent = exhaustAtt
 	end
 
-	-- Rear tire drift smoke & skid trail attachments
 	for _, sx in ipairs({ -1, 1 }) do
+		local trackX = cfg.TrackOffsetX * scale
+		local wbZ = cfg.WheelbaseOffsetZ * scale
+		local dropY = -cfg.HoverHeight * scale
+
 		local tireAtt = Instance.new("Attachment")
 		tireAtt.Name = if sx < 0 then "DriftAttachmentL" else "DriftAttachmentR"
-		tireAtt.Position = Vector3.new(sx * cfg.TrackOffsetX, -cfg.HoverHeight + 0.25, cfg.WheelbaseOffsetZ)
+		tireAtt.Position = Vector3.new(sx * trackX, dropY + 0.25 * scale, wbZ)
 		tireAtt.Parent = chassis
 
 		local trailAtt0 = Instance.new("Attachment")
 		trailAtt0.Name = if sx < 0 then "SkidAttL0" else "SkidAttR0"
-		trailAtt0.Position = Vector3.new(sx * cfg.TrackOffsetX - 0.35, -cfg.HoverHeight + 0.12, cfg.WheelbaseOffsetZ)
+		trailAtt0.Position = Vector3.new(sx * trackX - 0.35 * scale, dropY + 0.12 * scale, wbZ)
 		trailAtt0.Parent = chassis
 
 		local trailAtt1 = Instance.new("Attachment")
 		trailAtt1.Name = if sx < 0 then "SkidAttL1" else "SkidAttR1"
-		trailAtt1.Position = Vector3.new(sx * cfg.TrackOffsetX + 0.35, -cfg.HoverHeight + 0.12, cfg.WheelbaseOffsetZ)
+		trailAtt1.Position = Vector3.new(sx * trackX + 0.35 * scale, dropY + 0.12 * scale, wbZ)
 		trailAtt1.Parent = chassis
 
 		local skidTrail = Instance.new("Trail")
@@ -1048,7 +2842,7 @@ local function attachVehicleVFX(model: Model, chassis: BasePart, cfg: VehicleArc
 
 		local driftSmoke = Instance.new("ParticleEmitter")
 		driftSmoke.Name = "DriftSmoke"
-		driftSmoke.Color = ColorSequence.new(Color3.fromRGB(230, 232, 238))
+		driftSmoke.Color = ColorSequence.new(Color3.fromRGB(224, 228, 234))
 		driftSmoke.Size = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 0.8),
 			NumberSequenceKeypoint.new(1, 3.2),
@@ -1066,23 +2860,1159 @@ local function attachVehicleVFX(model: Model, chassis: BasePart, cfg: VehicleArc
 	end
 end
 
--- Main procedural 3D vehicle builder
+--------------------------------------------------------------------------------
+-- BODY KIT HELPERS (all styled strictly via MaterialPalette -- clean metallic finishes!)
+--------------------------------------------------------------------------------
+local function safeMaterial(name: string, fallback: Enum.Material): Enum.Material
+	local ok, item = pcall(function()
+		return (Enum.Material :: any)[name]
+	end)
+	if ok and typeof(item) == "EnumItem" then
+		return item :: Enum.Material
+	end
+	return fallback
+end
+
+local MAT_LEATHER = safeMaterial("Leather", Enum.Material.Fabric)
+local MAT_RUBBER = safeMaterial("Rubber", Enum.Material.SmoothPlastic)
+local INTERIOR_COLOR = Color3.fromRGB(28, 31, 38)
+local SIGNAL_COLOR = Palette.Styles.AmberSignal.Color
+local GUNMETAL_TRIM_COLOR = Color3.fromRGB(42, 46, 54)
+local TIRE_RUBBER_COLOR = Color3.fromRGB(36, 39, 44)
+local FASCIA_RECESS_COLOR = Color3.fromRGB(30, 34, 42)
+local WHEEL_WELL_COLOR = Color3.fromRGB(34, 38, 46)
+
+-- Richer metallic clearcoat finish across all playable & prop vehicles
+local function applyClearcoatFinish(part: BasePart, color: Color3, finish: string?): BasePart
+	Palette.applyVehicleFinish(part, color, finish)
+	local f = string.lower(tostring(finish or "Metallic"))
+	if f == "metallic" or f == "metal" then
+		part.Material = Enum.Material.Metal
+		part.Reflectance = 0.28
+	elseif f == "mattearmor" or f == "matte_armor" or f == "matte" or f == "satin" then
+		part.Material = Enum.Material.Metal
+		part.Reflectance = 0.08
+	elseif f == "neontrim" or f == "neon_trim" or f == "neon" then
+		part.Material = Enum.Material.Metal
+		part.Reflectance = 0.24
+	else
+		part.Material = Enum.Material.Metal
+		part.Reflectance = 0.22
+	end
+	return part
+end
+
+-- Clean brushed gunmetal trim (avoids flat near-black crush under overcast dusk sky)
+local function applyGunmetalTrim(part: BasePart): BasePart
+	part.Material = Enum.Material.Metal
+	part.Color = GUNMETAL_TRIM_COLOR
+	part.Reflectance = 0.12
+	return part
+end
+
+-- Lifted charcoal tire rubber so sidewalls and monster treads read clearly under overcast sky
+local function applyLiftedTire(part: BasePart, toneOffset: number?): BasePart
+	local d = toneOffset or 0
+	part.Material = MAT_RUBBER
+	part.Color = Color3.fromRGB(
+		math.clamp(36 + d, 24, 72),
+		math.clamp(39 + d, 26, 76),
+		math.clamp(44 + d, 30, 84)
+	)
+	part.Reflectance = 0.02
+	return part
+end
+
+local function applyFasciaRecessLifted(part: BasePart): BasePart
+	part.Material = Enum.Material.Metal
+	part.Color = FASCIA_RECESS_COLOR
+	part.Reflectance = 0.05
+	part.CastShadow = false
+	return part
+end
+
+local function applyWheelWellLifted(part: BasePart): BasePart
+	part.Material = Enum.Material.Metal
+	part.Color = WHEEL_WELL_COLOR
+	part.Reflectance = 0.03
+	part.CastShadow = false
+	return part
+end
+
+-- Prevent ultra-dark trim colors from crushing to pure black silhouettes
+local function liftDarkColor(color: Color3, minRGB: number): Color3
+	local floor = minRGB / 255
+	return Color3.new(
+		math.max(color.R, floor),
+		math.max(color.G, floor),
+		math.max(color.B, floor)
+	)
+end
+
+type KitExtra = {
+	Shape: Enum.PartType?,
+	Transparency: number?,
+	Reflectance: number?,
+	CastShadow: boolean?,
+	Parent: Instance?,
+}
+
+type BodyKit = {
+	Model: Model,
+	Chassis: BasePart,
+	Scale: number,
+	Finish: string,
+	RimIndex: number,
+	PartCount: number,
+}
+
+local function kitAdd(
+	kit: BodyKit,
+	className: string,
+	name: string,
+	size: Vector3,
+	color: Color3,
+	material: Enum.Material,
+	offset: CFrame,
+	extra: KitExtra?
+): BasePart
+	local ex: KitExtra = extra or {}
+	local part = Instance.new(className) :: BasePart
+	part.Name = name
+	part.Size = size
+	part.Color = color
+	part.Material = material
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.CanCollide = false
+	part.Massless = true
+	part.Transparency = ex.Transparency or 0
+	part.Reflectance = ex.Reflectance or 0
+	if ex.CastShadow ~= nil then
+		part.CastShadow = ex.CastShadow
+	end
+	if ex.Shape and part:IsA("Part") then
+		part.Shape = ex.Shape
+	end
+	part.Parent = ex.Parent or kit.Model
+	kit.PartCount += 1
+	placeAndWeld(kit.Chassis, part, offset)
+	return part
+end
+
+local function paint(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3): BasePart
+	local part = kitAdd(kit, "Part", name, size, color, Enum.Material.Metal, offset)
+	applyClearcoatFinish(part, color, kit.Finish)
+	part:SetAttribute("BodyPaint", true)
+	return part
+end
+
+local function paintWedge(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3): BasePart
+	local part = kitAdd(kit, "WedgePart", name, size, color, Enum.Material.Metal, offset)
+	applyClearcoatFinish(part, color, kit.Finish)
+	part:SetAttribute("BodyPaint", true)
+	return part
+end
+
+local function secondaryPaint(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3, isWedge: boolean?): BasePart
+	local lifted = liftDarkColor(color, 40)
+	local part = kitAdd(kit, if isWedge then "WedgePart" else "Part", name, size, lifted, Enum.Material.Metal, offset)
+	part.Color = Palette.realisticPaint(lifted)
+	part.Material = Enum.Material.Metal
+	part.Reflectance = 0.14
+	return part
+end
+
+local function trim(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3?, material: Enum.Material?): BasePart
+	local part = kitAdd(kit, "Part", name, size, color or GUNMETAL_TRIM_COLOR, material or Enum.Material.Metal, offset)
+	if color == nil and material == nil then
+		applyGunmetalTrim(part)
+	else
+		local baseCol = if color then liftDarkColor(Palette.desaturate(color, 0.12), 40) else GUNMETAL_TRIM_COLOR
+		part.Color = baseCol
+		part.Material = material or Enum.Material.Metal
+		part.Reflectance = if part.Material == Enum.Material.SmoothPlastic then 0.06 else 0.12
+	end
+	return part
+end
+
+local function trimWedge(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3?, material: Enum.Material?): BasePart
+	local part = kitAdd(kit, "WedgePart", name, size, color or GUNMETAL_TRIM_COLOR, material or Enum.Material.Metal, offset)
+	if color == nil and material == nil then
+		applyGunmetalTrim(part)
+	else
+		local baseCol = if color then liftDarkColor(Palette.desaturate(color, 0.12), 40) else GUNMETAL_TRIM_COLOR
+		part.Color = baseCol
+		part.Material = material or Enum.Material.Metal
+		part.Reflectance = if part.Material == Enum.Material.SmoothPlastic then 0.06 else 0.12
+	end
+	return part
+end
+
+local function chrome(kit: BodyKit, name: string, size: Vector3, offset: CFrame, shape: Enum.PartType?): BasePart
+	local part = kitAdd(kit, "Part", name, size, Palette.Styles.Chrome.Color, Palette.Styles.Chrome.Material, offset, { Shape = shape })
+	Palette.applyChrome(part)
+	return part
+end
+
+local function glass(kit: BodyKit, name: string, size: Vector3, offset: CFrame, isWedge: boolean?): BasePart
+	local part = kitAdd(kit, if isWedge then "WedgePart" else "Part", name, size, Palette.Styles.CarGlass.Color, Palette.Styles.CarGlass.Material, offset)
+	Palette.applyCarGlass(part)
+	return part
+end
+
+local function neon(kit: BodyKit, name: string, size: Vector3, offset: CFrame, color: Color3, shape: Enum.PartType?): BasePart
+	return kitAdd(kit, "Part", name, size, color, Enum.Material.Neon, offset, { Shape = shape })
+end
+
+local function addPointLight(parent: BasePart, color: Color3, range: number, brightness: number): PointLight
+	local light = Instance.new("PointLight")
+	light.Name = "GlowLight"
+	light.Color = color
+	light.Range = range
+	light.Brightness = brightness
+	light.Shadows = false
+	light.Parent = parent
+	return light
+end
+
+-- Resting physics collider welded at exact wheel contact elevation (active while unoccupied, disabled while driven)
+local function buildWheelCollider(
+	kit: BodyKit,
+	suffix: string,
+	x: number,
+	y: number,
+	z: number,
+	wheelDiameter: number,
+	wheelWidth: number
+): Part
+	local col = makePart(
+		"WheelCollider_" .. suffix,
+		Vector3.new(wheelWidth, wheelDiameter, wheelDiameter),
+		Palette.Colors.DarkSteel,
+		Enum.Material.SmoothPlastic,
+		kit.Model,
+		true,
+		true,
+		1,
+		Enum.PartType.Cylinder
+	)
+	col.CastShadow = false
+	col.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0.85, 0.05, 100, 100)
+	col:SetAttribute("IsWheelCollider", true)
+	placeAndWeld(kit.Chassis, col, CFrame.new(x, y, z))
+	kit.PartCount += 1
+	return col
+end
+
+-- Matte dark inner wheel-well housing liner (clean SmoothPlastic / Metal)
+local function buildWheelWellLiner(
+	kit: BodyKit,
+	suffix: string,
+	sx: number,
+	wheelX: number,
+	wheelY: number,
+	wheelZ: number,
+	wheelR: number,
+	wheelWidth: number,
+	archTopY: number,
+	archLen: number,
+	bodyWidth: number,
+	bodyBottomY: number
+)
+	local s = kit.Scale
+	local innerX = sx * math.max(0.5 * s, math.abs(wheelX) - wheelWidth * 0.50)
+	local outerX = sx * (bodyWidth * 0.48)
+	local wellDepthX = math.max(0.28 * s, math.abs(outerX - innerX) + 0.16 * s)
+	local wellMidX = (innerX + outerX) * 0.5
+	local wellBottomY = math.max(wheelY - wheelR * 0.18, bodyBottomY)
+	local wellH = math.max(0.45 * s, (archTopY + 0.10 * s) - wellBottomY)
+
+	local backWall = kitAdd(
+		kit,
+		"Part",
+		"WheelWellBack_" .. suffix,
+		Vector3.new(0.20 * s, wellH, archLen + 0.32 * s),
+		WHEEL_WELL_COLOR,
+		Enum.Material.Metal,
+		CFrame.new(innerX, wellBottomY + wellH * 0.5, wheelZ),
+		{ CastShadow = false }
+	)
+	applyWheelWellLifted(backWall)
+
+	local ceiling = kitAdd(
+		kit,
+		"Part",
+		"WheelWellCeiling_" .. suffix,
+		Vector3.new(wellDepthX, 0.16 * s, archLen + 0.22 * s),
+		WHEEL_WELL_COLOR,
+		Enum.Material.Metal,
+		CFrame.new(wellMidX, archTopY + 0.03 * s, wheelZ),
+		{ CastShadow = false }
+	)
+	applyWheelWellLifted(ceiling)
+
+	for _, sz in ipairs({ -1, 1 }) do
+		local guard = kitAdd(
+			kit,
+			"Part",
+			string.format("WheelWellGuard_%s_%s", suffix, if sz < 0 then "F" else "R"),
+			Vector3.new(wellDepthX, wellH * 0.84, 0.18 * s),
+			WHEEL_WELL_COLOR,
+			Enum.Material.Metal,
+			CFrame.new(wellMidX, wellBottomY + wellH * 0.44, wheelZ + sz * (archLen * 0.5 + 0.05 * s))
+				* CFrame.Angles(math.rad(-sz * 12), 0, 0),
+			{ CastShadow = false }
+		)
+		applyWheelWellLifted(guard)
+	end
+end
+
+-- 3D Sculpted Open-Face Tire & Concave Multi-Spoke Alloy / Beadlock Wheel:
+-- Stepped lifted charcoal rubber sidewalls, outer alloy rim hoop framing a dark recessed barrel,
+-- clearly visible brushed brake rotor & caliper, 6 concave star spokes, chrome center lug hub,
+-- plus 6 beadlock bolts on deep-tread MonsterTruck / DumpTruck wheels!
+-- Axial layout is strictly layered outward from sidewallBulge so zero discs bury spokes or hubs.
+local function buildWheel(
+	kit: BodyKit,
+	name: string,
+	suffix: string,
+	x: number,
+	y: number,
+	z: number,
+	isFront: boolean,
+	side: number,
+	wheelDiameter: number,
+	wheelWidth: number,
+	addCollider: boolean,
+	deepTreadLugs: boolean?
+)
+	local s = kit.Scale
+	local isHeavy = deepTreadLugs == true
+		or (kit.Model.Name == "SUV" or kit.Model.Name == "Pickup" or kit.Model.Name == "Van" or kit.Model.Name == "SemiTruck" or kit.Model.Name == "WreckerCrane")
+
+	-- Core contact tread cylinder (keeps exact wheelDiameter in Y/Z for client suspension & +-0.05 clearance)
+	local tire = kitAdd(
+		kit,
+		"Part",
+		name,
+		Vector3.new(wheelWidth * 0.80, wheelDiameter, wheelDiameter),
+		TIRE_RUBBER_COLOR,
+		MAT_RUBBER,
+		CFrame.new(x, y, z),
+		{ Shape = Enum.PartType.Cylinder }
+	)
+	applyLiftedTire(tire, 0)
+	tire:SetAttribute("IsFrontWheel", isFront)
+	tire:SetAttribute("BaseX", x)
+	tire:SetAttribute("BaseY", y)
+	tire:SetAttribute("BaseZ", z)
+	local weld = tire:FindFirstChild(name .. "_Weld") :: Weld?
+	if weld then
+		weld.Name = "WheelWeld"
+	end
+
+	-- Stepped rounded tire sidewall shoulders (strictly behind rim outer face so nothing occludes spokes/hub!)
+	local sidewallMid = makePart(
+		name .. "_TireSidewallMid",
+		Vector3.new(wheelWidth * 0.86, wheelDiameter * 0.93, wheelDiameter * 0.93),
+		TIRE_RUBBER_COLOR,
+		MAT_RUBBER,
+		kit.Model,
+		false,
+		true,
+		0,
+		Enum.PartType.Cylinder
+	)
+	applyLiftedTire(sidewallMid, 6)
+	sidewallMid.CastShadow = false
+	placeAndWeld(tire, sidewallMid, CFrame.identity)
+
+	local sidewallBulge = makePart(
+		name .. "_TireSidewallBulge",
+		Vector3.new(wheelWidth * 0.89, wheelDiameter * 0.83, wheelDiameter * 0.83),
+		TIRE_RUBBER_COLOR,
+		MAT_RUBBER,
+		kit.Model,
+		false,
+		true,
+		0,
+		Enum.PartType.Cylinder
+	)
+	applyLiftedTire(sidewallBulge, 11)
+	sidewallBulge.CastShadow = false
+	placeAndWeld(tire, sidewallBulge, CFrame.identity)
+
+	-- Sculpted 3D deep-tread chevron lugs on MonsterTruck & DumpTruck quarry tires
+	if deepTreadLugs then
+		for lugIdx = 0, 5 do
+			local lugBar = makePart(
+				string.format("%s_TreadLug_%d", name, lugIdx + 1),
+				Vector3.new(wheelWidth * 0.86, wheelDiameter * 1.03, wheelDiameter * 0.12),
+				TIRE_RUBBER_COLOR,
+				MAT_RUBBER,
+				kit.Model,
+				false,
+				true
+			)
+			applyLiftedTire(lugBar, -2)
+			lugBar.CastShadow = false
+			placeAndWeld(tire, lugBar, CFrame.Angles(math.rad(lugIdx * 30), 0, 0))
+		end
+		kit.PartCount += 6
+	end
+
+	local rimDia = if deepTreadLugs then wheelDiameter * 0.56 else wheelDiameter * 0.67
+	-- Outer face targets (fractions of wheelWidth) prevent ANY solid disc from hiding spokes, rotor, or caliper:
+	--   sidewallBulge <= 0.445w < rim hoop (0.460w) < dark barrel (0.472w) < rotor (0.484w) < caliper (0.498w) < spokes/hub (0.506w+)
+	local rimFaceW = wheelWidth * 0.06
+	local rim = makePart(
+		name .. "_Rim",
+		Vector3.new(rimFaceW, rimDia * 1.02, rimDia * 1.02),
+		Palette.Styles.Rim.Color,
+		Palette.Styles.Rim.Material,
+		kit.Model,
+		false,
+		true,
+		0,
+		Enum.PartType.Cylinder
+	)
+	Palette.applyRimStyle(rim, kit.RimIndex)
+	rim:SetAttribute("VehicleRim", true)
+	rim.CastShadow = false
+	placeAndWeld(tire, rim, CFrame.new(side * (wheelWidth * 0.430), 0, 0))
+
+	-- Dark recessed inner barrel backing (smaller diameter than rim hoop -> creates bright outer machined lip ring!)
+	local innerBarrel = makePart(
+		name .. "_RimBarrel",
+		Vector3.new(wheelWidth * 0.04, rimDia * 0.84, rimDia * 0.84),
+		Color3.fromRGB(28, 32, 40),
+		Enum.Material.Metal,
+		kit.Model,
+		false,
+		true,
+		0,
+		Enum.PartType.Cylinder
+	)
+	innerBarrel.Reflectance = 0.08
+	innerBarrel.CastShadow = false
+	placeAndWeld(tire, innerBarrel, CFrame.new(side * (wheelWidth * 0.452), 0, 0))
+
+	-- Brushed steel brake rotor & anodized caliper (welded to Chassis so they stay stationary while wheel spins!)
+	local rotorColor = Color3.fromRGB(156, 164, 176)
+	kitAdd(
+		kit,
+		"Part",
+		name .. "_BrakeDisc",
+		Vector3.new(wheelWidth * 0.024, rimDia * 0.68, rimDia * 0.68),
+		rotorColor,
+		Enum.Material.Metal,
+		CFrame.new(x + side * (wheelWidth * 0.472), y, z),
+		{ Shape = Enum.PartType.Cylinder, Reflectance = 0.24, CastShadow = false }
+	)
+
+	local caliperColor = if isHeavy then Color3.fromRGB(204, 148, 38) else Color3.fromRGB(196, 40, 44)
+	kitAdd(
+		kit,
+		"Part",
+		name .. "_BrakeCaliper",
+		Vector3.new(wheelWidth * 0.036, wheelDiameter * 0.16, wheelDiameter * 0.11),
+		caliperColor,
+		Enum.Material.Metal,
+		CFrame.new(
+			x + side * (wheelWidth * 0.482),
+			y + rimDia * 0.18,
+			z + (if isFront then rimDia * 0.20 else -rimDia * 0.20)
+		),
+		{ Reflectance = 0.18, CastShadow = false }
+	)
+
+	-- 6 individual concave star spokes clearly proud of the dark barrel & brake assembly
+	local spokeLen = rimDia * 0.42
+	local spokeWidth = if isHeavy then (rimDia * 0.145) else (rimDia * 0.105)
+	local spokeThick = math.max(0.065 * s, wheelWidth * 0.055)
+	local dishRad = math.rad(-side * 7)
+	for k = 0, 5 do
+		local spoke = makePart(
+			string.format("%s_Spoke_%d", name, k + 1),
+			Vector3.new(spokeThick, spokeLen, spokeWidth),
+			Palette.Styles.Rim.Color,
+			Palette.Styles.Rim.Material,
+			kit.Model,
+			false,
+			true
+		)
+		Palette.applyRimStyle(spoke, kit.RimIndex)
+		spoke:SetAttribute("VehicleSpoke", true)
+		spoke.CastShadow = false
+		placeAndWeld(
+			tire,
+			spoke,
+			CFrame.Angles(math.rad(k * 60), 0, 0)
+				* CFrame.new(side * (wheelWidth * 0.506), rimDia * 0.24, 0)
+				* CFrame.Angles(0, 0, dishRad)
+		)
+	end
+
+	-- Protruding machined chrome center lug hub cap
+	local hub = makePart(
+		name .. "_Hub",
+		Vector3.new(math.max(0.10 * s, wheelWidth * 0.065), rimDia * 0.28, rimDia * 0.28),
+		Palette.Styles.Chrome.Color,
+		Palette.Styles.Chrome.Material,
+		kit.Model,
+		false,
+		true,
+		0,
+		Enum.PartType.Cylinder
+	)
+	Palette.applyChrome(hub)
+	hub.CastShadow = false
+	placeAndWeld(tire, hub, CFrame.new(side * (wheelWidth * 0.514), 0, 0))
+
+	-- Heavy beadlock rim bolts on Glacier XL Monster & Quarry Titan DumpTruck
+	if deepTreadLugs then
+		for bIdx = 0, 5 do
+			local bolt = makePart(
+				string.format("%s_BeadlockBolt_%d", name, bIdx + 1),
+				Vector3.new(0.07 * s, rimDia * 0.065, rimDia * 0.065),
+				Palette.Styles.Chrome.Color,
+				Palette.Styles.Chrome.Material,
+				kit.Model,
+				false,
+				true,
+				0,
+				Enum.PartType.Cylinder
+			)
+			Palette.applyChrome(bolt)
+			bolt.CastShadow = false
+			placeAndWeld(
+				tire,
+				bolt,
+				CFrame.Angles(math.rad(bIdx * 60 + 30), 0, 0)
+					* CFrame.new(side * (wheelWidth * 0.484), rimDia * 0.465, 0)
+			)
+		end
+		kit.PartCount += 6
+	end
+
+	kit.PartCount += 11
+	if addCollider then
+		buildWheelCollider(kit, suffix, x, y, z, wheelDiameter, wheelWidth)
+	end
+end
+
+-- Clean Machined Dark-Gunmetal Caterpillar Track Assemblies (Bulldozer, GoldenDozer & ApexLeviathan)
+local function buildTrackedAssemblies(
+	kit: BodyKit,
+	trackX: number,
+	wheelY: number,
+	wbZ: number,
+	wheelR: number,
+	trackWidth: number,
+	accentColor: Color3,
+	isFuturisticStealth: boolean?
+)
+	local s = kit.Scale
+	local drumDia = wheelR * 2
+	local spanZ = wbZ * 2
+	local topRunY = wheelY + wheelR - 0.10 * s
+	local botRunY = wheelY - wheelR + 0.10 * s
+	local beltThick = 0.22 * s
+
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "L" else "R"
+		local cx = sx * trackX
+
+		-- 1. Front Idler Drum (WheelFL / WheelFR, IsFrontWheel = false so tracks never yaw sideways!)
+		local frontName = "WheelF" .. sideTag
+		local idler = kitAdd(
+			kit,
+			"Part",
+			frontName,
+			Vector3.new(trackWidth * 0.90, drumDia * 0.92, drumDia * 0.92),
+			Palette.Styles.TrackSteel.Color,
+			Palette.Styles.TrackSteel.Material,
+			CFrame.new(cx, wheelY, -wbZ),
+			{ Shape = Enum.PartType.Cylinder }
+		)
+		Palette.applyTrackSteel(idler)
+		idler.Color = Color3.fromRGB(52, 57, 66)
+		idler.Reflectance = 0.12
+		idler:SetAttribute("IsFrontWheel", false)
+		idler:SetAttribute("BaseX", cx)
+		idler:SetAttribute("BaseY", wheelY)
+		idler:SetAttribute("BaseZ", -wbZ)
+		local idlerWeld = idler:FindFirstChild(frontName .. "_Weld") :: Weld?
+		if idlerWeld then
+			idlerWeld.Name = "WheelWeld"
+		end
+
+		local idlerFlange = makePart(
+			frontName .. "_Rim",
+			Vector3.new(trackWidth * 0.98, drumDia * 0.62, drumDia * 0.62),
+			Palette.Styles.Rim.Color,
+			Palette.Styles.Rim.Material,
+			kit.Model,
+			false,
+			true,
+			0,
+			Enum.PartType.Cylinder
+		)
+		Palette.applyRimStyle(idlerFlange, kit.RimIndex)
+		idlerFlange:SetAttribute("VehicleRim", true)
+		placeAndWeld(idler, idlerFlange, CFrame.identity)
+
+		-- 2. Rear Toothed Drive Sprocket (WheelRL / WheelRR -- spins smoothly inline!)
+		local rearName = "WheelR" .. sideTag
+		local sprocket = kitAdd(
+			kit,
+			"Part",
+			rearName,
+			Vector3.new(trackWidth * 0.90, drumDia * 0.94, drumDia * 0.94),
+			Palette.Styles.TrackSteel.Color,
+			Palette.Styles.TrackSteel.Material,
+			CFrame.new(cx, wheelY, wbZ),
+			{ Shape = Enum.PartType.Cylinder }
+		)
+		Palette.applyTrackSteel(sprocket)
+		sprocket.Color = Color3.fromRGB(52, 57, 66)
+		sprocket.Reflectance = 0.12
+		sprocket:SetAttribute("IsFrontWheel", false)
+		sprocket:SetAttribute("BaseX", cx)
+		sprocket:SetAttribute("BaseY", wheelY)
+		sprocket:SetAttribute("BaseZ", wbZ)
+		local sprocketWeld = sprocket:FindFirstChild(rearName .. "_Weld") :: Weld?
+		if sprocketWeld then
+			sprocketWeld.Name = "WheelWeld"
+		end
+
+		local driveHub = makePart(
+			rearName .. "_FinalDriveHub",
+			Vector3.new(trackWidth + 0.22 * s, drumDia * 0.56, drumDia * 0.56),
+			accentColor,
+			Enum.Material.Metal,
+			kit.Model,
+			false,
+			true,
+			0,
+			Enum.PartType.Cylinder
+		)
+		Palette.applyRimStyle(driveHub, kit.RimIndex)
+		driveHub:SetAttribute("VehicleRim", true)
+		placeAndWeld(sprocket, driveHub, CFrame.identity)
+
+		for tIdx = 0, 3 do
+			local toothBar = makePart(
+				string.format("%s_SprocketTeeth_%d", rearName, tIdx + 1),
+				Vector3.new(trackWidth * 0.96, drumDia * 1.02, 0.22 * s),
+				Palette.Styles.TrackGrouser.Color,
+				Palette.Styles.TrackGrouser.Material,
+				kit.Model,
+				false,
+				true
+			)
+			Palette.applyTrackGrouser(toothBar)
+			placeAndWeld(sprocket, toothBar, CFrame.Angles(math.rad(tIdx * 45), 0, 0))
+		end
+		kit.PartCount += 6
+
+		-- 3. Machined Gunmetal Bogie Frame, Hydraulic Tensioner & Road/Carrier Rollers
+		local bogieFrame = trim(
+			kit,
+			"TrackBogieFrame_" .. sideTag,
+			Vector3.new(trackWidth * 0.64, wheelR * 0.72, spanZ * 0.94),
+			CFrame.new(cx, wheelY - wheelR * 0.08, 0)
+		)
+		Palette.applyUndercarriage(bogieFrame)
+
+		chrome(
+			kit,
+			"TrackRecoilCylinder_" .. sideTag,
+			Vector3.new(spanZ * 0.38, 0.36 * s, 0.36 * s),
+			CFrame.new(cx + sx * (trackWidth * 0.22), wheelY + wheelR * 0.14, -wbZ * 0.32) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+
+		for rIdx = 1, 4 do
+			local rz = -wbZ * 0.66 + (rIdx - 1) * (wbZ * 1.32 / 3)
+			local roller = kitAdd(
+				kit,
+				"Part",
+				string.format("TrackRoadRoller_%s_%d", sideTag, rIdx),
+				Vector3.new(trackWidth * 0.88, wheelR * 0.72, wheelR * 0.72),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				CFrame.new(cx, wheelY - wheelR * 0.56, rz),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+			Palette.applyDarkSteel(roller)
+		end
+
+		for cIdx = 1, 2 do
+			local cz = if cIdx == 1 then -wbZ * 0.36 else wbZ * 0.36
+			local carrier = kitAdd(
+				kit,
+				"Part",
+				string.format("TrackCarrierRoller_%s_%d", sideTag, cIdx),
+				Vector3.new(trackWidth * 0.76, wheelR * 0.46, wheelR * 0.46),
+				Palette.Colors.DarkSteel,
+				Enum.Material.Metal,
+				CFrame.new(cx, wheelY + wheelR * 0.54, cz),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+			Palette.applyDarkSteel(carrier)
+		end
+
+		-- 4. Continuous Clean Gunmetal Steel Track Runs (`Enum.Material.Metal`, Reflectance = 0.08)
+		local beltTop = kitAdd(
+			kit,
+			"Part",
+			"TrackBeltTop_" .. sideTag,
+			Vector3.new(trackWidth, beltThick, spanZ + 0.3 * s),
+			Palette.Styles.TrackSteel.Color,
+			Palette.Styles.TrackSteel.Material,
+			CFrame.new(cx, topRunY, 0)
+		)
+		Palette.applyTrackSteel(beltTop)
+		beltTop.Color = Color3.fromRGB(50, 55, 64)
+		beltTop.Reflectance = 0.11
+
+		local beltBottom = kitAdd(
+			kit,
+			"Part",
+			"TrackBeltBottom_" .. sideTag,
+			Vector3.new(trackWidth, beltThick, spanZ + 0.2 * s),
+			Palette.Styles.TrackSteel.Color,
+			Palette.Styles.TrackSteel.Material,
+			CFrame.new(cx, botRunY, 0)
+		)
+		Palette.applyTrackSteel(beltBottom)
+		beltBottom.Color = Color3.fromRGB(50, 55, 64)
+		beltBottom.Reflectance = 0.11
+
+		local wrapSegLen = wheelR * 1.12
+		for _, endSign in ipairs({ -1, 1 }) do
+			local endZ = endSign * wbZ
+			for _, vSign in ipairs({ -1, 1 }) do
+				local seg = kitAdd(
+					kit,
+					"Part",
+					string.format("TrackBeltWrap_%s_%d_%d", sideTag, endSign, vSign),
+					Vector3.new(trackWidth, beltThick, wrapSegLen),
+					Palette.Styles.TrackSteel.Color,
+					Palette.Styles.TrackSteel.Material,
+					CFrame.new(cx, wheelY + vSign * (wheelR * 0.52), endZ + endSign * (wheelR * 0.62))
+						* CFrame.Angles(math.rad(-endSign * vSign * 46), 0, 0)
+				)
+				Palette.applyTrackSteel(seg)
+			end
+			local endCap = kitAdd(
+				kit,
+				"Part",
+				string.format("TrackBeltEnd_%s_%d", sideTag, endSign),
+				Vector3.new(trackWidth, wheelR * 0.78, beltThick),
+				Palette.Styles.TrackSteel.Color,
+				Palette.Styles.TrackSteel.Material,
+				CFrame.new(cx, wheelY, endZ + endSign * (wheelR - 0.04 * s))
+			)
+			Palette.applyTrackSteel(endCap)
+		end
+
+		-- 5. 3D DiamondPlate Steel Tread Grouser Cleats
+		local grouserCount = 10
+		for gIdx = 1, grouserCount do
+			local gz = -wbZ + (gIdx - 1) * (spanZ / (grouserCount - 1))
+			local gTop = kitAdd(
+				kit,
+				"Part",
+				string.format("TrackGrouserTop_%s_%d", sideTag, gIdx),
+				Vector3.new(trackWidth * 1.02, 0.14 * s, 0.28 * s),
+				Palette.Styles.TrackGrouser.Color,
+				Palette.Styles.TrackGrouser.Material,
+				CFrame.new(cx, topRunY + 0.15 * s, gz),
+				{ CastShadow = false }
+			)
+			Palette.applyTrackGrouser(gTop)
+			gTop.Color = Color3.fromRGB(68, 74, 84)
+			gTop.Reflectance = 0.12
+
+			local gBot = kitAdd(
+				kit,
+				"Part",
+				string.format("TrackGrouserBot_%s_%d", sideTag, gIdx),
+				Vector3.new(trackWidth * 1.02, 0.13 * s, 0.28 * s),
+				Palette.Styles.TrackGrouser.Color,
+				Palette.Styles.TrackGrouser.Material,
+				CFrame.new(cx, botRunY - 0.13 * s, gz),
+				{ CastShadow = false }
+			)
+			Palette.applyTrackGrouser(gBot)
+			gBot.Color = Color3.fromRGB(68, 74, 84)
+			gBot.Reflectance = 0.12
+		end
+		for _, endSign in ipairs({ -1, 1 }) do
+			for _, angDeg in ipairs({ -42, 0, 42 }) do
+				local rad = math.rad(angDeg)
+				local gy = wheelY + math.sin(rad) * (wheelR + 0.05 * s)
+				local gz = endSign * wbZ + endSign * math.cos(rad) * (wheelR + 0.05 * s)
+				local gEnd = kitAdd(
+					kit,
+					"Part",
+					string.format("TrackGrouserArc_%s_%d_%d", sideTag, endSign, angDeg),
+					Vector3.new(trackWidth * 1.02, 0.26 * s, 0.14 * s),
+					Palette.Styles.TrackGrouser.Color,
+					Palette.Styles.TrackGrouser.Material,
+					CFrame.new(cx, gy, gz) * CFrame.Angles(math.rad(-endSign * angDeg), 0, 0),
+					{ CastShadow = false }
+				)
+				Palette.applyTrackGrouser(gEnd)
+			end
+		end
+
+		-- Sloped armored stealth track-pod side shroud on ApexLeviathan
+		if isFuturisticStealth then
+			local skirt = trim(
+				kit,
+				"LeviathanTrackSkirt_" .. sideTag,
+				Vector3.new(0.24 * s, wheelR * 0.96, spanZ + wheelR * 1.2),
+				CFrame.new(cx + sx * (trackWidth * 0.52 + 0.06 * s), wheelY + wheelR * 0.34, 0)
+					* CFrame.Angles(0, 0, math.rad(-sx * 10))
+			)
+			Palette.applyCarbonSteel(skirt)
+		end
+
+		buildWheelCollider(kit, "F" .. sideTag, cx, wheelY, -wbZ, drumDia, trackWidth)
+		buildWheelCollider(kit, "R" .. sideTag, cx, wheelY, wbZ, drumDia, trackWidth)
+	end
+end
+
+-- Per-archetype silhouette geometry parameters
+type BodyStyle = {
+	Doors: number,
+	Rake: number,
+	RearRake: number,
+	CabFrac: number,
+	CabCenterFrac: number,
+	HoodHFrac: number,
+	CabHMinFrac: number,
+	CabWFrac: number,
+	SeatDrop: number,
+	Rear: string,      -- "Hatch" | "Deck" | "Fastback" | "Wagon" | "Bed" | "VanBox" | "SemiDeck" | "DumpRear" | "Dozer" | "WreckerDeck" | "LeviathanRear"
+	NoseStyle: string, -- "Wedge" | "Supercar" | "SemiNose" | "CabForward" | "StealthProw" | "Box"
+	Flares: boolean,
+}
+
+local BODY_STYLES: { [string]: BodyStyle } = {
+	Compact = { Doors = 2, Rake = 34, RearRake = 56, CabFrac = 0.42, CabCenterFrac = 0.05, HoodHFrac = 0.28, CabHMinFrac = 0.60, CabWFrac = 0.81, SeatDrop = 0.05, Rear = "Hatch", NoseStyle = "Wedge", Flares = true },
+	Sedan = { Doors = 4, Rake = 31, RearRake = 30, CabFrac = 0.34, CabCenterFrac = -0.01, HoodHFrac = 0.27, CabHMinFrac = 0.59, CabWFrac = 0.81, SeatDrop = 0.06, Rear = "Deck", NoseStyle = "Wedge", Flares = true },
+	Muscle = { Doors = 2, Rake = 29, RearRake = 23, CabFrac = 0.28, CabCenterFrac = 0.04, HoodHFrac = 0.29, CabHMinFrac = 0.58, CabWFrac = 0.80, SeatDrop = 0.24, Rear = "Fastback", NoseStyle = "Wedge", Flares = true },
+	Rally = { Doors = 2, Rake = 33, RearRake = 46, CabFrac = 0.38, CabCenterFrac = 0.03, HoodHFrac = 0.28, CabHMinFrac = 0.60, CabWFrac = 0.81, SeatDrop = 0.10, Rear = "Hatch", NoseStyle = "Wedge", Flares = true },
+	SUV = { Doors = 4, Rake = 42, RearRake = 68, CabFrac = 0.62, CabCenterFrac = 0.12, HoodHFrac = 0.24, CabHMinFrac = 0.70, CabWFrac = 0.86, SeatDrop = 0, Rear = "Wagon", NoseStyle = "Wedge", Flares = true },
+	Pickup = { Doors = 4, Rake = 42, RearRake = 76, CabFrac = 0.26, CabCenterFrac = -0.14, HoodHFrac = 0.28, CabHMinFrac = 0.66, CabWFrac = 0.86, SeatDrop = 0, Rear = "Bed", NoseStyle = "Wedge", Flares = true },
+	Sports = { Doors = 2, Rake = 22, RearRake = 19, CabFrac = 0.26, CabCenterFrac = 0.00, HoodHFrac = 0.22, CabHMinFrac = 0.56, CabWFrac = 0.76, SeatDrop = 0.28, Rear = "Fastback", NoseStyle = "Supercar", Flares = true },
+	Van = { Doors = 2, Rake = 52, RearRake = 84, CabFrac = 0.24, CabCenterFrac = -0.24, HoodHFrac = 0.22, CabHMinFrac = 0.74, CabWFrac = 0.90, SeatDrop = 0, Rear = "VanBox", NoseStyle = "CabForward", Flares = true },
+	MonsterTruck = { Doors = 2, Rake = 42, RearRake = 75, CabFrac = 0.25, CabCenterFrac = -0.14, HoodHFrac = 0.28, CabHMinFrac = 0.68, CabWFrac = 0.86, SeatDrop = 0, Rear = "Bed", NoseStyle = "Wedge", Flares = false },
+	SemiTruck = { Doors = 2, Rake = 56, RearRake = 84, CabFrac = 0.22, CabCenterFrac = -0.06, HoodHFrac = 0.30, CabHMinFrac = 0.76, CabWFrac = 0.84, SeatDrop = 0, Rear = "SemiDeck", NoseStyle = "SemiNose", Flares = true },
+	DumpTruck = { Doors = 2, Rake = 58, RearRake = 82, CabFrac = 0.20, CabCenterFrac = -0.27, HoodHFrac = 0.26, CabHMinFrac = 0.72, CabWFrac = 0.78, SeatDrop = 0, Rear = "DumpRear", NoseStyle = "CabForward", Flares = false },
+	Bulldozer = { Doors = 2, Rake = 62, RearRake = 80, CabFrac = 0.30, CabCenterFrac = 0.08, HoodHFrac = 0.24, CabHMinFrac = 0.68, CabWFrac = 0.76, SeatDrop = 0, Rear = "Dozer", NoseStyle = "Box", Flares = false },
+	WreckerCrane = { Doors = 2, Rake = 50, RearRake = 82, CabFrac = 0.22, CabCenterFrac = -0.20, HoodHFrac = 0.26, CabHMinFrac = 0.70, CabWFrac = 0.84, SeatDrop = 0, Rear = "WreckerDeck", NoseStyle = "Wedge", Flares = true },
+	ApexLeviathan = { Doors = 2, Rake = 32, RearRake = 36, CabFrac = 0.26, CabCenterFrac = -0.06, HoodHFrac = 0.24, CabHMinFrac = 0.62, CabWFrac = 0.74, SeatDrop = 0.10, Rear = "LeviathanRear", NoseStyle = "StealthProw", Flares = false },
+	CyberHover = { Doors = 2, Rake = 21, RearRake = 18, CabFrac = 0.28, CabCenterFrac = -0.02, HoodHFrac = 0.22, CabHMinFrac = 0.56, CabWFrac = 0.74, SeatDrop = 0.26, Rear = "Fastback", NoseStyle = "StealthProw", Flares = true },
+	PhantomBuggy = { Doors = 2, Rake = 21, RearRake = 18, CabFrac = 0.26, CabCenterFrac = 0.00, HoodHFrac = 0.22, CabHMinFrac = 0.56, CabWFrac = 0.76, SeatDrop = 0.28, Rear = "Fastback", NoseStyle = "Supercar", Flares = true },
+	GoldenDozer = { Doors = 2, Rake = 62, RearRake = 80, CabFrac = 0.30, CabCenterFrac = 0.08, HoodHFrac = 0.24, CabHMinFrac = 0.68, CabWFrac = 0.76, SeatDrop = 0, Rear = "Dozer", NoseStyle = "Box", Flares = false },
+	AlienMechAPC = { Doors = 2, Rake = 48, RearRake = 78, CabFrac = 0.26, CabCenterFrac = -0.22, HoodHFrac = 0.22, CabHMinFrac = 0.72, CabWFrac = 0.86, SeatDrop = 0, Rear = "VanBox", NoseStyle = "StealthProw", Flares = true },
+	ValkyrieBuggy = { Doors = 2, Rake = 36, RearRake = 48, CabFrac = 0.38, CabCenterFrac = 0.02, HoodHFrac = 0.26, CabHMinFrac = 0.64, CabWFrac = 0.82, SeatDrop = 0.06, Rear = "Hatch", NoseStyle = "Wedge", Flares = true },
+	InterceptorAPC = { Doors = 2, Rake = 46, RearRake = 76, CabFrac = 0.26, CabCenterFrac = -0.22, HoodHFrac = 0.22, CabHMinFrac = 0.72, CabWFrac = 0.88, SeatDrop = 0, Rear = "VanBox", NoseStyle = "StealthProw", Flares = true },
+	CryoHalftrack = { Doors = 2, Rake = 44, RearRake = 76, CabFrac = 0.26, CabCenterFrac = -0.16, HoodHFrac = 0.28, CabHMinFrac = 0.68, CabWFrac = 0.86, SeatDrop = 0, Rear = "Bed", NoseStyle = "Wedge", Flares = true },
+	RailgunTank = { Doors = 2, Rake = 34, RearRake = 40, CabFrac = 0.28, CabCenterFrac = -0.04, HoodHFrac = 0.22, CabHMinFrac = 0.60, CabWFrac = 0.74, SeatDrop = 0.08, Rear = "LeviathanRear", NoseStyle = "StealthProw", Flares = false },
+	NebulaHypercar = { Doors = 2, Rake = 20, RearRake = 17, CabFrac = 0.26, CabCenterFrac = 0.00, HoodHFrac = 0.20, CabHMinFrac = 0.54, CabWFrac = 0.75, SeatDrop = 0.30, Rear = "Fastback", NoseStyle = "Supercar", Flares = true },
+	OverlordCrawler = { Doors = 2, Rake = 34, RearRake = 42, CabFrac = 0.28, CabCenterFrac = -0.08, HoodHFrac = 0.24, CabHMinFrac = 0.66, CabWFrac = 0.78, SeatDrop = 0.06, Rear = "LeviathanRear", NoseStyle = "StealthProw", Flares = false },
+}
+
+local function makePlateGui(plate: BasePart, text: string)
+	local plateGui = Instance.new("SurfaceGui")
+	plateGui.Name = "PlateGui"
+	plateGui.Face = Enum.NormalId.Back
+	plateGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	plateGui.PixelsPerStud = 48
+	plateGui.LightInfluence = 0.4
+	plateGui.Parent = plate
+
+	local plateLabel = Instance.new("TextLabel")
+	plateLabel.Size = UDim2.fromScale(1, 1)
+	plateLabel.BackgroundTransparency = 1
+	plateLabel.Text = text
+	plateLabel.TextColor3 = Color3.fromRGB(20, 24, 32)
+	plateLabel.Font = Enum.Font.GothamBlack
+	plateLabel.TextScaled = true
+	plateLabel.Parent = plateGui
+end
+
+--------------------------------------------------------------------------------
+-- Validated 3D MeshPart Catalog Specs (`ReplicatedStorage.WODMeshTemplates`)
+-- All 14 playable archetypes -> curved cloud 3D MeshParts (-Z forward, +Y up, centered).
+-- When `WODMeshTemplates` is nil (headless CLI tests), falls back 100% to procedural kit!
+--------------------------------------------------------------------------------
+type PlayableMeshSpec = {
+	TemplateName: string,
+	TargetSize: Vector3,
+	GroundLift: number,
+	UseAlloyWheels: boolean,
+	UseOffroadWheels: boolean?,
+	FourWheelMesh: boolean?,
+	NeutralTexture: boolean,
+	DefaultTint: Color3?,
+}
+
+local PLAYABLE_MESH_SPECS: { [string]: PlayableMeshSpec } = {
+	Compact = {
+		TemplateName = "CarBody_Hatchback",
+		TargetSize = Vector3.new(6.45, 4.65, 11.40),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = false,
+	},
+	Sedan = {
+		TemplateName = "CarBody_Sedan",
+		TargetSize = Vector3.new(7.45, 5.15, 14.40),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = false,
+	},
+	Muscle = {
+		TemplateName = "CarBody_Muscle",
+		TargetSize = Vector3.new(7.95, 5.45, 14.60),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = true,
+	},
+	Rally = {
+		TemplateName = "CarBody_Hatchback",
+		TargetSize = Vector3.new(6.85, 4.90, 12.20),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = false,
+	},
+	SUV = {
+		TemplateName = "CarBody_SUV",
+		TargetSize = Vector3.new(8.15, 7.55, 14.80),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = false,
+	},
+	Pickup = {
+		TemplateName = "CarBody_ArmoredPickupTruck",
+		TargetSize = Vector3.new(8.05, 6.45, 15.20),
+		GroundLift = 0.88,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		FourWheelMesh = true,
+		NeutralTexture = false,
+	},
+	Sports = {
+		TemplateName = "CarBody_Supercar",
+		TargetSize = Vector3.new(8.15, 4.65, 14.90),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = false,
+	},
+	Van = {
+		TemplateName = "CarBody_Van",
+		TargetSize = Vector3.new(7.75, 7.60, 15.60),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = true,
+	},
+	MonsterTruck = {
+		TemplateName = "CarBody_MonsterTruck",
+		TargetSize = Vector3.new(10.20, 9.60, 16.60),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+	},
+	SemiTruck = {
+		TemplateName = "CarBody_HeavyTruck",
+		TargetSize = Vector3.new(9.60, 10.40, 19.60),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = true,
+	},
+	DumpTruck = {
+		TemplateName = "CarBody_HeavyTruck",
+		TargetSize = Vector3.new(10.80, 11.10, 19.40),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = true,
+	},
+	Bulldozer = {
+		TemplateName = "CarBody_Bulldozer",
+		TargetSize = Vector3.new(9.80, 11.20, 17.20),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+	},
+	WreckerCrane = {
+		TemplateName = "CarBody_HeavyTruck",
+		TargetSize = Vector3.new(9.85, 10.60, 20.00),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = true,
+	},
+	ApexLeviathan = {
+		TemplateName = "CarBody_Bulldozer",
+		TargetSize = Vector3.new(10.90, 12.00, 19.20),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		DefaultTint = Color3.fromRGB(66, 74, 90),
+	},
+	CyberHover = {
+		TemplateName = "CarBody_CyberHoverInterceptor",
+		TargetSize = Vector3.new(8.25, 4.75, 14.80),
+		GroundLift = 0.32,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+	},
+	PhantomBuggy = {
+		TemplateName = "CarBody_Supercar",
+		TargetSize = Vector3.new(8.30, 4.70, 15.10),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(26, 30, 38),
+	},
+	GoldenDozer = {
+		TemplateName = "CarBody_Bulldozer",
+		TargetSize = Vector3.new(10.10, 11.35, 17.60),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(238, 188, 56),
+	},
+	AlienMechAPC = {
+		TemplateName = "CarBody_AlienMechAPC",
+		TargetSize = Vector3.new(9.60, 8.60, 18.40),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+	},
+	ValkyrieBuggy = {
+		TemplateName = "CarBody_ArmoredReconBuggy",
+		TargetSize = Vector3.new(7.75, 5.45, 14.60),
+		GroundLift = 0.24,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = false,
+	},
+	InterceptorAPC = {
+		TemplateName = "CarBody_AlienMechAPC",
+		TargetSize = Vector3.new(8.90, 7.70, 18.20),
+		GroundLift = 0.12,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(54, 68, 84),
+	},
+	CryoHalftrack = {
+		TemplateName = "CarBody_ArmoredPickupTruck",
+		TargetSize = Vector3.new(8.35, 6.60, 17.80),
+		GroundLift = 0.85,
+		UseAlloyWheels = false,
+		UseOffroadWheels = true,
+		FourWheelMesh = true,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(66, 118, 156),
+	},
+	RailgunTank = {
+		TemplateName = "CarBody_Bulldozer",
+		TargetSize = Vector3.new(10.30, 8.95, 19.20),
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(46, 56, 72),
+	},
+	NebulaHypercar = {
+		TemplateName = "CarBody_Supercar",
+		TargetSize = Vector3.new(8.35, 4.55, 15.35),
+		GroundLift = 0.0,
+		UseAlloyWheels = true,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(16, 22, 36),
+	},
+	OverlordCrawler = {
+		TemplateName = "CarBody_AlienMechAPC",
+		TargetSize = Vector3.new(11.40, 9.60, 22.40),
+		GroundLift = 0.20,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultTint = Color3.fromRGB(26, 22, 38),
+	},
+}
+
+local function getWODMeshTemplates(): Instance?
+	return ReplicatedStorage:FindFirstChild("WODMeshTemplates")
+end
+
+local function findWODMeshTemplate(templates: Instance?, templateName: string): BasePart?
+	if not templates then
+		return nil
+	end
+	local found = templates:FindFirstChild(templateName)
+	if found and found:IsA("MeshPart") then
+		return found
+	end
+	return nil
+end
+
+--------------------------------------------------------------------------------
+-- Main Procedural & 3D MeshPart Vehicle Builder (All 14 Canonical Archetypes)
+--------------------------------------------------------------------------------
 function VehicleCatalog.BuildVehicle(vehicleType: string?, options: BuildOptions?): Model
 	local opts: BuildOptions = options or {}
 	local cfg = VehicleCatalog.GetConfig(vehicleType)
+	local style: BodyStyle = BODY_STYLES[cfg.Id] or BODY_STYLES.Sedan
+
+	local meshTemplates = getWODMeshTemplates()
+	local meshSpec: PlayableMeshSpec? = PLAYABLE_MESH_SPECS[cfg.Id]
+	local sculptedTemplate: BasePart? = if meshSpec then findWODMeshTemplate(meshTemplates, meshSpec.TemplateName) else nil
+	local useSculptedMesh = (sculptedTemplate ~= nil and meshSpec ~= nil)
 
 	local scale = math.clamp(opts.BulkScale or 1.0, 0.75, 2.0)
-	local engineLevel = math.max(0, opts.EngineLevel or 0)
-	local armorLevel = math.max(0, opts.ArmorLevel or 0)
-	local nitroLevel = math.max(0, opts.NitroLevel or 0)
-	local plowLevel = math.max(0, opts.PlowLevel or (if opts.HasRamPlow then 1 else 0))
-	if cfg.HasBulldozerBlade and plowLevel < 2 then
-		plowLevel = 2
+	local s = scale
+
+	local isZeroBased = opts.IsZeroBasedUpgrades == true
+	local engineTier = normalizeUpgradeVisualTier(opts.EngineLevel, isZeroBased)
+	local armorTier = normalizeUpgradeVisualTier(opts.ArmorLevel, isZeroBased)
+	local nitroTier = normalizeUpgradeVisualTier(opts.NitroLevel, isZeroBased)
+	local plowTier = normalizeUpgradeVisualTier(opts.PlowLevel, isZeroBased)
+	local magnetTier = normalizeUpgradeVisualTier(opts.MagnetLevel, isZeroBased)
+	if opts.HasRamPlow and plowTier < 1 then
+		plowTier = 1
+	end
+	if not useSculptedMesh then
+		if cfg.HasBulldozerBlade and plowTier < 2 then
+			plowTier = 2
+		elseif (cfg.HasSemiRig or cfg.HasWreckerBoom or cfg.HasLeviathanArmor) and plowTier < 1 then
+			plowTier = 1
+		end
 	end
 
-	local primaryColor = opts.PrimaryColor or cfg.PrimaryColor
+	local paintIndex = tonumber(opts.PaintIndex)
+	local primaryColor = if paintIndex and paintIndex >= 1
+		then VehicleCatalog.GetPaintColor(paintIndex, opts.PrimaryColor or cfg.PrimaryColor)
+		else (opts.PrimaryColor or cfg.PrimaryColor)
 	local secondaryColor = opts.SecondaryColor or cfg.SecondaryColor
 	local accentColor = opts.AccentColor or cfg.AccentColor
+	local finish = normalizeFinishName(opts.Finish, cfg.DefaultFinish)
+	local rimIndex = math.clamp(math.floor(tonumber(opts.RimIndex) or 1), 1, 6)
+	local underglowIndex = math.clamp(math.floor(tonumber(opts.UnderglowIndex) or 0), 0, 5)
 
 	local model = Instance.new("Model")
 	model.Name = cfg.Id
@@ -1091,904 +4021,3022 @@ function VehicleCatalog.BuildVehicle(vehicleType: string?, options: BuildOptions
 	local w = chassisSize.X
 	local h = chassisSize.Y
 	local len = chassisSize.Z
+	local halfH = h * 0.5
+	local halfL = len * 0.5
 
-	-- 1. Main Chassis slab (PrimaryPart, ONLY part with CanCollide = true)
-	local chassis = makePart(
-		"Chassis",
-		chassisSize,
-		primaryColor,
-		Enum.Material.SmoothPlastic,
-		model,
-		true,
-		false
-	)
-	chassis.CustomPhysicalProperties = PhysicalProperties.new(0.85, 0.01, 0.0, 100, 100)
+	-- Key wheel & ground-clearance geometry
+	local wheelR = cfg.WheelRadius * scale
+	local wheelDiameter = wheelR * 2
+	local wheelWidth = cfg.WheelWidth * scale
+	local trackX = cfg.TrackOffsetX * scale
+	local wbZ = cfg.WheelbaseOffsetZ * scale
+	local wheelY = -(cfg.HoverHeight * scale) + wheelR - h * 0.15
+	local tireBottomY = wheelY - wheelR
+	local rideClearance = math.max(-tireBottomY + 0.05, halfH + 0.12)
+
+	-- 1. Collision Chassis with real archetype Mass (950..10000) applied via PhysicalProperties density
+	local targetMass = math.clamp(cfg.Mass * scale, 950, 10000)
+	local chassisVolume = math.max(1, chassisSize.X * chassisSize.Y * chassisSize.Z)
+	local chassisDensity = math.clamp(targetMass / chassisVolume, 0.1, 100.0)
+
+	local chassis = makePart("Chassis", chassisSize, primaryColor, Enum.Material.SmoothPlastic, model, true, false, 1)
+	chassis.CastShadow = false
+	chassis.CustomPhysicalProperties = PhysicalProperties.new(chassisDensity, 0.35, 0.05, 1, 1)
 	model.PrimaryPart = chassis
 
-	local spawnCF = opts.CFrame or CFrame.new(0, cfg.HoverHeight * scale + h * 0.5, 0)
+	local spawnCF = opts.CFrame or CFrame.new(0, rideClearance, 0)
 	chassis.CFrame = spawnCF
 
-	-- 2. DriveSeat (VehicleSeat) inside the cabin (MaxSpeed = 0, Torque = 0 so legacy solver never fights custom velocity)
+	local kit: BodyKit = {
+		Model = model,
+		Chassis = chassis,
+		Scale = scale,
+		Finish = finish,
+		RimIndex = rimIndex,
+		PartCount = 1,
+	}
+
+	-- 2. Body lines & modern sleek beveled proportions
+	local bodyBottomY = -halfH + 0.10 * s
+	local archTopY = math.min(wheelY + wheelR + 0.20 * s, halfH - 0.20 * s)
+	local archLen = wheelDiameter + 0.48 * s
+
+	local hoodH = h * style.HoodHFrac
+	local seatTopY = -halfH + 0.55 * s - style.SeatDrop * s
+	local roofTopY = math.max(seatTopY + 3.45 * s, halfH + h * style.CabHMinFrac)
+	local cabH = roofTopY - halfH
+	local glassH = math.max(0.78 * s, cabH - hoodH)
+	local glassY = roofTopY - glassH * 0.5
+	local sillTopY = roofTopY - glassH
+	local bandH = sillTopY - halfH
+
+	local cabW = w * style.CabWFrac
+	local cabLen = len * style.CabFrac
+	local cabCenterZ = len * style.CabCenterFrac
+	local cabFrontZ = cabCenterZ - cabLen * 0.5
+	local cabRearZ = cabCenterZ + cabLen * 0.5
+	local wsLen = glassH / math.tan(math.rad(style.Rake))
+	local rwLen = glassH / math.tan(math.rad(style.RearRake))
+	local bodyFrontZ = -halfL * 0.985
+	local bodyRearZ = halfL * 0.985
+	local rearGlassEndZ = cabRearZ + rwLen
+
+	local isCenterSeat = (cfg.HasTracks == true or cfg.Id == "DumpTruck")
+	local seatX = if isCenterSeat then 0 else -w * 0.19
+	local seatZ = cabCenterZ + cabLen * 0.04
+
+	-- 3. DriveSeat (VehicleSeat)
 	local seat = Instance.new("VehicleSeat")
 	seat.Name = "DriveSeat"
-	seat.Size = Vector3.new(2.2, 0.7, 2.2)
-	seat.Color = Color3.fromRGB(26, 28, 34)
-	seat.Material = Enum.Material.Fabric
+	seat.Size = Vector3.new(1.7 * s, 0.5 * s, 1.7 * s)
+	seat.Color = INTERIOR_COLOR
+	seat.Material = MAT_LEATHER
 	seat.TopSurface = Enum.SurfaceType.Smooth
 	seat.BottomSurface = Enum.SurfaceType.Smooth
 	seat.CanCollide = false
 	seat.Massless = true
 	seat.HeadsUpDisplay = false
 
-	-- Effective upgraded stats
-	local effectiveMaxSpeed = cfg.MaxSpeed * (1 + engineLevel * 0.09)
-	local effectiveAccel = cfg.Acceleration * (1 + engineLevel * 0.10)
-	local effectiveMaxHealth = math.round(cfg.MaxHealth * (1 + armorLevel * 0.22))
-	local effectiveNitroCap = cfg.NitroCapacity * (1 + nitroLevel * 0.18)
-	local effectiveRamMult = cfg.RamMultiplier + plowLevel * 0.35
+	local rawEngSteps = math.max(0, (tonumber(opts.EngineLevel) or 1) - 1)
+	local rawArmSteps = math.max(0, (tonumber(opts.ArmorLevel) or 1) - 1)
+	local rawNitSteps = math.max(0, (tonumber(opts.NitroLevel) or 1) - 1)
+	local rawPlwSteps = math.max(0, (tonumber(opts.PlowLevel) or 1) - 1)
+	if isZeroBased then
+		rawEngSteps = math.max(0, tonumber(opts.EngineLevel) or 0)
+		rawArmSteps = math.max(0, tonumber(opts.ArmorLevel) or 0)
+		rawNitSteps = math.max(0, tonumber(opts.NitroLevel) or 0)
+		rawPlwSteps = math.max(0, tonumber(opts.PlowLevel) or 0)
+	end
+
+	local effectiveMaxSpeed = cfg.MaxSpeed * (1 + rawEngSteps * 0.05)
+	local effectiveAccel = cfg.Acceleration * (1 + rawEngSteps * 0.06)
+	local effectiveMaxHealth = math.round(cfg.MaxHealth * (1 + rawArmSteps * 0.10))
+	local effectiveNitroCap = cfg.NitroCapacity * (1 + rawNitSteps * 0.10)
+	local effectiveRamMult = cfg.RamMultiplier + rawPlwSteps * 0.18
 
 	seat.MaxSpeed = 0
 	seat.Torque = 0
 	seat.TurnSpeed = cfg.TurnSpeed
 	seat.Parent = model
+	placeAndWeld(chassis, seat, CFrame.new(seatX, seatTopY - 0.25 * s, seatZ))
+	kit.PartCount += 1
 
-	local seatZ = if cfg.HasTruckBed then -len * 0.08 elseif cfg.HasBulldozerBlade then len * 0.06 else -len * 0.02
-	placeAndWeld(chassis, seat, CFrame.new(0, -h * 0.45, seatZ))
-
-	-- ProximityPrompt on DriveSeat for quick E enter / hijack on foot
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.Name = "EnterVehiclePrompt"
-	prompt.ActionText = if opts.IsTraffic then "Hijack " .. cfg.DisplayName else "Drive " .. cfg.DisplayName
-	prompt.ObjectText = cfg.DisplayName
+	prompt.ActionText = "Drive"
+	prompt.ObjectText = if type(cfg.DisplayName) == "string" and cfg.DisplayName ~= "" then cfg.DisplayName else tostring(cfg.Id)
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
 	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 16
+	prompt.MaxActivationDistance = 10
 	prompt.RequiresLineOfSight = false
 	prompt.Parent = seat
 
-	-- 3. Sculpted Aerodynamic Front Hood Nose (WedgePart) & Hood Deck + Front Splitter/Air Dam
-	local hoodLen = len * (if cfg.Id == "Sports" or cfg.Id == "Muscle" then 0.34 else 0.28)
-	local hoodW = w * 0.94
-	local hoodH = h * 0.36
-	local hoodDeckLen = hoodLen * 0.62
-	local hoodSlopeLen = hoodLen * 0.38
+	local chassisBodyBottomY = bodyBottomY
+	local bedFloorY = halfH + 0.12 * s
+	local bedFrontZ = rearGlassEndZ + 0.15 * s
 
-	local hood = makePart(
-		"Hood",
-		Vector3.new(hoodW, hoodH, hoodDeckLen),
-		primaryColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		hood,
-		CFrame.new(0, h * 0.48, -len * 0.5 + hoodSlopeLen + hoodDeckLen * 0.5 + 0.15 * scale)
-	)
+	if useSculptedMesh and sculptedTemplate and meshSpec then
+		-- True 3D MeshPart Playable Vehicle Assembly (`ReplicatedStorage.WODMeshTemplates`)
+		seat.Transparency = 1
+		seat.CastShadow = false
 
-	-- Sloped aerodynamic front hood nose (WedgePart sloping down toward -Z)
-	local hoodNose = makeWedge(
-		"HoodNoseWedge",
-		Vector3.new(hoodW, hoodH, hoodSlopeLen),
-		primaryColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		hoodNose,
-		CFrame.new(0, h * 0.48, -len * 0.5 + hoodSlopeLen * 0.5 + 0.15 * scale)
-	)
+		local meshSize = meshSpec.TargetSize * s
+		local meshW = meshSize.X
+		local meshH = meshSize.Y
+		local meshL = meshSize.Z
+		local meshBottomY = tireBottomY + meshSpec.GroundLift * s
+		local meshCenterY = meshBottomY + meshH * 0.5
+		local meshTopY = meshBottomY + meshH
 
-	-- Sculpted hood power-dome / center crease
-	local hoodCrease = makePart(
-		"HoodPowerDome",
-		Vector3.new(w * 0.42, 0.14 * scale, hoodDeckLen * 0.88),
-		primaryColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		hoodCrease,
-		CFrame.new(0, h * 0.48 + hoodH * 0.5 + 0.04 * scale, -len * 0.5 + hoodSlopeLen + hoodDeckLen * 0.5 + 0.15 * scale)
-	)
-
-	-- Muscle car racing stripe & supercharger blower on hood
-	if cfg.HasBlower then
-		local stripe = makePart(
-			"RacingStripe",
-			Vector3.new(w * 0.28, 0.08 * scale, len * 0.94),
-			secondaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(chassis, stripe, CFrame.new(0, h * 0.68, 0))
-
-		local blowerBase = makePart(
-			"BlowerBase",
-			Vector3.new(w * 0.32, h * 0.38, hoodLen * 0.45),
-			Color3.fromRGB(205, 210, 220),
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, blowerBase, CFrame.new(0, h * 0.82, -len * 0.24))
-
-		local blowerScoop = makePart(
-			"BlowerScoop",
-			Vector3.new(w * 0.36, h * 0.26, hoodLen * 0.38),
-			Color3.fromRGB(225, 230, 238),
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, blowerScoop, CFrame.new(0, h * 1.06, -len * 0.26))
-
-		for _, intakeX in ipairs({ -0.35, 0, 0.35 }) do
-			local butterfly = makePart(
-				"IntakeValve",
-				Vector3.new(w * 0.08, h * 0.16, 0.12 * scale),
-				Color3.fromRGB(220, 45, 35),
-				Enum.Material.Neon,
-				model
-			)
-			placeAndWeld(chassis, butterfly, CFrame.new(intakeX * w * 0.28, h * 1.08, -len * 0.26 - hoodLen * 0.19))
+		-- Anchor lifted vehicles (MonsterTruck / CarBody_MonsterTruck / high ground-clearance chassis)
+		-- to the lifted chassis body bottom / rear bumper Y rather than wheel-axle ground Y!
+		local isLiftedMonsterBody = (cfg.HasMonsterSuspension == true or meshSpec.TemplateName == "CarBody_MonsterTruck")
+		local isHighClearanceChassis = (cfg.HoverHeight >= 2.80 or cfg.HasDumpBed == true)
+		if isLiftedMonsterBody then
+			bodyBottomY = math.max(chassisBodyBottomY, meshBottomY + meshH * 0.56)
+		elseif isHighClearanceChassis then
+			bodyBottomY = math.max(chassisBodyBottomY, meshBottomY + wheelR * 0.92)
+		else
+			bodyBottomY = math.max(meshBottomY + 0.82 * s, chassisBodyBottomY - 0.25 * s)
 		end
-	end
+		local upperShellH = math.max(1.8 * s, meshTopY - bodyBottomY)
 
-	-- 3b. Sculpted Side Body Doors, Lower Rocker Side Skirts, Flared Wheel-Arch Fenders & Side Mirrors
-	local darkTrimColor = Color3.fromRGB(24, 27, 34)
-	for _, sx in ipairs({ -1, 1 }) do
-		local sideTag = if sx < 0 then "L" else "R"
+		roofTopY = meshTopY
+		sillTopY = math.max(meshBottomY + meshH * 0.54, bodyBottomY + upperShellH * 0.42)
+		cabFrontZ = -meshL * 0.16
+		cabRearZ = meshL * 0.14
+		rearGlassEndZ = cabRearZ + meshL * 0.10
+		bedFloorY = math.max(meshBottomY + meshH * 0.48, bodyBottomY + upperShellH * 0.24)
+		bedFrontZ = cabRearZ + 0.25 * s
 
-		-- Sculpted side door panel with beltline contour
-		local sideDoor = makePart(
-			"SideDoor" .. sideTag,
-			Vector3.new(0.24 * scale, h * 0.72, len * 0.42),
-			primaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(chassis, sideDoor, CFrame.new(sx * (w * 0.50), h * 0.14, 0))
+		model:SetAttribute("HasWODSculptedMesh", true)
+		model:SetAttribute("WODMeshWidth", meshW)
+		model:SetAttribute("WODMeshHeight", meshH)
+		model:SetAttribute("WODMeshLength", meshL)
+		model:SetAttribute("TireBottomY", tireBottomY)
 
-		-- Door handle & side character crease
-		local doorHandle = makePart(
-			"DoorHandle" .. sideTag,
-			Vector3.new(0.14 * scale, 0.14 * scale, 0.65 * scale),
-			secondaryColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, doorHandle, CFrame.new(sx * (w * 0.525), h * 0.32, 0.35 * scale))
-
-		-- Lower aerodynamic carbon/dark-metallic rocker side skirt
-		local sideSkirt = makePart(
-			"SideSkirt" .. sideTag,
-			Vector3.new(0.36 * scale, h * 0.24, len * 0.52),
-			darkTrimColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, sideSkirt, CFrame.new(sx * (w * 0.51), -h * 0.38, 0))
-
-		-- Flared Wheel-Arch Fenders over front & rear tires
-		for _, fz in ipairs({ -cfg.WheelbaseOffsetZ * scale, cfg.WheelbaseOffsetZ * scale }) do
-			local archTag = if fz < 0 then "Front" else "Rear"
-			local fenderFlare = makePart(
-				"FenderFlare" .. sideTag .. "_" .. archTag,
-				Vector3.new(0.42 * scale, h * 0.34, cfg.WheelRadius * 2.15 * scale),
-				primaryColor,
-				Enum.Material.SmoothPlastic,
-				model
-			)
-			placeAndWeld(chassis, fenderFlare, CFrame.new(sx * (w * 0.515), h * 0.08, fz))
-
-			local archLip = makePart(
-				"FenderArchLip" .. sideTag .. "_" .. archTag,
-				Vector3.new(0.46 * scale, 0.18 * scale, cfg.WheelRadius * 2.05 * scale),
-				darkTrimColor,
-				Enum.Material.Metal,
-				model
-			)
-			placeAndWeld(chassis, archLip, CFrame.new(sx * (w * 0.52), -h * 0.08, fz))
+		-- Clone & weld the curved 3D MeshPart body shell directly to Chassis so suspension pitch/roll animates smoothly
+		local bodyMesh = sculptedTemplate:Clone()
+		bodyMesh.Name = "WODSculptedBodyMesh"
+		bodyMesh.Size = meshSize
+		bodyMesh.Anchored = false
+		bodyMesh.CanCollide = false
+		bodyMesh.Massless = true
+		bodyMesh.CastShadow = true
+		bodyMesh:SetAttribute("WODBodyMesh", true)
+		bodyMesh:SetAttribute("WODNeutralTexture", meshSpec.NeutralTexture)
+		bodyMesh:SetAttribute("WODOrigColor", sculptedTemplate.Color)
+		if meshSpec.DefaultTint then
+			bodyMesh:SetAttribute("WODDefaultTint", meshSpec.DefaultTint)
 		end
-	end
+		bodyMesh.Parent = model
+		placeAndWeld(chassis, bodyMesh, CFrame.new(0, meshCenterY, 0))
+		kit.PartCount += 1
 
-	-- 4. Low-Profile Sleek Aerodynamic Greenhouse (Cabin), 38° Raked Front WedgePart Windshield,
-	--    Thin Flush Roof Panel (0.18 studs thick), and 32° Long Fastback WedgePart Rear Window
-	local glassColor = Color3.fromRGB(24, 30, 38)
-	local cabW = w * 0.78
-	local cabH = h * 0.62
-	local cabLen = if cfg.HasTruckBed then len * 0.24 elseif cfg.Id == "SUV" then len * 0.34 else len * 0.26
-	local cabCenterZ = if cfg.HasTruckBed then -len * 0.08 elseif cfg.Id == "SUV" then 0.0 else -len * 0.02
-	local cabBaseY = h * 0.5 + cabH * 0.5 - 0.04 * scale
+		-- Compact internal driver/steering parts tucked inside DriveSeat so driver visibility & steering IK never clip opaque canopies
+		local skinColor = opts.SkinColor or VehicleCatalog.DefaultDriverSkin
+		local jacketColor = Color3.fromRGB(36, 42, 54)
+		local seatCenter = Vector3.new(seatX, seatTopY - 0.25 * s, seatZ)
+		local tinySize = Vector3.new(0.05 * s, 0.05 * s, 0.05 * s)
+		local function addCompactSeatPart(name: string, col: Color3, localOffset: CFrame, isDriver: boolean, shape: Enum.PartType?): BasePart
+			local p = kitAdd(kit, "Part", name, tinySize, col, Enum.Material.SmoothPlastic, CFrame.new(seatCenter) * localOffset, {
+				Shape = shape,
+				Transparency = 1,
+				CastShadow = false,
+			})
+			local wInst = p:FindFirstChild(name .. "_Weld") :: Weld?
+			if wInst then
+				wInst.Part0 = seat
+				wInst.C0 = localOffset
+			end
+			p:SetAttribute("BaseC0", localOffset)
+			if isDriver then
+				p:SetAttribute("DriverFigure", true)
+			end
+			return p
+		end
 
-	local cabin = makePart(
-		"Cabin",
-		Vector3.new(cabW, cabH, cabLen),
-		glassColor,
-		Enum.Material.Glass,
-		model,
-		false,
-		true,
-		0.25
-	)
-	cabin.Reflectance = 0.25
-	placeAndWeld(chassis, cabin, CFrame.new(0, cabBaseY, cabCenterZ))
-
-	-- Sleek low-profile dark-tinted Driver Silhouette inside the smoked glass greenhouse (never pokes above roof)
-	local silhouetteColor = Color3.fromRGB(18, 22, 28)
-	local headrest = makePart(
-		"DriverHeadrest",
-		Vector3.new(1.35 * scale, cabH * 0.52, 0.34 * scale),
-		Color3.fromRGB(24, 28, 36),
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		headrest,
-		CFrame.new(0, h * 0.5 + cabH * 0.28, seatZ + 0.62 * scale) * CFrame.Angles(math.rad(-10), 0, 0)
-	)
-
-	local driverTorso = makePart(
-		"DriverSilhouetteTorso",
-		Vector3.new(1.45 * scale, cabH * 0.42, 0.72 * scale),
-		silhouetteColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		driverTorso,
-		CFrame.new(0, h * 0.5 + cabH * 0.22, seatZ + 0.06 * scale) * CFrame.Angles(math.rad(-8), 0, 0)
-	)
-
-	local driverHelmet = makePart(
-		"DriverSilhouetteHelmet",
-		Vector3.new(cabH * 0.56, cabH * 0.56, cabH * 0.60),
-		silhouetteColor,
-		Enum.Material.SmoothPlastic,
-		model,
-		false,
-		true,
-		0,
-		Enum.PartType.Ball
-	)
-	placeAndWeld(
-		chassis,
-		driverHelmet,
-		CFrame.new(0, h * 0.5 + cabH * 0.50, seatZ + 0.04 * scale)
-	)
-
-	local driverVisor = makePart(
-		"DriverHelmetVisor",
-		Vector3.new(cabH * 0.48, cabH * 0.18, cabH * 0.20),
-		accentColor,
-		Enum.Material.Neon,
-		model
-	)
-	placeAndWeld(
-		chassis,
-		driverVisor,
-		CFrame.new(0, h * 0.5 + cabH * 0.52, seatZ - 0.26 * scale)
-	)
-
-	-- Thin flush roof panel (0.18 studs thick)
-	local roofCap = makePart(
-		"RoofCap",
-		Vector3.new(cabW * 0.98, 0.18 * scale, cabLen * 0.98),
-		if cfg.Id == "Sports" or cfg.Id == "Muscle" then secondaryColor else primaryColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(chassis, roofCap, CFrame.new(0, h * 0.5 + cabH - 0.04 * scale, cabCenterZ))
-
-	-- Steeply raked front WedgePart windshield (38° angle) with left/right sculpted A-pillars
-	local wsSlopeLen = cabH / math.tan(math.rad(38))
-	local windshield = makeWedge(
-		"Windshield",
-		Vector3.new(cabW * 0.98, cabH, wsSlopeLen),
-		glassColor,
-		Enum.Material.Glass,
-		model,
-		0.25
-	)
-	windshield.Reflectance = 0.25
-	placeAndWeld(
-		chassis,
-		windshield,
-		CFrame.new(0, cabBaseY, cabCenterZ - cabLen * 0.5 - wsSlopeLen * 0.5)
-	)
-
-	for _, sx in ipairs({ -1, 1 }) do
-		local pillarTag = if sx < 0 then "L" else "R"
-		local aPillar = makePart(
-			"APillar" .. pillarTag,
-			Vector3.new(0.18 * scale, math.sqrt(cabH * cabH + wsSlopeLen * wsSlopeLen), 0.20 * scale),
-			primaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(
-			chassis,
-			aPillar,
-			CFrame.new(sx * (cabW * 0.48), cabBaseY, cabCenterZ - cabLen * 0.5 - wsSlopeLen * 0.5)
-				* CFrame.Angles(math.atan2(wsSlopeLen, cabH), 0, 0)
-		)
-
-		-- Left/Right aerodynamic side-view mirrors + mirror glass
-		local mirrorArm = makePart(
-			"SideMirrorArm" .. pillarTag,
-			Vector3.new(0.45 * scale, 0.14 * scale, 0.22 * scale),
-			darkTrimColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(
-			chassis,
-			mirrorArm,
-			CFrame.new(sx * (w * 0.51), h * 0.54, cabCenterZ - cabLen * 0.5 - wsSlopeLen * 0.35)
-		)
-
-		local mirrorCap = makePart(
-			"SideMirror" .. pillarTag,
-			Vector3.new(0.52 * scale, 0.32 * scale, 0.36 * scale),
-			primaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(
-			chassis,
-			mirrorCap,
-			CFrame.new(sx * (w * 0.56), h * 0.58, cabCenterZ - cabLen * 0.5 - wsSlopeLen * 0.35)
-				* CFrame.Angles(0, math.rad(-sx * 12), 0)
-		)
-	end
-
-	-- Long fastback WedgePart rear window (32° angle) that slopes smoothly into the rear decklid
-	local rwSlopeLen = if cfg.HasTruckBed
-		then cabH * 0.55
-		else (cabH / math.tan(math.rad(32)))
-	local rearWindow = makeWedge(
-		"RearWindow",
-		Vector3.new(cabW * 0.96, cabH, rwSlopeLen),
-		glassColor,
-		Enum.Material.Glass,
-		model,
-		0.25
-	)
-	rearWindow.Reflectance = 0.25
-	placeAndWeld(
-		chassis,
-		rearWindow,
-		CFrame.new(0, cabBaseY, cabCenterZ + cabLen * 0.5 + rwSlopeLen * 0.5)
-			* CFrame.Angles(0, math.rad(180), 0)
-	)
-
-	-- Rear trunk decklid (sloping fastback transitions smoothly into decklid)
-	if not cfg.HasTruckBed then
-		local rearGlassEndZ = cabCenterZ + cabLen * 0.5 + rwSlopeLen
-		local trunkLen = math.max(1.1 * scale, (len * 0.5) - rearGlassEndZ + 0.35 * scale)
-		local trunkDeck = makePart(
-			"TrunkDeck",
-			Vector3.new(w * 0.92, h * 0.34, trunkLen),
-			primaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(chassis, trunkDeck, CFrame.new(0, h * 0.44, len * 0.5 - trunkLen * 0.5 - 0.12 * scale))
-	end
-
-	-- 5. Truck Bed (Pickup & MonsterTruck)
-	if cfg.HasTruckBed then
-		local bedLen = len * 0.38
-		local bedZ = len * 0.5 - bedLen * 0.5 - 0.2 * scale
-		local bedFloor = makePart(
-			"TruckBedFloor",
-			Vector3.new(w * 0.88, 0.25 * scale, bedLen),
-			secondaryColor,
-			Enum.Material.DiamondPlate,
-			model
-		)
-		placeAndWeld(chassis, bedFloor, CFrame.new(0, h * 0.38, bedZ))
-
+		addCompactSeatPart("SteeringWheel", Color3.fromRGB(16, 17, 20), CFrame.new(0, 0.05 * s, -0.12 * s), false, Enum.PartType.Cylinder)
+		addCompactSeatPart("SteeringColumn", Palette.Colors.DarkSteel, CFrame.new(0, 0.03 * s, -0.16 * s), false, Enum.PartType.Cylinder)
+		addCompactSeatPart("DriverSilhouetteTorso", jacketColor, CFrame.new(0, 0.04 * s, 0), true)
+		addCompactSeatPart("DriverSilhouetteHelmet", skinColor, CFrame.new(0, 0.08 * s, 0), true, Enum.PartType.Ball)
 		for _, sx in ipairs({ -1, 1 }) do
-			local bedWall = makePart(
-				"TruckBedWall",
-				Vector3.new(0.42 * scale, h * 0.48, bedLen),
-				primaryColor,
-				Enum.Material.SmoothPlastic,
-				model
-			)
-			placeAndWeld(chassis, bedWall, CFrame.new(sx * (w * 0.46), h * 0.58, bedZ))
+			local tag = if sx < 0 then "L" else "R"
+			local shoulderLocal = Vector3.new(sx * 0.04 * s, 0.06 * s, 0)
+			local handLocal = Vector3.new(sx * 0.03 * s, 0.05 * s, -0.10 * s)
+			local arm = addCompactSeatPart("DriverArm" .. tag, jacketColor, CFrame.lookAt(shoulderLocal:Lerp(handLocal, 0.5), handLocal), true)
+			arm:SetAttribute("ShoulderSeat", shoulderLocal)
+			addCompactSeatPart("DriverHand" .. tag, skinColor, CFrame.new(handLocal), true)
 		end
 
-		local tailgate = makePart(
-			"Tailgate",
-			Vector3.new(w * 0.92, h * 0.48, 0.38 * scale),
-			primaryColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(chassis, tailgate, CFrame.new(0, h * 0.58, len * 0.5 - 0.25 * scale))
-
-		-- Sport rollbar behind cab with overhead floodlights
-		local rollbar = makePart(
-			"RollBar",
-			Vector3.new(cabW * 0.94, cabH * 0.95, 0.38 * scale),
-			secondaryColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, rollbar, CFrame.new(0, h * 0.5 + cabH * 0.48, cabCenterZ + cabLen * 0.5 + 0.45 * scale))
-	end
-
-	-- 6. Roof Rails (SUV)
-	if cfg.HasRoofRails then
-		for _, sx in ipairs({ -1, 1 }) do
-			local rail = makePart(
-				"RoofRail",
-				Vector3.new(0.24 * scale, 0.26 * scale, cabLen * 0.86),
-				secondaryColor,
-				Enum.Material.Metal,
-				model
-			)
-			placeAndWeld(chassis, rail, CFrame.new(sx * (cabW * 0.42), h * 0.5 + cabH + 0.2 * scale, cabCenterZ))
+		-- Invisible physics/animation wheels (`WheelFL..RR` + `WheelCollider_FL..RR`), aligned with 3D MeshPart wheel arches!
+		local alloyTemplate: BasePart? = if meshSpec.UseAlloyWheels then findWODMeshTemplate(meshTemplates, "Wheel_SportAlloy") else nil
+		local offroadTemplate: BasePart? = if meshSpec.UseOffroadWheels == true then findWODMeshTemplate(meshTemplates, "Wheel_OffroadTreadTire") else nil
+		local visualWbZ = if meshSpec.TemplateName == "CarBody_ArmoredPickupTruck"
+			then (meshL * 0.330)
+			else math.min(wbZ, meshL * 0.355)
+		local wheelSpecs = {
+			{ Name = "WheelFL", Suffix = "FL", X = -trackX, Z = -visualWbZ, ColZ = -wbZ, IsFront = not cfg.HasTracks, Side = -1, HasCol = true },
+			{ Name = "WheelFR", Suffix = "FR", X = trackX, Z = -visualWbZ, ColZ = -wbZ, IsFront = not cfg.HasTracks, Side = 1, HasCol = true },
+			{ Name = "WheelRL", Suffix = "RL", X = -trackX, Z = visualWbZ, ColZ = wbZ, IsFront = false, Side = -1, HasCol = true },
+			{ Name = "WheelRR", Suffix = "RR", X = trackX, Z = visualWbZ, ColZ = wbZ, IsFront = false, Side = 1, HasCol = true },
+		}
+		if cfg.HasSixWheels and meshSpec.FourWheelMesh ~= true then
+			local midZ = visualWbZ - wheelDiameter * 1.12
+			table.insert(wheelSpecs, { Name = "WheelML", Suffix = "ML", X = -trackX, Z = midZ, ColZ = midZ, IsFront = false, Side = -1, HasCol = false })
+			table.insert(wheelSpecs, { Name = "WheelMR", Suffix = "MR", X = trackX, Z = midZ, ColZ = midZ, IsFront = false, Side = 1, HasCol = false })
 		end
-	end
 
-	-- 7. Rear Spoiler & Splitter (Sports & Muscle)
-	if cfg.HasSpoiler then
-		for _, sx in ipairs({ -1, 1 }) do
-			local strut = makePart(
-				"SpoilerStrut",
-				Vector3.new(0.25 * scale, 0.75 * scale, 0.45 * scale),
-				secondaryColor,
-				Enum.Material.Metal,
-				model
+		for _, ws in ipairs(wheelSpecs) do
+			local tire = kitAdd(
+				kit,
+				"Part",
+				ws.Name,
+				Vector3.new(wheelWidth * 0.80, wheelDiameter, wheelDiameter),
+				TIRE_RUBBER_COLOR,
+				MAT_RUBBER,
+				CFrame.new(ws.X, wheelY, ws.Z),
+				{ Shape = Enum.PartType.Cylinder, Transparency = 1, CastShadow = false }
 			)
-			placeAndWeld(chassis, strut, CFrame.new(sx * (w * 0.30), h * 0.72, len * 0.44))
-		end
-		local wing = makePart(
-			"SpoilerWing",
-			Vector3.new(w * 0.94, 0.22 * scale, 1.35 * scale),
-			accentColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		placeAndWeld(chassis, wing, CFrame.new(0, h * 1.12, len * 0.45) * CFrame.Angles(math.rad(-8), 0, 0))
-	end
+			tire:SetAttribute("IsFrontWheel", ws.IsFront)
+			tire:SetAttribute("BaseX", ws.X)
+			tire:SetAttribute("BaseY", wheelY)
+			tire:SetAttribute("BaseZ", ws.Z)
+			local wWeld = tire:FindFirstChild(ws.Name .. "_Weld") :: Weld?
+			if wWeld then
+				wWeld.Name = "WheelWeld"
+			end
 
-	-- 8. Neon Accents (Sports coupe underglow & side blades)
-	if cfg.HasNeonAccents then
-		for _, sx in ipairs({ -1, 1 }) do
-			local sideNeon = makePart(
-				"NeonSideStrip",
-				Vector3.new(0.16 * scale, 0.18 * scale, len * 0.68),
-				accentColor,
-				Enum.Material.Neon,
-				model
-			)
-			placeAndWeld(chassis, sideNeon, CFrame.new(sx * (w * 0.51), -h * 0.36, 0))
-		end
-		local frontSplitterNeon = makePart(
-			"NeonFrontStrip",
-			Vector3.new(w * 0.86, 0.14 * scale, 0.22 * scale),
-			accentColor,
-			Enum.Material.Neon,
-			model
-		)
-		placeAndWeld(chassis, frontSplitterNeon, CFrame.new(0, -h * 0.38, -len * 0.5 - 0.18 * scale))
-	end
+			if offroadTemplate and not (cfg.HasCryoHalftrackKit == true and not ws.IsFront) then
+				-- Brand-new 3D spinning `Wheel_OffroadTreadTire` (axle along Z = 0.62, diameter along X = 1.40, Y = 1.41)
+				local offroadThick = wheelWidth * 1.15
+				local offroadWheel = offroadTemplate:Clone()
+				offroadWheel.Name = ws.Name .. "_OffroadTreadTire"
+				offroadWheel.Size = Vector3.new(wheelDiameter, wheelDiameter, offroadThick)
+				offroadWheel.Anchored = false
+				offroadWheel.CanCollide = false
+				offroadWheel.CanQuery = false
+				offroadWheel.CanTouch = false
+				offroadWheel.Massless = true
+				offroadWheel.CastShadow = true
+				offroadWheel.Material = Enum.Material.SmoothPlastic
+				offroadWheel.Reflectance = 0.04
+				offroadWheel:SetAttribute("WODOffroadWheel", true)
+				offroadWheel.Parent = model
+				-- Seat outer tread face cleanly flush/athletic (+0.08s) with fender line so wheels spin crisply with zero balloon overhang!
+				local desiredAbsX = math.max(meshW * 0.5 + 0.08 * s - offroadThick * 0.5, meshW * 0.32)
+				local localDx = ws.Side * desiredAbsX - ws.X
+				placeAndWeld(tire, offroadWheel, CFrame.new(localDx, 0, 0) * CFrame.Angles(0, math.rad(90 * ws.Side), 0))
+				kit.PartCount += 1
+			elseif alloyTemplate and ws.HasCol then
+				-- Dark sculpted rubber tire tread ring + spinning 3D `Wheel_SportAlloy` rim seated flush at Y = 0.00!
+				local alloyTireThick = wheelWidth * 1.12
+				local desiredAbsX = math.max(meshW * 0.5 + 0.05 * s - alloyTireThick * 0.5, meshW * 0.33)
+				local localDx = ws.Side * desiredAbsX - ws.X
 
-	-- 9. Monster Truck high-travel suspension struts & shock coils
-	if cfg.HasMonsterSuspension then
-		for _, sx in ipairs({ -1, 1 }) do
-			for _, sz in ipairs({ -1, 1 }) do
-				local shock = makePart(
-					"SuspensionShock",
-					Vector3.new(0.55 * scale, cfg.HoverHeight * 0.85 * scale, 0.55 * scale),
-					accentColor,
-					Enum.Material.Metal,
-					model
+				local treadRing = makePart(
+					ws.Name .. "_TireTreadRing",
+					Vector3.new(alloyTireThick * 0.96, wheelDiameter, wheelDiameter),
+					TIRE_RUBBER_COLOR,
+					MAT_RUBBER,
+					model,
+					false,
+					true,
+					0,
+					Enum.PartType.Cylinder
 				)
-				placeAndWeld(
-					chassis,
-					shock,
-					CFrame.new(sx * (w * 0.38), -cfg.HoverHeight * 0.42 * scale, sz * cfg.WheelbaseOffsetZ * scale)
-						* CFrame.Angles(0, 0, math.rad(sx * 12))
+				treadRing.CastShadow = true
+				applyLiftedTire(treadRing, 0)
+				placeAndWeld(tire, treadRing, CFrame.new(localDx, 0, 0))
+				kit.PartCount += 1
+
+				local sidewallShoulder = makePart(
+					ws.Name .. "_TireSidewallBevel",
+					Vector3.new(alloyTireThick, wheelDiameter * 0.91, wheelDiameter * 0.91),
+					TIRE_RUBBER_COLOR,
+					MAT_RUBBER,
+					model,
+					false,
+					true,
+					0,
+					Enum.PartType.Cylinder
+				)
+				sidewallShoulder.CastShadow = false
+				applyLiftedTire(sidewallShoulder, 3)
+				placeAndWeld(tire, sidewallShoulder, CFrame.new(localDx, 0, 0))
+				kit.PartCount += 1
+
+				local alloyRimDia = wheelDiameter * 0.76
+				local alloyWheel = alloyTemplate:Clone()
+				alloyWheel.Name = ws.Name .. "_SportAlloy"
+				alloyWheel.Size = Vector3.new(alloyRimDia, alloyRimDia, alloyTireThick * 1.04)
+				alloyWheel.Anchored = false
+				alloyWheel.CanCollide = false
+				alloyWheel.CanQuery = false
+				alloyWheel.CanTouch = false
+				alloyWheel.Massless = true
+				alloyWheel.CastShadow = false
+				alloyWheel:SetAttribute("WODAlloyWheel", true)
+				alloyWheel:SetAttribute("WODOrigColor", alloyTemplate.Color)
+				alloyWheel.Parent = model
+				-- Rotate +90 deg Y on right (+X) wheels and -90 deg Y on left (-X) wheels so alloy spokes face outward!
+				placeAndWeld(tire, alloyWheel, CFrame.new(localDx + ws.Side * (0.02 * s), 0, 0) * CFrame.Angles(0, math.rad(90 * ws.Side), 0))
+				kit.PartCount += 1
+			end
+
+			if ws.HasCol then
+				buildWheelCollider(kit, ws.Suffix, ws.X, wheelY, ws.ColZ, wheelDiameter, wheelWidth)
+			end
+
+			-- Sleek 3D dark rubber tire sleeve + stationary brushed brake rotor & painted brake caliper inside rim cavity!
+			if not cfg.HasTracks and not cfg.HasCyberHoverPods then
+				local rimDia = wheelDiameter * 0.68
+				local outerSideX = ws.Side * (meshW * 0.5 - 0.14 * s)
+				local tireBacking = kitAdd(
+					kit,
+					"Part",
+					ws.Name .. "_TireSleeve",
+					Vector3.new(0.24 * s, wheelDiameter * 0.94, wheelDiameter * 0.94),
+					TIRE_RUBBER_COLOR,
+					MAT_RUBBER,
+					CFrame.new(ws.Side * (meshW * 0.5 - 0.22 * s), wheelY, ws.Z),
+					{ Shape = Enum.PartType.Cylinder, CastShadow = false }
+				)
+				applyLiftedTire(tireBacking, 2)
+
+				kitAdd(
+					kit,
+					"Part",
+					ws.Name .. "_BrakeDisc",
+					Vector3.new(0.05 * s, rimDia * 0.72, rimDia * 0.72),
+					Color3.fromRGB(168, 176, 188),
+					Enum.Material.Metal,
+					CFrame.new(outerSideX, wheelY, ws.Z),
+					{ Shape = Enum.PartType.Cylinder, Reflectance = 0.24, CastShadow = false }
+				)
+
+				local isGoldCaliper = (cfg.IsRobuxExotic == true or cfg.BaseSmashTier >= 4)
+				local caliperCol = if isGoldCaliper then Color3.fromRGB(238, 184, 48) else Color3.fromRGB(214, 40, 46)
+				kitAdd(
+					kit,
+					"Part",
+					ws.Name .. "_BrakeCaliper",
+					Vector3.new(0.08 * s, wheelDiameter * 0.16, wheelDiameter * 0.11),
+					caliperCol,
+					Enum.Material.Metal,
+					CFrame.new(
+						outerSideX + ws.Side * (0.03 * s),
+						wheelY + rimDia * 0.18,
+						ws.Z + (if ws.IsFront then rimDia * 0.20 else -rimDia * 0.20)
+					),
+					{ Reflectance = 0.20, CastShadow = false }
 				)
 			end
 		end
-	end
 
-	-- 10. Bulldozer / ArmoredTank turret cage & hazard beacons
-	if cfg.HasBulldozerBlade then
+		-- Dark Tinted Glass Cabin Accents, Windshield Visor & Inward-Tilted Tumblehome Side Glass Trim
+		local cabinGlassCol = Color3.fromRGB(20, 26, 36)
+		local cabVisorW = meshW * (if cfg.HasTracks then 0.56 elseif isHighClearanceChassis then 0.64 else 0.68)
+		local cabVisorH = math.clamp(meshH * 0.17, 0.58 * s, 1.35 * s)
+		local cabVisorY = meshTopY - cabVisorH * 0.86 - 0.14 * s
+		local wsVisor = kitAdd(
+			kit,
+			"WedgePart",
+			"CabinWindshieldVisor",
+			Vector3.new(cabVisorW, cabVisorH, math.clamp(meshL * 0.11, 0.95 * s, 1.85 * s)),
+			cabinGlassCol,
+			Enum.Material.Glass,
+			CFrame.new(0, cabVisorY, cabFrontZ - meshL * 0.045),
+			{ Transparency = 0.16, Reflectance = 0.22, CastShadow = false }
+		)
+		local _ = wsVisor
+
+		if not cfg.HasTracks and not cfg.HasDumpBed and not cfg.HasSemiRig and not cfg.HasWreckerBoom then
+			kitAdd(
+				kit,
+				"WedgePart",
+				"CabinRearGlassVisor",
+				Vector3.new(cabVisorW * 0.94, cabVisorH * 0.92, math.clamp(meshL * 0.11, 0.90 * s, 1.80 * s)),
+				cabinGlassCol,
+				Enum.Material.Glass,
+				CFrame.new(0, cabVisorY - 0.02 * s, cabRearZ + meshL * 0.045) * CFrame.Angles(0, math.rad(180), 0),
+				{ Transparency = 0.18, Reflectance = 0.22, CastShadow = false }
+			)
+		end
+
+		local meshTumbleRad = math.rad(15)
+		local sideSpanZ = math.max(1.2 * s, (cabRearZ - cabFrontZ) * 0.92)
 		for _, sx in ipairs({ -1, 1 }) do
-			local beacon = makePart(
-				"HazardBeacon",
-				Vector3.new(0.55 * scale, 0.65 * scale, 0.55 * scale),
-				Color3.fromRGB(255, 140, 10),
-				Enum.Material.Neon,
-				model,
-				false,
-				true,
-				0,
+			local sideTag = if sx < 0 then "L" else "R"
+			kitAdd(
+				kit,
+				"Part",
+				"CabinSideGlassTrim" .. sideTag,
+				Vector3.new(0.08 * s, cabVisorH * 0.88, sideSpanZ),
+				cabinGlassCol,
+				Enum.Material.Glass,
+				CFrame.new(sx * (cabVisorW * 0.50), cabVisorY, (cabFrontZ + cabRearZ) * 0.5)
+					* CFrame.Angles(0, 0, sx * meshTumbleRad),
+				{ Transparency = 0.18, Reflectance = 0.22, CastShadow = false }
+			)
+			local roofEdgeFillet = kitAdd(
+				kit,
+				"Part",
+				"CabinRoofRailFillet" .. sideTag,
+				Vector3.new(sideSpanZ, 0.14 * s, 0.14 * s),
+				GUNMETAL_TRIM_COLOR,
+				Enum.Material.Metal,
+				CFrame.new(sx * (cabVisorW * 0.46), meshTopY - 0.12 * s, (cabFrontZ + cabRearZ) * 0.5)
+					* CFrame.Angles(0, math.rad(90), 0),
+				{ Shape = Enum.PartType.Cylinder, Reflectance = 0.16, CastShadow = false }
+			)
+			local _ = roofEdgeFillet
+		end
+
+		-- Front Aero Splitter Lip, HeadlightL/R, Road-Pool SpotLights, Sculpted LED Tail-Light Bar, Twin Chrome Exhausts & Framed Rear LicensePlate
+		local isElevatedLights = (cfg.HasBulldozerBlade == true or cfg.HasLeviathanArmor == true)
+		if not isElevatedLights and not isLiftedMonsterBody then
+			local frontSplit = trimWedge(
+				kit,
+				"FrontAeroSplitterLip",
+				Vector3.new(meshW * 0.86, 0.13 * s, 0.52 * s),
+				CFrame.new(0, bodyBottomY + 0.10 * s, -meshL * 0.5 + 0.14 * s)
+			)
+			frontSplit.CastShadow = false
+		end
+
+		local hlY = if isElevatedLights
+			then (meshBottomY + meshH * 0.78)
+			elseif isLiftedMonsterBody then (bodyBottomY + upperShellH * 0.28)
+			else math.max(bodyBottomY + 0.62 * s, meshBottomY + meshH * 0.40)
+		local hlZ = if isElevatedLights
+			then (-meshL * 0.12)
+			elseif isLiftedMonsterBody then (-meshL * 0.5 + 0.20 * s)
+			else (-meshL * 0.5 + 0.08 * s)
+		local hlX = if isElevatedLights
+			then (meshW * 0.24)
+			elseif isLiftedMonsterBody then (meshW * 0.26)
+			else (meshW * 0.32)
+
+		local plateY = if isLiftedMonsterBody
+			then (bodyBottomY + math.max(0.78 * s, upperShellH * 0.24))
+			else (bodyBottomY + math.max(0.78 * s, meshH * 0.24))
+		local tlY = if isLiftedMonsterBody
+			then math.max(plateY + 0.52 * s, bodyBottomY + upperShellH * 0.34)
+			elseif isHighClearanceChassis then math.max(plateY + 0.56 * s, meshBottomY + meshH * 0.44)
+			else math.max(plateY + 0.46 * s, meshBottomY + meshH * 0.44)
+		local tlZ = if isLiftedMonsterBody then (meshL * 0.5 - 0.18 * s) else (meshL * 0.5 - 0.05 * s)
+		local tlX = if isLiftedMonsterBody then (meshW * 0.27) else (meshW * 0.31)
+
+		-- Full-width dark gunmetal LED tail-light bar housing + continuous ruby center light-blade + smoked Glass lens
+		local tlBarW = if isLiftedMonsterBody then (meshW * 0.70) else (meshW * 0.78)
+		local tlBezel = kitAdd(
+			kit,
+			"Part",
+			"TaillightBarBezel",
+			Vector3.new(tlBarW, 0.32 * s, 0.16 * s),
+			FASCIA_RECESS_COLOR,
+			Enum.Material.Metal,
+			CFrame.new(0, tlY, tlZ - 0.03 * s),
+			{ Reflectance = 0.12, CastShadow = false }
+		)
+		applyFasciaRecessLifted(tlBezel)
+
+		local tlCenterBlade = neon(
+			kit,
+			"TaillightCenterBar",
+			Vector3.new(tlBarW * 0.52, 0.09 * s, 0.12 * s),
+			CFrame.new(0, tlY + 0.02 * s, tlZ + 0.02 * s),
+			Palette.Styles.Taillight.Color
+		)
+		Palette.applyTaillight(tlCenterBlade)
+		tlCenterBlade.CastShadow = false
+
+		kitAdd(
+			kit,
+			"Part",
+			"TaillightBarGlassCover",
+			Vector3.new(tlBarW * 0.98, 0.28 * s, 0.05 * s),
+			Color3.fromRGB(92, 24, 28),
+			Enum.Material.Glass,
+			CFrame.new(0, tlY, tlZ + 0.08 * s),
+			{ Reflectance = 0.24, Transparency = 0.38, CastShadow = false }
+		)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			local headlight = neon(
+				kit,
+				"Headlight" .. tag,
+				Vector3.new(meshW * 0.14, 0.18 * s, 0.10 * s),
+				CFrame.new(sx * hlX, hlY, hlZ),
+				Palette.Styles.HeadlightLens.Color
+			)
+			Palette.applyHeadlightLens(headlight)
+			headlight.Transparency = 0.18
+			headlight.CastShadow = false
+
+			kitAdd(
+				kit,
+				"Part",
+				"HeadlightGlassCover" .. tag,
+				Vector3.new(meshW * 0.16, 0.22 * s, 0.04 * s),
+				Palette.Styles.HeadlightCover.Color,
+				Enum.Material.Glass,
+				CFrame.new(sx * hlX, hlY, hlZ - 0.06 * s),
+				{ Reflectance = 0.24, Transparency = 0.38, CastShadow = false }
+			)
+
+			local spot = Instance.new("SpotLight")
+			spot.Name = "HeadlightBeam"
+			spot.Face = Enum.NormalId.Front
+			spot.Brightness = 2.4
+			spot.Range = 58
+			spot.Angle = 56
+			spot.Color = Color3.fromRGB(224, 232, 242)
+			spot.Enabled = true
+			spot.Parent = headlight
+
+			local poolAtt = Instance.new("Attachment")
+			poolAtt.Name = "HeadlightPoolAttachment" .. tag
+			poolAtt.CFrame = CFrame.new(sx * (meshW * 0.28), math.max(bodyBottomY, meshBottomY + meshH * 0.28), -meshL * 0.5 - 0.20 * s) * CFrame.Angles(math.rad(-22), 0, 0)
+			poolAtt.Parent = chassis
+			local pool = Instance.new("SpotLight")
+			pool.Name = "HeadlightPool"
+			pool.Face = Enum.NormalId.Front
+			pool.Brightness = 1.6
+			pool.Range = 36
+			pool.Angle = 75
+			pool.Shadows = false
+			pool.Color = Color3.fromRGB(220, 228, 238)
+			pool.Enabled = true
+			pool.Parent = poolAtt
+
+			local tail = neon(
+				kit,
+				"Taillight" .. tag,
+				Vector3.new(if isLiftedMonsterBody then (meshW * 0.13) else (meshW * 0.16), 0.18 * s, 0.12 * s),
+				CFrame.new(sx * tlX, tlY, tlZ + 0.02 * s),
+				Palette.Styles.Taillight.Color
+			)
+			Palette.applyTaillight(tail)
+			tail.Transparency = 0.10
+			tail.CastShadow = false
+			addPointLight(tail, Palette.Styles.Taillight.Color, 6, 0.65)
+
+			local amberCorner = neon(
+				kit,
+				"TaillightAmber" .. tag,
+				Vector3.new(meshW * 0.045, 0.15 * s, 0.12 * s),
+				CFrame.new(sx * (tlBarW * 0.46), tlY, tlZ + 0.01 * s),
+				SIGNAL_COLOR
+			)
+			Palette.applyAmberSignal(amberCorner)
+			amberCorner.CastShadow = false
+
+			kitAdd(
+				kit,
+				"Part",
+				"ReverseLight" .. tag,
+				Vector3.new(0.16 * s, 0.08 * s, 0.10 * s),
+				Color3.fromRGB(214, 222, 232),
+				Enum.Material.Glass,
+				CFrame.new(sx * (if isLiftedMonsterBody then (meshW * 0.18) else (meshW * 0.21)), tlY - 0.09 * s, tlZ + 0.03 * s),
+				{ Reflectance = 0.20, Transparency = 0.20, CastShadow = false }
+			)
+		end
+
+		-- Raised Rear Bumper / Tailgate LicensePlate with Flush Dark Gunmetal Frame (NEVER floats below bumper!)
+		local plateText = if (opts.OwnerUserId or 0) > 0
+			then string.format("IRN-%03d", (opts.OwnerUserId :: number) % 1000)
+			else string.format("IRN-%03d", math.random(100, 999))
+		local plateZ = if isLiftedMonsterBody then (meshL * 0.5 - 0.16 * s) else (meshL * 0.5 - 0.01 * s)
+		local plateTilt = CFrame.Angles(math.rad(-4), 0, 0)
+		local plateFrame = kitAdd(
+			kit,
+			"Part",
+			"LicensePlateFrame",
+			Vector3.new(1.64 * s, 0.80 * s, 0.24 * s),
+			Color3.fromRGB(36, 42, 52),
+			Enum.Material.Metal,
+			CFrame.new(0, plateY, plateZ - 0.07 * s) * plateTilt,
+			{ Reflectance = 0.14, CastShadow = false }
+		)
+		local _ = plateFrame
+		local plate = kitAdd(
+			kit,
+			"Part",
+			"LicensePlate",
+			Vector3.new(1.44 * s, 0.64 * s, 0.07 * s),
+			Palette.Colors.LaneYellow,
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, plateY, plateZ + 0.06 * s) * plateTilt,
+			{ Reflectance = 0.05, CastShadow = false }
+		)
+		makePlateGui(plate, plateText)
+
+		-- Rear Lower Gunmetal Aero Diffuser & Twin/Quad Gleaming Chrome Exhaust Tips
+		if not cfg.HasTracks and not cfg.HasSemiRig and not cfg.HasCyberHoverPods then
+			local exhaustY = math.max(bodyBottomY + 0.34 * s, plateY - 0.54 * s)
+			local exhaustZ = plateZ - 0.06 * s
+			local diffValance = trim(
+				kit,
+				"RearDiffuserValance",
+				Vector3.new(meshW * 0.72, 0.24 * s, 0.28 * s),
+				CFrame.new(0, exhaustY, exhaustZ - 0.08 * s),
+				Color3.fromRGB(34, 40, 50),
+				Enum.Material.Metal
+			)
+			diffValance.Reflectance = 0.14
+			diffValance.CastShadow = false
+
+			local exhaustFracs = if cfg.Id == "Sports" or cfg.Id == "PhantomBuggy"
+				then { -0.29, -0.20, 0.20, 0.29 }
+				elseif cfg.Id == "Compact"
+				then { -0.10, 0.10 }
+				else { -0.26, 0.26 }
+			for idx, exFrac in ipairs(exhaustFracs) do
+				local tipName = if idx == 1 then "ExhaustL" elseif idx == #exhaustFracs then "ExhaustR" else ("Exhaust_" .. tostring(idx))
+				local exTip = chrome(
+					kit,
+					tipName,
+					Vector3.new(0.46 * s, 0.32 * s, 0.32 * s),
+					CFrame.new(meshW * exFrac, exhaustY, exhaustZ + 0.10 * s) * CFrame.Angles(0, math.rad(90), 0),
+					Enum.PartType.Cylinder
+				)
+				exTip.CastShadow = false
+				kitAdd(
+					kit,
+					"Part",
+					"ExhaustTipBore_" .. tostring(idx),
+					Vector3.new(0.48 * s, 0.21 * s, 0.21 * s),
+					Color3.fromRGB(14, 16, 20),
+					Enum.Material.SmoothPlastic,
+					CFrame.new(meshW * exFrac, exhaustY, exhaustZ + 0.12 * s) * CFrame.Angles(0, math.rad(90), 0),
+					{ Shape = Enum.PartType.Cylinder, CastShadow = false }
+				)
+			end
+		end
+
+		if isLiftedMonsterBody or cfg.HasTruckBed then
+			local hitchBar = trim(
+				kit,
+				"RearTowHitch",
+				Vector3.new(1.65 * s, 0.22 * s, 0.36 * s),
+				CFrame.new(0, bodyBottomY + 0.06 * s, plateZ - 0.06 * s),
+				nil,
+				Enum.Material.Metal
+			)
+			hitchBar.CastShadow = false
+			local hitchBall = chrome(
+				kit,
+				"RearTowBall",
+				Vector3.new(0.24 * s, 0.24 * s, 0.24 * s),
+				CFrame.new(0, bodyBottomY + 0.20 * s, plateZ + 0.10 * s),
+				Enum.PartType.Ball
+			)
+			hitchBall.CastShadow = false
+		end
+
+		-- Archetype-specific 3D accents fitted cleanly to shared MeshPart silhouettes
+		if cfg.Id == "Rally" then
+			-- WRC Rally roof scoop, 4 front rally fog pods & elevated bi-plane rear rally wing on CarBody_Hatchback
+			secondaryPaint(
+				kit,
+				"RallyRoofScoop",
+				Vector3.new(meshW * 0.26, 0.24 * s, 1.15 * s),
+				CFrame.new(0, meshTopY + 0.02 * s, -meshL * 0.03) * CFrame.Angles(0, math.rad(180), 0),
+				secondaryColor,
+				true
+			)
+			trim(kit, "RallyFogPodBar", Vector3.new(meshW * 0.54, 0.12 * s, 0.22 * s), CFrame.new(0, meshBottomY + meshH * 0.36, -meshL * 0.5 - 0.06 * s))
+			for idx, fx in ipairs({ -0.20, -0.07, 0.07, 0.20 }) do
+				trim(
+					kit,
+					"RallyFogHousing_" .. tostring(idx),
+					Vector3.new(0.28 * s, 0.42 * s, 0.42 * s),
+					CFrame.new(meshW * fx, meshBottomY + meshH * 0.41, -meshL * 0.5 - 0.08 * s) * CFrame.Angles(0, math.rad(90), 0),
+					secondaryColor
+				)
+				local podLens = neon(
+					kit,
+					"RallyFogPod_" .. tostring(idx),
+					Vector3.new(0.08 * s, 0.34 * s, 0.34 * s),
+					CFrame.new(meshW * fx, meshBottomY + meshH * 0.41, -meshL * 0.5 - 0.20 * s) * CFrame.Angles(0, math.rad(90), 0),
+					Palette.Styles.HeadlightLens.Color,
+					Enum.PartType.Cylinder
+				)
+				Palette.applyHeadlightLens(podLens)
+			end
+			local wingZ = meshL * 0.36
+			for _, sx in ipairs({ -1, 1 }) do
+				secondaryPaint(
+					kit,
+					"RallyWingSidePlate_" .. tostring(sx),
+					Vector3.new(0.09 * s, 0.84 * s, 1.08 * s),
+					CFrame.new(sx * (meshW * 0.38), meshTopY + 0.06 * s, wingZ),
+					secondaryColor
+				)
+			end
+			local wingTop = secondaryPaint(
+				kit,
+				"RallyWingUpper",
+				Vector3.new(meshW * 0.78, 0.10 * s, 0.88 * s),
+				CFrame.new(0, meshTopY + 0.40 * s, wingZ) * CFrame.Angles(math.rad(-10), 0, 0),
+				accentColor
+			)
+			wingTop:SetAttribute("NeonTrimCandidate", true)
+			wingTop:SetAttribute("RestTrimKind", "DarkSteel")
+			secondaryPaint(
+				kit,
+				"RallyWingLower",
+				Vector3.new(meshW * 0.74, 0.08 * s, 0.68 * s),
+				CFrame.new(0, meshTopY + 0.06 * s, wingZ + 0.04 * s) * CFrame.Angles(math.rad(-6), 0, 0),
+				secondaryColor
+			)
+		elseif cfg.Id == "SemiTruck" then
+			-- Twin towering vertical chrome exhaust stacks behind cab shoulders
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				chrome(
+					kit,
+					"SemiExhaustStack" .. sideTag,
+					Vector3.new(3.8 * s, 0.44 * s, 0.44 * s),
+					CFrame.new(sx * (meshW * 0.46), meshTopY - 0.55 * s, -meshL * 0.06) * CFrame.Angles(0, 0, math.rad(90)),
+					Enum.PartType.Cylinder
+				)
+			end
+		elseif cfg.Id == "WreckerCrane" then
+			-- Upper-rear armored telescopic crane boom, winch cable & wrecking hook block
+			local turretY = meshTopY - 0.20 * s
+			local turretZ = meshL * 0.06
+			local boomLen = meshL * 0.46
+			local boomPitch = math.rad(22)
+			trim(kit, "CraneTurretBase", Vector3.new(0.65 * s, 2.0 * s, 2.0 * s), CFrame.new(0, turretY + 0.18 * s, turretZ) * CFrame.Angles(0, 0, math.rad(90)), nil, Enum.Material.Metal)
+			secondaryPaint(
+				kit,
+				"WreckerCraneBoom",
+				Vector3.new(0.98 * s, 0.86 * s, boomLen),
+				CFrame.new(0, turretY + 0.45 * s + math.sin(boomPitch) * (boomLen * 0.48), turretZ + math.cos(boomPitch) * (boomLen * 0.48))
+					* CFrame.Angles(boomPitch, 0, 0),
+				accentColor
+			)
+			local innerJib = trim(
+				kit,
+				"WreckerCraneInnerJib",
+				Vector3.new(0.68 * s, 0.58 * s, boomLen * 0.44),
+				CFrame.new(0, turretY + 0.45 * s + math.sin(boomPitch) * (boomLen * 0.98), turretZ + math.cos(boomPitch) * (boomLen * 0.98))
+					* CFrame.Angles(boomPitch, 0, 0)
+			)
+			Palette.applyCarbonSteel(innerJib)
+			local tipY = turretY + 0.45 * s + math.sin(boomPitch) * (boomLen * 1.12)
+			local tipZ = turretZ + math.cos(boomPitch) * (boomLen * 1.12)
+			trim(kit, "WreckerWinchCable", Vector3.new(0.10 * s, 2.1 * s, 0.10 * s), CFrame.new(0, tipY - 1.05 * s, tipZ))
+			local hookBlock = trim(kit, "WreckerSiegeHookBlock", Vector3.new(0.82 * s, 0.90 * s, 0.82 * s), CFrame.new(0, tipY - 2.15 * s, tipZ), nil, Enum.Material.DiamondPlate)
+			Palette.applyDiamondPlate(hookBlock)
+			for _, sx in ipairs({ -1, 1 }) do
+				local beacon = neon(
+					kit,
+					"WreckerBeacon_" .. tostring(sx),
+					Vector3.new(0.34 * s, 0.34 * s, 0.34 * s),
+					CFrame.new(sx * (meshW * 0.28), meshTopY + 0.16 * s, -meshL * 0.20) * CFrame.Angles(0, 0, math.rad(90)),
+					SIGNAL_COLOR,
+					Enum.PartType.Cylinder
+				)
+				Palette.applyAmberSignal(beacon)
+			end
+		elseif cfg.Id == "ApexLeviathan" then
+			-- Dark gunmetal & 24K gold flagship trim + twin rear armored turbine exhausts
+			local goldTrimColor = Color3.fromRGB(224, 178, 48)
+			local softHud = Palette.darken(accentColor, 0.78)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local turbineHousing = trim(
+					kit,
+					"LeviathanTurbineVent" .. sideTag,
+					Vector3.new(0.95 * s, 1.52 * s, 1.52 * s),
+					CFrame.new(sx * (meshW * 0.22), meshBottomY + meshH * 0.44, meshL * 0.5 - 0.18 * s) * CFrame.Angles(0, math.rad(90), 0),
+					nil,
+					Enum.Material.Metal
+				)
+				turbineHousing.Shape = Enum.PartType.Cylinder
+				Palette.applyCarbonSteel(turbineHousing)
+
+				local goldRing = kitAdd(
+					kit,
+					"Part",
+					"LeviathanTurbineRing" .. sideTag,
+					Vector3.new(0.22 * s, 1.38 * s, 1.38 * s),
+					goldTrimColor,
+					Enum.Material.Metal,
+					CFrame.new(sx * (meshW * 0.22), meshBottomY + meshH * 0.44, meshL * 0.5 + 0.22 * s) * CFrame.Angles(0, math.rad(90), 0),
+					{ Shape = Enum.PartType.Cylinder, Reflectance = 0.30 }
+				)
+				local _ = goldRing
+
+				local turbineCore = neon(
+					kit,
+					"LeviathanTurbineCore" .. sideTag,
+					Vector3.new(0.14 * s, 0.90 * s, 0.90 * s),
+					CFrame.new(sx * (meshW * 0.22), meshBottomY + meshH * 0.44, meshL * 0.5 + 0.26 * s) * CFrame.Angles(0, math.rad(90), 0),
+					softHud,
+					Enum.PartType.Cylinder
+				)
+				turbineCore:SetAttribute("NeonTrimCandidate", true)
+				turbineCore:SetAttribute("AlwaysNeon", true)
+			end
+		elseif cfg.Id == "CyberHover" then
+			-- 4 glowing cyan vector-thrust hover pods around the wheel wells + twin forward plasma nose emitters + neon-cyan cockpit trim
+			local cyanGlow = Color3.fromRGB(48, 224, 248)
+			local hoverPodY = wheelY + 0.12 * s
+			local hoverCorners = {
+				{ Tag = "FL", SX = -1, Z = -visualWbZ },
+				{ Tag = "FR", SX = 1, Z = -visualWbZ },
+				{ Tag = "RL", SX = -1, Z = visualWbZ },
+				{ Tag = "RR", SX = 1, Z = visualWbZ },
+			}
+			for _, pod in ipairs(hoverCorners) do
+				local px = pod.SX * (meshW * 0.44)
+				local shroud = trim(
+					kit,
+					"HoverVectorShroud_" .. pod.Tag,
+					Vector3.new(0.72 * s, 1.92 * s, 1.92 * s),
+					CFrame.new(px, hoverPodY, pod.Z) * CFrame.Angles(0, 0, math.rad(90)) * CFrame.Angles(math.rad(pod.SX * 10), 0, 0),
+					Color3.fromRGB(38, 46, 60),
+					Enum.Material.Metal
+				)
+				shroud.Shape = Enum.PartType.Cylinder
+				shroud.Reflectance = 0.18
+				shroud.CastShadow = false
+
+				local coreRing = neon(
+					kit,
+					"HoverVectorCore_" .. pod.Tag,
+					Vector3.new(0.18 * s, 1.54 * s, 1.54 * s),
+					CFrame.new(px, hoverPodY - 0.24 * s, pod.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					cyanGlow,
+					Enum.PartType.Cylinder
+				)
+				coreRing.CastShadow = false
+				addPointLight(coreRing, cyanGlow, 7, 0.75)
+
+				trim(
+					kit,
+					"HoverStrutArm_" .. pod.Tag,
+					Vector3.new(0.54 * s, 0.22 * s, 0.46 * s),
+					CFrame.new(pod.SX * (meshW * 0.34), hoverPodY + 0.14 * s, pod.Z),
+					Color3.fromRGB(44, 52, 66),
+					Enum.Material.Metal
+				)
+			end
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trim(
+					kit,
+					"PlasmaNoseHousing" .. sideTag,
+					Vector3.new(1.05 * s, 0.26 * s, 0.26 * s),
+					CFrame.new(sx * (meshW * 0.22), hlY - 0.08 * s, -meshL * 0.5 - 0.14 * s) * CFrame.Angles(0, math.rad(90), 0),
+					Color3.fromRGB(40, 48, 62),
+					Enum.Material.Metal
+				).Shape = Enum.PartType.Cylinder
+				neon(
+					kit,
+					"PlasmaNoseEmitter" .. sideTag,
+					Vector3.new(0.22 * s, 0.18 * s, 0.18 * s),
+					CFrame.new(sx * (meshW * 0.22), hlY - 0.08 * s, -meshL * 0.5 - 0.62 * s) * CFrame.Angles(0, math.rad(90), 0),
+					cyanGlow,
+					Enum.PartType.Cylinder
+				)
+				neon(
+					kit,
+					"CyberCanopyTrim" .. sideTag,
+					Vector3.new(0.06 * s, 0.07 * s, sideSpanZ * 1.04),
+					CFrame.new(sx * (cabVisorW * 0.49), cabVisorY + cabVisorH * 0.36, (cabFrontZ + cabRearZ) * 0.5),
+					cyanGlow
+				)
+			end
+		elseif cfg.Id == "PhantomBuggy" then
+			-- Angular stealth aero-fins, violet/cyan stealth core vents, twin rear rocket thrusters & active stealth trim
+			local violetGlow = Color3.fromRGB(148, 76, 248)
+			local cyanAccent = Color3.fromRGB(48, 222, 246)
+			local obsidianTrim = Color3.fromRGB(24, 28, 36)
+
+			trimWedge(
+				kit,
+				"PhantomDorsalAeroFin",
+				Vector3.new(0.10 * s, 0.62 * s, meshL * 0.26),
+				CFrame.new(0, meshTopY + 0.08 * s, meshL * 0.18) * CFrame.Angles(0, math.rad(180), 0),
+				obsidianTrim,
+				Enum.Material.Metal
+			)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trimWedge(
+					kit,
+					"PhantomQuarterFin" .. sideTag,
+					Vector3.new(0.10 * s, 0.56 * s, 1.45 * s),
+					CFrame.new(sx * (meshW * 0.41), meshTopY - 0.32 * s, meshL * 0.34) * CFrame.Angles(0, math.rad(180), 0),
+					obsidianTrim,
+					Enum.Material.Metal
+				)
+				neon(
+					kit,
+					"PhantomCoreVent" .. sideTag,
+					Vector3.new(0.08 * s, 0.12 * s, meshL * 0.30),
+					CFrame.new(sx * (meshW * 0.46), bodyBottomY + meshH * 0.36, 0.10 * s),
+					violetGlow
+				)
+				neon(
+					kit,
+					"PhantomStealthBlade" .. sideTag,
+					Vector3.new(0.07 * s, 0.06 * s, meshL * 0.58),
+					CFrame.new(sx * (meshW * 0.47), bodyBottomY + 0.12 * s, 0),
+					cyanAccent
+				)
+			end
+
+			local boosterTpl = findWODMeshTemplate(meshTemplates, "Kit_TwinRocketBoosters")
+			if boosterTpl then
+				local thrusters = boosterTpl:Clone()
+				thrusters.Name = "PhantomTwinRocketThrusters"
+				thrusters.Size = Vector3.new(meshW * 0.56, 1.18 * s, meshL * 0.24)
+				thrusters.Anchored = false
+				thrusters.CanCollide = false
+				thrusters.CanQuery = false
+				thrusters.CanTouch = false
+				thrusters.Massless = true
+				thrusters.CastShadow = false
+				thrusters.Parent = model
+				placeAndWeld(chassis, thrusters, CFrame.new(0, meshTopY - 0.26 * s, meshL * 0.32) * CFrame.Angles(0, math.rad(180), 0))
+				kit.PartCount += 1
+			else
+				for _, sx in ipairs({ -1, 1 }) do
+					local sideTag = if sx < 0 then "L" else "R"
+					local pod = trim(
+						kit,
+						"PhantomRocketPod" .. sideTag,
+						Vector3.new(1.85 * s, 0.68 * s, 0.68 * s),
+						CFrame.new(sx * (meshW * 0.18), meshTopY - 0.24 * s, meshL * 0.34) * CFrame.Angles(0, math.rad(90), 0),
+						obsidianTrim,
+						Enum.Material.Metal
+					)
+					pod.Shape = Enum.PartType.Cylinder
+				end
+			end
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				neon(
+					kit,
+					"PhantomThrusterCore" .. sideTag,
+					Vector3.new(0.16 * s, 0.46 * s, 0.46 * s),
+					CFrame.new(sx * (meshW * 0.17), meshTopY - 0.24 * s, meshL * 0.45) * CFrame.Angles(0, math.rad(90), 0),
+					violetGlow,
+					Enum.PartType.Cylinder
+				)
+			end
+		elseif cfg.Id == "GoldenDozer" then
+			-- Heavy electrified plasma-edged V-plow, armored roof floodlights & royal obsidian-gold trim
+			local gold24K = Color3.fromRGB(238, 188, 56)
+			local obsidianRoyal = Color3.fromRGB(26, 30, 38)
+			local plasmaCyan = Color3.fromRGB(56, 226, 250)
+			local vPlowZ = -meshL * 0.5 - 0.48 * s
+			local vPlowY = bodyBottomY + 0.92 * s
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local wing = kitAdd(
+					kit,
+					"WedgePart",
+					"GoldenVPlowWing" .. sideTag,
+					Vector3.new(meshW * 0.54, 2.15 * s, 1.15 * s),
+					gold24K,
+					Enum.Material.Metal,
+					CFrame.new(sx * (meshW * 0.24), vPlowY, vPlowZ + 0.18 * s) * CFrame.Angles(0, math.rad(-sx * 20), 0),
+					{ Reflectance = 0.28 }
+				)
+				local _ = wing
+				trim(
+					kit,
+					"GoldenVPlowObsidianRib" .. sideTag,
+					Vector3.new(meshW * 0.50, 0.28 * s, 0.26 * s),
+					CFrame.new(sx * (meshW * 0.24), vPlowY + 0.58 * s, vPlowZ + 0.16 * s) * CFrame.Angles(0, math.rad(-sx * 20), 0),
+					obsidianRoyal,
+					Enum.Material.Metal
+				)
+				neon(
+					kit,
+					"GoldenVPlowPlasmaEdge" .. sideTag,
+					Vector3.new(meshW * 0.52, 0.16 * s, 0.18 * s),
+					CFrame.new(sx * (meshW * 0.24), vPlowY - 0.96 * s, vPlowZ - 0.28 * s) * CFrame.Angles(0, math.rad(-sx * 20), 0),
+					plasmaCyan
+				)
+			end
+			kitAdd(
+				kit,
+				"WedgePart",
+				"GoldenVPlowCenterProw",
+				Vector3.new(0.56 * s, 2.35 * s, 1.48 * s),
+				obsidianRoyal,
+				Enum.Material.Metal,
+				CFrame.new(0, vPlowY + 0.04 * s, vPlowZ - 0.16 * s),
+				{ Reflectance = 0.18 }
+			)
+			-- Armored roof floodlight rack (set forward on cab brow so central roof turret has 100% clear rotation!)
+			local rackY = meshTopY + 0.16 * s
+			local rackZ = -meshL * 0.17
+			trim(kit, "GoldenRoofFloodRack", Vector3.new(meshW * 0.62, 0.16 * s, 0.28 * s), CFrame.new(0, rackY, rackZ), obsidianRoyal, Enum.Material.Metal)
+			for idx, fx in ipairs({ -0.24, -0.08, 0.08, 0.24 }) do
+				kitAdd(
+					kit,
+					"Part",
+					"GoldenFloodHousing_" .. tostring(idx),
+					Vector3.new(0.52 * s, 0.36 * s, 0.34 * s),
+					gold24K,
+					Enum.Material.Metal,
+					CFrame.new(meshW * fx, rackY + 0.22 * s, rackZ),
+					{ Reflectance = 0.28, CastShadow = false }
+				)
+				local floodLens = neon(
+					kit,
+					"GoldenFloodLens_" .. tostring(idx),
+					Vector3.new(0.42 * s, 0.24 * s, 0.08 * s),
+					CFrame.new(meshW * fx, rackY + 0.22 * s, rackZ - 0.16 * s),
+					Palette.Styles.HeadlightLens.Color
+				)
+				Palette.applyHeadlightLens(floodLens)
+			end
+		elseif cfg.Id == "AlienMechAPC" then
+			-- Glowing emerald/cyan xeno-reactor side conduits, reinforced front breach ram & heavy tactical sensor mast
+			local xenoEmerald = Color3.fromRGB(46, 236, 156)
+			local xenoCyan = Color3.fromRGB(52, 224, 248)
+			local xenoArmor = Color3.fromRGB(34, 44, 52)
+
+			-- Reinforced front breach ram
+			local ramY = bodyBottomY + 0.88 * s
+			local ramZ = -meshL * 0.5 - 0.34 * s
+			trimWedge(kit, "XenoBreachRamMain", Vector3.new(meshW * 0.84, 1.45 * s, 1.05 * s), CFrame.new(0, ramY, ramZ), xenoArmor, Enum.Material.Metal)
+			neon(kit, "XenoBreachRamCore", Vector3.new(meshW * 0.68, 0.14 * s, 0.16 * s), CFrame.new(0, ramY - 0.24 * s, ramZ - 0.44 * s), xenoEmerald)
+
+			-- Flush side xeno-reactor energy conduits (snug against hull sides -- zero sideways fender overhang!)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local sideX = sx * (meshW * 0.485)
+				trim(
+					kit,
+					"XenoConduitShroud" .. sideTag,
+					Vector3.new(0.18 * s, 0.46 * s, meshL * 0.48),
+					CFrame.new(sideX, bodyBottomY + meshH * 0.46, 0.06 * s),
+					xenoArmor,
+					Enum.Material.Metal
+				)
+				neon(
+					kit,
+					"XenoReactorConduit" .. sideTag,
+					Vector3.new(0.08 * s, 0.14 * s, meshL * 0.44),
+					CFrame.new(sideX + sx * (0.06 * s), bodyBottomY + meshH * 0.50, 0.06 * s),
+					xenoEmerald
+				)
+				neon(
+					kit,
+					"XenoAuxConduit" .. sideTag,
+					Vector3.new(0.07 * s, 0.09 * s, meshL * 0.38),
+					CFrame.new(sideX + sx * (0.06 * s), bodyBottomY + meshH * 0.39, 0.06 * s),
+					xenoCyan
+				)
+			end
+
+			-- Heavy tactical sensor mast mounted on rear-right roof deck (clear of central roof RWS turret!)
+			local mastX = meshW * 0.28
+			local mastZ = meshL * 0.30
+			trim(
+				kit,
+				"XenoSensorMastPylon",
+				Vector3.new(0.22 * s, 1.25 * s, 0.28 * s),
+				CFrame.new(mastX, meshTopY + 0.55 * s, mastZ) * CFrame.Angles(math.rad(-10), 0, 0),
+				xenoArmor,
+				Enum.Material.Metal
+			)
+			trim(
+				kit,
+				"XenoSensorRadarArray",
+				Vector3.new(1.15 * s, 0.34 * s, 0.26 * s),
+				CFrame.new(mastX, meshTopY + 1.18 * s, mastZ + 0.08 * s),
+				xenoArmor,
+				Enum.Material.Metal
+			)
+			neon(
+				kit,
+				"XenoSensorOpticEye",
+				Vector3.new(0.76 * s, 0.12 * s, 0.08 * s),
+				CFrame.new(mastX, meshTopY + 1.18 * s, mastZ - 0.06 * s),
+				xenoEmerald
+			)
+		elseif cfg.Id == "ValkyrieBuggy" then
+			-- Valkyrie Recon Buggy: tubular exo-cage bars, front winch bullbar, rear recon antennas & roof twin rapid turret!
+			local tacDark = Color3.fromRGB(28, 34, 42)
+			local reconCyan = Color3.fromRGB(64, 224, 255)
+			trim(kit, "ValkyrieWinchBar", Vector3.new(meshW * 0.72, 0.34 * s, 0.56 * s), CFrame.new(0, bodyBottomY + 0.56 * s, -meshL * 0.5 - 0.24 * s), tacDark, Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trim(
+					kit,
+					"ValkyrieExoRail" .. sideTag,
+					Vector3.new(0.16 * s, 0.16 * s, sideSpanZ * 1.18),
+					CFrame.new(sx * (meshW * 0.40), meshTopY - 0.04 * s, (cabFrontZ + cabRearZ) * 0.5),
+					tacDark,
+					Enum.Material.Metal
+				)
+				trim(
+					kit,
+					"ValkyrieWhipAntenna" .. sideTag,
+					Vector3.new(0.06 * s, 1.45 * s, 0.06 * s),
+					CFrame.new(sx * (meshW * 0.34), meshTopY + 0.58 * s, meshL * 0.38) * CFrame.Angles(math.rad(-14), 0, 0),
+					tacDark,
+					Enum.Material.Metal
+				)
+			end
+			-- Roof Twin Rapid Recon Turret (compact rear-crown mount so live RWS or showroom display looks authentic)
+			local tBaseY = meshTopY + 0.16 * s
+			local tBaseZ = meshL * 0.16
+			trim(kit, "ValkyrieTurretRing", Vector3.new(0.20 * s, 1.46 * s, 1.46 * s), CFrame.new(0, tBaseY, tBaseZ) * CFrame.Angles(0, 0, math.rad(90)), tacDark, Enum.Material.Metal).Shape = Enum.PartType.Cylinder
+			trim(kit, "ValkyrieTurretPod", Vector3.new(1.06 * s, 0.42 * s, 1.24 * s), CFrame.new(0, tBaseY + 0.28 * s, tBaseZ), Color3.fromRGB(46, 56, 68), Enum.Material.Metal)
+			neon(kit, "ValkyrieTurretOptic", Vector3.new(0.46 * s, 0.14 * s, 0.08 * s), CFrame.new(0, tBaseY + 0.34 * s, tBaseZ - 0.62 * s), reconCyan)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local barrel = trim(
+					kit,
+					"ValkyrieRapidBarrel" .. sideTag,
+					Vector3.new(1.48 * s, 0.13 * s, 0.13 * s),
+					CFrame.new(sx * 0.24 * s, tBaseY + 0.28 * s, tBaseZ - 1.18 * s) * CFrame.Angles(0, math.rad(90), 0),
+					tacDark,
+					Enum.Material.Metal
+				)
+				barrel.Shape = Enum.PartType.Cylinder
+			end
+		elseif cfg.Id == "InterceptorAPC" then
+			-- Vanguard 6x6 Tactical APC: angled sloped glacis armor, reactive ERA skirts & heavy twin flak turret
+			local eraSlate = Color3.fromRGB(44, 56, 70)
+			local flakSteel = Color3.fromRGB(30, 38, 48)
+			local tacBlue = Color3.fromRGB(92, 218, 255)
+			trimWedge(kit, "VanguardSlopedGlacis", Vector3.new(meshW * 0.86, 1.15 * s, 1.18 * s), CFrame.new(0, bodyBottomY + 0.92 * s, -meshL * 0.5 - 0.32 * s), eraSlate, Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				for bIdx = 1, 4 do
+					local bz = -meshL * 0.30 + (bIdx - 1) * (meshL * 0.20)
+					trim(
+						kit,
+						string.format("VanguardERASkirt_%s_%d", sideTag, bIdx),
+						Vector3.new(0.22 * s, 0.68 * s, meshL * 0.17),
+						CFrame.new(sx * (meshW * 0.49), bodyBottomY + 0.72 * s, bz) * CFrame.Angles(0, 0, math.rad(-sx * 10)),
+						eraSlate,
+						Enum.Material.DiamondPlate
+					)
+				end
+			end
+			local flakY = meshTopY + 0.18 * s
+			local flakZ = meshL * 0.18
+			trim(kit, "VanguardFlakTurretHull", Vector3.new(1.56 * s, 0.56 * s, 1.72 * s), CFrame.new(0, flakY + 0.26 * s, flakZ), eraSlate, Enum.Material.Metal)
+			neon(kit, "VanguardFlakRadarStrip", Vector3.new(0.76 * s, 0.12 * s, 0.10 * s), CFrame.new(0, flakY + 0.44 * s, flakZ - 0.86 * s), tacBlue)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local barrel = trim(
+					kit,
+					"VanguardFlakCannon" .. sideTag,
+					Vector3.new(1.95 * s, 0.18 * s, 0.18 * s),
+					CFrame.new(sx * 0.36 * s, flakY + 0.28 * s, flakZ - 1.56 * s) * CFrame.Angles(0, math.rad(90), 0),
+					flakSteel,
+					Enum.Material.Metal
+				)
+				barrel.Shape = Enum.PartType.Cylinder
+			end
+		elseif cfg.Id == "CryoHalftrack" then
+			-- Frostbite Armored Halftrack: rear articulated halftrack bogies + pressurized cryo cells & cryo-beam turret
+			local bogieSteel = Color3.fromRGB(44, 52, 64)
+			local cryoCyan = Color3.fromRGB(115, 238, 255)
+			local bogieCenterZ = visualWbZ * 0.76
+			local bogieSpanZ = wheelDiameter * 1.95
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local bx = sx * (meshW * 0.46)
+				trim(kit, "HalftrackBogieBeam" .. sideTag, Vector3.new(wheelWidth * 0.76, wheelR * 0.68, bogieSpanZ), CFrame.new(bx, wheelY, bogieCenterZ), bogieSteel, Enum.Material.Metal)
+				trim(kit, "HalftrackTrackTop" .. sideTag, Vector3.new(wheelWidth * 0.96, 0.18 * s, bogieSpanZ + 0.4 * s), CFrame.new(bx, wheelY + wheelR * 0.86, bogieCenterZ), bogieSteel, Enum.Material.DiamondPlate)
+				trim(kit, "HalftrackTrackBot" .. sideTag, Vector3.new(wheelWidth * 0.96, 0.18 * s, bogieSpanZ + 0.3 * s), CFrame.new(bx, wheelY - wheelR * 0.86, bogieCenterZ), bogieSteel, Enum.Material.DiamondPlate)
+				for _, endOff in ipairs({ -bogieSpanZ * 0.48, 0, bogieSpanZ * 0.48 }) do
+					local roller = trim(
+						kit,
+						string.format("HalftrackSprocket_%s_%d", sideTag, math.floor(endOff * 10)),
+						Vector3.new(wheelWidth * 0.92, wheelDiameter * 0.84, wheelDiameter * 0.84),
+						CFrame.new(bx, wheelY, bogieCenterZ + endOff),
+						bogieSteel,
+						Enum.Material.Metal
+					)
+					roller.Shape = Enum.PartType.Cylinder
+				end
+				local tank = neon(
+					kit,
+					"CryoBedReservoir" .. sideTag,
+					Vector3.new(2.35 * s, 0.68 * s, 0.68 * s),
+					CFrame.new(sx * (meshW * 0.24), bedFloorY + 0.44 * s, meshL * 0.22) * CFrame.Angles(0, math.rad(90), 0),
+					cryoCyan,
+					Enum.PartType.Cylinder
+				)
+				tank.CastShadow = false
+			end
+			local cryoTurretY = meshTopY + 0.20 * s
+			local cryoTurretZ = meshL * 0.14
+			trim(kit, "CryoHalftrackTurret", Vector3.new(1.24 * s, 0.48 * s, 1.42 * s), CFrame.new(0, cryoTurretY, cryoTurretZ), bogieSteel, Enum.Material.Metal)
+			neon(
+				kit,
+				"CryoHalftrackEmitter",
+				Vector3.new(1.65 * s, 0.24 * s, 0.24 * s),
+				CFrame.new(0, cryoTurretY + 0.04 * s, cryoTurretZ - 1.32 * s) * CFrame.Angles(0, math.rad(90), 0),
+				cryoCyan,
 				Enum.PartType.Cylinder
 			)
-			placeAndWeld(
-				chassis,
-				beacon,
-				CFrame.new(sx * (cabW * 0.35), h * 0.5 + cabH + 0.38 * scale, cabCenterZ)
-					* CFrame.Angles(0, 0, math.rad(90))
+		elseif cfg.Id == "RailgunTank" then
+			-- Aegis Twin-Rail Battle Tank: sloped composite tank hull skirts + rotating twin electromagnetic railgun turret
+			local tankArmor = Color3.fromRGB(42, 52, 66)
+			local darkSteel = Color3.fromRGB(24, 30, 40)
+			local railCyan = Color3.fromRGB(72, 212, 255)
+			trimWedge(kit, "AegisFrontGlacisProw", Vector3.new(meshW * 0.88, 1.38 * s, 1.45 * s), CFrame.new(0, bodyBottomY + 0.96 * s, -meshL * 0.5 - 0.36 * s), tankArmor, Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trim(
+					kit,
+					"AegisSideTrackSkirt" .. sideTag,
+					Vector3.new(0.26 * s, 1.18 * s, meshL * 0.78),
+					CFrame.new(sx * (meshW * 0.49), bodyBottomY + 0.78 * s, 0) * CFrame.Angles(0, 0, math.rad(-sx * 8)),
+					tankArmor,
+					Enum.Material.Metal
+				)
+			end
+			local turretY = meshTopY + 0.22 * s
+			local turretZ = meshL * 0.10
+			trim(kit, "AegisRailTurretMain", Vector3.new(2.35 * s, 0.74 * s, 2.65 * s), CFrame.new(0, turretY, turretZ), tankArmor, Enum.Material.Metal)
+			trimWedge(kit, "AegisRailTurretCheek", Vector3.new(2.15 * s, 0.62 * s, 0.95 * s), CFrame.new(0, turretY - 0.04 * s, turretZ - 1.72 * s), darkSteel, Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trim(kit, "AegisRailBarrel" .. sideTag, Vector3.new(0.24 * s, 0.28 * s, 3.15 * s), CFrame.new(sx * 0.44 * s, turretY + 0.04 * s, turretZ - 2.85 * s), darkSteel, Enum.Material.Metal)
+				neon(kit, "AegisRailCoil" .. sideTag, Vector3.new(0.09 * s, 0.12 * s, 2.65 * s), CFrame.new(sx * 0.44 * s, turretY + 0.18 * s, turretZ - 2.75 * s), railCyan)
+			end
+		elseif cfg.Id == "NebulaHypercar" then
+			-- Nebula Plasma Hypercar: active swan-neck bi-plane aero wing, cyan ground-effect plasma blades & dual plasma repeaters
+			local carbonBlack = Color3.fromRGB(16, 20, 30)
+			local nebulaCyan = Color3.fromRGB(48, 238, 255)
+			local wingZ = meshL * 0.39
+			local wingY = meshTopY + 0.28 * s
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				trim(kit, "NebulaSwanPylon" .. sideTag, Vector3.new(0.09 * s, 0.64 * s, 0.56 * s), CFrame.new(sx * (meshW * 0.22), wingY - 0.22 * s, wingZ) * CFrame.Angles(math.rad(-14), 0, 0), carbonBlack, Enum.Material.Metal)
+				neon(kit, "NebulaSidePlasmaSkirt" .. sideTag, Vector3.new(0.08 * s, 0.07 * s, meshL * 0.64), CFrame.new(sx * (meshW * 0.48), bodyBottomY + 0.10 * s, 0), nebulaCyan)
+				local rep = trim(
+					kit,
+					"NebulaPlasmaRepeater" .. sideTag,
+					Vector3.new(1.15 * s, 0.18 * s, 0.18 * s),
+					CFrame.new(sx * (meshW * 0.26), hlY + 0.16 * s, -meshL * 0.40) * CFrame.Angles(0, math.rad(90), 0),
+					carbonBlack,
+					Enum.Material.Metal
+				)
+				rep.Shape = Enum.PartType.Cylinder
+				neon(
+					kit,
+					"NebulaRepeaterTip" .. sideTag,
+					Vector3.new(0.18 * s, 0.14 * s, 0.14 * s),
+					CFrame.new(sx * (meshW * 0.26), hlY + 0.16 * s, -meshL * 0.48) * CFrame.Angles(0, math.rad(90), 0),
+					nebulaCyan,
+					Enum.PartType.Cylinder
+				)
+			end
+			trim(kit, "NebulaActiveAeroWing", Vector3.new(meshW * 0.88, 0.09 * s, 0.82 * s), CFrame.new(0, wingY + 0.08 * s, wingZ) * CFrame.Angles(math.rad(-11), 0, 0), carbonBlack, Enum.Material.Metal)
+			neon(kit, "NebulaAeroTrailingEdge", Vector3.new(meshW * 0.86, 0.05 * s, 0.10 * s), CFrame.new(0, wingY + 0.14 * s, wingZ + 0.40 * s), nebulaCyan)
+		elseif cfg.Id == "OverlordCrawler" then
+			-- Overlord Siege Crawler: quad-track mobile fortress sponsons, 24K gold/violet deflector trim & orbital beam cannon
+			local fortressObsidian = Color3.fromRGB(26, 22, 38)
+			local royalGold = Color3.fromRGB(255, 198, 56)
+			local ionViolet = Color3.fromRGB(178, 92, 255)
+			local sponsonSpan = meshL * 0.34
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local tx = sx * (meshW * 0.50)
+				for _, zMult in ipairs({ -0.26, 0.26 }) do
+					local podTag = if zMult < 0 then "F" else "R"
+					local pz = meshL * zMult
+					trim(kit, string.format("OverlordQuadTrackPod_%s%s", sideTag, podTag), Vector3.new(1.18 * s, wheelDiameter * 0.92, sponsonSpan), CFrame.new(tx, wheelY + 0.12 * s, pz), fortressObsidian, Enum.Material.DiamondPlate)
+					neon(kit, string.format("OverlordDeflectorTrim_%s%s", sideTag, podTag), Vector3.new(0.10 * s, 0.14 * s, sponsonSpan * 0.86), CFrame.new(tx + sx * 0.60 * s, wheelY + 0.48 * s, pz), royalGold)
+				end
+			end
+			trimWedge(kit, "OverlordFortressProw", Vector3.new(meshW * 0.96, 1.85 * s, 1.55 * s), CFrame.new(0, bodyBottomY + 1.05 * s, -meshL * 0.5 - 0.48 * s), fortressObsidian, Enum.Material.Metal)
+			neon(kit, "OverlordProwDeflector", Vector3.new(meshW * 0.82, 0.16 * s, 0.18 * s), CFrame.new(0, bodyBottomY + 0.55 * s, -meshL * 0.5 - 0.98 * s), royalGold)
+			local spireY = meshTopY + 0.38 * s
+			local spireZ = meshL * 0.18
+			trim(kit, "OverlordOrbitalTurret", Vector3.new(2.45 * s, 0.86 * s, 2.85 * s), CFrame.new(0, spireY, spireZ), fortressObsidian, Enum.Material.Metal)
+			local mainCannon = trim(
+				kit,
+				"OverlordOrbitalBeamBarrel",
+				Vector3.new(3.40 * s, 0.46 * s, 0.46 * s),
+				CFrame.new(0, spireY + 0.12 * s, spireZ - 2.65 * s) * CFrame.Angles(0, math.rad(90), 0),
+				fortressObsidian,
+				Enum.Material.Metal
+			)
+			mainCannon.Shape = Enum.PartType.Cylinder
+			neon(
+				kit,
+				"OverlordOrbitalCoreRing",
+				Vector3.new(2.85 * s, 0.22 * s, 0.54 * s),
+				CFrame.new(0, spireY + 0.12 * s, spireZ - 2.45 * s) * CFrame.Angles(0, math.rad(90), 0),
+				ionViolet
+			)
+		end
+	else
+
+	-- 4. LOWER BODY + GUNMETAL UNDERCARRIAGE PAN + CYLINDRICAL HAUNCH/SHOULDER FILLETS
+	local underPan = kitAdd(
+		kit,
+		"Part",
+		"UndercarriagePan",
+		Vector3.new(w * 0.74, 0.20 * s, len * 0.86),
+		Palette.Styles.Undercarriage.Color,
+		Palette.Styles.Undercarriage.Material,
+		CFrame.new(0, bodyBottomY + 0.06 * s, 0),
+		{ CastShadow = false }
+	)
+	Palette.applyUndercarriage(underPan)
+
+	local bodyCoreW = if cfg.HasTracks then w * 0.66 else w * 0.94
+	-- Tapered core slab recessed slightly inside the cylindrical shoulder fillets so zero 90-deg edges poke out!
+	paint(kit, "BodyUpper", Vector3.new(bodyCoreW * 0.92, math.max(0.24 * s, halfH - archTopY), len * 0.93), CFrame.new(0, (halfH + archTopY) * 0.5, 0), primaryColor)
+
+	local tubLen = wbZ * 2 - archLen
+	if tubLen > 0.5 then
+		paint(kit, "BodyTub", Vector3.new(bodyCoreW * 0.94, archTopY - bodyBottomY, tubLen), CFrame.new(0, (archTopY + bodyBottomY) * 0.5, 0), primaryColor)
+	end
+
+	local overhang = halfL * 0.96 - wbZ - archLen * 0.5
+	if overhang > 0.2 * s then
+		local blockBottom = bodyBottomY + 0.26 * s
+		paint(kit, "BodyNose", Vector3.new(bodyCoreW * 0.92, archTopY - blockBottom, overhang), CFrame.new(0, (archTopY + blockBottom) * 0.5, -(wbZ + archLen * 0.5 + overhang * 0.5)), primaryColor)
+		paint(kit, "BodyTail", Vector3.new(bodyCoreW * 0.92, archTopY - blockBottom, overhang), CFrame.new(0, (archTopY + blockBottom) * 0.5, (wbZ + archLen * 0.5 + overhang * 0.5)), primaryColor)
+	end
+
+	-- True cabin tumblehome parameters: narrow the roof to ~0.74-0.76 * bodyCoreW and tilt side glass inward 14-18 deg!
+	local targetTumbleDeg = if cfg.HasTracks or cfg.HasArmoredVanBody or cfg.HasDumpBed or cfg.HasSemiRig
+		then 14
+		elseif cfg.Id == "Sports"
+		then 18
+		elseif cfg.Id == "Compact" or cfg.Id == "Sedan" or cfg.Id == "Muscle" or cfg.Id == "Rally"
+		then 16.5
+		else 15
+	local sillBaseW = cabW
+	local rawRoofW = sillBaseW - 2 * glassH * math.tan(math.rad(targetTumbleDeg))
+	local roofW = math.clamp(rawRoofW, bodyCoreW * 0.62, bodyCoreW * 0.76)
+	local tumbleRad = math.atan2(math.max(0.18 * s, (sillBaseW - roofW) * 0.5), glassH)
+	local sideGlassSlopeH = math.sqrt(glassH * glassH + ((sillBaseW - roofW) * 0.5) ^ 2)
+	local midGlassX = (sillBaseW + roofW) * 0.25
+
+	local filletDia = math.clamp(bandH * 0.86, 0.42 * s, 0.96 * s)
+	local filletR = filletDia * 0.5
+	local haunchFlare = if cfg.Id == "Sports" or cfg.Id == "Muscle" or cfg.Id == "Rally" or cfg.Id == "Sedan" or cfg.Id == "Compact"
+		then 0.08 * s
+		else 0.02 * s
+
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "L" else "R"
+
+		if not cfg.HasTracks then
+			-- 1) Longitudinal Cylindrical Front Hood/Fender Shoulder Fillet
+			local frontFilletStart = bodyFrontZ + 0.32 * s
+			local frontFilletEnd = cabFrontZ - wsLen * 0.15
+			local frontFilletLen = math.max(0.8 * s, frontFilletEnd - frontFilletStart)
+			local hoodFillet = kitAdd(
+				kit,
+				"Part",
+				"HoodShoulderFillet" .. sideTag,
+				Vector3.new(frontFilletLen, filletDia, filletDia),
+				primaryColor,
+				Enum.Material.SmoothPlastic,
+				CFrame.new(sx * (bodyCoreW * 0.5 - filletR * 0.55), sillTopY - filletR * 0.82, (frontFilletStart + frontFilletEnd) * 0.5)
+					* CFrame.Angles(0, math.rad(90), 0),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+			applyClearcoatFinish(hoodFillet, primaryColor, kit.Finish)
+			hoodFillet:SetAttribute("BodyPaint", true)
+
+			-- 2) Longitudinal Cylindrical Door Beltline Fillet
+			local beltFilletStart = cabFrontZ - wsLen * 0.20
+			local beltFilletEnd = cabRearZ + rwLen * 0.25
+			local beltFilletLen = math.max(1.0 * s, beltFilletEnd - beltFilletStart)
+			local beltFillet = kitAdd(
+				kit,
+				"Part",
+				"BeltShoulderFillet" .. sideTag,
+				Vector3.new(beltFilletLen, filletDia * 0.92, filletDia * 0.92),
+				primaryColor,
+				Enum.Material.Metal,
+				CFrame.new(sx * (bodyCoreW * 0.5 - filletR * 0.58), sillTopY - filletR * 0.78, (beltFilletStart + beltFilletEnd) * 0.5)
+					* CFrame.Angles(0, math.rad(90), 0),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+			applyClearcoatFinish(beltFillet, primaryColor, kit.Finish)
+			beltFillet:SetAttribute("BodyPaint", true)
+
+			-- 3) Muscular Coke-Bottle Rear Quarter-Panel Haunch Cylinder Fillet (eliminates boxy 90-deg trunk!)
+			local rearFilletStart = cabRearZ - 0.10 * s
+			local rearFilletEnd = bodyRearZ - 0.28 * s
+			local rearFilletLen = math.max(0.9 * s, rearFilletEnd - rearFilletStart)
+			local rearHaunch = kitAdd(
+				kit,
+				"Part",
+				"RearHaunchFillet" .. sideTag,
+				Vector3.new(rearFilletLen, filletDia * 1.04, filletDia * 1.04),
+				primaryColor,
+				Enum.Material.Metal,
+				CFrame.new(sx * (bodyCoreW * 0.5 - filletR * 0.52 + haunchFlare), sillTopY - filletR * 0.80, (rearFilletStart + rearFilletEnd) * 0.5)
+					* CFrame.Angles(0, math.rad(90), 0),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+			applyClearcoatFinish(rearHaunch, primaryColor, kit.Finish)
+			rearHaunch:SetAttribute("BodyPaint", true)
+
+			-- 4) Vertical Plan-View Corner Fillets at Front & Rear Quarters (rounds off 90-deg brick corners!)
+			local cornerH = math.max(0.65 * s, sillTopY - (bodyBottomY + 0.24 * s))
+			local cornerY = (sillTopY + bodyBottomY + 0.24 * s) * 0.5
+			local cornerDia = math.clamp(w * 0.13, 0.55 * s, 1.05 * s)
+			for _, endKind in ipairs({ "Front", "Rear" }) do
+				local cz = if endKind == "Front" then (bodyFrontZ + cornerDia * 0.42) else (bodyRearZ - cornerDia * 0.42)
+				local cornerCyl = kitAdd(
+					kit,
+					"Part",
+					endKind .. "CornerFillet" .. sideTag,
+					Vector3.new(cornerH, cornerDia, cornerDia),
+					primaryColor,
+					Enum.Material.Metal,
+					CFrame.new(sx * (bodyCoreW * 0.5 - cornerDia * 0.36), cornerY, cz)
+						* CFrame.Angles(0, 0, math.rad(90)),
+					{ Shape = Enum.PartType.Cylinder }
+				)
+				applyClearcoatFinish(cornerCyl, primaryColor, kit.Finish)
+				cornerCyl:SetAttribute("BodyPaint", true)
+			end
+
+			-- 5) Upper Shoulder Bevel bridging rounded outer haunch inward to the tapered greenhouse sill
+			local shoulderW = math.max(0.16 * s, (bodyCoreW - sillBaseW) * 0.52)
+			paintWedge(
+				kit,
+				"BodyShoulderBevel" .. sideTag,
+				Vector3.new(len * 0.84, bandH * 0.54, shoulderW),
+				CFrame.new(sx * (bodyCoreW * 0.5 - shoulderW * 0.46), halfH + bandH * 0.73, 0)
+					* CFrame.Angles(0, math.rad(-sx * 90), 0),
+				primaryColor
 			)
 
-			-- Side armored track skirts
-			local trackSkirt = makePart(
-				"ArmoredTrackSkirt",
-				Vector3.new(0.75 * scale, h * 0.85, len * 0.88),
-				secondaryColor,
-				Enum.Material.DiamondPlate,
-				model
+			-- 6) Inward-tucked lower rocker skirt + accent blade
+			if tubLen > 0.6 * s then
+				local lowerTuck = paint(
+					kit,
+					"LowerDoorTuck" .. sideTag,
+					Vector3.new(0.24 * s, math.max(0.45 * s, (archTopY - bodyBottomY) * 0.75), tubLen * 0.96),
+					CFrame.new(sx * (bodyCoreW * 0.48), bodyBottomY + (archTopY - bodyBottomY) * 0.42, 0)
+						* CFrame.Angles(0, 0, math.rad(-sx * 11)),
+					primaryColor
+				)
+				local _ = lowerTuck
+			end
+
+			trim(
+				kit,
+				"RockerPanel" .. sideTag,
+				Vector3.new(0.22 * s, 0.30 * s, math.max(1, tubLen - 0.12 * s)),
+				CFrame.new(sx * (w * 0.465), bodyBottomY + 0.14 * s, 0) * CFrame.Angles(0, 0, math.rad(-sx * 8))
 			)
-			placeAndWeld(chassis, trackSkirt, CFrame.new(sx * (w * 0.52), -h * 0.25, 0))
+
+			local rockerAccent = trim(
+				kit,
+				"RockerAccent" .. sideTag,
+				Vector3.new(0.07 * s, 0.08 * s, math.max(1, tubLen - 0.25 * s)),
+				CFrame.new(sx * (w * 0.48 + 0.03 * s), bodyBottomY + 0.24 * s, 0)
+			)
+			rockerAccent:SetAttribute("NeonTrimCandidate", true)
+			rockerAccent:SetAttribute("RestTrimKind", if cfg.Id == "Sedan" then "Chrome" else "DarkSteel")
+			if cfg.Id == "Sedan" then
+				Palette.applyChrome(rockerAccent)
+			end
+		end
+
+		-- Door panel seams + handles
+		local seamH = math.max(0.35 * s, sillTopY - (bodyBottomY + 0.45 * s))
+		local doorX = sx * (bodyCoreW * 0.5 + 0.01 * s)
+		local seamZs = if style.Doors >= 4
+			then { cabFrontZ - 0.12 * s, cabCenterZ + cabLen * 0.02, cabRearZ + 0.78 * s }
+			else { cabFrontZ - 0.12 * s, cabCenterZ + cabLen * 0.40 }
+		for seamIdx, seamZ in ipairs(seamZs) do
+			local seam = trim(
+				kit,
+				string.format("DoorSeam%s_%d", sideTag, seamIdx),
+				Vector3.new(0.05 * s, seamH, 0.05 * s),
+				CFrame.new(doorX, (sillTopY + bodyBottomY + 0.45 * s) * 0.5, seamZ)
+			)
+			seam.CastShadow = false
+		end
+		local dh1 = chrome(kit, "DoorHandle" .. sideTag .. "_1", Vector3.new(0.10 * s, 0.11 * s, 0.56 * s), CFrame.new(doorX + sx * 0.02 * s, sillTopY - bandH * 0.40, cabCenterZ + cabLen * 0.26))
+		dh1.CastShadow = false
+		if style.Doors >= 4 then
+			local dh2 = chrome(kit, "DoorHandle" .. sideTag .. "_2", Vector3.new(0.10 * s, 0.11 * s, 0.56 * s), CFrame.new(doorX + sx * 0.02 * s, sillTopY - bandH * 0.40, cabRearZ + 0.54 * s))
+			dh2.CastShadow = false
+		end
+
+		local beltTrim = chrome(
+			kit,
+			"BeltlineTrim" .. sideTag,
+			Vector3.new(0.06 * s, 0.07 * s, cabLen + wsLen * 0.55 + rwLen * 0.55),
+			CFrame.new(sx * (sillBaseW * 0.5 + 0.03 * s), sillTopY + 0.01 * s, cabCenterZ + (rwLen - wsLen) * 0.25)
+		)
+		beltTrim.CastShadow = false
+		beltTrim:SetAttribute("NeonTrimCandidate", true)
+		beltTrim:SetAttribute("RestTrimKind", "Chrome")
+
+		-- Contoured trapezoidal wheel arches (rounded slope ratio + crisp gunmetal arch crease)
+		if not cfg.HasTracks then
+			local midAxleZ = wbZ - wheelDiameter * 1.12
+			local archPositions = if cfg.HasSixWheels
+				then { -wbZ, midAxleZ, wbZ }
+				else { -wbZ, wbZ }
+			for aIdx, fz in ipairs(archPositions) do
+				local archTag = if aIdx == 1 then "Front" elseif aIdx == 2 and cfg.HasSixWheels then "Mid" else "Rear"
+				local flareH = math.max(0.24 * s, (halfH - archTopY) + 0.18 * s)
+				local flareOutW = if cfg.HasRallyKit then 0.36 * s else 0.24 * s
+				local centerLen = archLen * 0.50
+				local rampLen = archLen * 0.30
+				if style.Flares then
+					paint(
+						kit,
+						"FenderFlare" .. sideTag .. "_" .. archTag,
+						Vector3.new(flareOutW, flareH, centerLen),
+						CFrame.new(sx * (bodyCoreW * 0.5 + flareOutW * 0.42), (halfH + archTopY) * 0.5 - 0.02 * s, fz)
+							* CFrame.Angles(0, 0, math.rad(sx * 11)),
+						primaryColor
+					)
+					paintWedge(
+						kit,
+						"FenderFlareF" .. sideTag .. "_" .. archTag,
+						Vector3.new(flareOutW, flareH, rampLen),
+						CFrame.new(sx * (bodyCoreW * 0.5 + flareOutW * 0.42), (halfH + archTopY) * 0.5 - 0.02 * s, fz - centerLen * 0.5 - rampLen * 0.5)
+							* CFrame.Angles(0, 0, math.rad(sx * 11)),
+						primaryColor
+					)
+					paintWedge(
+						kit,
+						"FenderFlareR" .. sideTag .. "_" .. archTag,
+						Vector3.new(flareOutW, flareH, rampLen),
+						CFrame.new(sx * (bodyCoreW * 0.5 + flareOutW * 0.42), (halfH + archTopY) * 0.5 - 0.02 * s, fz + centerLen * 0.5 + rampLen * 0.5)
+							* CFrame.Angles(0, 0, math.rad(sx * 11))
+							* CFrame.Angles(0, math.rad(180), 0),
+						primaryColor
+					)
+				end
+				local archLip = trim(
+					kit,
+					"FenderArchLip" .. sideTag .. "_" .. archTag,
+					Vector3.new(0.32 * s, 0.08 * s, archLen + 0.04 * s),
+					CFrame.new(sx * (bodyCoreW * 0.5 + 0.06 * s), archTopY - 0.01 * s, fz)
+				)
+				applyGunmetalTrim(archLip)
+				archLip.CastShadow = false
+			end
+		end
+
+		local marker = neon(kit, "SideMarker" .. sideTag, Vector3.new(0.05 * s, 0.09 * s, 0.40 * s), CFrame.new(sx * (bodyCoreW * 0.5 + 0.02 * s), halfH - 0.18 * s, -halfL * 0.85), SIGNAL_COLOR)
+		Palette.applyAmberSignal(marker)
+		marker.CastShadow = false
+	end
+
+	-- 5. SCULPTED BEVELED HOOD & COWL
+	local hoodTotal = math.max(0.9 * s, (cabFrontZ - wsLen) - bodyFrontZ)
+	local noseLen = if style.NoseStyle == "Box" or style.NoseStyle == "CabForward"
+		then hoodTotal * 0.28
+		elseif style.NoseStyle == "Supercar" or style.NoseStyle == "StealthProw"
+		then math.clamp(hoodTotal * 0.66, 1.0 * s, 4.2 * s)
+		elseif style.NoseStyle == "SemiNose"
+		then math.clamp(hoodTotal * 0.30, 0.9 * s, 2.2 * s)
+		else math.clamp(hoodTotal * 0.52, 0.8 * s, 3.4 * s)
+	local deckLen = math.max(0.45 * s, hoodTotal - noseLen)
+	local hoodY = halfH + bandH * 0.5
+	local hoodW = if cfg.HasSemiRig then cabW * 0.78 elseif cfg.HasTracks then bodyCoreW * 0.92 else bodyCoreW * 0.86
+
+	paint(kit, "Hood", Vector3.new(hoodW, bandH * 0.96, deckLen), CFrame.new(0, hoodY, bodyFrontZ + noseLen + deckLen * 0.5) * CFrame.Angles(math.rad(2.5), 0, 0), primaryColor)
+	if style.NoseStyle == "Box" then
+		paintWedge(kit, "HoodNoseWedge", Vector3.new(hoodW, bandH * 0.94, noseLen), CFrame.new(0, hoodY - bandH * 0.02, bodyFrontZ + noseLen * 0.5), primaryColor)
+	else
+		paintWedge(kit, "HoodNoseWedge", Vector3.new(hoodW, bandH, noseLen), CFrame.new(0, hoodY, bodyFrontZ + noseLen * 0.5), primaryColor)
+	end
+
+	local domeLen = deckLen * 0.74
+	paint(kit, "HoodPowerDome", Vector3.new(hoodW * 0.42, 0.10 * s, domeLen), CFrame.new(0, sillTopY + 0.04 * s, bodyFrontZ + noseLen + deckLen * 0.54), primaryColor)
+	if style.NoseStyle ~= "Box" and deckLen > 0.95 * s then
+		paintWedge(
+			kit,
+			"HoodPowerDomeLead",
+			Vector3.new(hoodW * 0.42, 0.10 * s, math.min(0.70 * s, deckLen * 0.22)),
+			CFrame.new(0, sillTopY + 0.04 * s, bodyFrontZ + noseLen + deckLen * 0.54 - domeLen * 0.5 - math.min(0.70 * s, deckLen * 0.22) * 0.5),
+			primaryColor
+		)
+	end
+
+	trim(kit, "WindshieldCowl", Vector3.new(sillBaseW * 0.94, 0.08 * s, 0.34 * s), CFrame.new(0, sillTopY + 0.02 * s, cabFrontZ - wsLen + 0.15 * s))
+
+	-- 6. INWARD-TAPERED TUMBLEHOME GREENHOUSE (14-18 deg), DOMED ROOF CROWN & FASTBACK C-PILLAR SAILS
+	paint(kit, "CabinSill", Vector3.new(bodyCoreW * 0.92, bandH, cabLen + wsLen + rwLen), CFrame.new(0, hoodY, cabCenterZ + (rwLen - wsLen) * 0.5), primaryColor)
+
+	-- Recessed dark interior shadow core so angled glass panes never leak sky light at compound seams
+	local interiorCore = kitAdd(
+		kit,
+		"Part",
+		"CabinInteriorCore",
+		Vector3.new(roofW * 0.84, glassH * 0.86, math.max(0.35 * s, cabLen - 0.16 * s)),
+		FASCIA_RECESS_COLOR,
+		Enum.Material.Metal,
+		CFrame.new(0, glassY - 0.04 * s, cabCenterZ),
+		{ Transparency = 0.22, CastShadow = false }
+	)
+	applyFasciaRecessLifted(interiorCore)
+	interiorCore.Transparency = 0.22
+
+	-- Tapered raked Windshield & RearWindow sized to match the narrowed roof crown
+	glass(kit, "Windshield", Vector3.new((roofW + sillBaseW) * 0.49, glassH, wsLen), CFrame.new(0, glassY, cabFrontZ - wsLen * 0.5), true)
+	glass(kit, "RearWindow", Vector3.new(roofW * 0.95, glassH, rwLen), CFrame.new(0, glassY, cabRearZ + rwLen * 0.5) * CFrame.Angles(0, math.rad(180), 0), true)
+
+	local isContrastRoof = (cfg.Id == "Sports" or cfg.Id == "Muscle" or cfg.Id == "Sedan" or cfg.Id == "ApexLeviathan")
+	local roofPaintColor = if isContrastRoof then secondaryColor else primaryColor
+	if isContrastRoof then
+		secondaryPaint(kit, "RoofCap", Vector3.new(roofW * 0.92, 0.14 * s, cabLen + 0.12 * s), CFrame.new(0, roofTopY - 0.08 * s, cabCenterZ), roofPaintColor)
+	else
+		paint(kit, "RoofCap", Vector3.new(roofW * 0.92, 0.14 * s, cabLen + 0.12 * s), CFrame.new(0, roofTopY - 0.08 * s, cabCenterZ), roofPaintColor)
+	end
+
+	-- Domed 3D Ellipsoid Roof Crown (SpecialMesh Sphere so the roof curves organically from behind AND side!)
+	local roofCrown = kitAdd(
+		kit,
+		"Part",
+		"RoofCrown",
+		Vector3.new(roofW * 0.98, 0.30 * s, cabLen + 0.32 * s),
+		roofPaintColor,
+		Enum.Material.Metal,
+		CFrame.new(0, roofTopY - 0.02 * s, cabCenterZ),
+		{ CastShadow = false }
+	)
+	if isContrastRoof then
+		roofCrown.Color = Palette.realisticPaint(liftDarkColor(roofPaintColor, 40))
+		roofCrown.Material = Enum.Material.Metal
+		roofCrown.Reflectance = 0.16
+	else
+		applyClearcoatFinish(roofCrown, roofPaintColor, kit.Finish)
+		roofCrown:SetAttribute("BodyPaint", true)
+	end
+	local crownMesh = Instance.new("SpecialMesh")
+	crownMesh.MeshType = Enum.MeshType.Sphere
+	crownMesh.Parent = roofCrown
+
+	if style.Rear ~= "Dozer" then
+		if isContrastRoof then
+			secondaryPaint(kit, "RoofFrontBevel", Vector3.new(roofW * 0.92, 0.12 * s, 0.42 * s), CFrame.new(0, roofTopY - 0.06 * s, cabFrontZ - 0.16 * s), roofPaintColor, true)
+		else
+			paintWedge(kit, "RoofFrontBevel", Vector3.new(roofW * 0.92, 0.12 * s, 0.42 * s), CFrame.new(0, roofTopY - 0.06 * s, cabFrontZ - 0.16 * s), roofPaintColor)
 		end
 	end
 
-	-- 11. Front & Rear Bumpers, Splitter/Air Dam, Honeycomb Grille, Projector Headlights, Rear Diffuser, License Plate & Twin Exhaust
-	for _, sz in ipairs({ -1, 1 }) do
-		local bumper = makePart(
-			if sz < 0 then "FrontBumper" else "RearBumper",
-			Vector3.new(w * 1.03, h * 0.34, 0.58 * scale),
-			secondaryColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, bumper, CFrame.new(0, -h * 0.24, sz * (len * 0.5 + 0.18 * scale)))
-	end
-
-	-- Sculpted Front Splitter / Air Dam with carbon/dark-metallic trim
-	local frontSplitter = makePart(
-		"FrontSplitter",
-		Vector3.new(w * 1.06, 0.16 * scale, 0.85 * scale),
-		darkTrimColor,
-		Enum.Material.Metal,
-		model
-	)
-	placeAndWeld(chassis, frontSplitter, CFrame.new(0, -h * 0.44, -len * 0.5 - 0.26 * scale))
-
-	local frontAirDam = makePart(
-		"FrontAirDam",
-		Vector3.new(w * 0.62, h * 0.22, 0.32 * scale),
-		Color3.fromRGB(16, 18, 22),
-		Enum.Material.DiamondPlate,
-		model
-	)
-	placeAndWeld(chassis, frontAirDam, CFrame.new(0, -h * 0.32, -len * 0.5 - 0.22 * scale))
-
-	-- Recessed Honeycomb / Mesh Front Grille + Surround Trim
-	local grilleSurround = makePart(
-		"FrontGrilleTrim",
-		Vector3.new(w * 0.52, h * 0.40, 0.16 * scale),
-		secondaryColor,
-		Enum.Material.Metal,
-		model
-	)
-	placeAndWeld(chassis, grilleSurround, CFrame.new(0, 0.06 * scale, -len * 0.5 - 0.06 * scale))
-
-	local grille = makePart(
-		"FrontGrille",
-		Vector3.new(w * 0.48, h * 0.34, 0.18 * scale),
-		Color3.fromRGB(22, 25, 30),
-		Enum.Material.DiamondPlate,
-		model
-	)
-	placeAndWeld(chassis, grille, CFrame.new(0, 0.06 * scale, -len * 0.5 - 0.09 * scale))
-
-	-- Dual Angled Projector Headlights (Front = -Z) with Inner LED Rings & SpotLights
+	local pillarColor = if cfg.HasTracks then liftDarkColor(secondaryColor, 42) else GUNMETAL_TRIM_COLOR
 	for _, sx in ipairs({ -1, 1 }) do
-		local hlSide = if sx < 0 then "L" else "R"
+		local tag = if sx < 0 then "L" else "R"
 
-		local hlHousing = makePart(
-			"HeadlightHousing" .. hlSide,
-			Vector3.new(w * 0.21, h * 0.25, 0.20 * scale),
-			Color3.fromRGB(18, 20, 26),
-			Enum.Material.Metal,
-			model
+		-- Inward-Angled Side Glass Panels (True 14-18 deg Automotive Tumblehome!)
+		local sideGlass = glass(
+			kit,
+			"SideGlass" .. tag,
+			Vector3.new(0.11 * s, sideGlassSlopeH, math.max(0.4 * s, cabLen + 0.04 * s)),
+			CFrame.new(sx * midGlassX, glassY, cabCenterZ) * CFrame.Angles(0, 0, sx * tumbleRad)
 		)
-		placeAndWeld(
-			chassis,
-			hlHousing,
-			CFrame.new(sx * (w * 0.35), h * 0.12, -len * 0.5 - 0.06 * scale)
-				* CFrame.Angles(0, math.rad(-sx * 8), math.rad(-sx * 4))
-		)
+		sideGlass.CastShadow = false
 
-		local headlight = makePart(
-			"Headlight" .. hlSide,
-			Vector3.new(w * 0.18, h * 0.20, 0.22 * scale),
-			Color3.fromRGB(245, 250, 255),
-			Enum.Material.Neon,
-			model
-		)
-		placeAndWeld(
-			chassis,
-			headlight,
-			CFrame.new(sx * (w * 0.35), h * 0.12, -len * 0.5 - 0.09 * scale)
-				* CFrame.Angles(0, math.rad(-sx * 8), math.rad(-sx * 4))
-		)
-
-		local ledRing = makePart(
-			"HeadlightLEDRing" .. hlSide,
-			Vector3.new(w * 0.19, 0.07 * scale, 0.24 * scale),
-			accentColor,
-			Enum.Material.Neon,
-			model
-		)
-		placeAndWeld(
-			chassis,
-			ledRing,
-			CFrame.new(sx * (w * 0.35), h * 0.04, -len * 0.5 - 0.11 * scale)
-				* CFrame.Angles(0, math.rad(-sx * 8), math.rad(-sx * 6))
-		)
-
-		local spot = Instance.new("SpotLight")
-		spot.Name = "HeadlightBeam"
-		spot.Face = Enum.NormalId.Front
-		spot.Brightness = 2.8
-		spot.Range = 58
-		spot.Angle = 55
-		spot.Color = Color3.fromRGB(255, 248, 230)
-		spot.Enabled = true
-		spot.Parent = headlight
-	end
-
-	-- Detailed Rear Fascia: Recessed dark-red LED taillight strips inside a black rear diffuser housing (no giant pink neon slab!)
-	local taillightLedColor = Color3.fromRGB(185, 24, 30)
-	local rearHousingColor = Color3.fromRGB(16, 18, 24)
-
-	local taillightHousing = makePart(
-		"RearTaillightHousing",
-		Vector3.new(w * 0.88, h * 0.22, 0.18 * scale),
-		rearHousingColor,
-		Enum.Material.Metal,
-		model
-	)
-	placeAndWeld(chassis, taillightHousing, CFrame.new(0, h * 0.14, len * 0.5 + 0.05 * scale))
-
-	local taillight = makePart(
-		"TaillightBar",
-		Vector3.new(w * 0.74, 0.08 * scale, 0.14 * scale),
-		taillightLedColor,
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	taillight.Reflectance = 0.15
-	placeAndWeld(chassis, taillight, CFrame.new(0, h * 0.15, len * 0.5 + 0.08 * scale))
-
-	for _, sx in ipairs({ -1, 1 }) do
-		local tlSide = if sx < 0 then "L" else "R"
-		local tlBezel = makePart(
-			"TaillightBezel" .. tlSide,
-			Vector3.new(w * 0.23, h * 0.20, 0.18 * scale),
-			rearHousingColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, tlBezel, CFrame.new(sx * (w * 0.34), h * 0.14, len * 0.5 + 0.06 * scale))
-
-		local tlCluster = makePart(
-			"TaillightCluster" .. tlSide,
-			Vector3.new(w * 0.19, 0.12 * scale, 0.16 * scale),
-			taillightLedColor,
-			Enum.Material.SmoothPlastic,
-			model
-		)
-		tlCluster.Reflectance = 0.15
-		placeAndWeld(chassis, tlCluster, CFrame.new(sx * (w * 0.34), h * 0.14, len * 0.5 + 0.09 * scale))
-	end
-
-	-- License Plate Badge ("LEO-01")
-	local plateBacking = makePart(
-		"LicensePlate",
-		Vector3.new(1.55 * scale, 0.72 * scale, 0.14 * scale),
-		Color3.fromRGB(240, 200, 45),
-		Enum.Material.SmoothPlastic,
-		model
-	)
-	placeAndWeld(chassis, plateBacking, CFrame.new(0, -h * 0.16, len * 0.5 + 0.24 * scale))
-
-	local plateGui = Instance.new("SurfaceGui")
-	plateGui.Name = "PlateGui"
-	plateGui.Face = Enum.NormalId.Back
-	plateGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-	plateGui.PixelsPerStud = 48
-	plateGui.Parent = plateBacking
-
-	local plateLabel = Instance.new("TextLabel")
-	plateLabel.Size = UDim2.fromScale(1, 1)
-	plateLabel.BackgroundTransparency = 1
-	plateLabel.Text = "LEO-01"
-	plateLabel.TextColor3 = Color3.fromRGB(20, 24, 32)
-	plateLabel.Font = Enum.Font.GothamBlack
-	plateLabel.TextScaled = true
-	plateLabel.Parent = plateGui
-
-	-- Rear Diffuser Fins along the lower rear bumper
-	local diffuserBase = makePart(
-		"RearDiffuser",
-		Vector3.new(w * 0.84, 0.18 * scale, 0.55 * scale),
-		darkTrimColor,
-		Enum.Material.Metal,
-		model
-	)
-	placeAndWeld(chassis, diffuserBase, CFrame.new(0, -h * 0.42, len * 0.5 + 0.18 * scale))
-
-	for finIdx = -2, 2 do
-		local fin = makePart(
-			"DiffuserFin",
-			Vector3.new(0.10 * scale, 0.32 * scale, 0.58 * scale),
-			darkTrimColor,
-			Enum.Material.Metal,
-			model
-		)
-		placeAndWeld(chassis, fin, CFrame.new(finIdx * (w * 0.12), -h * 0.40, len * 0.5 + 0.24 * scale))
-	end
-
-	-- Twin Chrome / Titanium Exhaust Tips (Rear = +Z)
-	for _, sx in ipairs({ -1, 1 }) do
-		local exhaustSide = if sx < 0 then "L" else "R"
-		local exhaust = makePart(
-			"Exhaust" .. exhaustSide,
-			Vector3.new(0.58 * scale, 0.38 * scale, 0.38 * scale),
-			Color3.fromRGB(190, 198, 210),
-			Enum.Material.Metal,
-			model,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
-		)
-		placeAndWeld(
-			chassis,
-			exhaust,
-			CFrame.new(sx * (w * 0.30), -h * 0.35, len * 0.5 + 0.26 * scale)
-				* CFrame.Angles(0, math.rad(90), 0)
-		)
-
-		local exhaustInner = makePart(
-			"ExhaustTipInner" .. exhaustSide,
-			Vector3.new(0.60 * scale, 0.26 * scale, 0.26 * scale),
-			Color3.fromRGB(25, 28, 34),
-			Enum.Material.Metal,
-			model,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
-		)
-		placeAndWeld(
-			chassis,
-			exhaustInner,
-			CFrame.new(sx * (w * 0.30), -h * 0.35, len * 0.5 + 0.27 * scale)
-				* CFrame.Angles(0, math.rad(90), 0)
-		)
-	end
-
-	-- 12. 4 Detailed 3D Wheels (FL, FR, RL, RR): dark rubber tire cylinder, metallic alloy rim, inner brake rotor disc, and painted red brake caliper!
-	local wheelDiameter = cfg.WheelRadius * 2 * scale
-	local wheelWidth = cfg.WheelWidth * scale
-	local wheelY = -(cfg.HoverHeight * scale) + cfg.WheelRadius * scale - h * 0.15
-	local wheelSpecs = {
-		{ Name = "WheelFL", X = -cfg.TrackOffsetX * scale, Z = -cfg.WheelbaseOffsetZ * scale, IsFront = true, Side = -1 },
-		{ Name = "WheelFR", X = cfg.TrackOffsetX * scale, Z = -cfg.WheelbaseOffsetZ * scale, IsFront = true, Side = 1 },
-		{ Name = "WheelRL", X = -cfg.TrackOffsetX * scale, Z = cfg.WheelbaseOffsetZ * scale, IsFront = false, Side = -1 },
-		{ Name = "WheelRR", X = cfg.TrackOffsetX * scale, Z = cfg.WheelbaseOffsetZ * scale, IsFront = false, Side = 1 },
-	}
-
-	for _, ws in ipairs(wheelSpecs) do
-		-- Roblox Cylinder axis is local X, so Size = (width, diameter, diameter) aligns axle with X!
-		local tire = makePart(
-			ws.Name,
-			Vector3.new(wheelWidth, wheelDiameter, wheelDiameter),
-			Color3.fromRGB(20, 22, 26),
-			Enum.Material.SmoothPlastic,
-			model,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
-		)
-		tire:SetAttribute("IsFrontWheel", ws.IsFront)
-		local baseOffset = CFrame.new(ws.X, wheelY, ws.Z)
-		local weld = placeAndWeld(chassis, tire, baseOffset)
-		weld.Name = "WheelWeld"
-		tire:SetAttribute("BaseX", ws.X)
-		tire:SetAttribute("BaseY", wheelY)
-		tire:SetAttribute("BaseZ", ws.Z)
-
-		-- Metallic alloy rim
-		local rim = makePart(
-			ws.Name .. "_Rim",
-			Vector3.new(wheelWidth + 0.10 * scale, wheelDiameter * 0.62, wheelDiameter * 0.62),
-			Color3.fromRGB(195, 202, 214),
-			Enum.Material.Metal,
-			model,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
-		)
-		placeAndWeld(tire, rim, CFrame.identity)
-
-		-- Center alloy hub & spoke bar so wheel spin is visually unmistakable
-		local spokeBar = makePart(
-			ws.Name .. "_Spoke",
-			Vector3.new(wheelWidth + 0.14 * scale, wheelDiameter * 0.56, wheelDiameter * 0.14),
-			accentColor,
-			Enum.Material.Metal,
-			model,
-			false,
+		-- Inward-Angled Front Quarter Window Triangles under the raked windshield
+		local fqGlass = glass(
+			kit,
+			"FrontQuarterGlass" .. tag,
+			Vector3.new(0.10 * s, sideGlassSlopeH * 0.96, wsLen * 0.94),
+			CFrame.new(sx * midGlassX, glassY - 0.02 * s, cabFrontZ - wsLen * 0.48) * CFrame.Angles(0, 0, sx * tumbleRad),
 			true
 		)
-		placeAndWeld(tire, spokeBar, CFrame.identity)
+		fqGlass.CastShadow = false
 
-		-- Inner brake rotor disc
-		local rotor = makePart(
-			ws.Name .. "_BrakeRotor",
-			Vector3.new(wheelWidth * 0.45, wheelDiameter * 0.46, wheelDiameter * 0.46),
-			Color3.fromRGB(130, 136, 146),
+		-- Longitudinal Cylindrical Roof-Rail Fillets blending the domed roof seamlessly into SideGlassL/R!
+		local roofFillet = kitAdd(
+			kit,
+			"Part",
+			"RoofRailFillet" .. tag,
+			Vector3.new(cabLen + 0.14 * s, 0.22 * s, 0.22 * s),
+			roofPaintColor,
 			Enum.Material.Metal,
-			model,
-			false,
-			true,
-			0,
-			Enum.PartType.Cylinder
+			CFrame.new(sx * (roofW * 0.46), roofTopY - 0.08 * s, cabCenterZ) * CFrame.Angles(0, math.rad(90), 0),
+			{ Shape = Enum.PartType.Cylinder, CastShadow = false }
 		)
-		placeAndWeld(tire, rotor, CFrame.new(-ws.Side * (wheelWidth * 0.18), 0, 0))
+		if isContrastRoof then
+			roofFillet.Color = Palette.realisticPaint(liftDarkColor(roofPaintColor, 40))
+			roofFillet.Material = Enum.Material.Metal
+			roofFillet.Reflectance = 0.16
+		else
+			applyClearcoatFinish(roofFillet, roofPaintColor, kit.Finish)
+			roofFillet:SetAttribute("BodyPaint", true)
+		end
 
-		-- Painted red performance brake caliper (welded to chassis inside the wheel hub so it stays stationary while rotor spins!)
-		local caliper = makePart(
-			ws.Name .. "_BrakeCaliper",
-			Vector3.new(wheelWidth * 0.55, wheelDiameter * 0.22, wheelDiameter * 0.16),
-			Color3.fromRGB(225, 32, 32),
-			Enum.Material.Metal,
-			model,
-			false,
-			true
+		-- Compound 3D-Aligned A-Pillar (connects wide lower windshield corner directly to narrow upper roof corner!)
+		local aBot = Vector3.new(sx * (sillBaseW * 0.49), sillTopY, cabFrontZ - wsLen)
+		local aTop = Vector3.new(sx * (roofW * 0.48), roofTopY - 0.05 * s, cabFrontZ)
+		local aVec = aTop - aBot
+		local aPillar = trim(
+			kit,
+			"APillar" .. tag,
+			Vector3.new(0.18 * s, 0.21 * s, aVec.Magnitude),
+			CFrame.lookAt(aBot + aVec * 0.5, aTop),
+			pillarColor
 		)
-		placeAndWeld(
-			chassis,
-			caliper,
-			CFrame.new(
-				ws.X + ws.Side * (wheelWidth * 0.15),
-				wheelY + wheelDiameter * 0.12,
-				ws.Z - (if ws.IsFront then -wheelDiameter * 0.14 else wheelDiameter * 0.14)
+		aPillar.Reflectance = 0.14
+
+		-- Inward-Tilted B-Pillar flush with SideGlassL/R
+		local bPillar = trim(
+			kit,
+			"BPillar" .. tag,
+			Vector3.new(0.13 * s, sideGlassSlopeH, 0.18 * s),
+			CFrame.new(sx * midGlassX, glassY, cabCenterZ + (if style.Doors >= 4 then 0 else cabLen * 0.14))
+				* CFrame.Angles(0, 0, sx * tumbleRad),
+			pillarColor
+		)
+		bPillar.Reflectance = 0.14
+		bPillar.CastShadow = false
+
+		-- Compound 3D-Aligned C-Pillar + Sculpted Fastback C-Pillar Sail Panel (eliminates 90-deg roof-to-trunk step!)
+		local cTop = Vector3.new(sx * (roofW * 0.48), roofTopY - 0.05 * s, cabRearZ)
+		local cBot = Vector3.new(sx * (sillBaseW * 0.50), sillTopY, rearGlassEndZ)
+		local cVec = cBot - cTop
+		local cPillar = trim(
+			kit,
+			"CPillar" .. tag,
+			Vector3.new(0.20 * s, 0.23 * s, cVec.Magnitude),
+			CFrame.lookAt(cTop + cVec * 0.5, cBot),
+			pillarColor
+		)
+		cPillar.Reflectance = 0.14
+
+		if not cfg.HasTracks and style.Rear ~= "VanBox" and style.Rear ~= "DumpRear" then
+			local sailLen = math.max(0.55 * s, rwLen * 1.04)
+			paintWedge(
+				kit,
+				"CPillarSail" .. tag,
+				Vector3.new(0.28 * s, sideGlassSlopeH * 0.96, sailLen),
+				CFrame.new(sx * (midGlassX + 0.04 * s), glassY - 0.02 * s, cabRearZ + sailLen * 0.48)
+					* CFrame.Angles(0, 0, sx * tumbleRad)
+					* CFrame.Angles(0, math.rad(180), 0),
+				primaryColor
 			)
+		end
+
+		-- Sculpted Angled Aerodynamic Side Mirrors (stalk + tapered housing + reflective mirror glass)
+		local mirrorZ = cabFrontZ - 0.12 * s
+		local mirrorY = sillTopY + glassH * 0.24
+		local mirrorBaseX = sx * (sillBaseW * 0.49)
+		local mArm = trim(
+			kit,
+			"SideMirrorArm" .. tag,
+			Vector3.new(0.38 * s, 0.08 * s, 0.13 * s),
+			CFrame.new(mirrorBaseX + sx * 0.15 * s, mirrorY - 0.03 * s, mirrorZ)
+				* CFrame.Angles(0, math.rad(-sx * 14), math.rad(sx * 16))
+		)
+		mArm.CastShadow = false
+		local mHousing = paint(
+			kit,
+			"SideMirror" .. tag,
+			Vector3.new(0.34 * s, 0.25 * s, 0.44 * s),
+			CFrame.new(mirrorBaseX + sx * 0.38 * s, mirrorY + 0.03 * s, mirrorZ + 0.03 * s)
+				* CFrame.Angles(0, math.rad(-sx * 14), 0),
+			primaryColor
+		)
+		mHousing.CastShadow = false
+		local mGlass = chrome(
+			kit,
+			"SideMirrorGlass" .. tag,
+			Vector3.new(0.26 * s, 0.18 * s, 0.04 * s),
+			CFrame.new(mirrorBaseX + sx * 0.38 * s, mirrorY + 0.03 * s, mirrorZ + 0.24 * s)
+				* CFrame.Angles(0, math.rad(-sx * 14), 0)
+		)
+		mGlass.Reflectance = 0.44
+		mGlass.CastShadow = false
+	end
+
+	local wiperL = trim(kit, "WiperL", Vector3.new(0.82 * s, 0.04 * s, 0.06 * s), CFrame.new(-roofW * 0.22, sillTopY + 0.07 * s, cabFrontZ - wsLen + 0.15 * s) * CFrame.Angles(0, math.rad(18), 0))
+	wiperL.CastShadow = false
+	local wiperR = trim(kit, "WiperR", Vector3.new(0.82 * s, 0.04 * s, 0.06 * s), CFrame.new(roofW * 0.22, sillTopY + 0.07 * s, cabFrontZ - wsLen + 0.15 * s) * CFrame.Angles(0, math.rad(18), 0))
+	wiperR.CastShadow = false
+
+	-- 7. INTERIOR + STEERING + SEATED DRIVER SILHOUETTE
+	trim(kit, "Dashboard", Vector3.new(cabW * 0.90, bandH * 0.52, 0.68 * s), CFrame.new(0, sillTopY - bandH * 0.28, cabFrontZ + 0.38 * s), INTERIOR_COLOR, Enum.Material.SmoothPlastic)
+	kitAdd(kit, "Part", "DriverHeadrest", Vector3.new(1.5 * s, glassH * 0.85, 0.30 * s), INTERIOR_COLOR, MAT_LEATHER, CFrame.new(seatX, seatTopY + glassH * 0.48 + 0.22 * s, seatZ + 0.72 * s) * CFrame.Angles(math.rad(-10), 0, 0))
+	if not isCenterSeat then
+		kitAdd(kit, "Part", "PassengerSeat", Vector3.new(1.5 * s, 0.44 * s, 1.5 * s), INTERIOR_COLOR, MAT_LEATHER, CFrame.new(-seatX, seatTopY - 0.22 * s, seatZ))
+		kitAdd(kit, "Part", "PassengerSeatBack", Vector3.new(1.5 * s, glassH * 0.85, 0.30 * s), INTERIOR_COLOR, MAT_LEATHER, CFrame.new(-seatX, seatTopY + glassH * 0.48 + 0.22 * s, seatZ + 0.72 * s) * CFrame.Angles(math.rad(-10), 0, 0))
+	end
+
+	local skinColor = opts.SkinColor or VehicleCatalog.DefaultDriverSkin
+	local jacketColor = Color3.fromRGB(36, 42, 54)
+	local seatCenter = Vector3.new(seatX, seatTopY - 0.25 * s, seatZ)
+	local function reweldToSeat(part: BasePart, chassisOffset: CFrame): CFrame
+		local weld = part:FindFirstChild(part.Name .. "_Weld") :: Weld?
+		local seatLocal = chassisOffset + (-seatCenter)
+		if weld then
+			weld.Part0 = seat
+			weld.C0 = seatLocal
+		end
+		part:SetAttribute("BaseC0", seatLocal)
+		return seatLocal
+	end
+	local function driverPart(className: string, name: string, size: Vector3, color: Color3, chassisOffset: CFrame, shape: Enum.PartType?): BasePart
+		local part = kitAdd(kit, className, name, size, color, Enum.Material.SmoothPlastic, chassisOffset, { Shape = shape, Transparency = 1, CastShadow = false })
+		reweldToSeat(part, chassisOffset)
+		part:SetAttribute("DriverFigure", true)
+		return part
+	end
+
+	local wheelChassisCF = CFrame.new(seatX, sillTopY + 0.18 * s, cabFrontZ + 1.15 * s)
+		* CFrame.Angles(0, math.rad(90), 0)
+		* CFrame.Angles(0, 0, math.rad(-28))
+	local columnLen = 0.82 * s
+	local columnChassisCF = wheelChassisCF * CFrame.new(columnLen * 0.42, 0, 0)
+	local wheelPart = kitAdd(kit, "Part", "SteeringWheel", Vector3.new(0.1 * s, 0.92 * s, 0.92 * s), Color3.fromRGB(16, 17, 20), MAT_LEATHER, wheelChassisCF, { Shape = Enum.PartType.Cylinder })
+	reweldToSeat(wheelPart, wheelChassisCF)
+	local columnPart = kitAdd(kit, "Part", "SteeringColumn", Vector3.new(columnLen, 0.12 * s, 0.12 * s), Palette.Colors.DarkSteel, Enum.Material.Metal, columnChassisCF, { Shape = Enum.PartType.Cylinder, Reflectance = 0.2 })
+	reweldToSeat(columnPart, columnChassisCF)
+
+	local headSize = math.min(1.02 * s, glassH * 0.68)
+	local headY = math.min(seatTopY + 2.25 * s, roofTopY - 0.14 * s - headSize * 0.5)
+	driverPart("Part", "DriverSilhouetteTorso", Vector3.new(1.26 * s, 1.40 * s, 0.62 * s), jacketColor, CFrame.new(seatX, seatTopY + 0.92 * s, seatZ + 0.1 * s) * CFrame.Angles(math.rad(-6), 0, 0))
+	driverPart("Part", "DriverSilhouetteHelmet", Vector3.new(headSize, headSize, headSize), skinColor, CFrame.new(seatX, headY, seatZ + 0.05 * s), Enum.PartType.Ball)
+	local wheelRimY = sillTopY + 0.28 * s
+	local wheelRimZ = cabFrontZ + 1.22 * s
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		local shoulder = Vector3.new(seatX + sx * 0.70 * s, seatTopY + 1.46 * s, seatZ + 0.05 * s)
+		local hand = Vector3.new(seatX + sx * 0.38 * s, wheelRimY, wheelRimZ)
+		local armVec = hand - shoulder
+		local armLen = math.max(0.75 * s, armVec.Magnitude)
+		local armCF = CFrame.lookAt(shoulder + armVec * 0.5, hand)
+		local arm = driverPart("Part", "DriverArm" .. tag, Vector3.new(0.32 * s, 0.32 * s, armLen), jacketColor, armCF)
+		arm:SetAttribute("ShoulderSeat", shoulder - seatCenter)
+		driverPart("Part", "DriverHand" .. tag, Vector3.new(0.40 * s, 0.28 * s, 0.40 * s), skinColor, CFrame.new(hand))
+	end
+
+	-- 8. SLOPED FASTBACK / CONTOURED REAR DECK SCULPTING PER CLASS
+	bedFloorY = halfH + 0.12 * s
+	bedFrontZ = rearGlassEndZ + 0.15 * s
+	if style.Rear == "Deck" or style.Rear == "Hatch" or style.Rear == "Fastback" then
+		local trunkLen = math.max(0.45 * s, bodyRearZ - rearGlassEndZ)
+		-- Sloped tapered rear deck + cylindrical trailing decklid roll (eliminates flat horizontal 90-deg trunk box!)
+		paint(
+			kit,
+			"TrunkDeck",
+			Vector3.new(bodyCoreW * 0.88, bandH * 0.94, trunkLen),
+			CFrame.new(0, hoodY - 0.03 * s, rearGlassEndZ + trunkLen * 0.5) * CFrame.Angles(math.rad(-4), 0, 0),
+			primaryColor
+		)
+		local deckRoll = kitAdd(
+			kit,
+			"Part",
+			"TrunkTrailingFillet",
+			Vector3.new(bodyCoreW * 0.88, 0.34 * s, 0.34 * s),
+			primaryColor,
+			Enum.Material.SmoothPlastic,
+			CFrame.new(0, sillTopY - 0.17 * s, bodyRearZ - 0.14 * s),
+			{ Shape = Enum.PartType.Cylinder }
+		)
+		applyClearcoatFinish(deckRoll, primaryColor, kit.Finish)
+		deckRoll:SetAttribute("BodyPaint", true)
+
+		if style.Rear == "Hatch" and not cfg.HasRallyKit then
+			paintWedge(
+				kit,
+				"HatchSpoilerLip",
+				Vector3.new(roofW * 0.98, 0.24 * s, 0.85 * s),
+				CFrame.new(0, roofTopY + 0.02 * s, cabRearZ + 0.28 * s) * CFrame.Angles(0, math.rad(180), 0),
+				primaryColor
+			)
+		elseif cfg.Id == "Sedan" or cfg.Id == "Muscle" then
+			trimWedge(
+				kit,
+				"SedanDeckLip",
+				Vector3.new(bodyCoreW * 0.84, 0.15 * s, 0.38 * s),
+				CFrame.new(0, sillTopY + 0.04 * s, bodyRearZ - 0.18 * s) * CFrame.Angles(0, math.rad(180), 0)
+			)
+		end
+		local thirdBrake = neon(kit, "ThirdBrakeLight", Vector3.new(roofW * 0.42, 0.06 * s, 0.07 * s), CFrame.new(0, roofTopY - 0.18 * s, cabRearZ + 0.12 * s), Palette.Styles.Taillight.Color)
+		Palette.applyTaillight(thirdBrake)
+		trim(kit, "RoofAntenna", Vector3.new(0.07 * s, 0.28 * s, 0.24 * s), CFrame.new(0, roofTopY + 0.14 * s, cabRearZ - 0.32 * s) * CFrame.Angles(math.rad(-28), 0, 0))
+	elseif style.Rear == "Wagon" then
+		paint(kit, "TrunkDeck", Vector3.new(bodyCoreW * 0.90, bandH, math.max(0.3 * s, bodyRearZ - rearGlassEndZ)), CFrame.new(0, hoodY, (rearGlassEndZ + bodyRearZ) * 0.5), primaryColor)
+		paint(kit, "RoofSpoiler", Vector3.new(roofW * 0.98, 0.16 * s, 0.70 * s), CFrame.new(0, roofTopY - 0.02 * s, cabRearZ + 0.22 * s), primaryColor)
+		local thirdBrake = neon(kit, "ThirdBrakeLight", Vector3.new(roofW * 0.42, 0.06 * s, 0.07 * s), CFrame.new(0, roofTopY - 0.10 * s, cabRearZ + 0.52 * s), Palette.Styles.Taillight.Color)
+		Palette.applyTaillight(thirdBrake)
+	end
+
+	-- 9. SCULPTED FRONT FASCIA, SPLITTER WEDGE & SOFT NON-BLOOMING LED PROJECTOR HEADLIGHTS
+	local fasciaW = if cfg.HasTracks then bodyCoreW * 1.02 else w * 0.98
+	paint(kit, "FrontBumper", Vector3.new(fasciaW, h * 0.23, 0.50 * s), CFrame.new(0, -h * 0.18, bodyFrontZ - 0.16 * s), primaryColor)
+	trim(kit, "FrontValance", Vector3.new(fasciaW * 0.97, h * 0.14, 0.46 * s), CFrame.new(0, -h * 0.35, bodyFrontZ - 0.15 * s))
+	local splitterDepth = if cfg.Id == "Sports" or cfg.Id == "Muscle" or cfg.Id == "Rally" or cfg.Id == "Sedan" or cfg.Id == "Compact" then 0.84 * s else 0.74 * s
+	trimWedge(kit, "FrontSplitter", Vector3.new(fasciaW * 1.01, 0.14 * s, splitterDepth), CFrame.new(0, -h * 0.42, bodyFrontZ - splitterDepth * 0.42))
+	local airDam = trim(kit, "FrontAirDam", Vector3.new(fasciaW * 0.52, h * 0.13, 0.28 * s), CFrame.new(0, -h * 0.34, bodyFrontZ - 0.32 * s), nil, Enum.Material.DiamondPlate)
+	Palette.applyDiamondPlate(airDam)
+
+	local grilleH = if cfg.HasSemiRig then (bandH + h * 0.32) else h * 0.23
+	local grilleY = if cfg.HasSemiRig then (halfH + bandH * 0.28) else h * 0.13
+	local frontTrim = chrome(kit, "FrontGrilleTrim", Vector3.new(hoodW * 0.56, grilleH, 0.12 * s), CFrame.new(0, grilleY, bodyFrontZ - 0.09 * s))
+	frontTrim:SetAttribute("NeonTrimCandidate", true)
+	frontTrim:SetAttribute("RestTrimKind", "Chrome")
+
+	local grille = trim(kit, "FrontGrille", Vector3.new(hoodW * 0.51, grilleH * 0.84, 0.15 * s), CFrame.new(0, grilleY, bodyFrontZ - 0.12 * s), nil, Enum.Material.DiamondPlate)
+	Palette.applyUndercarriage(grille)
+	local emblem = chrome(kit, "GrilleEmblem", Vector3.new(0.28 * s, 0.28 * s, 0.09 * s), CFrame.new(0, grilleY, bodyFrontZ - 0.20 * s) * CFrame.Angles(0, 0, math.rad(45)))
+	emblem.CastShadow = false
+
+	if cfg.HasBulldozerBlade or cfg.HasLeviathanArmor then
+		-- Tracked Siege Rigs: Primary LED floodlights elevated onto upper cab ROPS / stealth brow so front blades NEVER block them!
+		local lightBarY = roofTopY + 0.26 * s
+		local lightBarZ = cabFrontZ - 0.06 * s
+		trim(kit, "ROPSLightBarMount", Vector3.new(cabW * 0.90, 0.16 * s, 0.24 * s), CFrame.new(0, lightBarY - 0.10 * s, lightBarZ))
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			local lx = sx * (cabW * 0.31)
+			trim(kit, "HeadlightHousing" .. tag, Vector3.new(0.88 * s, 0.48 * s, 0.42 * s), CFrame.new(lx, lightBarY + 0.08 * s, lightBarZ))
+			local headlight = neon(kit, "Headlight" .. tag, Vector3.new(0.72 * s, 0.32 * s, 0.14 * s), CFrame.new(lx, lightBarY + 0.08 * s, lightBarZ - 0.17 * s), Palette.Styles.HeadlightLens.Color)
+			Palette.applyHeadlightLens(headlight)
+
+			local lensCover = kitAdd(kit, "Part", "HeadlightCover" .. tag, Vector3.new(0.78 * s, 0.38 * s, 0.05 * s), Palette.Styles.HeadlightCover.Color, Palette.Styles.HeadlightCover.Material, CFrame.new(lx, lightBarY + 0.08 * s, lightBarZ - 0.23 * s))
+			Palette.applyHeadlightCover(lensCover)
+			lensCover.Reflectance = 0.30
+			lensCover.Transparency = 0.42
+			lensCover.CastShadow = false
+
+			local spot = Instance.new("SpotLight")
+			spot.Name = "HeadlightBeam"
+			spot.Face = Enum.NormalId.Front
+			spot.Brightness = 2.6
+			spot.Range = 62
+			spot.Angle = 58
+			spot.Color = Color3.fromRGB(224, 232, 242)
+			spot.Enabled = true
+			spot.Parent = headlight
+
+			local poolAtt = Instance.new("Attachment")
+			poolAtt.Name = "HeadlightPoolAttachment" .. tag
+			poolAtt.CFrame = CFrame.new(lx, lightBarY, lightBarZ - 0.38 * s) * CFrame.Angles(math.rad(-26), 0, 0)
+			poolAtt.Parent = chassis
+			local pool = Instance.new("SpotLight")
+			pool.Name = "HeadlightPool"
+			pool.Face = Enum.NormalId.Front
+			pool.Brightness = 1.8
+			pool.Range = 42
+			pool.Angle = 76
+			pool.Shadows = false
+			pool.Color = Color3.fromRGB(220, 228, 238)
+			pool.Enabled = true
+			pool.Parent = poolAtt
+		end
+	else
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			local hx = sx * (fasciaW * 0.35)
+			local hy = h * 0.20
+			trim(kit, "HeadlightHousing" .. tag, Vector3.new(fasciaW * 0.22, h * 0.18, 0.20 * s), CFrame.new(hx, hy, bodyFrontZ - 0.06 * s))
+
+			local headlight = neon(kit, "Headlight" .. tag, Vector3.new(fasciaW * 0.15, h * 0.095, 0.11 * s), CFrame.new(hx, hy, bodyFrontZ - 0.13 * s), Palette.Styles.HeadlightLens.Color)
+			Palette.applyHeadlightLens(headlight)
+
+			chrome(
+				kit,
+				"HeadlightProjectorRing" .. tag,
+				Vector3.new(0.13 * s, h * 0.10, h * 0.10),
+				CFrame.new(hx - sx * (fasciaW * 0.03), hy, bodyFrontZ - 0.14 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+
+			local lensCover = kitAdd(
+				kit,
+				"Part",
+				"HeadlightCover" .. tag,
+				Vector3.new(fasciaW * 0.20, h * 0.16, 0.05 * s),
+				Palette.Styles.HeadlightCover.Color,
+				Palette.Styles.HeadlightCover.Material,
+				CFrame.new(hx, hy, bodyFrontZ - 0.19 * s) * CFrame.Angles(0, math.rad(-sx * 6), 0)
+			)
+			Palette.applyHeadlightCover(lensCover)
+			lensCover.Reflectance = 0.30
+			lensCover.Transparency = 0.42
+			lensCover.CastShadow = false
+
+			local spot = Instance.new("SpotLight")
+			spot.Name = "HeadlightBeam"
+			spot.Face = Enum.NormalId.Front
+			spot.Brightness = 2.4
+			spot.Range = 56
+			spot.Angle = 55
+			spot.Color = Color3.fromRGB(224, 232, 242)
+			spot.Enabled = true
+			spot.Parent = headlight
+
+			local poolAtt = Instance.new("Attachment")
+			poolAtt.Name = "HeadlightPoolAttachment" .. tag
+			poolAtt.CFrame = CFrame.new(sx * (fasciaW * 0.30), -h * 0.10, bodyFrontZ - 0.28 * s) * CFrame.Angles(math.rad(-22), 0, 0)
+			poolAtt.Parent = chassis
+			local pool = Instance.new("SpotLight")
+			pool.Name = "HeadlightPool"
+			pool.Face = Enum.NormalId.Front
+			pool.Brightness = 1.6
+			pool.Range = 34
+			pool.Angle = 75
+			pool.Shadows = false
+			pool.Color = Color3.fromRGB(220, 228, 238)
+			pool.Enabled = true
+			pool.Parent = poolAtt
+
+			local turnSig = neon(kit, "TurnSignal" .. tag, Vector3.new(fasciaW * 0.05, h * 0.05, 0.12 * s), CFrame.new(sx * (fasciaW * 0.45), hy, bodyFrontZ - 0.13 * s), SIGNAL_COLOR)
+			Palette.applyAmberSignal(turnSig)
+			turnSig.CastShadow = false
+		end
+	end
+
+	-- 10. SHOWPIECE REAR FASCIA (Wrap-Around 3-Element LED Taillights, Smoked Glass Covers, Recessed Plate Cove, Diffuser & Dual/Quad Exhausts)
+	local rearFasciaPanel = kitAdd(
+		kit,
+		"Part",
+		"RearFasciaPanel",
+		Vector3.new(fasciaW * 0.90, h * 0.26, 0.10 * s),
+		FASCIA_RECESS_COLOR,
+		Enum.Material.Metal,
+		CFrame.new(0, h * 0.19, bodyRearZ + 0.05 * s),
+		{ CastShadow = false }
+	)
+	applyFasciaRecessLifted(rearFasciaPanel)
+
+	paint(kit, "RearBumper", Vector3.new(fasciaW * 0.92, h * 0.22, 0.46 * s), CFrame.new(0, -h * 0.18, bodyRearZ + 0.15 * s), primaryColor)
+	-- Wrap-around curved rear bumper end-caps
+	for _, sx in ipairs({ -1, 1 }) do
+		local bCap = kitAdd(
+			kit,
+			"Part",
+			"RearBumperCap" .. (if sx < 0 then "L" else "R"),
+			Vector3.new(h * 0.22, 0.48 * s, 0.48 * s),
+			primaryColor,
+			Enum.Material.Metal,
+			CFrame.new(sx * (fasciaW * 0.46), -h * 0.18, bodyRearZ + 0.14 * s) * CFrame.Angles(0, 0, math.rad(90)),
+			{ Shape = Enum.PartType.Cylinder }
+		)
+		applyClearcoatFinish(bCap, primaryColor, kit.Finish)
+		bCap:SetAttribute("BodyPaint", true)
+	end
+
+	trim(kit, "RearValance", Vector3.new(fasciaW * 0.94, h * 0.15, 0.44 * s), CFrame.new(0, -h * 0.35, bodyRearZ + 0.14 * s))
+
+	if style.Rear == "Hatch" or style.Rear == "Deck" or style.Rear == "Fastback" or style.Rear == "Wagon" then
+		trimWedge(
+			kit,
+			"RearDiffuserRamp",
+			Vector3.new(fasciaW * 0.78, 0.17 * s, 0.56 * s),
+			CFrame.new(0, -h * 0.42, bodyRearZ + 0.18 * s) * CFrame.Angles(0, math.rad(180), 0)
+		)
+		local finCount = if cfg.Id == "Sports" then 4 else 3
+		for fIdx = 1, finCount do
+			local frac = (fIdx - (finCount + 1) * 0.5) / finCount
+			local fin = trim(
+				kit,
+				"RearDiffuserFin_" .. tostring(fIdx),
+				Vector3.new(0.06 * s, 0.24 * s, 0.56 * s),
+				CFrame.new(frac * (fasciaW * 0.54), -h * 0.39, bodyRearZ + 0.22 * s)
+			)
+			fin.CastShadow = false
+		end
+	end
+
+	-- 3-Element Sculpted Wrap-Around LED Taillight Clusters (Outer Ruby Lens + Slim Inner Light-Blade + Amber Corner + Reverse Strip + Smoked Glass Cover)
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		local bezel = kitAdd(
+			kit,
+			"Part",
+			"TaillightHousing" .. tag,
+			Vector3.new(fasciaW * 0.29, h * 0.18, 0.13 * s),
+			FASCIA_RECESS_COLOR,
+			Enum.Material.Metal,
+			CFrame.new(sx * (fasciaW * 0.33), h * 0.21, bodyRearZ + 0.08 * s) * CFrame.Angles(0, math.rad(sx * 5), 0),
+			{ CastShadow = false }
+		)
+		applyFasciaRecessLifted(bezel)
+
+		-- Element 1: Outer sculpted ruby LED housing
+		local tail = neon(
+			kit,
+			"Taillight" .. tag,
+			Vector3.new(fasciaW * 0.16, h * 0.105, 0.14 * s),
+			CFrame.new(sx * (fasciaW * 0.35), h * 0.22, bodyRearZ + 0.105 * s) * CFrame.Angles(0, math.rad(sx * 5), 0),
+			Palette.Styles.Taillight.Color
+		)
+		Palette.applyTaillight(tail)
+		tail.CastShadow = false
+		addPointLight(tail, Palette.Styles.Taillight.Color, 6, 0.65)
+
+		-- Element 2: Slim inner LED lightbar blade tapering toward the center emblem
+		local innerBlade = neon(
+			kit,
+			"TaillightInnerBar" .. tag,
+			Vector3.new(fasciaW * 0.13, h * 0.045, 0.13 * s),
+			CFrame.new(sx * (fasciaW * 0.20), h * 0.24, bodyRearZ + 0.10 * s),
+			Palette.Styles.Taillight.Color
+		)
+		Palette.applyTaillight(innerBlade)
+		innerBlade.CastShadow = false
+
+		-- Element 3: Wrap-around amber turn-signal corner optic + crisp cool-white reverse optic
+		local amberCorner = neon(
+			kit,
+			"TaillightAmber" .. tag,
+			Vector3.new(fasciaW * 0.055, h * 0.085, 0.15 * s),
+			CFrame.new(sx * (fasciaW * 0.45), h * 0.22, bodyRearZ + 0.09 * s) * CFrame.Angles(0, math.rad(sx * 12), 0),
+			SIGNAL_COLOR
+		)
+		Palette.applyAmberSignal(amberCorner)
+		amberCorner.CastShadow = false
+
+		local revLight = kitAdd(
+			kit,
+			"Part",
+			"ReverseLight" .. tag,
+			Vector3.new(fasciaW * 0.09, h * 0.042, 0.135 * s),
+			Color3.fromRGB(214, 222, 232),
+			Enum.Material.Glass,
+			CFrame.new(sx * (fasciaW * 0.24), h * 0.165, bodyRearZ + 0.105 * s),
+			{ Reflectance = 0.22, CastShadow = false }
+		)
+		local _ = revLight
+
+		-- Thin smoked glass lens cover over the taillight cluster for crisp specular clearcoat glint
+		kitAdd(
+			kit,
+			"Part",
+			"TaillightCover" .. tag,
+			Vector3.new(fasciaW * 0.28, h * 0.17, 0.04 * s),
+			Color3.fromRGB(96, 26, 30),
+			Enum.Material.Glass,
+			CFrame.new(sx * (fasciaW * 0.33), h * 0.21, bodyRearZ + 0.185 * s) * CFrame.Angles(0, math.rad(sx * 5), 0),
+			{ Reflectance = 0.28, Transparency = 0.48, CastShadow = false }
 		)
 	end
 
-	-- 13. Attach VFX Emitters (Nitro, Drift Smoke, Skid Trails, Damage Smoke/Fire)
-	attachVehicleVFX(model, chassis, cfg)
+	local rearTrim = chrome(kit, "RearTrimBar", Vector3.new(fasciaW * 0.34, 0.05 * s, 0.09 * s), CFrame.new(0, h * 0.27, bodyRearZ + 0.10 * s))
+	rearTrim.CastShadow = false
+	rearTrim:SetAttribute("NeonTrimCandidate", true)
+	rearTrim:SetAttribute("RestTrimKind", "Chrome")
+	local rearBadge = chrome(kit, "RearEmblemBadge", Vector3.new(0.24 * s, 0.24 * s, 0.10 * s), CFrame.new(0, h * 0.27, bodyRearZ + 0.12 * s) * CFrame.Angles(0, 0, math.rad(45)))
+	rearBadge.CastShadow = false
 
-	-- 14. Attach 3D Visual Upgrades (Engine, Armor, Nitro, Plow, Magnet)
-	local magnetLevel = math.max(0, tonumber((opts :: any).MagnetLevel) or 0)
+	-- Recessed Angled License-Plate Cove + Flush Dark Gunmetal Frame (raised cleanly onto rear fascia!)
+	local procPlateY = math.max(-h * 0.02, bodyBottomY + math.max(0.78 * s, h * 0.24))
+	local plateCove = kitAdd(
+		kit,
+		"Part",
+		"PlateRecessCove",
+		Vector3.new(1.86 * s, 0.90 * s, 0.12 * s),
+		FASCIA_RECESS_COLOR,
+		Enum.Material.Metal,
+		CFrame.new(0, procPlateY + 0.01 * s, bodyRearZ + 0.12 * s),
+		{ CastShadow = false }
+	)
+	applyFasciaRecessLifted(plateCove)
+	trim(kit, "PlateCoveBrow", Vector3.new(1.92 * s, 0.09 * s, 0.18 * s), CFrame.new(0, procPlateY + 0.45 * s, bodyRearZ + 0.16 * s))
+	trim(
+		kit,
+		"LicensePlateFrame",
+		Vector3.new(1.64 * s, 0.80 * s, 0.14 * s),
+		CFrame.new(0, procPlateY, bodyRearZ + 0.15 * s) * CFrame.Angles(math.rad(-7), 0, 0),
+		Color3.fromRGB(36, 42, 52),
+		Enum.Material.Metal
+	)
+
+	local plateText = if (opts.OwnerUserId or 0) > 0
+		then string.format("IRN-%03d", (opts.OwnerUserId :: number) % 1000)
+		else string.format("IRN-%03d", math.random(100, 999))
+	local plate = kitAdd(
+		kit,
+		"Part",
+		"LicensePlate",
+		Vector3.new(1.48 * s, 0.66 * s, 0.08 * s),
+		Palette.Colors.LaneYellow,
+		Enum.Material.SmoothPlastic,
+		CFrame.new(0, procPlateY, bodyRearZ + 0.20 * s) * CFrame.Angles(math.rad(-7), 0, 0),
+		{ Reflectance = 0.05 }
+	)
+	makePlateGui(plate, plateText)
+
+	if not cfg.HasTracks and not cfg.HasSemiRig then
+		local exhaustXs = if cfg.Id == "Sports"
+			then { -0.32, -0.21, 0.21, 0.32 }
+			elseif cfg.Id == "Compact"
+			then { -0.09, 0.09 }
+			else { -0.30, 0.30 }
+		for idx, ex in ipairs(exhaustXs) do
+			local exhaust = chrome(
+				kit,
+				"Exhaust_" .. tostring(idx),
+				Vector3.new(0.50 * s, 0.34 * s, 0.34 * s),
+				CFrame.new(fasciaW * ex, -h * 0.35, bodyRearZ + 0.28 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			exhaust.Name = if idx == 1 then "ExhaustL" elseif idx == #exhaustXs then "ExhaustR" else exhaust.Name
+			kitAdd(
+				kit,
+				"Part",
+				"ExhaustTipInner_" .. tostring(idx),
+				Vector3.new(0.52 * s, 0.22 * s, 0.22 * s),
+				Color3.fromRGB(14, 15, 18),
+				Enum.Material.SmoothPlastic,
+				CFrame.new(fasciaW * ex, -h * 0.35, bodyRearZ + 0.30 * s) * CFrame.Angles(0, math.rad(90), 0),
+				{ Shape = Enum.PartType.Cylinder }
+			)
+		end
+	end
+
+	-- 11. SIGNATURE 3D SCULPTED KITS ACROSS ALL 14 ARCHETYPES
+	if cfg.Id == "Compact" then
+		-- Hot-Hatch elevated roof spoiler wing + sport roof stripe
+		for _, sx in ipairs({ -1, 1 }) do
+			trim(kit, "HatchWingMount_" .. tostring(sx), Vector3.new(0.12 * s, 0.32 * s, 0.42 * s), CFrame.new(sx * (cabW * 0.36), roofTopY + 0.12 * s, cabRearZ + 0.18 * s))
+		end
+		local hWing = secondaryPaint(kit, "HatchAeroWing", Vector3.new(cabW * 1.02, 0.12 * s, 0.92 * s), CFrame.new(0, roofTopY + 0.30 * s, cabRearZ + 0.34 * s) * CFrame.Angles(math.rad(-10), 0, 0), secondaryColor)
+		hWing:SetAttribute("NeonTrimCandidate", true)
+		hWing:SetAttribute("RestTrimKind", "DarkSteel")
+	end
+
+	if cfg.HasMuscleCowl then
+		-- Tempest V8 Muscle: subtle satin hood cowl induction bulge (tagged NativeMuscleBlower so Engine Lv.2+ upgrades cleanly!)
+		local cowlZ = bodyFrontZ + noseLen + deckLen * 0.52
+		local cowlRamp = trimWedge(
+			kit,
+			"BlowerScoop",
+			Vector3.new(hoodW * 0.38, 0.22 * s, deckLen * 0.56),
+			CFrame.new(0, sillTopY + 0.11 * s, cowlZ) * CFrame.Angles(0, math.rad(180), 0),
+			secondaryColor,
+			Enum.Material.SmoothPlastic
+		)
+		cowlRamp.Reflectance = 0.04
+		cowlRamp:SetAttribute("NativeMuscleBlower", true)
+
+		local cowlVent = trim(kit, "BlowerBase", Vector3.new(hoodW * 0.34, 0.16 * s, 0.22 * s), CFrame.new(0, sillTopY + 0.09 * s, cowlZ - deckLen * 0.26))
+		cowlVent:SetAttribute("NativeMuscleBlower", true)
+
+		for _, sx in ipairs({ -0.12, 0.12 }) do
+			secondaryPaint(kit, "RacingStripe", Vector3.new(w * 0.09, 0.025 * s, len * 0.88), CFrame.new(w * sx, sillTopY + 0.02 * s, 0), secondaryColor)
+		end
+		for _, sx in ipairs({ -1, 1 }) do
+			chrome(kit, if sx < 0 then "SidePipeL" else "SidePipeR", Vector3.new(0.24 * s, 0.24 * s, math.max(1.5 * s, tubLen * 0.76)), CFrame.new(sx * (w * 0.49 + 0.07 * s), bodyBottomY + 0.22 * s, 0.22 * s))
+		end
+	end
+
+	if cfg.HasRallyKit then
+		-- Frostbite AWD Rally: roof air intake scoop, 4 front rally fog light pods, high bi-plane rally wing & mudflaps
+		paintWedge(kit, "RallyRoofScoop", Vector3.new(cabW * 0.34, 0.26 * s, 1.15 * s), CFrame.new(0, roofTopY + 0.12 * s, cabFrontZ + 0.65 * s) * CFrame.Angles(0, math.rad(180), 0), secondaryColor)
+		trim(kit, "RallyRoofScoopInlet", Vector3.new(cabW * 0.28, 0.18 * s, 0.14 * s), CFrame.new(0, roofTopY + 0.11 * s, cabFrontZ + 0.08 * s))
+
+		-- 4 Front Rally Fog Pods mounted across a hood/bumper light-pod bar
+		trim(kit, "RallyFogPodBar", Vector3.new(w * 0.56, 0.14 * s, 0.26 * s), CFrame.new(0, h * 0.32, bodyFrontZ - 0.26 * s))
+		for idx, fx in ipairs({ -0.21, -0.07, 0.07, 0.21 }) do
+			trim(
+				kit,
+				"RallyFogHousing_" .. tostring(idx),
+				Vector3.new(0.32 * s, 0.46 * s, 0.46 * s),
+				CFrame.new(w * fx, h * 0.46, bodyFrontZ - 0.30 * s) * CFrame.Angles(0, math.rad(90), 0),
+				secondaryColor
+			)
+			local podLens = neon(
+				kit,
+				"RallyFogPod_" .. tostring(idx),
+				Vector3.new(0.08 * s, 0.36 * s, 0.36 * s),
+				CFrame.new(w * fx, h * 0.46, bodyFrontZ - 0.44 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Palette.Styles.HeadlightLens.Color,
+				Enum.PartType.Cylinder
+			)
+			Palette.applyHeadlightLens(podLens)
+		end
+
+		-- High-wing bi-plane WRC rally spoiler + mudflaps
+		for _, sx in ipairs({ -1, 1 }) do
+			secondaryPaint(kit, "RallyWingSidePlate_" .. tostring(sx), Vector3.new(0.10 * s, 0.96 * s, 1.18 * s), CFrame.new(sx * (cabW * 0.48), roofTopY - 0.10 * s, cabRearZ + 0.42 * s), primaryColor)
+			local flap = trim(kit, "RallyMudflap_" .. tostring(sx), Vector3.new(wheelWidth * 0.95, 0.65 * s, 0.08 * s), CFrame.new(sx * trackX, wheelY - wheelR * 0.35, wbZ + wheelR + 0.12 * s), accentColor, Enum.Material.SmoothPlastic)
+			flap.Reflectance = 0.02
+		end
+		paint(kit, "RallyWingUpper", Vector3.new(cabW * 0.98, 0.11 * s, 0.92 * s), CFrame.new(0, roofTopY + 0.30 * s, cabRearZ + 0.44 * s) * CFrame.Angles(math.rad(-10), 0, 0), primaryColor)
+		secondaryPaint(kit, "RallyWingLower", Vector3.new(cabW * 0.94, 0.09 * s, 0.72 * s), CFrame.new(0, roofTopY - 0.12 * s, cabRearZ + 0.48 * s) * CFrame.Angles(math.rad(-6), 0, 0), secondaryColor)
+	end
+
+	if cfg.HasSpoiler then
+		for _, sx in ipairs({ -1, 1 }) do
+			trim(kit, "SpoilerStrut", Vector3.new(0.14 * s, 0.64 * s, 0.44 * s), CFrame.new(sx * (w * 0.28), sillTopY + 0.32 * s, bodyRearZ - 0.56 * s))
+		end
+		local wing = secondaryPaint(kit, "SpoilerWing", Vector3.new(w * 0.94, 0.12 * s, 1.18 * s), CFrame.new(0, sillTopY + 0.66 * s, bodyRearZ - 0.52 * s) * CFrame.Angles(math.rad(-8), 0, 0), secondaryColor)
+		if cfg.Id == "Sports" then
+			wing:SetAttribute("NeonTrimCandidate", true)
+			wing:SetAttribute("RestTrimKind", "DarkSteel")
+		end
+		for _, sx in ipairs({ -1, 1 }) do
+			secondaryPaint(kit, "SpoilerEndplate", Vector3.new(0.08 * s, 0.44 * s, 1.04 * s), CFrame.new(sx * (w * 0.47), sillTopY + 0.55 * s, bodyRearZ - 0.52 * s), secondaryColor)
+		end
+	end
+
+	if cfg.HasHypercarAero then
+		-- Vortex GT Hypercar: tear-drop canopy spine, side aero coves, front dive planes, engine louvers & soft LED blades
+		local softAccent = Palette.darken(accentColor, 0.80)
+		for _, sx in ipairs({ -1, 1 }) do
+			local nSide = neon(kit, "HyperSideBlade", Vector3.new(0.08 * s, 0.07 * s, len * 0.64), CFrame.new(sx * (w * 0.49), bodyBottomY - 0.01 * s, 0), softAccent)
+			nSide:SetAttribute("NeonTrimCandidate", true)
+			nSide:SetAttribute("AlwaysNeon", true)
+
+			trimWedge(
+				kit,
+				if sx < 0 then "SideIntakeL" else "SideIntakeR",
+				Vector3.new(0.30 * s, h * 0.34, 1.65 * s),
+				CFrame.new(sx * (w * 0.47), -h * 0.04, wbZ - archLen * 0.5 - 0.92 * s) * CFrame.Angles(0, math.rad(sx * 90), 0)
+			)
+			trimWedge(
+				kit,
+				"FrontAeroCanard_" .. tostring(sx),
+				Vector3.new(0.34 * s, 0.09 * s, 0.58 * s),
+				CFrame.new(sx * (w * 0.50), -h * 0.28, bodyFrontZ - 0.12 * s) * CFrame.Angles(math.rad(-14), math.rad(-sx * 18), 0)
+			)
+		end
+		trim(kit, "AeroSharkFin", Vector3.new(0.08 * s, glassH * 0.55, rwLen * 0.85), CFrame.new(0, glassY + glassH * 0.10, cabRearZ + rwLen * 0.42))
+		for lIdx = 1, 3 do
+			trim(
+				kit,
+				"EngineDeckLouver_" .. tostring(lIdx),
+				Vector3.new(cabW * 0.62, 0.05 * s, 0.26 * s),
+				CFrame.new(0, sillTopY + 0.06 * s + (3 - lIdx) * 0.05 * s, cabRearZ + rwLen * 0.30 + lIdx * 0.40 * s) * CFrame.Angles(math.rad(-14), 0, 0)
+			)
+		end
+	end
+
+	if cfg.HasRoofRails then
+		-- Sentinel 4x4 Armored SUV: tactical roof rack, side steps, angled steel bullbar, front skid plate & rear spare tire
+		for _, sx in ipairs({ -1, 1 }) do
+			trim(kit, "RoofRail", Vector3.new(0.16 * s, 0.18 * s, cabLen * 0.82), CFrame.new(sx * (cabW * 0.44), roofTopY + 0.10 * s, cabCenterZ))
+			local step = trim(kit, "SideStep", Vector3.new(0.46 * s, 0.12 * s, math.max(1.5 * s, tubLen * 0.86)), CFrame.new(sx * (w * 0.49 + 0.06 * s), bodyBottomY - 0.03 * s, 0), nil, Enum.Material.DiamondPlate)
+			Palette.applyDiamondPlate(step)
+		end
+		for _, cz in ipairs({ -0.28, 0.28 }) do
+			trim(kit, "RoofCrossbar", Vector3.new(cabW * 0.90, 0.08 * s, 0.14 * s), CFrame.new(0, roofTopY + 0.16 * s, cabCenterZ + cabLen * cz))
+		end
+		secondaryPaint(kit, "RoofCargoBox", Vector3.new(cabW * 0.44, 0.34 * s, cabLen * 0.46), CFrame.new(0, roofTopY + 0.36 * s, cabCenterZ), secondaryColor)
+		trim(kit, "BullBar", Vector3.new(w * 0.66, h * 0.26, 0.20 * s), CFrame.new(0, h * 0.04, bodyFrontZ - 0.52 * s) * CFrame.Angles(math.rad(12), 0, 0))
+		trimWedge(kit, "SkidPlateFront", Vector3.new(w * 0.56, 0.24 * s, 0.52 * s), CFrame.new(0, -h * 0.35, bodyFrontZ - 0.38 * s), Color3.fromRGB(148, 156, 166), Enum.Material.Metal)
+		for _, bx in ipairs({ -0.27, 0.27 }) do
+			trim(kit, "BullBarPost", Vector3.new(0.18 * s, h * 0.46, 0.18 * s), CFrame.new(w * bx, -h * 0.08, bodyFrontZ - 0.48 * s) * CFrame.Angles(math.rad(12), 0, 0))
+		end
+		local spare = kitAdd(
+			kit,
+			"Part",
+			"SpareTire",
+			Vector3.new(wheelWidth * 0.76, wheelDiameter * 0.70, wheelDiameter * 0.70),
+			TIRE_RUBBER_COLOR,
+			MAT_RUBBER,
+			CFrame.new(w * 0.18, glassY - glassH * 0.22, bodyRearZ + 0.44 * s) * CFrame.Angles(0, math.rad(90), 0),
+			{ Shape = Enum.PartType.Cylinder }
+		)
+		applyLiftedTire(spare, 2)
+		chrome(
+			kit,
+			"SpareTireHub",
+			Vector3.new(wheelWidth * 0.84, wheelDiameter * 0.36, wheelDiameter * 0.36),
+			CFrame.new(w * 0.18, glassY - glassH * 0.22, bodyRearZ + 0.44 * s) * CFrame.Angles(0, math.rad(90), 0),
+			Enum.PartType.Cylinder
+		)
+	end
+
+	if cfg.HasTruckBed then
+		-- Tundra Rammer 6x6 & Glacier XL Monster: open diamond-plate cargo bed, inner tubs, chase rollbar & roof pods
+		local bedLen = math.max(1.2 * s, bodyRearZ - bedFrontZ)
+		local bedZ = bedFrontZ + bedLen * 0.5
+		local bedFloor = trim(kit, "TruckBedFloor", Vector3.new(w * 0.88, 0.22 * s, bedLen), CFrame.new(0, bedFloorY, bedZ), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(bedFloor)
+		for _, sx in ipairs({ -1, 1 }) do
+			paint(kit, "TruckBedWall", Vector3.new(0.30 * s, bandH, bedLen), CFrame.new(sx * (w * 0.45), hoodY, bedZ), primaryColor)
+			chrome(kit, "BedRail", Vector3.new(0.11 * s, 0.11 * s, bedLen * 0.92), CFrame.new(sx * (w * 0.45), sillTopY + 0.05 * s, bedZ))
+			local tubZ = if cfg.HasSixWheels then (wbZ - wheelDiameter * 0.56) else wbZ
+			local tubSpan = if cfg.HasSixWheels then (wheelDiameter * 2.15) else (archLen * 0.82)
+			local tub = trim(kit, "BedWheelTub_" .. tostring(sx), Vector3.new(0.58 * s, bandH * 0.58, tubSpan), CFrame.new(sx * (w * 0.35), bedFloorY + bandH * 0.29, tubZ))
+			Palette.applyUndercarriage(tub)
+		end
+		paint(kit, "Tailgate", Vector3.new(w * 0.92, bandH, 0.28 * s), CFrame.new(0, hoodY, bodyRearZ - 0.14 * s), primaryColor)
+		paint(kit, "BedBulkhead", Vector3.new(w * 0.92, bandH, 0.28 * s), CFrame.new(0, hoodY, bedFrontZ + 0.14 * s), primaryColor)
+		local tbox = trim(kit, "BedToolbox", Vector3.new(w * 0.82, 0.42 * s, 0.88 * s), CFrame.new(0, bedFloorY + 0.32 * s, bedFrontZ + 0.78 * s), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(tbox)
+		trim(kit, "RollBar", Vector3.new(cabW * 0.94, glassH * 1.02, 0.26 * s), CFrame.new(0, glassY + 0.08 * s, bedFrontZ + 0.34 * s))
+		for _, sx in ipairs({ -1, 1 }) do
+			trim(
+				kit,
+				"RollBarKicker_" .. tostring(sx),
+				Vector3.new(0.16 * s, glassH * 1.16, 0.16 * s),
+				CFrame.new(sx * (cabW * 0.42), glassY, bedFrontZ + 1.12 * s) * CFrame.Angles(math.rad(-34), 0, 0)
+			)
+		end
+		for _, fx in ipairs({ -0.28, 0, 0.28 }) do
+			local rLamp = neon(kit, "RollBarFloodlight", Vector3.new(0.44 * s, 0.34 * s, 0.24 * s), CFrame.new(cabW * fx, roofTopY + 0.12 * s, bedFrontZ + 0.34 * s), Palette.Styles.HeadlightLens.Color)
+			Palette.applyHeadlightLens(rLamp)
+		end
+	end
+
+	if cfg.HasArmoredVanBody then
+		-- Vaultbreaker Heavy Rig: armored rear vault compartment, sloped ballistic windshield visor, side armor ribs & twin vault doors
+		local vaultFrontZ = cabRearZ - 0.05 * s
+		local vaultLen = math.max(2.0 * s, bodyRearZ - vaultFrontZ)
+		local vaultZ = vaultFrontZ + vaultLen * 0.5
+		local vaultH = roofTopY + 0.28 * s - halfH
+		paint(kit, "ArmoredVaultBody", Vector3.new(w * 0.96, vaultH, vaultLen), CFrame.new(0, halfH + vaultH * 0.5, vaultZ), primaryColor)
+		paintWedge(kit, "ArmoredVaultRoofSlope", Vector3.new(w * 0.94, 0.28 * s, 1.2 * s), CFrame.new(0, roofTopY + 0.14 * s, vaultFrontZ + 0.6 * s), primaryColor)
+
+		-- Sloped ballistic windshield armor visor
+		trimWedge(kit, "BallisticWindshieldVisor", Vector3.new(cabW * 1.02, 0.34 * s, 0.78 * s), CFrame.new(0, roofTopY - 0.16 * s, cabFrontZ - wsLen * 0.36), secondaryColor)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideArmor = trim(kit, "VaultSideArmorPlate_" .. tostring(sx), Vector3.new(0.18 * s, vaultH * 0.58, vaultLen * 0.88), CFrame.new(sx * (w * 0.49), halfH + vaultH * 0.46, vaultZ), nil, Enum.Material.DiamondPlate)
+			Palette.applyDiamondPlate(sideArmor)
+			for rIdx = 1, 3 do
+				local rz = vaultFrontZ + vaultLen * (rIdx * 0.25)
+				trim(kit, string.format("VaultRib_%d_%d", sx, rIdx), Vector3.new(0.22 * s, vaultH * 0.82, 0.20 * s), CFrame.new(sx * (w * 0.49), halfH + vaultH * 0.48, rz))
+			end
+			-- Twin rear armored vault doors + heavy locking bars
+			chrome(kit, "VaultDoorLockBar_" .. tostring(sx), Vector3.new(0.10 * s, vaultH * 0.76, 0.10 * s), CFrame.new(sx * (w * 0.14), halfH + vaultH * 0.5, bodyRearZ + 0.08 * s))
+		end
+		-- Front tactical cowcatcher bumper
+		trimWedge(kit, "VaultCowcatcher", Vector3.new(w * 0.96, h * 0.48, 0.95 * s), CFrame.new(0, -h * 0.20, bodyFrontZ - 0.48 * s))
+	end
+
+	if cfg.HasMonsterSuspension then
+		-- Glacier XL Monster: tubular sub-frame cradle, 4-link bars, dual reservoir shocks, live axles & cab stacks
+		local cradleColor = Palette.realisticPaint(accentColor)
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -1, 1 }) do
+				trim(
+					kit,
+					"SuspensionShock",
+					Vector3.new(0.44 * s, cfg.HoverHeight * 0.80 * s, 0.44 * s),
+					CFrame.new(sx * (w * 0.38), -cfg.HoverHeight * 0.38 * s, sz * wbZ) * CFrame.Angles(0, 0, math.rad(sx * 12)),
+					cradleColor,
+					Enum.Material.Metal
+				)
+				local linkLen = math.sqrt((wbZ * 0.86) ^ 2 + ((wheelY - bodyBottomY) * 0.9) ^ 2)
+				trim(
+					kit,
+					"FourLinkArm",
+					Vector3.new(0.20 * s, 0.20 * s, linkLen),
+					CFrame.lookAt(
+						Vector3.new(sx * (w * 0.24), (bodyBottomY + wheelY) * 0.5, sz * wbZ * 0.5),
+						Vector3.new(sx * (w * 0.28), wheelY, sz * wbZ)
+					),
+					cradleColor,
+					Enum.Material.Metal
+				)
+			end
+			trim(kit, if sx < 0 then "CageBarL" else "CageBarR", Vector3.new(0.18 * s, 0.18 * s, cabLen + wsLen * 0.5), CFrame.new(sx * (cabW * 0.5 + 0.08 * s), roofTopY + 0.18 * s, cabCenterZ - wsLen * 0.2), cradleColor, Enum.Material.Metal)
+			chrome(kit, if sx < 0 then "ExhaustStackL" else "ExhaustStackR", Vector3.new(2.1 * s, 0.38 * s, 0.38 * s), CFrame.new(sx * (w * 0.38), roofTopY + 0.26 * s, cabRearZ + 0.56 * s) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+		end
+		for _, sz in ipairs({ -1, 1 }) do
+			trim(kit, "AxleBeam", Vector3.new(trackX * 1.90, 0.40 * s, 0.40 * s), CFrame.new(0, wheelY, sz * wbZ))
+			trim(kit, "AxleDiffPumpkin", Vector3.new(0.90 * s, 0.90 * s, 0.90 * s), CFrame.new(0, wheelY, sz * wbZ))
+		end
+	end
+
+	if cfg.HasSemiRig then
+		-- Colossal Wedge Semi: sleeper roof aero fairing, twin vertical chrome stacks, dual fuel saddle tanks & fifth-wheel tractor deck
+		paintWedge(kit, "SemiAeroRoofFairing", Vector3.new(cabW * 0.96, 1.35 * s, cabLen * 1.05), CFrame.new(0, roofTopY + 0.65 * s, cabCenterZ + 0.12 * s), primaryColor)
+		for gIdx = -2, 2 do
+			chrome(kit, "SemiGrilleBar_" .. tostring(gIdx), Vector3.new(0.10 * s, grilleH * 0.80, 0.18 * s), CFrame.new(gIdx * (hoodW * 0.10), grilleY, bodyFrontZ - 0.16 * s))
+		end
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			-- Twin towering vertical chrome exhaust stacks behind sleeper cab
+			chrome(
+				kit,
+				"SemiExhaustStack" .. sideTag,
+				Vector3.new(4.4 * s, 0.46 * s, 0.46 * s),
+				CFrame.new(sx * (cabW * 0.52 + 0.22 * s), sillTopY + 1.45 * s, cabRearZ + 0.42 * s) * CFrame.Angles(0, 0, math.rad(90)),
+				Enum.PartType.Cylinder
+			)
+			local mufflerShield = trim(
+				kit,
+				"SemiStackHeatShield" .. sideTag,
+				Vector3.new(2.2 * s, 0.58 * s, 0.58 * s),
+				CFrame.new(sx * (cabW * 0.52 + 0.22 * s), sillTopY + 0.45 * s, cabRearZ + 0.42 * s) * CFrame.Angles(0, 0, math.rad(90)),
+				nil,
+				Enum.Material.DiamondPlate
+			)
+			Palette.applyDiamondPlate(mufflerShield)
+
+			-- Cylindrical chrome saddle fuel tanks under cab doors
+			chrome(
+				kit,
+				"SemiFuelTank" .. sideTag,
+				Vector3.new(3.2 * s, 1.05 * s, 1.05 * s),
+				CFrame.new(sx * (w * 0.43), bodyBottomY + 0.42 * s, cabCenterZ + 0.4 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+		-- Rear tractor chassis rails + fifth-wheel hitch plate
+		local deckStartZ = cabRearZ + 0.75 * s
+		local deckSpan = math.max(2.0 * s, bodyRearZ - deckStartZ)
+		local deckPlate = trim(kit, "SemiTractorCatwalk", Vector3.new(w * 0.54, 0.20 * s, deckSpan * 0.90), CFrame.new(0, halfH + 0.08 * s, deckStartZ + deckSpan * 0.5), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(deckPlate)
+		local fifthWheel = trim(kit, "FifthWheelCoupler", Vector3.new(0.24 * s, 2.2 * s, 2.2 * s), CFrame.new(0, halfH + 0.26 * s, wbZ - wheelDiameter * 0.55) * CFrame.Angles(0, 0, math.rad(90)))
+		fifthWheel.Shape = Enum.PartType.Cylinder
+	end
+
+	if cfg.HasDumpBed then
+		-- Quarry Titan Hauler: massive angled ribbed mining dump bed, hydraulic lift ram & cab stone-guard canopy!
+		local dumpStartZ = cabRearZ + 0.35 * s
+		local dumpLen = math.max(4.0 * s, bodyRearZ + 0.55 * s - dumpStartZ)
+		local dumpZ = dumpStartZ + dumpLen * 0.5
+		local dumpFloorY = halfH + 0.34 * s
+		local wallH = cabH * 0.96
+
+		-- Angled V-bottom dump bed floor & sloped rear scow
+		paint(kit, "DumpBedFloor", Vector3.new(w * 0.94, 0.38 * s, dumpLen), CFrame.new(0, dumpFloorY, dumpZ) * CFrame.Angles(math.rad(-4), 0, 0), primaryColor)
+		paint(kit, "DumpBedHeadboard", Vector3.new(w * 0.96, wallH, 0.36 * s), CFrame.new(0, dumpFloorY + wallH * 0.5, dumpStartZ + 0.18 * s), primaryColor)
+
+		-- Iconic forward-projecting steel stone-guard canopy shielding the operator cab roof!
+		paint(kit, "DumpStoneGuardCanopy", Vector3.new(w * 0.94, 0.24 * s, cabLen + 1.35 * s), CFrame.new(0, roofTopY + 0.38 * s, cabCenterZ + 0.18 * s) * CFrame.Angles(math.rad(4), 0, 0), primaryColor)
+
+		-- Telescoping chrome hoist cylinder behind cab
+		chrome(kit, "DumpHoistCylinder", Vector3.new(wallH * 0.95, 0.56 * s, 0.56 * s), CFrame.new(0, dumpFloorY + wallH * 0.40, dumpStartZ - 0.12 * s) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			paint(kit, "DumpBedSideWall_" .. tostring(sx), Vector3.new(0.38 * s, wallH, dumpLen), CFrame.new(sx * (w * 0.46), dumpFloorY + wallH * 0.5, dumpZ) * CFrame.Angles(math.rad(-4), 0, 0), primaryColor)
+			-- 4 heavy structural exterior steel ribs per side
+			for rIdx = 1, 4 do
+				local rz = dumpStartZ + dumpLen * (rIdx * 0.21)
+				trim(kit, string.format("DumpWallRib_%d_%d", sx, rIdx), Vector3.new(0.24 * s, wallH * 0.94, 0.32 * s), CFrame.new(sx * (w * 0.49), dumpFloorY + wallH * 0.5, rz) * CFrame.Angles(math.rad(-4), 0, 0))
+			end
+		end
+		paintWedge(kit, "DumpTailScow", Vector3.new(w * 0.92, wallH * 0.72, 1.15 * s), CFrame.new(0, dumpFloorY + wallH * 0.36, bodyRearZ + 0.22 * s) * CFrame.Angles(0, math.rad(180), 0), primaryColor)
+	end
+
+	if cfg.HasBulldozerBlade then
+		-- Goliath Tracked Dozer: clean diamond-plate over-track fenders, ROPS cab cage, rear counterweight, 3-shank ripper & rear steel auxiliary tanks
+		for _, sx in ipairs({ -1, 1 }) do
+			local fenderX = sx * trackX
+			local guardTop = trim(
+				kit,
+				"TrackFenderTop_" .. tostring(sx),
+				Vector3.new(wheelWidth + 0.30 * s, 0.20 * s, len * 0.70),
+				CFrame.new(fenderX, halfH + 0.08 * s, 0.35 * s),
+				nil,
+				Enum.Material.DiamondPlate
+			)
+			Palette.applyDiamondPlate(guardTop)
+
+			local beacon = neon(
+				kit,
+				"HazardBeacon",
+				Vector3.new(0.46 * s, 0.40 * s, 0.40 * s),
+				CFrame.new(sx * (cabW * 0.38), roofTopY + 0.30 * s, cabCenterZ + 0.32 * s) * CFrame.Angles(0, 0, math.rad(90)),
+				SIGNAL_COLOR,
+				Enum.PartType.Cylinder
+			)
+			Palette.applyAmberSignal(beacon)
+
+			trim(kit, if sx < 0 then "CabCageBarL" else "CabCageBarR", Vector3.new(0.18 * s, glassH + 0.22 * s, 0.18 * s), CFrame.new(sx * (cabW * 0.5 + 0.07 * s), glassY, cabFrontZ + 0.14 * s), secondaryColor, Enum.Material.Metal)
+			trim(kit, if sx < 0 then "CabCageRearL" else "CabCageRearR", Vector3.new(0.18 * s, glassH + 0.22 * s, 0.18 * s), CFrame.new(sx * (cabW * 0.5 + 0.07 * s), glassY, cabRearZ - 0.12 * s), secondaryColor, Enum.Material.Metal)
+		end
+		trim(kit, "CabCageTop", Vector3.new(cabW + 0.30 * s, 0.16 * s, 0.16 * s), CFrame.new(0, roofTopY + 0.10 * s, cabFrontZ + 0.14 * s), secondaryColor, Enum.Material.Metal)
+		local grate = trim(kit, "RoofGrate", Vector3.new(cabW * 0.88, 0.08 * s, cabLen * 0.88), CFrame.new(0, roofTopY + 0.04 * s, cabCenterZ), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(grate)
+
+		-- Single vertical dark-steel exhaust stack with rain flap beside engine cowl
+		trim(kit, "ExhaustStack", Vector3.new(2.4 * s, 0.42 * s, 0.42 * s), CFrame.new(bodyCoreW * 0.36, sillTopY + 1.15 * s, cabFrontZ - wsLen - 0.45 * s) * CFrame.Angles(0, 0, math.rad(90)))
+		chrome(kit, "ExhaustStackTip", Vector3.new(0.35 * s, 0.46 * s, 0.46 * s), CFrame.new(bodyCoreW * 0.36, sillTopY + 2.40 * s, cabFrontZ - wsLen - 0.45 * s) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+
+		-- Rear-mounted dark steel hydraulic/fuel auxiliary tank behind cab + heavy counterweight & 3-shank ripper claw
+		local rearAuxTank = trim(kit, "RearAuxiliaryTank", Vector3.new(bodyCoreW * 0.82, bandH * 0.92, math.max(1.1 * s, (bodyRearZ - cabRearZ) * 0.65)), CFrame.new(0, hoodY, cabRearZ + (bodyRearZ - cabRearZ) * 0.45))
+		Palette.applyCarbonSteel(rearAuxTank)
+
+		local cWeight = trim(kit, "Counterweight", Vector3.new(bodyCoreW * 0.96, h * 0.50, 0.95 * s), CFrame.new(0, h * 0.04, bodyRearZ + 0.52 * s), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(cWeight)
+		for ripIdx = -1, 1 do
+			trimWedge(kit, "RipperTooth", Vector3.new(0.34 * s, 1.15 * s, 0.50 * s), CFrame.new(ripIdx * (bodyCoreW * 0.28), -h * 0.42, bodyRearZ + 0.96 * s) * CFrame.Angles(math.rad(180), 0, 0), Palette.Styles.Chrome.Color, Enum.Material.Metal)
+		end
+	end
+
+	if cfg.HasWreckerBoom then
+		-- Ironclad Siege Wrecker: armored rear recovery deck, outrigger stabilizer pods, angled hydraulic crane boom, winch cable & wrecking hook!
+		local deckStartZ = cabRearZ + 0.45 * s
+		local deckLenW = math.max(3.5 * s, bodyRearZ - deckStartZ)
+		local deckMidZ = deckStartZ + deckLenW * 0.5
+		local deckTop = trim(kit, "WreckerDeckPlate", Vector3.new(w * 0.92, 0.28 * s, deckLenW), CFrame.new(0, halfH + 0.16 * s, deckMidZ), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(deckTop)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			paint(kit, "WreckerToolLocker_" .. tostring(sx), Vector3.new(0.85 * s, bandH * 0.95, deckLenW * 0.88), CFrame.new(sx * (w * 0.42), hoodY, deckMidZ), primaryColor)
+			-- Heavy outrigger stabilizer pods
+			trim(kit, "OutriggerLeg_" .. tostring(sx), Vector3.new(0.46 * s, h * 0.65, 0.52 * s), CFrame.new(sx * (w * 0.49), -h * 0.12, deckStartZ + 0.85 * s))
+			local beacon = neon(kit, "WreckerBeacon_" .. tostring(sx), Vector3.new(0.36 * s, 0.36 * s, 0.36 * s), CFrame.new(sx * (cabW * 0.36), roofTopY + 0.22 * s, cabCenterZ) * CFrame.Angles(0, 0, math.rad(90)), SIGNAL_COLOR, Enum.PartType.Cylinder)
+			Palette.applyAmberSignal(beacon)
+		end
+
+		-- Turret pedestal + 30-deg elevated armored telescopic crane boom projecting rearward
+		local turretZ = deckStartZ + 1.45 * s
+		local boomLen = deckLenW * 1.05
+		local boomPitch = math.rad(26)
+		trim(kit, "CraneTurretBase", Vector3.new(1.1 * s, 2.2 * s, 2.2 * s), CFrame.new(0, halfH + 0.65 * s, turretZ) * CFrame.Angles(0, 0, math.rad(90)), nil, Enum.Material.Metal)
+		local mainBoom = paint(
+			kit,
+			"WreckerCraneBoom",
+			Vector3.new(1.05 * s, 0.95 * s, boomLen),
+			CFrame.new(0, halfH + 0.95 * s + math.sin(boomPitch) * (boomLen * 0.48), turretZ + math.cos(boomPitch) * (boomLen * 0.48))
+				* CFrame.Angles(boomPitch, 0, 0),
+			accentColor
+		)
+		local _ = mainBoom
+		local innerJib = trim(
+			kit,
+			"WreckerCraneInnerJib",
+			Vector3.new(0.72 * s, 0.66 * s, boomLen * 0.45),
+			CFrame.new(0, halfH + 0.95 * s + math.sin(boomPitch) * (boomLen * 1.02), turretZ + math.cos(boomPitch) * (boomLen * 1.02))
+				* CFrame.Angles(boomPitch, 0, 0)
+		)
+		Palette.applyCarbonSteel(innerJib)
+
+		-- Dual hydraulic lift rams supporting the crane boom
+		for _, sx in ipairs({ -1, 1 }) do
+			chrome(
+				kit,
+				"CraneLiftRam_" .. tostring(sx),
+				Vector3.new(3.4 * s, 0.34 * s, 0.34 * s),
+				CFrame.new(sx * 0.62 * s, halfH + 1.35 * s, turretZ + 2.1 * s)
+					* CFrame.Angles(math.rad(46), 0, 0)
+					* CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+		end
+
+		-- Hanging steel cable + armored wrecking hook block at rear tip
+		local tipY = halfH + 0.95 * s + math.sin(boomPitch) * (boomLen * 1.15)
+		local tipZ = turretZ + math.cos(boomPitch) * (boomLen * 1.15)
+		trim(kit, "WreckerWinchCable", Vector3.new(0.10 * s, 2.2 * s, 0.10 * s), CFrame.new(0, tipY - 1.15 * s, tipZ))
+		local hookBlock = trim(kit, "WreckerSiegeHookBlock", Vector3.new(0.85 * s, 0.95 * s, 0.85 * s), CFrame.new(0, tipY - 2.35 * s, tipZ), nil, Enum.Material.DiamondPlate)
+		Palette.applyDiamondPlate(hookBlock)
+	end
+
+	if cfg.HasLeviathanArmor then
+		-- Leviathan Twin-Track: faceted stealth armor cheek plates, dorsal spine & twin rear armored turbine exhaust vents!
+		local softHud = Palette.darken(accentColor, 0.78)
+		paintWedge(kit, "LeviathanDorsalSpine", Vector3.new(cabW * 0.56, 0.42 * s, (bodyRearZ - cabRearZ) * 0.88), CFrame.new(0, sillTopY + 0.22 * s, cabRearZ + (bodyRearZ - cabRearZ) * 0.46) * CFrame.Angles(0, math.rad(180), 0), primaryColor)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			-- Sloped stealth hull cheek armor panels bridging hull & track pods
+			paintWedge(
+				kit,
+				"LeviathanStealthCheek" .. sideTag,
+				Vector3.new(len * 0.74, bandH * 0.92, (w * 0.46 - bodyCoreW * 0.48)),
+				CFrame.new(sx * (bodyCoreW * 0.48 + (w * 0.46 - bodyCoreW * 0.48) * 0.5), hoodY, 0.2 * s)
+					* CFrame.Angles(0, math.rad(-sx * 90), 0),
+				primaryColor
+			)
+			-- Twin Rear Armored Turbine Exhaust Vents
+			local turbineHousing = trim(
+				kit,
+				"LeviathanTurbineVent" .. sideTag,
+				Vector3.new(1.35 * s, 1.48 * s, 1.48 * s),
+				CFrame.new(sx * (bodyCoreW * 0.28), halfH + 0.26 * s, bodyRearZ - 0.15 * s) * CFrame.Angles(0, math.rad(90), 0),
+				nil,
+				Enum.Material.Metal
+			)
+			turbineHousing.Shape = Enum.PartType.Cylinder
+			Palette.applyCarbonSteel(turbineHousing)
+
+			chrome(
+				kit,
+				"LeviathanTurbineRing" .. sideTag,
+				Vector3.new(0.24 * s, 1.32 * s, 1.32 * s),
+				CFrame.new(sx * (bodyCoreW * 0.28), halfH + 0.26 * s, bodyRearZ + 0.48 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			local turbineCore = neon(
+				kit,
+				"LeviathanTurbineCore" .. sideTag,
+				Vector3.new(0.14 * s, 0.86 * s, 0.86 * s),
+				CFrame.new(sx * (bodyCoreW * 0.28), halfH + 0.26 * s, bodyRearZ + 0.50 * s) * CFrame.Angles(0, math.rad(90), 0),
+				softHud,
+				Enum.PartType.Cylinder
+			)
+			turbineCore:SetAttribute("NeonTrimCandidate", true)
+			turbineCore:SetAttribute("AlwaysNeon", true)
+		end
+	end
+
+	-- Procedural-fallback sculpted details for the 4 Robux Exotic Vehicles (when WODMeshTemplates is absent in headless tests)
+	if cfg.HasCyberHoverPods then
+		local cyanGlow = Color3.fromRGB(48, 224, 248)
+		local hoverCorners = {
+			{ Tag = "FL", SX = -1, Z = -wbZ },
+			{ Tag = "FR", SX = 1, Z = -wbZ },
+			{ Tag = "RL", SX = -1, Z = wbZ },
+			{ Tag = "RR", SX = 1, Z = wbZ },
+		}
+		for _, pod in ipairs(hoverCorners) do
+			local shroud = trim(
+				kit,
+				"HoverVectorShroud_" .. pod.Tag,
+				Vector3.new(0.70 * s, 1.88 * s, 1.88 * s),
+				CFrame.new(pod.SX * trackX, wheelY + 0.14 * s, pod.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(38, 46, 60),
+				Enum.Material.Metal
+			)
+			shroud.Shape = Enum.PartType.Cylinder
+			neon(
+				kit,
+				"HoverVectorCore_" .. pod.Tag,
+				Vector3.new(0.18 * s, 1.48 * s, 1.48 * s),
+				CFrame.new(pod.SX * trackX, wheelY - 0.14 * s, pod.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				cyanGlow,
+				Enum.PartType.Cylinder
+			)
+		end
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(
+				kit,
+				"PlasmaNoseEmitter" .. sideTag,
+				Vector3.new(0.32 * s, 0.20 * s, 0.20 * s),
+				CFrame.new(sx * (w * 0.24), h * 0.10, bodyFrontZ - 0.42 * s) * CFrame.Angles(0, math.rad(90), 0),
+				cyanGlow,
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+
+	if cfg.HasPhantomStealthKit then
+		local violetGlow = Color3.fromRGB(148, 76, 248)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local pod = trim(
+				kit,
+				"PhantomRocketPod" .. sideTag,
+				Vector3.new(1.75 * s, 0.64 * s, 0.64 * s),
+				CFrame.new(sx * (w * 0.20), sillTopY + 0.28 * s, bodyRearZ - 0.85 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Color3.fromRGB(24, 28, 36),
+				Enum.Material.Metal
+			)
+			pod.Shape = Enum.PartType.Cylinder
+			neon(
+				kit,
+				"PhantomThrusterCore" .. sideTag,
+				Vector3.new(0.16 * s, 0.44 * s, 0.44 * s),
+				CFrame.new(sx * (w * 0.20), sillTopY + 0.28 * s, bodyRearZ + 0.04 * s) * CFrame.Angles(0, math.rad(90), 0),
+				violetGlow,
+				Enum.PartType.Cylinder
+			)
+		end
+	end
+
+	if cfg.HasGoldenSiegeKit then
+		local plasmaCyan = Color3.fromRGB(56, 226, 250)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(
+				kit,
+				"GoldenVPlowPlasmaEdge" .. sideTag,
+				Vector3.new(w * 0.46, 0.14 * s, 0.16 * s),
+				CFrame.new(sx * (w * 0.24), -h * 0.36, bodyFrontZ - 0.92 * s) * CFrame.Angles(0, math.rad(-sx * 18), 0),
+				plasmaCyan
+			)
+		end
+	end
+
+	if cfg.HasAlienMechKit then
+		local xenoEmerald = Color3.fromRGB(46, 236, 156)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(
+				kit,
+				"XenoReactorConduit" .. sideTag,
+				Vector3.new(0.08 * s, 0.14 * s, len * 0.46),
+				CFrame.new(sx * (w * 0.49), halfH + 0.22 * s, 0.10 * s),
+				xenoEmerald
+			)
+		end
+		trim(
+			kit,
+			"XenoSensorMastPylon",
+			Vector3.new(0.22 * s, 1.15 * s, 0.26 * s),
+			CFrame.new(w * 0.26, roofTopY + 0.55 * s, bodyRearZ - 1.40 * s),
+			Color3.fromRGB(34, 44, 52),
+			Enum.Material.Metal
+		)
+	end
+
+	-- Procedural-fallback sculpted details for Wave 18 Special Combat Vehicles
+	if cfg.HasValkyrieBuggyKit then
+		local tacDark = Color3.fromRGB(28, 34, 42)
+		local reconCyan = Color3.fromRGB(64, 224, 255)
+		trim(kit, "ValkyrieWinchBar", Vector3.new(w * 0.74, 0.34 * s, 0.52 * s), CFrame.new(0, -h * 0.10, bodyFrontZ - 0.42 * s), tacDark, Enum.Material.Metal)
+		trim(kit, "ValkyrieTurretPod", Vector3.new(1.06 * s, 0.42 * s, 1.22 * s), CFrame.new(0, roofTopY + 0.26 * s, cabRearZ - 0.10 * s), Color3.fromRGB(46, 56, 68), Enum.Material.Metal)
+		neon(kit, "ValkyrieTurretOptic", Vector3.new(0.44 * s, 0.12 * s, 0.08 * s), CFrame.new(0, roofTopY + 0.30 * s, cabRearZ - 0.72 * s), reconCyan)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local barrel = trim(
+				kit,
+				"ValkyrieRapidBarrel" .. sideTag,
+				Vector3.new(1.42 * s, 0.13 * s, 0.13 * s),
+				CFrame.new(sx * 0.24 * s, roofTopY + 0.26 * s, cabRearZ - 1.26 * s) * CFrame.Angles(0, math.rad(90), 0),
+				tacDark,
+				Enum.Material.Metal
+			)
+			barrel.Shape = Enum.PartType.Cylinder
+		end
+	end
+
+	if cfg.HasInterceptorAPCKit then
+		local eraSlate = Color3.fromRGB(44, 56, 70)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			trim(
+				kit,
+				"VanguardERASkirt" .. sideTag,
+				Vector3.new(0.22 * s, 0.72 * s, len * 0.68),
+				CFrame.new(sx * (w * 0.49), 0, 0.20 * s) * CFrame.Angles(0, 0, math.rad(-sx * 8)),
+				eraSlate,
+				Enum.Material.DiamondPlate
+			)
+		end
+		trim(kit, "VanguardFlakTurretHull", Vector3.new(1.52 * s, 0.54 * s, 1.66 * s), CFrame.new(0, roofTopY + 0.32 * s, cabRearZ + 1.20 * s), eraSlate, Enum.Material.Metal)
+	end
+
+	if cfg.HasCryoHalftrackKit then
+		local cryoCyan = Color3.fromRGB(115, 238, 255)
+		local bogieSteel = Color3.fromRGB(44, 52, 64)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(
+				kit,
+				"CryoBedReservoir" .. sideTag,
+				Vector3.new(2.20 * s, 0.64 * s, 0.64 * s),
+				CFrame.new(sx * (w * 0.22), bedFloorY + 0.44 * s, wbZ * 0.60) * CFrame.Angles(0, math.rad(90), 0),
+				cryoCyan,
+				Enum.PartType.Cylinder
+			)
+			trim(kit, "HalftrackBogieTrack" .. sideTag, Vector3.new(wheelWidth * 0.98, wheelDiameter * 0.92, wheelDiameter * 1.90), CFrame.new(sx * trackX, wheelY, wbZ * 0.82), bogieSteel, Enum.Material.DiamondPlate)
+		end
+	end
+
+	if cfg.HasRailgunTankKit then
+		local tankArmor = Color3.fromRGB(42, 52, 66)
+		local railCyan = Color3.fromRGB(72, 212, 255)
+		trim(kit, "AegisRailTurretMain", Vector3.new(2.25 * s, 0.72 * s, 2.55 * s), CFrame.new(0, roofTopY + 0.34 * s, 0.35 * s), tankArmor, Enum.Material.Metal)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			trim(kit, "AegisRailBarrel" .. sideTag, Vector3.new(0.24 * s, 0.26 * s, 2.95 * s), CFrame.new(sx * 0.42 * s, roofTopY + 0.36 * s, -2.15 * s), Color3.fromRGB(24, 30, 40), Enum.Material.Metal)
+			neon(kit, "AegisRailCoil" .. sideTag, Vector3.new(0.08 * s, 0.10 * s, 2.45 * s), CFrame.new(sx * 0.42 * s, roofTopY + 0.50 * s, -2.05 * s), railCyan)
+		end
+	end
+
+	if cfg.HasNebulaHypercarKit then
+		local nebulaCyan = Color3.fromRGB(48, 238, 255)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(kit, "NebulaSidePlasmaSkirt" .. sideTag, Vector3.new(0.08 * s, 0.07 * s, len * 0.62), CFrame.new(sx * (w * 0.48), bodyBottomY + 0.08 * s, 0), nebulaCyan)
+		end
+		neon(kit, "NebulaAeroTrailingEdge", Vector3.new(w * 0.84, 0.05 * s, 0.10 * s), CFrame.new(0, roofTopY + 0.32 * s, bodyRearZ - 0.35 * s), nebulaCyan)
+	end
+
+	if cfg.HasOverlordCrawlerKit then
+		local royalGold = Color3.fromRGB(255, 198, 56)
+		local ionViolet = Color3.fromRGB(178, 92, 255)
+		local fortressObsidian = Color3.fromRGB(26, 22, 38)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			neon(kit, "OverlordDeflectorTrim" .. sideTag, Vector3.new(0.10 * s, 0.16 * s, len * 0.72), CFrame.new(sx * (w * 0.50), halfH + 0.18 * s, 0), royalGold)
+		end
+		trim(kit, "OverlordOrbitalTurret", Vector3.new(2.35 * s, 0.82 * s, 2.75 * s), CFrame.new(0, roofTopY + 0.42 * s, 0.65 * s), fortressObsidian, Enum.Material.Metal)
+		neon(kit, "OverlordOrbitalCore", Vector3.new(0.42 * s, 0.42 * s, 2.85 * s), CFrame.new(0, roofTopY + 0.54 * s, -1.95 * s), ionViolet)
+	end
+
+	-- 12. WHEELS (4-WHEEL OR 6-WHEEL TANDEM / HOVER COLLIDERS) + SEALED WHEEL WELLS, OR CLEAN GUNMETAL TRACKS
+	if cfg.HasTracks then
+		buildTrackedAssemblies(kit, trackX, wheelY, wbZ, wheelR, wheelWidth, accentColor, cfg.HasLeviathanArmor == true)
+	elseif cfg.HasCyberHoverPods then
+		local hoverSpecs = {
+			{ Name = "WheelFL", Suffix = "FL", X = -trackX, Z = -wbZ, IsFront = true },
+			{ Name = "WheelFR", Suffix = "FR", X = trackX, Z = -wbZ, IsFront = true },
+			{ Name = "WheelRL", Suffix = "RL", X = -trackX, Z = wbZ, IsFront = false },
+			{ Name = "WheelRR", Suffix = "RR", X = trackX, Z = wbZ, IsFront = false },
+		}
+		for _, hs in ipairs(hoverSpecs) do
+			local tire = kitAdd(
+				kit,
+				"Part",
+				hs.Name,
+				Vector3.new(wheelWidth * 0.80, wheelDiameter, wheelDiameter),
+				TIRE_RUBBER_COLOR,
+				MAT_RUBBER,
+				CFrame.new(hs.X, wheelY, hs.Z),
+				{ Shape = Enum.PartType.Cylinder, Transparency = 1, CastShadow = false }
+			)
+			tire:SetAttribute("IsFrontWheel", hs.IsFront)
+			tire:SetAttribute("BaseX", hs.X)
+			tire:SetAttribute("BaseY", wheelY)
+			tire:SetAttribute("BaseZ", hs.Z)
+			local wWeld = tire:FindFirstChild(hs.Name .. "_Weld") :: Weld?
+			if wWeld then
+				wWeld.Name = "WheelWeld"
+			end
+			buildWheelCollider(kit, hs.Suffix, hs.X, wheelY, hs.Z, wheelDiameter, wheelWidth)
+		end
+	else
+		local wheelSpecs = {
+			{ Name = "WheelFL", Suffix = "FL", X = -trackX, Z = -wbZ, IsFront = true, Side = -1, HasCol = true },
+			{ Name = "WheelFR", Suffix = "FR", X = trackX, Z = -wbZ, IsFront = true, Side = 1, HasCol = true },
+			{ Name = "WheelRL", Suffix = "RL", X = -trackX, Z = wbZ, IsFront = false, Side = -1, HasCol = true },
+			{ Name = "WheelRR", Suffix = "RR", X = trackX, Z = wbZ, IsFront = false, Side = 1, HasCol = true },
+		}
+		if cfg.HasSixWheels then
+			local midZ = wbZ - wheelDiameter * 1.12
+			table.insert(wheelSpecs, { Name = "WheelML", Suffix = "ML", X = -trackX, Z = midZ, IsFront = false, Side = -1, HasCol = false })
+			table.insert(wheelSpecs, { Name = "WheelMR", Suffix = "MR", X = trackX, Z = midZ, IsFront = false, Side = 1, HasCol = false })
+		end
+		for _, ws in ipairs(wheelSpecs) do
+			local wWidth = if cfg.HasMuscleCowl and not ws.IsFront then wheelWidth * 1.18 else wheelWidth
+			buildWheelWellLiner(kit, ws.Suffix, ws.Side, ws.X, wheelY, ws.Z, wheelR, wWidth, archTopY, archLen, bodyCoreW, bodyBottomY)
+			buildWheel(kit, ws.Name, ws.Suffix, ws.X, wheelY, ws.Z, ws.IsFront, ws.Side, wheelDiameter, wWidth, ws.HasCol, cfg.HasDeepTreadLugs)
+		end
+	end
+	end
+
+	-- 13. VFX Emitters
+	attachVehicleVFX(chassis, cfg, scale)
+
+	-- 14. Geometry & Clearance Attributes (read by Weather, Camera, Suspension & Visual Upgrades)
+	model:SetAttribute("VehicleType", cfg.Id)
+	model:SetAttribute("DisplayName", cfg.DisplayName)
+	model:SetAttribute("RideClearance", rideClearance)
+	model:SetAttribute("TireBottomY", tireBottomY)
+	model:SetAttribute("RoofTopY", roofTopY)
+	model:SetAttribute("HoodTopY", sillTopY)
+	model:SetAttribute("SeatTopY", seatTopY)
+	model:SetAttribute("BodyBottomY", bodyBottomY)
+	model:SetAttribute("CabinFrontZ", cabFrontZ)
+	model:SetAttribute("CabinRearZ", cabRearZ)
+	model:SetAttribute("RearGlassEndZ", rearGlassEndZ)
+	model:SetAttribute("BedFloorY", bedFloorY)
+	model:SetAttribute("BedFrontZ", bedFrontZ)
+	model:SetAttribute("BulkScale", scale)
+	model:SetAttribute("BodyPartCount", kit.PartCount)
+	if opts.SpikedDozerBlade == true then
+		model:SetAttribute("SpikedDozerBlade", true)
+	end
+	if type(opts.PassiveGadget) == "string" and opts.PassiveGadget ~= "" then
+		model:SetAttribute("PassiveGadget", opts.PassiveGadget)
+	end
+
+	-- 15. 3D Visual Upgrades (pass normalized 0-based visual tiers directly with IsZeroBased = true)
 	VehicleCatalog.AttachVisualUpgrades(model, {
-		Engine = engineLevel,
-		Armor = armorLevel,
-		Nitro = nitroLevel,
-		Plow = plowLevel,
-		Magnet = magnetLevel,
+		Engine = engineTier,
+		Armor = armorTier,
+		Nitro = nitroTier,
+		Plow = plowTier,
+		Magnet = magnetTier,
+		SpikedDozerBlade = opts.SpikedDozerBlade,
+		PassiveGadget = opts.PassiveGadget,
+		IsZeroBased = true,
 		AccentColor = accentColor,
 	})
 
-	-- 15. Set Vehicle Attributes on Model & DriveSeat
-	model:SetAttribute("VehicleType", cfg.Id)
-	model:SetAttribute("DisplayName", cfg.DisplayName)
+	-- 16. Apply Customization (PaintIndex 1..16, Finish 1..4, RimIndex 1..6, UnderglowIndex 0..5)
+	VehicleCatalog.ApplyCustomization(model, {
+		PaintIndex = paintIndex,
+		PrimaryColor = primaryColor,
+		Finish = finish,
+		RimIndex = rimIndex,
+		UnderglowIndex = underglowIndex,
+	})
+
+	-- 17. Vehicle Gameplay Attributes
 	model:SetAttribute("MaxHealth", effectiveMaxHealth)
 	model:SetAttribute("Health", effectiveMaxHealth)
-	model:SetAttribute("Mass", math.round(cfg.Mass * scale))
+	model:SetAttribute("Mass", math.round(targetMass))
 	model:SetAttribute("MaxSpeed", effectiveMaxSpeed)
+	model:SetAttribute("TopSpeed", effectiveMaxSpeed)
+	model:SetAttribute("IsRobuxExotic", cfg.IsRobuxExotic == true)
+	model:SetAttribute("BuiltInAutoTurret", cfg.HasBuiltInAutoTurretPerk == true)
 	model:SetAttribute("ReverseSpeed", cfg.ReverseSpeed)
 	model:SetAttribute("Acceleration", effectiveAccel)
 	model:SetAttribute("BrakeDecel", cfg.BrakeDecel)
@@ -1999,45 +7047,1414 @@ function VehicleCatalog.BuildVehicle(vehicleType: string?, options: BuildOptions
 	model:SetAttribute("HoverHeight", cfg.HoverHeight * scale)
 	model:SetAttribute("CoinReward", cfg.CoinReward)
 	model:SetAttribute("UnlockCost", cfg.UnlockCost)
-	model:SetAttribute("EngineLevel", engineLevel)
-	model:SetAttribute("ArmorLevel", armorLevel)
-	model:SetAttribute("NitroLevel", nitroLevel)
-	model:SetAttribute("PlowLevel", plowLevel)
-	model:SetAttribute("MagnetLevel", magnetLevel)
+	model:SetAttribute("EngineLevel", rawEngSteps + 1)
+	model:SetAttribute("ArmorLevel", rawArmSteps + 1)
+	model:SetAttribute("NitroLevel", rawNitSteps + 1)
+	model:SetAttribute("PlowLevel", rawPlwSteps + 1)
+	model:SetAttribute("MagnetLevel", math.max(1, (tonumber(opts.MagnetLevel) or 1)))
 	model:SetAttribute("BaseSmashTier", VehicleCatalog.GetBaseSmashTier(cfg.Id))
-	model:SetAttribute("BulkScale", scale)
 	model:SetAttribute("IsTraffic", opts.IsTraffic == true)
 	model:SetAttribute("OwnerUserId", opts.OwnerUserId or 0)
+	if type(opts.OwnerName) == "string" and opts.OwnerName ~= "" then
+		model:SetAttribute("OwnerName", opts.OwnerName)
+		model:SetAttribute("Owner", opts.OwnerName)
+	end
 	model:SetAttribute("HeadlightsOn", true)
 	model:SetAttribute("IsWrecked", false)
 
-	CollectionService:AddTag(model, "Vehicle")
-	if opts.IsTraffic then
-		CollectionService:AddTag(model, "TrafficVehicle")
+	if opts.IsShowcaseDisplay then
+		model:SetAttribute("IsShowcaseDisplay", true)
+		CollectionService:AddTag(model, "ShowcaseDisplayCar")
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("VehicleSeat") or desc:IsA("Seat") then
+				(desc :: any).Disabled = true
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanTouch = false
+				desc.CanQuery = false
+			elseif desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanTouch = false
+				desc.CanQuery = false
+				desc.CastShadow = false
+			elseif desc:IsA("ParticleEmitter") or desc:IsA("Trail") then
+				desc.Enabled = false
+			elseif desc:IsA("ProximityPrompt") or desc:IsA("Sound") or desc:IsA("JointInstance") or desc:IsA("WeldConstraint") then
+				desc:Destroy()
+			end
+		end
+	elseif (opts :: any).IsShowroom == true then
+		model:SetAttribute("IsShowroom", true)
+		CollectionService:AddTag(model, "ShowroomVehicle")
+	else
+		CollectionService:AddTag(model, "Vehicle")
+		if opts.IsTraffic then
+			CollectionService:AddTag(model, "TrafficVehicle")
+		end
 	end
 
 	return model
 end
 
-local BASE_SMASH_TIER_BY_CLASS: { [string]: number } = {
-	Compact = 1,
-	Sedan = 2,
-	Muscle = 2,
-	SUV = 3,
-	Pickup = 3,
-	Sports = 3,
-	MonsterTruck = 4,
-	Bulldozer = 5,
-	Tank = 5,
-	ArmoredTank = 5,
+--------------------------------------------------------------------------------
+-- Fast Contoured ~24-28 Part Anchored Street & Emergency Vehicle Builder
+--   Supported kinds (plus aliases):
+--     "Ambulance", "DeliveryTruck" ("Van", "DeliveryVan"), "FoodTruck",
+--     "Taxi" ("Cab"), "Sedan", "SUV", "CityBus" ("Bus"),
+--     "PoliceCruiser" ("Police"), "FireEngine" ("FireTruck"), "Mixer"
+--   Contract:
+--     * cframe represents the ground plane (Y = 0) under vehicle center (-Z = front, +Z = rear).
+--     * All 4 3D cylindrical rubber tires touch exact local Y = 0.000 relative to cframe.
+--     * model.PrimaryPart is "Body" (Anchored = true, CanCollide = true), with all child parts
+--       welded to Body and WheelGroundOffset / BaseBottomOffset stamped accurately.
+--------------------------------------------------------------------------------
+local STREET_PROP_KIND_ALIASES: { [string]: string } = {
+	ambulance = "Ambulance",
+	medic = "Ambulance",
+	metromedic = "Ambulance",
+	rescuevan = "Ambulance",
+
+	deliverytruck = "DeliveryTruck",
+	deliveryvan = "DeliveryTruck",
+	van = "DeliveryTruck",
+	cargotruck = "DeliveryTruck",
+	boxtruck = "DeliveryTruck",
+
+	foodtruck = "FoodTruck",
+	foodvan = "FoodTruck",
+
+	taxi = "Taxi",
+	cab = "Taxi",
+	ironhavencab = "Taxi",
+
+	sedan = "Sedan",
+	car = "Sedan",
+	compact = "Sedan",
+
+	suv = "SUV",
+	crossover = "SUV",
+
+	citybus = "CityBus",
+	bus = "CityBus",
+	transitbus = "CityBus",
+
+	policecruiser = "PoliceCruiser",
+	police = "PoliceCruiser",
+	patrol = "PoliceCruiser",
+	cruiser = "PoliceCruiser",
+
+	fireengine = "FireEngine",
+	firetruck = "FireEngine",
+	pumper = "FireEngine",
+
+	mixer = "Mixer",
+	cementmixer = "Mixer",
 }
+
+local function resolveStreetPropKind(rawKind: string?): string
+	if type(rawKind) ~= "string" or rawKind == "" then
+		return "Sedan"
+	end
+	local key = string.lower((string.gsub(rawKind, "[^%w]", "")))
+	return STREET_PROP_KIND_ALIASES[key] or "Sedan"
+end
+
+type StreetPropMeshSpec = {
+	TemplateName: string,
+	TargetSize: Vector3,
+	WheelRadius: number,
+	GroundLift: number,
+	UseAlloyWheels: boolean,
+	NeutralTexture: boolean,
+	DefaultColor: Color3?,
+	MappedArchetype: string,
+}
+
+local STREET_PROP_MESH_SPECS: { [string]: StreetPropMeshSpec } = {
+	Sedan = {
+		TemplateName = "CarBody_Sedan",
+		TargetSize = Vector3.new(6.20, 4.35, 11.80),
+		WheelRadius = 1.10,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "Sedan",
+	},
+	Taxi = {
+		TemplateName = "CarBody_YellowTaxi",
+		TargetSize = Vector3.new(5.95, 4.75, 12.15),
+		WheelRadius = 1.10,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "Sedan",
+	},
+	PoliceCruiser = {
+		TemplateName = "CarBody_PoliceCruiser",
+		TargetSize = Vector3.new(6.35, 4.95, 11.95),
+		WheelRadius = 1.12,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "Sedan",
+	},
+	SUV = {
+		TemplateName = "CarBody_SUV",
+		TargetSize = Vector3.new(6.45, 5.95, 11.80),
+		WheelRadius = 1.24,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "SUV",
+	},
+	Ambulance = {
+		TemplateName = "CarBody_Ambulance",
+		TargetSize = Vector3.new(6.65, 7.65, 13.90),
+		WheelRadius = 1.24,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "Van",
+	},
+	DeliveryTruck = {
+		TemplateName = "CarBody_Van",
+		TargetSize = Vector3.new(6.45, 6.40, 12.80),
+		WheelRadius = 1.24,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultColor = Color3.fromRGB(224, 230, 240),
+		MappedArchetype = "Van",
+	},
+	FoodTruck = {
+		TemplateName = "CarBody_Van",
+		TargetSize = Vector3.new(6.55, 6.50, 13.10),
+		WheelRadius = 1.24,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultColor = Color3.fromRGB(214, 112, 48),
+		MappedArchetype = "Van",
+	},
+	CityBus = {
+		TemplateName = "CarBody_CityBus",
+		TargetSize = Vector3.new(7.60, 9.10, 18.80),
+		WheelRadius = 1.42,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = false,
+		MappedArchetype = "SemiTruck",
+	},
+	FireEngine = {
+		TemplateName = "CarBody_HeavyTruck",
+		TargetSize = Vector3.new(7.65, 8.35, 16.40),
+		WheelRadius = 1.44,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultColor = Color3.fromRGB(204, 36, 40),
+		MappedArchetype = "SemiTruck",
+	},
+	Mixer = {
+		TemplateName = "CarBody_HeavyTruck",
+		TargetSize = Vector3.new(7.55, 8.20, 15.80),
+		WheelRadius = 1.44,
+		GroundLift = 0.0,
+		UseAlloyWheels = false,
+		NeutralTexture = true,
+		DefaultColor = Color3.fromRGB(224, 136, 36),
+		MappedArchetype = "DumpTruck",
+	},
+}
+
+function VehicleCatalog.BuildStreetPropVehicle(
+	kind: string,
+	cframe: CFrame?,
+	customColor: Color3?
+): Model
+	local canonical = resolveStreetPropKind(kind)
+	local baseCF = cframe or CFrame.identity
+
+	local meshTemplates = getWODMeshTemplates()
+	local propSpec: StreetPropMeshSpec? = STREET_PROP_MESH_SPECS[canonical]
+	local propBodyTemplate: BasePart? = if propSpec then findWODMeshTemplate(meshTemplates, propSpec.TemplateName) else nil
+
+	if propSpec and propBodyTemplate then
+		local model = Instance.new("Model")
+		model.Name = "StreetProp_" .. canonical
+
+		local meshSize = propSpec.TargetSize
+		local meshW = meshSize.X
+		local meshH = meshSize.Y
+		local meshL = meshSize.Z
+		local wheelR = propSpec.WheelRadius
+		local groundLift = propSpec.GroundLift
+		local meshCenterY = groundLift + meshH * 0.5
+		local roofTopY = groundLift + meshH
+
+		-- Invisible collision hitbox `Body` (`PrimaryPart`) sitting cleanly above road plane Y = 0
+		local hitboxH = math.max(2.10, meshH * 0.68)
+		local bodyCenterY = wheelR * 0.65 + hitboxH * 0.5
+		local body = Instance.new("Part")
+		body.Name = "Body"
+		body.Size = Vector3.new(meshW * 0.92, hitboxH, meshL * 0.95)
+		body.Transparency = 1
+		body.Material = Enum.Material.SmoothPlastic
+		body.TopSurface = Enum.SurfaceType.Smooth
+		body.BottomSurface = Enum.SurfaceType.Smooth
+		body.Anchored = true
+		body.CanCollide = true
+		body.Massless = false
+		body.CastShadow = false
+		body.CFrame = baseCF * CFrame.new(0, bodyCenterY, 0)
+		body.Parent = model
+
+		local function addPropDetailPart(partName: string, size: Vector3, relCF: CFrame, className: string?): BasePart
+			local inst = Instance.new(className or "Part") :: BasePart
+			inst.Name = partName
+			inst.Size = size
+			inst.TopSurface = Enum.SurfaceType.Smooth
+			inst.BottomSurface = Enum.SurfaceType.Smooth
+			inst.Anchored = false
+			inst.CanCollide = false
+			inst.Massless = true
+			inst.CastShadow = false
+			inst.CFrame = baseCF * relCF
+			inst.Parent = model
+			return inst
+		end
+
+		-- True 3D MeshPart shell resting with tires flush at Y = 0.000 relative to baseCF
+		local propMesh = propBodyTemplate:Clone()
+		propMesh.Name = "WODSculptedBodyMesh"
+		propMesh.Size = meshSize
+		propMesh.Anchored = false
+		propMesh.CanCollide = false
+		propMesh.Massless = true
+		propMesh.CastShadow = true
+		propMesh.Material = Enum.Material.SmoothPlastic
+		if propSpec.NeutralTexture then
+			propMesh.Color = customColor or propSpec.DefaultColor or Color3.fromRGB(224, 230, 240)
+			propMesh.Reflectance = 0.14
+		elseif customColor then
+			propMesh.Color = customColor
+			propMesh.Reflectance = 0.14
+		else
+			propMesh.Reflectance = 0.10
+		end
+		propMesh.CFrame = baseCF * CFrame.new(0, meshCenterY, 0)
+		propMesh.Parent = model
+
+		-- Mount 4x 3D `Wheel_SportAlloy` tires touching exact Y = 0.000 on `CarBody_Van` street vehicles
+		if propSpec.UseAlloyWheels then
+			local alloyTemplate = findWODMeshTemplate(meshTemplates, "Wheel_SportAlloy")
+			local wheelDia = wheelR * 2
+			local tireThick = 1.08
+			local xOff = meshW * 0.5 - 0.12
+			local zPositions = {
+				{ Tag = "F", Z = -meshL * 0.325 },
+				{ Tag = "R", Z = meshL * 0.315 },
+			}
+			for _, axle in ipairs(zPositions) do
+				for _, sx in ipairs({ -1, 1 }) do
+					local sideTag = if sx < 0 then "L" else "R"
+					if alloyTemplate then
+						local alloyWheel = alloyTemplate:Clone()
+						alloyWheel.Name = "Wheel" .. axle.Tag .. sideTag
+						alloyWheel.Size = Vector3.new(wheelDia, wheelDia, tireThick)
+						alloyWheel.Anchored = false
+						alloyWheel.CanCollide = false
+						alloyWheel.Massless = true
+						alloyWheel.CastShadow = false
+						alloyWheel.CFrame = baseCF * CFrame.new(sx * xOff, wheelR, axle.Z) * CFrame.Angles(0, math.rad(90 * sx), 0)
+						alloyWheel.Parent = model
+					else
+						local cyl = addPropDetailPart("Wheel" .. axle.Tag .. sideTag, Vector3.new(tireThick, wheelDia, wheelDia), CFrame.new(sx * xOff, wheelR, axle.Z))
+						if cyl:IsA("Part") then
+							cyl.Shape = Enum.PartType.Cylinder
+						end
+						applyLiftedTire(cyl, 0)
+					end
+				end
+			end
+
+			-- Dark smoked glass cab windshield visor & side window band on white-textured CarBody_Van
+			local visor = addPropDetailPart(
+				"Windshield",
+				Vector3.new(meshW * 0.78, meshH * 0.25, meshL * 0.16),
+				CFrame.new(0, groundLift + meshH * 0.67, -meshL * 0.295),
+				"WedgePart"
+			)
+			Palette.applyCarGlass(visor)
+			visor.Transparency = 0.12
+			visor:SetAttribute("IsWindowBay", false)
+
+			local cabSideBand = addPropDetailPart(
+				"SideGlassBand",
+				Vector3.new(meshW * 0.89, meshH * 0.22, meshL * 0.15),
+				CFrame.new(0, groundLift + meshH * 0.68, -meshL * 0.20)
+			)
+			Palette.applyCarGlass(cabSideBand)
+			cabSideBand.Transparency = 0.12
+			cabSideBand:SetAttribute("IsWindowBay", false)
+
+			if canonical == "DeliveryTruck" then
+				local belt = addPropDetailPart(
+					"LiveryBelt",
+					Vector3.new(meshW * 0.99, 0.44, meshL * 0.56),
+					CFrame.new(0, groundLift + meshH * 0.52, meshL * 0.16)
+				)
+				applyClearcoatFinish(belt, Color3.fromRGB(42, 82, 148), "Gloss")
+			elseif canonical == "FoodTruck" then
+				local win = addPropDetailPart("ServingWindow", Vector3.new(0.14, 1.38, 4.20), CFrame.new(meshW * 0.49, groundLift + meshH * 0.60, meshL * 0.12))
+				applyFasciaRecessLifted(win)
+				local counter = addPropDetailPart("ServingCounter", Vector3.new(0.76, 0.16, 4.46), CFrame.new(meshW * 0.49 + 0.34, groundLift + meshH * 0.48, meshL * 0.12))
+				Palette.applyChrome(counter)
+				local awning = addPropDetailPart(
+					"ServingAwning",
+					Vector3.new(1.38, 0.12, 4.65),
+					CFrame.new(meshW * 0.49 + 0.58, groundLift + meshH * 0.74, meshL * 0.12) * CFrame.Angles(0, 0, math.rad(-18))
+				)
+				Palette.applyAwning(awning, Color3.fromRGB(168, 44, 38))
+			end
+		elseif canonical == "CityBus" then
+			-- Keep `BusDoorR` for TrafficAndNPCAIService passenger-boarding door lookups
+			local doorR = addPropDetailPart(
+				"BusDoorR",
+				Vector3.new(0.10, 3.60, 2.20),
+				CFrame.new(meshW * 0.5 + 0.02, 3.10, -meshL * 0.30)
+			)
+			Palette.applyCarGlass(doorR)
+			doorR.Transparency = 1
+			doorR:SetAttribute("IsWindowBay", false)
+		elseif canonical == "FireEngine" then
+			-- Brushed chrome roof aerial ladder + red/blue emergency lightbar on crimson CarBody_HeavyTruck
+			local ladder = addPropDetailPart("AerialLadderBoom", Vector3.new(1.85, 0.38, meshL * 0.74), CFrame.new(0, roofTopY + 0.18, meshL * 0.08))
+			Palette.applyChrome(ladder)
+			local lbL = addPropDetailPart("LightbarRed", Vector3.new(1.65, 0.28, 0.64), CFrame.new(-1.15, roofTopY + 0.16, -meshL * 0.31))
+			Palette.apply(lbL, Palette.Styles.EmergencyRedGlass)
+			local lbR = addPropDetailPart("LightbarBlue", Vector3.new(1.65, 0.28, 0.64), CFrame.new(1.15, roofTopY + 0.16, -meshL * 0.31))
+			Palette.apply(lbR, Palette.Styles.EmergencyBlueGlass)
+			roofTopY += 0.36
+		elseif canonical == "Mixer" then
+			-- Twin amber construction hazard beacons on orange-amber CarBody_HeavyTruck roof
+			for _, sx in ipairs({ -1, 1 }) do
+				local beacon = addPropDetailPart(
+					"HazardBeacon_" .. tostring(sx),
+					Vector3.new(0.36, 0.38, 0.38),
+					CFrame.new(sx * (meshW * 0.28), roofTopY + 0.16, -meshL * 0.30) * CFrame.Angles(0, 0, math.rad(90))
+				)
+				if beacon:IsA("Part") then
+					beacon.Shape = Enum.PartType.Cylinder
+				end
+				Palette.applyAmberSignal(beacon)
+			end
+			roofTopY += 0.32
+		end
+
+		-- Subtle HeadlightL/R & TaillightL/R emitters (facing -Z so VehicleClientController dusk SpotLights project cleanly!)
+		local hlY = math.clamp(groundLift + meshH * 0.36, 1.35, 3.10)
+		local tlY = math.clamp(groundLift + meshH * 0.40, 1.45, 3.25)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local hl = addPropDetailPart(
+				"Headlight" .. sideTag,
+				Vector3.new(meshW * 0.13, 0.20, 0.08),
+				CFrame.new(sx * (meshW * 0.33), hlY, -meshL * 0.5 + 0.10)
+			)
+			Palette.applyHeadlightLens(hl)
+			hl.Transparency = 0.78
+
+			local tl = addPropDetailPart(
+				"Taillight" .. sideTag,
+				Vector3.new(meshW * 0.14, 0.20, 0.08),
+				CFrame.new(sx * (meshW * 0.34), tlY, meshL * 0.5 - 0.08)
+			)
+			Palette.applyTaillight(tl)
+			tl.Transparency = 0.72
+		end
+
+		model.PrimaryPart = body
+		local partCount = 0
+		for _, child in ipairs(model:GetChildren()) do
+			if child:IsA("BasePart") then
+				partCount += 1
+				if child ~= body then
+					weldParts(body, child)
+				end
+			end
+		end
+
+		model:SetAttribute("StreetPropVehicle", true)
+		model:SetAttribute("StreetPropKind", canonical)
+		model:SetAttribute("VehicleType", propSpec.MappedArchetype)
+		model:SetAttribute("WheelGroundOffset", bodyCenterY)
+		model:SetAttribute("BaseBottomOffset", bodyCenterY)
+		model:SetAttribute("RideClearance", bodyCenterY)
+		model:SetAttribute("WheelRadius", wheelR)
+		model:SetAttribute("RoofTopY", roofTopY - bodyCenterY)
+		model:SetAttribute("BodyPartCount", partCount)
+
+		return model
+	end
+
+	local model = Instance.new("Model")
+	model.Name = "StreetProp_" .. canonical
+
+	local function spawnPropPart(
+		partName: string,
+		size: Vector3,
+		relCF: CFrame,
+		shape: Enum.PartType?,
+		isPrimary: boolean?
+	): Part
+		local p = Instance.new("Part")
+		p.Name = partName
+		p.Size = size
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		if shape then
+			p.Shape = shape
+		end
+		p.Anchored = isPrimary == true
+		p.CanCollide = isPrimary == true
+		p.Massless = isPrimary ~= true
+		p.CastShadow = isPrimary == true
+		p.CFrame = baseCF * relCF
+		p.Parent = model
+		return p
+	end
+
+	local function spawnPropWedge(partName: string, size: Vector3, relCF: CFrame): WedgePart
+		local w = Instance.new("WedgePart")
+		w.Name = partName
+		w.Size = size
+		w.TopSurface = Enum.SurfaceType.Smooth
+		w.BottomSurface = Enum.SurfaceType.Smooth
+		w.Anchored = false
+		w.CanCollide = false
+		w.Massless = true
+		w.CastShadow = false
+		w.CFrame = baseCF * relCF
+		w.Parent = model
+		return w
+	end
+
+	local function applyStreetGlass(part: BasePart)
+		Palette.applyCarGlass(part)
+		part:SetAttribute("IsWindowBay", false)
+	end
+
+	local function addGroundedWheelsAndWells(
+		bodyWidth: number,
+		zFront: number,
+		zRear: number,
+		wheelR: number,
+		rimIdx: number?
+	)
+		local tireW = math.clamp(wheelR * 0.64, 0.64, 0.98)
+		local xOff = bodyWidth * 0.5 - tireW * 0.30
+		local archW = bodyWidth - 0.14
+		local archH = wheelR * 1.12
+		local archL = wheelR * 2.18
+
+		-- Lifted gunmetal recessed wheel-well liners behind front & rear arches (2 parts)
+		local wellF = spawnPropPart("WheelWellF", Vector3.new(archW, archH, archL), CFrame.new(0, wheelR * 1.18, zFront))
+		applyWheelWellLifted(wellF)
+		local wellR = spawnPropPart("WheelWellR", Vector3.new(archW, archH, archL), CFrame.new(0, wheelR * 1.18, zRear))
+		applyWheelWellLifted(wellR)
+
+		local axleZ = { zFront, zRear }
+		local axleTag = { "F", "R" }
+		for zi, zPos in ipairs(axleZ) do
+			for _, sx in ipairs({ -1, 1 }) do
+				local sideTag = if sx < 0 then "L" else "R"
+				local tire = spawnPropPart(
+					"Wheel" .. axleTag[zi] .. sideTag,
+					Vector3.new(tireW, wheelR * 2, wheelR * 2),
+					CFrame.new(sx * xOff, wheelR, zPos),
+					Enum.PartType.Cylinder
+				)
+				applyLiftedTire(tire, 0)
+			end
+			-- Open-dish 6-spoke alloy wheel spanning both outer tire faces (strictly layered to avoid flat grey disc):
+			--   WheelHub (outer rim hoop) < WheelBarrel (dark inner cavity) < 3x cross-spoke bars < WheelCap (chrome center hub)
+			local rimSpan = xOff * 2 + tireW
+			local hub = spawnPropPart(
+				"WheelHub" .. axleTag[zi],
+				Vector3.new(rimSpan + 0.03, wheelR * 1.32, wheelR * 1.32),
+				CFrame.new(0, wheelR, zPos),
+				Enum.PartType.Cylinder
+			)
+			Palette.applyRimStyle(hub, rimIdx or 1)
+			hub:SetAttribute("VehicleRim", true)
+
+			local barrel = spawnPropPart(
+				"WheelBarrel" .. axleTag[zi],
+				Vector3.new(rimSpan + 0.05, wheelR * 1.08, wheelR * 1.08),
+				CFrame.new(0, wheelR, zPos),
+				Enum.PartType.Cylinder
+			)
+			barrel.Material = Enum.Material.Metal
+			barrel.Color = Color3.fromRGB(30, 34, 42)
+			barrel.Reflectance = 0.08
+
+			for sIdx = 0, 2 do
+				local spoke = spawnPropPart(
+					string.format("WheelSpoke%d_%s", sIdx + 1, axleTag[zi]),
+					Vector3.new(rimSpan + 0.08, wheelR * 1.24, math.max(0.11, wheelR * 0.14)),
+					CFrame.new(0, wheelR, zPos) * CFrame.Angles(math.rad(sIdx * 60), 0, 0)
+				)
+				Palette.applyRimStyle(spoke, rimIdx or 1)
+				spoke:SetAttribute("VehicleSpoke", true)
+			end
+
+			local cap = spawnPropPart(
+				"WheelCap" .. axleTag[zi],
+				Vector3.new(rimSpan + 0.10, wheelR * 0.38, wheelR * 0.38),
+				CFrame.new(0, wheelR, zPos),
+				Enum.PartType.Cylinder
+			)
+			Palette.applyChrome(cap)
+		end
+	end
+
+	-- Recessed gunmetal front grille + split L/R projector headlights with dark bezels & glass lens covers
+	local function addFrontFasciaDetailing(
+		bodyW: number,
+		grilleW: number,
+		grilleH: number,
+		grilleY: number,
+		frontZ: number,
+		hlY: number,
+		hlW: number,
+		hlH: number,
+		useChromeTrim: boolean?
+	)
+		local bezel = spawnPropPart("FrontGrilleFrame", Vector3.new(grilleW + 0.24, grilleH + 0.14, 0.14), CFrame.new(0, grilleY, frontZ - 0.01))
+		if useChromeTrim then
+			Palette.applyChrome(bezel)
+		else
+			applyGunmetalTrim(bezel)
+		end
+		local grille = spawnPropPart("FrontGrille", Vector3.new(grilleW, grilleH, 0.18), CFrame.new(0, grilleY, frontZ - 0.04))
+		grille.Material = Enum.Material.DiamondPlate
+		grille.Color = Color3.fromRGB(36, 40, 48)
+		grille.Reflectance = 0.08
+
+		local hxOff = bodyW * 0.5 - hlW * 0.62 - 0.16
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local housing = spawnPropPart("HeadlightHousing" .. sideTag, Vector3.new(hlW + 0.16, hlH + 0.12, 0.16), CFrame.new(sx * hxOff, hlY, frontZ - 0.01))
+			applyFasciaRecessLifted(housing)
+			local lens = spawnPropPart("Headlight" .. sideTag, Vector3.new(hlW, hlH, 0.16), CFrame.new(sx * hxOff, hlY, frontZ - 0.04))
+			Palette.applyHeadlightLens(lens)
+			local cover = spawnPropPart("HeadlightCover" .. sideTag, Vector3.new(hlW + 0.12, hlH + 0.08, 0.05), CFrame.new(sx * hxOff, hlY, frontZ - 0.12))
+			Palette.applyHeadlightCover(cover)
+			cover.Reflectance = 0.30
+			cover.Transparency = 0.44
+		end
+	end
+
+	-- Recessed bezel + split L/R ruby taillights with smoked glass covers
+	local function addSplitTaillights(bodyW: number, tlY: number, tlW: number, tlH: number, rearZ: number)
+		local txOff = bodyW * 0.5 - tlW * 0.60 - 0.22
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local bezel = spawnPropPart("TaillightHousing" .. sideTag, Vector3.new(tlW + 0.16, tlH + 0.12, 0.16), CFrame.new(sx * txOff, tlY, rearZ + 0.01))
+			applyFasciaRecessLifted(bezel)
+			local tl = spawnPropPart("Taillight" .. sideTag, Vector3.new(tlW, tlH, 0.18), CFrame.new(sx * txOff, tlY, rearZ + 0.04))
+			Palette.applyTaillight(tl)
+			local cover = spawnPropPart("TaillightCover" .. sideTag, Vector3.new(tlW + 0.12, tlH + 0.08, 0.05), CFrame.new(sx * txOff, tlY, rearZ + 0.13))
+			cover.Material = Enum.Material.Glass
+			cover.Color = Color3.fromRGB(96, 26, 30)
+			cover.Reflectance = 0.28
+			cover.Transparency = 0.48
+		end
+	end
+
+	-- Sculpted emergency roof lightbar: gunmetal housing base/center bridge + translucent red/blue glass domes
+	local function addEmergencyLightbar(barW: number, y: number, z: number)
+		local base = spawnPropPart("LightbarHousing", Vector3.new(barW, 0.14, 0.80), CFrame.new(0, y - 0.12, z))
+		applyGunmetalTrim(base)
+		local centerBridge = spawnPropPart("LightbarCenter", Vector3.new(barW * 0.16, 0.34, 0.72), CFrame.new(0, y + 0.03, z))
+		applyGunmetalTrim(centerBridge)
+		local domeW = barW * 0.41
+		local domeX = barW * 0.28
+		local lbL = spawnPropPart("LightbarRed", Vector3.new(domeW, 0.30, 0.70), CFrame.new(-domeX, y + 0.04, z))
+		Palette.apply(lbL, Palette.Styles.EmergencyRedGlass)
+		local lbR = spawnPropPart("LightbarBlue", Vector3.new(domeW, 0.30, 0.70), CFrame.new(domeX, y + 0.04, z))
+		Palette.apply(lbR, Palette.Styles.EmergencyBlueGlass)
+	end
+
+	local body: Part
+	local bodyCenterY = 1.85
+	local wheelR = 1.18
+	local roofTopY = 5.0
+	local mappedArchetype = "Sedan"
+
+	if canonical == "Ambulance" then
+		mappedArchetype = "Van"
+		wheelR = 1.22
+		bodyCenterY = 1.88
+		local bodyW = 6.32
+		local bodyL = 14.70
+		local medWhite = customColor or Color3.fromRGB(232, 237, 244)
+		local medCrimson = Color3.fromRGB(196, 38, 42)
+
+		body = spawnPropPart("Body", Vector3.new(bodyW - 0.16, 1.56, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyClearcoatFinish(body, medWhite, "Gloss")
+
+		-- Tapered sloped-hood cab (-Z front) with 14-deg inward tumblehome side glass
+		local hood = spawnPropWedge("HoodSlope", Vector3.new(5.74, 0.74, 2.35), CFrame.new(0, 3.00, -5.98))
+		applyClearcoatFinish(hood, medWhite, "Gloss")
+
+		local cabBase = spawnPropPart("CabLower", Vector3.new(5.88, 1.48, 2.86), CFrame.new(0, 3.36, -3.52))
+		applyClearcoatFinish(cabBase, medWhite, "Gloss")
+
+		local ws = spawnPropWedge("Windshield", Vector3.new(5.32, 1.58, 1.56), CFrame.new(0, 4.24, -5.06))
+		applyStreetGlass(ws)
+
+		local wsBrow = spawnPropPart("WindshieldHeader", Vector3.new(5.46, 0.16, 0.46), CFrame.new(0, 4.98, -4.40))
+		applyGunmetalTrim(wsBrow)
+
+		local tumble = math.rad(14)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local sg = spawnPropPart(
+				"SideGlass" .. sideTag,
+				Vector3.new(0.14, 1.42, 2.26),
+				CFrame.new(sx * 2.74, 4.22, -3.52) * CFrame.Angles(0, 0, sx * tumble)
+			)
+			applyStreetGlass(sg)
+
+			local mir = spawnPropPart(
+				"SideMirror" .. sideTag,
+				Vector3.new(0.46, 0.56, 0.24),
+				CFrame.new(sx * 3.16, 3.88, -4.42) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			applyGunmetalTrim(mir)
+			local mirGlass = spawnPropPart(
+				"SideMirrorGlass" .. sideTag,
+				Vector3.new(0.32, 0.44, 0.05),
+				CFrame.new(sx * 3.18, 3.88, -4.29) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			Palette.applyChrome(mirGlass)
+			mirGlass.Reflectance = 0.44
+		end
+
+		local fairing = spawnPropWedge("CabRoofFairing", Vector3.new(5.30, 0.96, 1.60), CFrame.new(0, 5.44, -2.54))
+		applyClearcoatFinish(fairing, medWhite, "Gloss")
+
+		-- Chamfered medical module: core capped below fillet radius + quarter-round longitudinal Cylinder roof fillets!
+		local halfW = bodyW * 0.5
+		local filletR = 0.52
+		local modZ = 2.38
+		local modL = 9.38
+		roofTopY = 6.56
+		local coreBottomY = 2.62
+		local coreTopY = roofTopY - filletR
+		local modCore = spawnPropPart(
+			"MedicModuleCore",
+			Vector3.new(bodyW, coreTopY - coreBottomY, modL),
+			CFrame.new(0, (coreBottomY + coreTopY) * 0.5, modZ)
+		)
+		applyClearcoatFinish(modCore, medWhite, "Gloss")
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local rf = spawnPropPart(
+				"RoofFillet" .. sideTag,
+				Vector3.new(modL - 0.04, filletR * 2, filletR * 2),
+				CFrame.new(sx * (halfW - filletR), roofTopY - filletR, modZ) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			applyClearcoatFinish(rf, medWhite, "Gloss")
+		end
+
+		local roofCap = spawnPropPart(
+			"MedicRoofCrown",
+			Vector3.new((halfW - filletR) * 2, filletR + 0.04, modL - 0.04),
+			CFrame.new(0, roofTopY - (filletR + 0.04) * 0.5, modZ)
+		)
+		applyClearcoatFinish(roofCap, medWhite, "Gloss")
+
+		-- Crimson emergency stripe, tinted bay window band & 3D raised medical cross emblem
+		local stripe = spawnPropPart("RescueStripe", Vector3.new(bodyW + 0.08, 0.52, modL + 0.06), CFrame.new(0, 4.02, modZ))
+		applyClearcoatFinish(stripe, medCrimson, "Gloss")
+
+		local bayGlass = spawnPropPart("ModuleGlass", Vector3.new(bodyW + 0.06, 0.92, 3.30), CFrame.new(0, 5.12, 0.68))
+		applyStreetGlass(bayGlass)
+
+		local crossV = spawnPropPart("MedCrossV", Vector3.new(bodyW + 0.12, 1.28, 0.38), CFrame.new(0, 5.18, 4.82))
+		applyClearcoatFinish(crossV, medCrimson, "Gloss")
+		local crossH = spawnPropPart("MedCrossH", Vector3.new(bodyW + 0.12, 0.38, 1.28), CFrame.new(0, 5.18, 4.82))
+		applyClearcoatFinish(crossH, medCrimson, "Gloss")
+
+		-- Sculpted red/blue emergency roof lightbar with gunmetal housing
+		addEmergencyLightbar(4.68, roofTopY + 0.18, -1.55)
+
+		-- Sculpted front grille bumper, split projector headlights, rear step bumper & split ruby taillights
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW - 0.04, 0.74, 0.56), CFrame.new(0, 1.56, -bodyL * 0.5 - 0.14))
+		applyGunmetalTrim(fb)
+		addFrontFasciaDetailing(bodyW, 2.75, 0.68, 2.34, -bodyL * 0.5, 2.38, 1.12, 0.40, true)
+		local rb = spawnPropPart("RearBumperStep", Vector3.new(bodyW, 0.56, 0.62), CFrame.new(0, 1.42, bodyL * 0.5 + 0.18))
+		Palette.applyDiamondPlate(rb)
+		addSplitTaillights(bodyW, 3.04, 0.96, 0.58, modZ + modL * 0.5)
+
+		addGroundedWheelsAndWells(bodyW, -4.55, 4.35, wheelR, 1)
+
+	elseif canonical == "DeliveryTruck" or canonical == "FoodTruck" then
+		mappedArchetype = "Van"
+		local isFood = (canonical == "FoodTruck")
+		wheelR = 1.22
+		bodyCenterY = 1.90
+		local bodyW = 6.36
+		local bodyL = 15.00
+		local mainCol = customColor or (if isFood then Color3.fromRGB(196, 98, 42) else Color3.fromRGB(218, 224, 234))
+		local accentCol = if isFood then Color3.fromRGB(238, 224, 192) else Color3.fromRGB(42, 82, 148)
+
+		body = spawnPropPart("Body", Vector3.new(bodyW - 0.16, 1.58, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyClearcoatFinish(body, mainCol, "Gloss")
+
+		local hood = spawnPropWedge("HoodSlope", Vector3.new(5.76, 0.72, 2.25), CFrame.new(0, 3.02, -6.16))
+		applyClearcoatFinish(hood, mainCol, "Gloss")
+
+		local cabBase = spawnPropPart("CabLower", Vector3.new(5.92, 1.52, 2.80), CFrame.new(0, 3.40, -3.72))
+		applyClearcoatFinish(cabBase, mainCol, "Gloss")
+
+		local ws = spawnPropWedge("Windshield", Vector3.new(5.38, 1.62, 1.54), CFrame.new(0, 4.26, -5.24))
+		applyStreetGlass(ws)
+
+		local wsBrow = spawnPropPart("WindshieldHeader", Vector3.new(5.52, 0.16, 0.46), CFrame.new(0, 5.02, -4.56))
+		applyGunmetalTrim(wsBrow)
+
+		local tumble = math.rad(13)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local sg = spawnPropPart(
+				"SideGlass" .. sideTag,
+				Vector3.new(0.14, 1.42, 2.22),
+				CFrame.new(sx * 2.76, 4.24, -3.72) * CFrame.Angles(0, 0, sx * tumble)
+			)
+			applyStreetGlass(sg)
+
+			local mir = spawnPropPart(
+				"SideMirror" .. sideTag,
+				Vector3.new(0.46, 0.56, 0.24),
+				CFrame.new(sx * 3.20, 3.92, -4.55) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			applyGunmetalTrim(mir)
+			local mirGlass = spawnPropPart(
+				"SideMirrorGlass" .. sideTag,
+				Vector3.new(0.32, 0.44, 0.05),
+				CFrame.new(sx * 3.22, 3.92, -4.42) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			Palette.applyChrome(mirGlass)
+			mirGlass.Reflectance = 0.44
+		end
+
+		local deflector = spawnPropWedge("AeroDeflector", Vector3.new(5.44, 1.04, 1.68), CFrame.new(0, 5.52, -2.72))
+		applyClearcoatFinish(deflector, accentCol, "Metallic")
+
+		-- Rounded-shoulder cargo/kitchen module (zero 90-degree cube corners)
+		local halfW = bodyW * 0.5
+		local filletR = 0.50
+		local boxZ = 2.34
+		local boxL = 9.72
+		roofTopY = 6.72
+		local coreBottomY = 2.66
+		local coreTopY = roofTopY - filletR
+
+		local boxCore = spawnPropPart(
+			"CargoBoxCore",
+			Vector3.new(bodyW, coreTopY - coreBottomY, boxL),
+			CFrame.new(0, (coreBottomY + coreTopY) * 0.5, boxZ)
+		)
+		applyClearcoatFinish(boxCore, mainCol, "Gloss")
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local rf = spawnPropPart(
+				"RoofFillet" .. sideTag,
+				Vector3.new(boxL - 0.04, filletR * 2, filletR * 2),
+				CFrame.new(sx * (halfW - filletR), roofTopY - filletR, boxZ) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			applyClearcoatFinish(rf, mainCol, "Gloss")
+		end
+
+		local roofCap = spawnPropPart(
+			"BoxRoofCrown",
+			Vector3.new((halfW - filletR) * 2, filletR + 0.04, boxL - 0.04),
+			CFrame.new(0, roofTopY - (filletR + 0.04) * 0.5, boxZ)
+		)
+		applyClearcoatFinish(roofCap, mainCol, "Gloss")
+
+		local band = spawnPropPart("LiveryBelt", Vector3.new(bodyW + 0.08, 0.58, boxL + 0.06), CFrame.new(0, 4.10, boxZ))
+		applyClearcoatFinish(band, accentCol, "Gloss")
+
+		if isFood then
+			-- Gourmet serving hatch, brushed stainless counter, angled fabric awning & roof exhaust pod
+			local win = spawnPropPart("ServingWindow", Vector3.new(0.16, 1.54, 4.60), CFrame.new(halfW + 0.02, 4.92, boxZ))
+			applyFasciaRecessLifted(win)
+			local counter = spawnPropPart("ServingCounter", Vector3.new(0.92, 0.18, 4.86), CFrame.new(halfW + 0.44, 4.08, boxZ))
+			Palette.applyChrome(counter)
+			local awning = spawnPropPart(
+				"ServingAwning",
+				Vector3.new(1.56, 0.14, 5.10),
+				CFrame.new(halfW + 0.72, 5.84, boxZ) * CFrame.Angles(0, 0, math.rad(-18))
+			)
+			Palette.applyAwning(awning, Color3.fromRGB(168, 44, 38))
+			local vent = spawnPropPart("RoofExhaustPod", Vector3.new(2.10, 0.48, 2.50), CFrame.new(0, roofTopY + 0.24, boxZ + 0.8))
+			Palette.applyWetMetal(vent)
+		else
+			-- Recessed rear roll-up cargo shutter
+			local shutter = spawnPropPart("RearShutterDoor", Vector3.new(bodyW - 1.04, 3.16, 0.16), CFrame.new(0, 4.62, boxZ + boxL * 0.5 + 0.03))
+			Palette.applyWetMetal(shutter)
+		end
+
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW - 0.04, 0.76, 0.56), CFrame.new(0, 1.56, -bodyL * 0.5 - 0.14))
+		applyGunmetalTrim(fb)
+		addFrontFasciaDetailing(bodyW, 2.80, 0.72, 2.36, -bodyL * 0.5, 2.40, 1.12, 0.40, false)
+		local rb = spawnPropPart("RearBumperStep", Vector3.new(bodyW, 0.58, 0.60), CFrame.new(0, 1.44, bodyL * 0.5 + 0.16))
+		Palette.applyDiamondPlate(rb)
+		addSplitTaillights(bodyW, 2.86, 0.96, 0.52, boxZ + boxL * 0.5)
+
+		addGroundedWheelsAndWells(bodyW, -4.75, 4.45, wheelR, 6)
+
+	elseif canonical == "CityBus" then
+		mappedArchetype = "SemiTruck"
+		wheelR = 1.42
+		bodyCenterY = 2.18
+		local bodyW = 7.40
+		local bodyL = 25.20
+		local busBlue = customColor or Color3.fromRGB(36, 94, 172)
+		local busSilver = Color3.fromRGB(214, 222, 232)
+
+		body = spawnPropPart("Body", Vector3.new(bodyW, 2.26, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyClearcoatFinish(body, busSilver, "Metallic")
+
+		local belt = spawnPropPart("TransitStripe", Vector3.new(bodyW + 0.08, 0.86, bodyL - 0.20), CFrame.new(0, 3.36, 0))
+		applyClearcoatFinish(belt, busBlue, "Gloss")
+
+		-- Panoramic raked windshield & inward-tapered upper passenger window bands with pillar mullions
+		local ws = spawnPropWedge("Windshield", Vector3.new(bodyW - 0.46, 2.56, 1.42), CFrame.new(0, 5.06, -bodyL * 0.5 + 0.56))
+		applyStreetGlass(ws)
+
+		local tumble = math.rad(7)
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local wb = spawnPropPart(
+				"WindowBand" .. sideTag,
+				Vector3.new(0.18, 2.16, bodyL - 2.60),
+				CFrame.new(sx * (bodyW * 0.5 - 0.14), 4.94, 0.35) * CFrame.Angles(0, 0, sx * tumble)
+			)
+			applyStreetGlass(wb)
+
+			-- Cantilevered transit side mirrors
+			local mir = spawnPropPart(
+				"SideMirror" .. sideTag,
+				Vector3.new(0.56, 0.72, 0.28),
+				CFrame.new(sx * (bodyW * 0.5 + 0.30), 4.30, -bodyL * 0.5 + 0.42) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			applyGunmetalTrim(mir)
+			local mirGlass = spawnPropPart(
+				"SideMirrorGlass" .. sideTag,
+				Vector3.new(0.38, 0.58, 0.05),
+				CFrame.new(sx * (bodyW * 0.5 + 0.32), 4.30, -bodyL * 0.5 + 0.58) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			Palette.applyChrome(mirGlass)
+			mirGlass.Reflectance = 0.44
+		end
+
+		for mIdx, mz in ipairs({ -5.2, 0.4, 5.8 }) do
+			local mullion = spawnPropPart("WindowMullion_" .. tostring(mIdx), Vector3.new(bodyW - 0.06, 2.22, 0.38), CFrame.new(0, 4.94, mz))
+			applyGunmetalTrim(mullion)
+		end
+
+		local rearBulkhead = spawnPropPart("RearCap", Vector3.new(bodyW - 0.26, 2.68, 1.24), CFrame.new(0, 4.96, bodyL * 0.5 - 0.62))
+		applyClearcoatFinish(rearBulkhead, busSilver, "Metallic")
+
+		-- Rounded longitudinal roof-edge fillets + roof crown + HVAC pod (never a flat box coach)
+		local halfW = bodyW * 0.5 - 0.12
+		local filletR = 0.54
+		roofTopY = 6.96
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local rf = spawnPropPart(
+				"RoofFillet" .. sideTag,
+				Vector3.new(bodyL - 0.60, filletR * 2, filletR * 2),
+				CFrame.new(sx * (halfW - filletR), roofTopY - filletR, 0.10) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			applyClearcoatFinish(rf, busSilver, "Metallic")
+		end
+
+		local roofCap = spawnPropPart(
+			"BusRoofCrown",
+			Vector3.new((halfW - filletR) * 2, filletR + 0.16, bodyL - 0.56),
+			CFrame.new(0, roofTopY - (filletR + 0.16) * 0.5, 0.10)
+		)
+		applyClearcoatFinish(roofCap, busSilver, "Metallic")
+
+		local hvac = spawnPropPart("HvacPod", Vector3.new(4.20, 0.52, 6.80), CFrame.new(0, roofTopY + 0.26, -1.20))
+		Palette.applyWetMetal(hvac)
+
+		local destHousing = spawnPropPart("RouteDisplayHousing", Vector3.new(4.68, 0.68, 0.24), CFrame.new(0, 6.38, -bodyL * 0.5 + 0.24))
+		applyFasciaRecessLifted(destHousing)
+		local dest = spawnPropPart("RouteDisplay", Vector3.new(4.40, 0.46, 0.20), CFrame.new(0, 6.38, -bodyL * 0.5 + 0.18))
+		Palette.applyAmberSignal(dest)
+
+		-- Right-side folding passenger door named "BusDoorR" for TrafficAndNPCAIService compatibility
+		local doorR = spawnPropPart("BusDoorR", Vector3.new(0.16, 3.85, 2.45), CFrame.new(bodyW * 0.5 + 0.03, 3.56, -7.85))
+		applyStreetGlass(doorR)
+
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW + 0.08, 0.84, 0.62), CFrame.new(0, 1.56, -bodyL * 0.5 - 0.18))
+		applyGunmetalTrim(fb)
+		addFrontFasciaDetailing(bodyW, 3.30, 0.72, 2.28, -bodyL * 0.5, 2.34, 1.32, 0.42, false)
+		local rb = spawnPropPart("RearBumper", Vector3.new(bodyW + 0.08, 0.82, 0.58), CFrame.new(0, 1.58, bodyL * 0.5 + 0.18))
+		applyGunmetalTrim(rb)
+		addSplitTaillights(bodyW, 2.74, 1.18, 0.56, bodyL * 0.5)
+
+		addGroundedWheelsAndWells(bodyW, -7.45, 7.35, wheelR, 6)
+
+	elseif canonical == "FireEngine" then
+		mappedArchetype = "SemiTruck"
+		wheelR = 1.44
+		bodyCenterY = 2.20
+		local bodyW = 7.06
+		local bodyL = 21.40
+		local fireRed = customColor or Color3.fromRGB(192, 34, 38)
+
+		body = spawnPropPart("Body", Vector3.new(bodyW - 0.14, 1.82, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyClearcoatFinish(body, fireRed, "Gloss")
+
+		-- Forward crew cab with raked windshield, angled side glass & rounded roof fillets
+		local cabL = 6.60
+		local cabZ = -bodyL * 0.5 + cabL * 0.5 + 0.35
+		local halfW = bodyW * 0.5
+		local filletR = 0.46
+		roofTopY = 6.84
+
+		local cabCore = spawnPropPart("CrewCabCore", Vector3.new(bodyW, (roofTopY - filletR) - 3.00, cabL), CFrame.new(0, ((roofTopY - filletR) + 3.00) * 0.5, cabZ))
+		applyClearcoatFinish(cabCore, fireRed, "Gloss")
+
+		local ws = spawnPropWedge("Windshield", Vector3.new(bodyW - 0.62, 1.96, 1.12), CFrame.new(0, 5.14, -bodyL * 0.5 + 0.34))
+		applyStreetGlass(ws)
+
+		local cabGlass = spawnPropPart("CrewSideGlass", Vector3.new(bodyW + 0.06, 1.46, 3.80), CFrame.new(0, 5.16, cabZ + 0.35))
+		applyStreetGlass(cabGlass)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local rf = spawnPropPart(
+				"CabRoofFillet" .. sideTag,
+				Vector3.new(cabL - 0.08, filletR * 2, filletR * 2),
+				CFrame.new(sx * (halfW - filletR), roofTopY - filletR, cabZ) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			applyClearcoatFinish(rf, Color3.fromRGB(232, 236, 242), "Gloss")
+
+			local mir = spawnPropPart(
+				"SideMirror" .. sideTag,
+				Vector3.new(0.48, 0.72, 0.24),
+				CFrame.new(sx * (halfW + 0.28), 4.72, -bodyL * 0.5 + 1.05) * CFrame.Angles(0, sx * math.rad(-14), 0)
+			)
+			applyGunmetalTrim(mir)
+		end
+
+		local cabRoof = spawnPropPart(
+			"CabRoofCrown",
+			Vector3.new((halfW - filletR) * 2, filletR + 0.06, cabL - 0.08),
+			CFrame.new(0, roofTopY - (filletR + 0.06) * 0.5, cabZ)
+		)
+		applyClearcoatFinish(cabRoof, Color3.fromRGB(232, 236, 242), "Gloss")
+
+		-- Chrome grille, pump house, DiamondPlate equipment lockers & elevated aerial ladder
+		local grille = spawnPropPart("ChromeGrille", Vector3.new(4.20, 1.46, 0.22), CFrame.new(0, 3.42, -bodyL * 0.5 - 0.02))
+		Palette.applyChrome(grille)
+
+		local pump = spawnPropPart("PumpManifold", Vector3.new(bodyW - 0.34, 2.74, 2.45), CFrame.new(0, 4.38, -2.35))
+		applyGunmetalTrim(pump)
+
+		local lockers = spawnPropPart("EquipmentLockers", Vector3.new(bodyW, 2.96, 10.60), CFrame.new(0, 4.52, 4.55))
+		applyClearcoatFinish(lockers, fireRed, "Gloss")
+
+		local rollDoors = spawnPropPart("LockerRollShutters", Vector3.new(bodyW + 0.08, 2.12, 8.80), CFrame.new(0, 4.54, 4.65))
+		Palette.applyDiamondPlate(rollDoors)
+
+		addEmergencyLightbar(5.40, roofTopY + 0.18, cabZ - 1.6)
+
+		local ladder = spawnPropPart("AerialLadderBoom", Vector3.new(2.15, 0.62, 16.40), CFrame.new(0, roofTopY + 0.44, 2.10))
+		Palette.applyChrome(ladder)
+
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW + 0.24, 0.86, 0.88), CFrame.new(0, 1.64, -bodyL * 0.5 - 0.32))
+		Palette.applyChrome(fb)
+		addFrontFasciaDetailing(bodyW, 3.60, 0.90, 2.66, -bodyL * 0.5, 2.52, 1.18, 0.42, true)
+		local rb = spawnPropPart("RearStepBumper", Vector3.new(bodyW + 0.12, 0.62, 0.76), CFrame.new(0, 1.54, bodyL * 0.5 + 0.24))
+		Palette.applyDiamondPlate(rb)
+		addSplitTaillights(bodyW, 3.12, 1.08, 0.56, bodyL * 0.5)
+
+		addGroundedWheelsAndWells(bodyW, -6.35, 6.15, wheelR, 1)
+
+	elseif canonical == "Mixer" then
+		mappedArchetype = "DumpTruck"
+		wheelR = 1.44
+		bodyCenterY = 2.18
+		local bodyW = 7.00
+		local bodyL = 19.60
+		local mixerOrange = customColor or Color3.fromRGB(214, 128, 34)
+
+		body = spawnPropPart("Body", Vector3.new(bodyW - 0.30, 1.66, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyGunmetalTrim(body)
+
+		local hood = spawnPropWedge("HoodSlope", Vector3.new(5.80, 1.02, 2.60), CFrame.new(0, 3.46, -8.10))
+		applyClearcoatFinish(hood, mixerOrange, "Gloss")
+		local cab = spawnPropPart("CabCore", Vector3.new(6.20, 2.86, 3.60), CFrame.new(0, 4.44, -4.95))
+		applyClearcoatFinish(cab, mixerOrange, "Gloss")
+		local ws = spawnPropWedge("Windshield", Vector3.new(5.68, 1.72, 1.24), CFrame.new(0, 5.10, -6.96))
+		applyStreetGlass(ws)
+		local cabGlass = spawnPropPart("SideGlassBand", Vector3.new(6.28, 1.42, 2.40), CFrame.new(0, 5.06, -4.85))
+		applyStreetGlass(cabGlass)
+		for _, sx in ipairs({ -1, 1 }) do
+			local mir = spawnPropPart("SideMirror" .. (if sx < 0 then "L" else "R"), Vector3.new(0.46, 0.64, 0.22), CFrame.new(sx * 3.36, 4.72, -6.20))
+			applyGunmetalTrim(mir)
+		end
+
+		roofTopY = 7.75
+		local drum = spawnPropPart(
+			"MixerDrum",
+			Vector3.new(10.20, 5.20, 5.20),
+			CFrame.new(0, 5.36, 2.85) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(0, 0, math.rad(13)),
+			Enum.PartType.Cylinder
+		)
+		applyClearcoatFinish(drum, Color3.fromRGB(218, 184, 58), "Metallic")
+
+		local drumRing = spawnPropPart(
+			"MixerDrumBand",
+			Vector3.new(1.40, 5.38, 5.38),
+			CFrame.new(0, 5.36, 2.85) * CFrame.Angles(0, math.rad(90), 0) * CFrame.Angles(0, 0, math.rad(13)),
+			Enum.PartType.Cylinder
+		)
+		applyClearcoatFinish(drumRing, mixerOrange, "Gloss")
+
+		local chute = spawnPropPart("DischargeChute", Vector3.new(1.50, 1.70, 2.20), CFrame.new(0, 4.78, 8.35))
+		Palette.applyWetMetal(chute)
+
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW, 0.84, 0.68), CFrame.new(0, 1.66, -bodyL * 0.5 - 0.20))
+		applyGunmetalTrim(fb)
+		addFrontFasciaDetailing(bodyW, 2.90, 0.84, 2.54, -bodyL * 0.5, 2.52, 1.12, 0.42, false)
+		local rb = spawnPropPart("RearBumper", Vector3.new(bodyW - 0.20, 0.68, 0.58), CFrame.new(0, 1.62, bodyL * 0.5 + 0.16))
+		applyGunmetalTrim(rb)
+		addSplitTaillights(bodyW, 2.48, 1.02, 0.48, bodyL * 0.5)
+
+		addGroundedWheelsAndWells(bodyW, -5.85, 5.65, wheelR, 6)
+
+	else
+		-- Contoured Passenger & Patrol Car Family: "Sedan", "Taxi", "PoliceCruiser", "SUV"
+		-- Eliminates 90-degree stacked cabin/trunk boxes via 15.5-deg inward tumblehome, domed RoofCrown,
+		-- cylindrical upper haunch fillets, fastback rear glass, and 3-piece wrap-around taillights!
+		local isSUV = (canonical == "SUV")
+		local isTaxi = (canonical == "Taxi")
+		local isPolice = (canonical == "PoliceCruiser")
+
+		mappedArchetype = if isSUV then "SUV" else "Sedan"
+		wheelR = if isSUV then 1.24 else 1.10
+		local bodyW = if isSUV then 6.18 else 5.68
+		local bodyL = if isSUV then 13.40 else 12.60
+		local lowerH = if isSUV then 1.56 else 1.38
+		bodyCenterY = wheelR + lowerH * 0.5 - 0.20
+		local beltY = bodyCenterY + lowerH * 0.5
+
+		local paintCol: Color3
+		local finishMode = "Metallic"
+		local rimStyleIdx = 1
+		if customColor then
+			paintCol = customColor
+		elseif isTaxi then
+			paintCol = Color3.fromRGB(218, 166, 36)
+			finishMode = "Gloss"
+			rimStyleIdx = 2
+		elseif isPolice then
+			paintCol = Color3.fromRGB(32, 37, 46)
+			finishMode = "Metallic"
+			rimStyleIdx = 6
+		elseif isSUV then
+			paintCol = Color3.fromRGB(54, 72, 88)
+			rimStyleIdx = 6
+		else
+			paintCol = Color3.fromRGB(142, 152, 168)
+		end
+
+		body = spawnPropPart("Body", Vector3.new(bodyW, lowerH, bodyL), CFrame.new(0, bodyCenterY, 0), nil, true)
+		applyClearcoatFinish(body, paintCol, finishMode)
+
+		-- Longitudinal cylindrical body-shoulder fillets along upper beltline (eliminates sharp rectangular trunk edges!)
+		local shoulderR = 0.26
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local hf = spawnPropPart(
+				"ShoulderFillet" .. sideTag,
+				Vector3.new(bodyL - 0.64, shoulderR * 2, shoulderR * 2),
+				CFrame.new(sx * (bodyW * 0.5 - shoulderR), beltY - shoulderR * 0.35, 0) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder
+			)
+			applyClearcoatFinish(hf, paintCol, finishMode)
+		end
+
+		-- Sloped hood wedge & sloped fastback rear trunk/tailgate deck
+		local hoodLen = if isSUV then 3.35 else 3.55
+		local hoodH = if isSUV then 0.38 else 0.32
+		local hood = spawnPropWedge(
+			"HoodSlope",
+			Vector3.new(bodyW - 0.44, hoodH, hoodLen),
+			CFrame.new(0, beltY + hoodH * 0.45, -bodyL * 0.5 + hoodLen * 0.5 + 0.14)
+		)
+		applyClearcoatFinish(hood, paintCol, finishMode)
+
+		local cabinH = if isSUV then 1.48 else 1.26
+		local cabinLen = if isSUV then 6.25 else 4.35
+		local cabinZ = if isSUV then 0.95 else 0.22
+		local wsLen = if isSUV then 1.85 else 1.95
+		local rgLen = if isSUV then 1.42 else 1.95
+
+		-- True 15.5-deg inward tumblehome side glass + narrowed 0.75*bodyW roof + domed ellipsoid RoofCrown!
+		local tumbleDeg = if isSUV then 14.0 else 16.0
+		local tumbleRad = math.rad(tumbleDeg)
+		local cabinBaseHalfW = bodyW * 0.46
+		local glassInwardX = math.sin(tumbleRad) * (cabinH * 0.5)
+		local roofW = math.min(bodyW * 0.75, (cabinBaseHalfW - math.sin(tumbleRad) * cabinH) * 2 + 0.14)
+
+		for _, sx in ipairs({ -1, 1 }) do
+			local sideTag = if sx < 0 then "L" else "R"
+			local sg = spawnPropPart(
+				"SideGlass" .. sideTag,
+				Vector3.new(0.14, cabinH / math.cos(tumbleRad), cabinLen),
+				CFrame.new(sx * (cabinBaseHalfW - glassInwardX), beltY + cabinH * 0.52, cabinZ)
+					* CFrame.Angles(0, 0, sx * tumbleRad)
+			)
+			applyStreetGlass(sg)
+
+			local mir = spawnPropPart(
+				"SideMirror" .. sideTag,
+				Vector3.new(0.44, 0.24, 0.30),
+				CFrame.new(sx * (bodyW * 0.5 + 0.18), beltY + 0.34, cabinZ - cabinLen * 0.42)
+					* CFrame.Angles(0, sx * math.rad(-16), 0)
+			)
+			applyClearcoatFinish(mir, paintCol, finishMode)
+			local mirGlass = spawnPropPart(
+				"SideMirrorGlass" .. sideTag,
+				Vector3.new(0.30, 0.16, 0.04),
+				CFrame.new(sx * (bodyW * 0.5 + 0.19), beltY + 0.34, cabinZ - cabinLen * 0.42 + 0.15)
+					* CFrame.Angles(0, sx * math.rad(-16), 0)
+			)
+			Palette.applyChrome(mirGlass)
+			mirGlass.Reflectance = 0.44
+		end
+
+		-- B-pillar window divider breaking up continuous side glass strip
+		local bPillar = spawnPropPart("BPillar", Vector3.new(cabinBaseHalfW * 2 - glassInwardX * 1.8, cabinH + 0.04, 0.24), CFrame.new(0, beltY + cabinH * 0.52, cabinZ))
+		applyGunmetalTrim(bPillar)
+
+		local avgGlassW = (cabinBaseHalfW * 2 + roofW) * 0.5 - 0.08
+		local ws = spawnPropWedge(
+			"Windshield",
+			Vector3.new(avgGlassW, cabinH, wsLen),
+			CFrame.new(0, beltY + cabinH * 0.52, cabinZ - cabinLen * 0.5 - wsLen * 0.46)
+		)
+		applyStreetGlass(ws)
+
+		local rg = spawnPropWedge(
+			"RearWindow",
+			Vector3.new(avgGlassW - 0.08, cabinH, rgLen),
+			CFrame.new(0, beltY + cabinH * 0.52, cabinZ + cabinLen * 0.5 + rgLen * 0.46)
+				* CFrame.Angles(0, math.rad(180), 0)
+		)
+		applyStreetGlass(rg)
+
+		local roofSlabY = beltY + cabinH + 0.06
+		local roofCrownH = 0.26
+		roofTopY = roofSlabY + roofCrownH * 0.65
+		local crown = spawnPropPart(
+			"RoofCrown",
+			Vector3.new(roofW + 0.08, roofCrownH, cabinLen + 0.36),
+			CFrame.new(0, roofSlabY + 0.04, cabinZ)
+		)
+		applyClearcoatFinish(crown, paintCol, finishMode)
+		local crownMesh = Instance.new("SpecialMesh")
+		crownMesh.MeshType = Enum.MeshType.Sphere
+		crownMesh.Parent = crown
+
+		if not isSUV then
+			local trunkLen = math.max(1.35, bodyL * 0.5 - (cabinZ + cabinLen * 0.5 + rgLen * 0.72))
+			local trunk = spawnPropWedge(
+				"TrunkSlope",
+				Vector3.new(bodyW - 0.52, 0.28, trunkLen),
+				CFrame.new(0, beltY + 0.14, bodyL * 0.5 - trunkLen * 0.5 - 0.10)
+					* CFrame.Angles(0, math.rad(180), 0)
+			)
+			applyClearcoatFinish(trunk, paintCol, finishMode)
+		else
+			-- Brushed alloy SUV roof rails
+			for _, sx in ipairs({ -1, 1 }) do
+				local rail = spawnPropPart(
+					"RoofRail" .. (if sx < 0 then "L" else "R"),
+					Vector3.new(0.14, 0.16, cabinLen - 0.40),
+					CFrame.new(sx * (roofW * 0.46), roofTopY + 0.06, cabinZ)
+				)
+				Palette.applyChrome(rail)
+			end
+		end
+
+		if isTaxi then
+			local domeBase = spawnPropPart("TaxiDomeMount", Vector3.new(1.74, 0.12, 0.80), CFrame.new(0, roofTopY + 0.04, cabinZ - 0.25))
+			applyGunmetalTrim(domeBase)
+			local dome = spawnPropPart("TaxiDome", Vector3.new(1.56, 0.34, 0.66), CFrame.new(0, roofTopY + 0.22, cabinZ - 0.25))
+			Palette.applyAmberSignal(dome)
+			local checker = spawnPropPart("TaxiTrimBand", Vector3.new(bodyW + 0.06, 0.22, 6.20), CFrame.new(0, bodyCenterY + 0.16, 0.10))
+			applyGunmetalTrim(checker)
+		elseif isPolice then
+			local doors = spawnPropPart("PatrolDoorContrast", Vector3.new(bodyW + 0.06, lowerH - 0.18, 4.90), CFrame.new(0, bodyCenterY + 0.04, 0.10))
+			applyClearcoatFinish(doors, Color3.fromRGB(232, 236, 242), "Gloss")
+			local pushBarL = spawnPropPart("PatrolPushBar", Vector3.new(0.24, 1.06, 0.48), CFrame.new(-0.96, bodyCenterY + 0.04, -bodyL * 0.5 - 0.36))
+			applyGunmetalTrim(pushBarL)
+			local pushBarR = spawnPropPart("PatrolPushBarR", Vector3.new(0.24, 1.06, 0.48), CFrame.new(0.96, bodyCenterY + 0.04, -bodyL * 0.5 - 0.36))
+			applyGunmetalTrim(pushBarR)
+			local pushCross = spawnPropPart("PatrolPushBarCross", Vector3.new(2.16, 0.20, 0.22), CFrame.new(0, bodyCenterY + 0.24, -bodyL * 0.5 - 0.52))
+			applyGunmetalTrim(pushCross)
+			addEmergencyLightbar(roofW * 0.94, roofTopY + 0.16, cabinZ - 0.15)
+		end
+
+		-- Sculpted front splitter bumper, recessed grille, split projector headlights, rear diffuser & smoked LED taillights
+		local fb = spawnPropPart("FrontBumper", Vector3.new(bodyW + 0.08, 0.54, 0.48), CFrame.new(0, wheelR * 0.78, -bodyL * 0.5 - 0.14))
+		applyGunmetalTrim(fb)
+		addFrontFasciaDetailing(bodyW, 2.38, 0.44, beltY - 0.28, -bodyL * 0.5, beltY - 0.24, 1.06, 0.30, not isPolice)
+
+		local rb = spawnPropPart("RearBumperDiffuser", Vector3.new(bodyW + 0.08, 0.58, 0.50), CFrame.new(0, wheelR * 0.80, bodyL * 0.5 + 0.14))
+		applyGunmetalTrim(rb)
+		local plateRecess = spawnPropPart("RearFasciaRecess", Vector3.new(bodyW - 0.46, 0.44, 0.14), CFrame.new(0, beltY - 0.26, bodyL * 0.5 + 0.01))
+		applyFasciaRecessLifted(plateRecess)
+		addSplitTaillights(bodyW, beltY - 0.22, 1.32, 0.32, bodyL * 0.5)
+		local tlBar = spawnPropPart("TaillightCenterBar", Vector3.new(bodyW - 1.60, 0.10, 0.16), CFrame.new(0, beltY - 0.14, bodyL * 0.5 + 0.04))
+		Palette.applyTaillight(tlBar)
+
+		local wb = bodyL * 0.31
+		addGroundedWheelsAndWells(bodyW, -wb, wb, wheelR, rimStyleIdx)
+	end
+
+	model.PrimaryPart = body
+	local partCount = 0
+	for _, child in ipairs(model:GetChildren()) do
+		if child:IsA("BasePart") then
+			partCount += 1
+			if child ~= body then
+				weldParts(body, child)
+			end
+		end
+	end
+
+	model:SetAttribute("StreetPropVehicle", true)
+	model:SetAttribute("StreetPropKind", canonical)
+	model:SetAttribute("VehicleType", mappedArchetype)
+	model:SetAttribute("WheelGroundOffset", bodyCenterY)
+	model:SetAttribute("BaseBottomOffset", bodyCenterY)
+	model:SetAttribute("RideClearance", bodyCenterY)
+	model:SetAttribute("WheelRadius", wheelR)
+	model:SetAttribute("RoofTopY", roofTopY - bodyCenterY)
+	model:SetAttribute("BodyPartCount", partCount)
+
+	return model
+end
 
 function VehicleCatalog.GetBaseSmashTier(vehicleType: string?): number
 	local resolved = VehicleCatalog.ResolveArchetypeId(vehicleType)
-	return BASE_SMASH_TIER_BY_CLASS[resolved] or 1
+	if GameConfig and type(GameConfig.GetVehicleSmashTier) == "function" then
+		local ok, gcTier = pcall(GameConfig.GetVehicleSmashTier, resolved)
+		if ok and type(gcTier) == "number" and gcTier >= 1 then
+			if (GameConfig.Vehicles and GameConfig.Vehicles[resolved])
+				or (GameConfig.RobuxVehicles and GameConfig.RobuxVehicles[resolved])
+			then
+				return math.clamp(math.floor(gcTier), 1, 6)
+			end
+		end
+	end
+	if GameConfig and GameConfig.RobuxVehicles and type(GameConfig.RobuxVehicles[resolved]) == "table" then
+		local rv = GameConfig.RobuxVehicles[resolved]
+		local rvTier = tonumber(rv.BaseSmashTier or rv.SmashTier or rv.Tier)
+		if rvTier and rvTier >= 1 then
+			return math.clamp(math.floor(rvTier), 1, 6)
+		end
+	end
+	local cfg = VehicleCatalog.Archetypes[resolved]
+	if cfg and cfg.BaseSmashTier then
+		return cfg.BaseSmashTier
+	end
+	return 1
 end
 
--- Alias for compatibility with other scripts
+function VehicleCatalog.getDisplayName(vehicleId: string?): string
+	if type(vehicleId) ~= "string" or vehicleId == "" then
+		return ""
+	end
+	local direct = VehicleCatalog.Archetypes[vehicleId]
+	if direct and direct.DisplayName then
+		return direct.DisplayName
+	end
+	if GameConfig and GameConfig.RobuxVehicles and type(GameConfig.RobuxVehicles[vehicleId]) == "table" then
+		local rvName = GameConfig.RobuxVehicles[vehicleId].DisplayName or GameConfig.RobuxVehicles[vehicleId].Name
+		if type(rvName) == "string" and rvName ~= "" then
+			return rvName
+		end
+	end
+	local resolved = VehicleCatalog.ResolveArchetypeId(vehicleId)
+	local cfg = VehicleCatalog.Archetypes[resolved]
+	if cfg and cfg.DisplayName and (resolved == vehicleId or vehicleId ~= "Unknown") then
+		if GameConfig and (
+			(GameConfig.Vehicles and GameConfig.Vehicles[vehicleId])
+			or (GameConfig.RobuxVehicles and GameConfig.RobuxVehicles[vehicleId])
+		) then
+			return cfg.DisplayName
+		end
+		if resolved ~= "Compact" or string.lower(vehicleId) == "compact" or string.lower(vehicleId) == "starter" then
+			return cfg.DisplayName
+		end
+	end
+	return vehicleId
+end
+
+function VehicleCatalog.getShortName(vehicleId: string?): string
+	if type(vehicleId) ~= "string" or vehicleId == "" then
+		return ""
+	end
+	local direct = VehicleCatalog.Archetypes[vehicleId]
+	if direct then
+		return direct.ShortDisplayName or direct.DisplayName or vehicleId
+	end
+	if GameConfig and GameConfig.RobuxVehicles and type(GameConfig.RobuxVehicles[vehicleId]) == "table" then
+		local rvShort = GameConfig.RobuxVehicles[vehicleId].ShortName or GameConfig.RobuxVehicles[vehicleId].ShortDisplayName
+		if type(rvShort) == "string" and rvShort ~= "" then
+			return rvShort
+		end
+	end
+	local resolved = VehicleCatalog.ResolveArchetypeId(vehicleId)
+	local cfg = VehicleCatalog.Archetypes[resolved]
+	if cfg then
+		if GameConfig and (
+			(GameConfig.Vehicles and GameConfig.Vehicles[vehicleId])
+			or (GameConfig.RobuxVehicles and GameConfig.RobuxVehicles[vehicleId])
+		) then
+			return cfg.ShortDisplayName or cfg.DisplayName or vehicleId
+		end
+		if resolved ~= "Compact" or string.lower(vehicleId) == "compact" or string.lower(vehicleId) == "starter" then
+			return cfg.ShortDisplayName or cfg.DisplayName or vehicleId
+		end
+	end
+	return vehicleId
+end
+
+-- Aliases for broad script compatibility
 VehicleCatalog.Build = VehicleCatalog.BuildVehicle
 VehicleCatalog.CreateVehicle = VehicleCatalog.BuildVehicle
 

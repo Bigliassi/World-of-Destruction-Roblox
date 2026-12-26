@@ -1,24 +1,45 @@
 --!strict
--- CameraAndFXController.client.luau
--- Dynamic speed-scaled chase camera, trauma 3D shake, police pursuit vignette,
--- compact offset 3D floating BillboardGui popups, low-arc 3D Smash Gold Coins
--- that erupt strictly from smashed objects into the lower front bumper without blocking view,
--- and crisp one-shot Casino & Material SFX (ZERO looped engine or drift sounds!).
+--[[
+	CameraAndFXController.client.luau
+	World of Destruction (Roblox)
 
-local Debris = game:GetService("Debris")
+	Single-Owner Dynamic Camera, FOV, Zero-Latency Impact Foley, 3D Popups & Magnetized Gold Coins:
+	  1. SOLE Owner of `cam.FieldOfView`:
+	     - Vehicle seated: mode base (`Chase = 70`, `Wide = 78`, `Hood = 72`) + speed surge + `IsBoosting` surge (+12),
+	       or 0.15s Tier-3+ kill-cam FOV punch (58).
+	     - Start Screen (`HomeMenuActive`): wide `76` FOV framing the Cyan HQ Safe Shelter Dome, flanking 3D Armory
+	       Booths, Armed Defender & Turret Car, invading Aliens ahead, and the Colossal Sky Alien Mothership.
+	     - On foot: smooth walk (`70`) <-> sprint (`76` when `IsSprinting == true` while moving) -- NEVER misclassifying
+	       on-foot sprinting/dodging (`speedMph > 8`) as driving!
+	  2. Explicit `cam.CameraType = Enum.CameraType.Scriptable` When Driving / HomeMenu:
+	     - Cleanly restores `Enum.CameraType.Custom` on foot.
+	     - Single `BindToRenderStep` pass (`Enum.RenderPriority.Camera.Value + 1`), running `runCameraAntiOcclusionPass()`
+	       ONLY ONCE per frame and NEVER fading the player's own `vehicleModel`!
+	     - Smoothly follows ramp pitch inclination, supports mouse right-drag / gamepad `Thumbstick2` orbit look-around
+	       with auto-recenter, and supports `[C]` cycling `Chase` -> `Wide Action` -> `Hood` camera modes!
+	  3. Zero-Latency Predicted Impact Hook & Punchy `WODClientSFXGroup` Audio:
+	     - Listens to `SoundService.WODClientPredictedImpact` (`BindableEvent` from `DestructionSmashClient`) to trigger
+	       instant frame-0 crunch audio (`Volume = 0.42..0.52`) + frame-0 camera trauma, deduplicating when
+	       `DestructionOccurred` confirms cash/coins from the server.
+	     - Displays crisp 3D `+$` floating popups even for first-session players (once past tutorial step 0).
+]]
+
+local CollectionService = game:GetService("CollectionService")
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- ==========================================
--- 1. SCREEN VIGNETTE FOR POLICE PURSUIT & IMPACTS
--- ==========================================
+--------------------------------------------------------------------------------
+-- 1. SCREEN VIGNETTE FOR POLICE PURSUIT, IMPACTS & CAMERA MODE TOAST
+--------------------------------------------------------------------------------
 local existingFxGui = playerGui:FindFirstChild("WorldOfDestructionFXGui")
 if existingFxGui then
 	existingFxGui:Destroy()
@@ -47,15 +68,54 @@ vignetteStroke.Parent = vignetteFrame
 local impactFlash = Instance.new("Frame")
 impactFlash.Name = "ImpactFlash"
 impactFlash.Size = UDim2.fromScale(1, 1)
-impactFlash.BackgroundColor3 = Color3.fromRGB(255, 200, 120)
+impactFlash.BackgroundColor3 = Color3.fromRGB(255, 205, 130)
 impactFlash.BackgroundTransparency = 1
 impactFlash.BorderSizePixel = 0
 impactFlash.Parent = fxGui
 
--- ==========================================
--- 2. CRISP ONE-SHOT CASINO & FOLEY SOUND ENGINE
---    (Zero looped engine hum or speed-up sound!)
--- ==========================================
+local camToast = Instance.new("TextLabel")
+camToast.Name = "CameraModeToast"
+camToast.Size = UDim2.fromOffset(210, 30)
+camToast.Position = UDim2.new(0.5, 0, 1, -94)
+camToast.AnchorPoint = Vector2.new(0.5, 1)
+camToast.BackgroundColor3 = Color3.fromRGB(12, 18, 30)
+camToast.BackgroundTransparency = 1
+camToast.BorderSizePixel = 0
+camToast.Font = Enum.Font.GothamBlack
+camToast.TextSize = 12
+camToast.TextColor3 = Color3.fromRGB(145, 225, 255)
+camToast.TextTransparency = 1
+camToast.TextStrokeTransparency = 1
+camToast.Text = ""
+camToast.Parent = fxGui
+do
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 8)
+	c.Parent = camToast
+end
+
+local camToastToken = 0
+local function showCameraModeToast(labelText: string)
+	camToastToken += 1
+	local myToken = camToastToken
+	camToast.Text = labelText
+	camToast.BackgroundTransparency = 0.14
+	camToast.TextTransparency = 0
+	camToast.TextStrokeTransparency = 0.4
+	task.delay(1.4, function()
+		if camToastToken == myToken then
+			TweenService:Create(camToast, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundTransparency = 1,
+				TextTransparency = 1,
+				TextStrokeTransparency = 1,
+			}):Play()
+		end
+	end)
+end
+
+--------------------------------------------------------------------------------
+-- 2. PUNCHY ONE-SHOT FOLEY & SOUND ENGINE (`WODClientSFXGroup` + `SFXVolume`)
+--------------------------------------------------------------------------------
 local sfxFolder = SoundService:FindFirstChild("WODClientSFX")
 if not sfxFolder then
 	sfxFolder = Instance.new("Folder")
@@ -63,17 +123,55 @@ if not sfxFolder then
 	sfxFolder.Parent = SoundService
 end
 
--- Clean up any legacy looped vehicle sounds if present
-for _, child in ipairs(sfxFolder:GetChildren()) do
-	if child:IsA("Sound") and (child.Looped or child.Name == "VehicleEnginePurr" or child.Name == "VehicleDriftSkid" or child.Name == "EngineHumLoop" or child.Name == "DriftTireLoop") then
-		child:Stop()
-		child:Destroy()
+local sfxGroup = SoundService:FindFirstChild("WODClientSFXGroup")
+if not (sfxGroup and sfxGroup:IsA("SoundGroup")) then
+	if sfxGroup then
+		sfxGroup:Destroy()
 	end
+	local created = Instance.new("SoundGroup")
+	created.Name = "WODClientSFXGroup"
+	created.Volume = 1
+	created.Parent = SoundService
+	sfxGroup = created
+end
+local sfxSoundGroup = sfxGroup :: SoundGroup
+
+local function syncSfxGroupVolume()
+	local v = tonumber(player:GetAttribute("SFXVolume"))
+	sfxSoundGroup.Volume = math.clamp(if v ~= nil then v else 1.0, 0, 1)
+end
+syncSfxGroupVolume()
+player:GetAttributeChangedSignal("SFXVolume"):Connect(syncSfxGroupVolume)
+
+local killCamMuffle = sfxSoundGroup:FindFirstChild("WODKillCamMuffle") :: EqualizerSoundEffect?
+if not killCamMuffle then
+	killCamMuffle = Instance.new("EqualizerSoundEffect")
+	killCamMuffle.Name = "WODKillCamMuffle"
+	killCamMuffle.LowGain = 4
+	killCamMuffle.MidGain = -8
+	killCamMuffle.HighGain = -18
+	killCamMuffle.Enabled = false
+	killCamMuffle.Parent = sfxSoundGroup
+end
+
+if player:GetAttribute("WODCameraMode") == nil then
+	player:SetAttribute("WODCameraMode", "Chase")
+end
+if player:GetAttribute("WODCabinCam") == nil then
+	player:SetAttribute("WODCabinCam", false)
+end
+if player:GetAttribute("OnFootCameraMode") == nil then
+	player:SetAttribute("OnFootCameraMode", "FirstPerson")
 end
 
 local lastImpactSoundAt = 0.0
 local lastCashSoundAt = 0.0
 local lastExplosionSoundAt = 0.0
+local lastClientPredictedSmashAt = -10.0
+local lastAlienFoleyAt = 0.0
+local lastUfoRicochetFoleyAt = 0.0
+local lastWeakpointCritFoleyAt = 0.0
+local lastUfoCrashEffectAt = -10.0
 local rollingComboCount = 0
 local lastComboTickAt = 0.0
 
@@ -97,7 +195,7 @@ local function spawnShapedLayer(params: {
 	sound.Name = params.name
 	sound.SoundId = params.soundId
 	sound.Looped = false
-	sound.Volume = params.volume * sfxScale
+	sound.Volume = params.volume
 	sound.PlaybackSpeed = math.max(0.35, params.speed)
 	if params.timePosition and params.timePosition > 0 then
 		sound.TimePosition = params.timePosition
@@ -117,6 +215,7 @@ local function spawnShapedLayer(params: {
 		ps.Parent = sound
 	end
 
+	sound.SoundGroup = sfxSoundGroup
 	sound.Parent = sfxFolder
 	sound:Play()
 
@@ -135,84 +234,88 @@ local function spawnShapedLayer(params: {
 	end)
 end
 
--- Soft, musical ascending Casino Coin Chime (electronicpingshort.wav at Volume = 0.16, pitch 1.0 -> 1.8)
 local function playCasinoCoinChime(pitchRatio: number?)
 	local now = os.clock()
-	if now - lastCashSoundAt < 0.045 then
+	if now - lastCashSoundAt < 0.032 then
 		return
 	end
 	lastCashSoundAt = now
 
-	if now - lastComboTickAt > 3.2 then
+	if now - lastComboTickAt > 2.6 then
 		rollingComboCount = 0
 	end
 	rollingComboCount += 1
 	lastComboTickAt = now
 
-	local speed: number
-	if pitchRatio ~= nil then
-		speed = math.clamp(1.0 + pitchRatio * 0.8, 1.0, 1.8)
-	else
-		local step = math.clamp((rollingComboCount - 1) / 10, 0, 1)
-		speed = 1.0 + step * 0.8
-	end
+	-- Escalating musical pitch chimes (`PlaybackSpeed = 1.00 -> 1.45`)
+	local ratio = if pitchRatio ~= nil
+		then math.clamp(pitchRatio, 0, 1)
+		else math.clamp((rollingComboCount - 1) / 9, 0, 1)
+	local speed = 1.00 + ratio * 0.45
 
 	spawnShapedLayer({
-		name = "CasinoCoinChime",
+		name = "CoinPickupChime",
 		soundId = "rbxasset://sounds/electronicpingshort.wav",
-		volume = 0.16,
+		volume = 0.24,
 		speed = speed,
-		maxDuration = 0.32,
-		lowGain = -10,
-		midGain = 3,
-		highGain = -4,
+		maxDuration = 0.30,
+		lowGain = -8,
+		midGain = 4,
+		highGain = -2,
 	})
 end
 
--- Crisp 3-note major chord Jackpot Slot Fanfare
-local function playJackpotSlotFanfare()
+local function playOverdriveFanfare()
 	local notes = { 1.0, 1.25, 1.5 }
 	for i, pitch in ipairs(notes) do
-		task.delay((i - 1) * 0.085, function()
+		task.delay((i - 1) * 0.08, function()
 			spawnShapedLayer({
-				name = "JackpotFanfare_" .. tostring(i),
+				name = "OverdriveFanfare_" .. tostring(i),
 				soundId = "rbxasset://sounds/electronicpingshort.wav",
-				volume = 0.20,
+				volume = 0.28,
 				speed = pitch,
 				maxDuration = 0.45,
-				lowGain = -8,
+				lowGain = -6,
 				midGain = 4,
-				highGain = -3,
+				highGain = -2,
 			})
 		end)
 	end
 end
 
-local function classifyPropSoundKind(propTypeRaw: any, isExplosion: boolean?): string
+local function classifyPropSoundKind(propTypeRaw: any, isExplosion: boolean?, materialFamily: any): string
 	local pType = typeof(propTypeRaw) == "string" and propTypeRaw or ""
 	local lower = string.lower(pType)
+	local family = string.lower(typeof(materialFamily) == "string" and materialFamily or "")
 
-	if lower == "explosivebarrel" or lower == "gaspump" or string.find(lower, "explosive") or string.find(lower, "gaspump") or string.find(lower, "tnt") then
+	if family == "explosion" or lower == "explosivebarrel" or lower == "gaspump" or string.find(lower, "explosive") or string.find(lower, "gaspump") or string.find(lower, "tnt") then
 		return "TrueExplosion"
 	end
 	if isExplosion == true and (pType == "" or lower == "explosion") then
 		return "TrueExplosion"
 	end
-	if lower == "firehydrant" or string.find(lower, "hydrant") then
+	if family == "hydrant" or lower == "firehydrant" or string.find(lower, "hydrant") then
 		return "HydrantBurst"
 	end
+	if family == "snow" then
+		return "SnowWhump"
+	elseif family == "wood" then
+		return "WoodSnap"
+	elseif family == "glass" then
+		return "GlassShatter"
+	elseif family == "metal" or family == "neon" or family == "concrete" then
+		return "MetalClatter"
+	end
+
+	if string.find(lower, "snow") then
+		return "SnowWhump"
+	end
 	if
-		lower == "crate"
-		or lower == "jackpotcrate"
-		or lower == "fence"
-		or lower == "bench"
-		or lower == "palmtree"
-		or string.find(lower, "wood")
+		string.find(lower, "wood")
 		or string.find(lower, "crate")
 		or string.find(lower, "fence")
 		or string.find(lower, "bench")
 		or string.find(lower, "tree")
-		or string.find(lower, "bush")
 		or string.find(lower, "stand")
 	then
 		return "WoodSnap"
@@ -224,120 +327,272 @@ local function playProceduralSound(kind: string, pitchVariance: number?)
 	local now = os.clock()
 	local jitter = (pitchVariance or 0.06) * (math.random() * 2 - 1)
 
-	-- Deduplicate physical impact sounds within a 0.12s window so events never stack
-	if kind == "WoodSnap" or kind == "MetalClatter" or kind == "HydrantBurst" or kind == "Impact" or kind == "HeavySmash" then
-		if now - lastImpactSoundAt < 0.12 then
+	if kind == "WoodSnap" or kind == "MetalClatter" or kind == "HydrantBurst" or kind == "Impact" or kind == "HeavySmash" or kind == "SnowWhump" or kind == "GlassShatter" then
+		if now - lastImpactSoundAt < 0.09 then
 			return
 		end
 		lastImpactSoundAt = now
 	end
 
 	if kind == "WoodSnap" or kind == "Impact" then
-		-- Subtle wooden snap at Volume = 0.18
 		spawnShapedLayer({
 			name = "WoodSnapCrack",
 			soundId = "rbxasset://sounds/snap.mp3",
-			volume = 0.18,
-			speed = 1.35 + jitter,
-			maxDuration = 0.22,
-			lowGain = -20,
-			midGain = 4,
-			highGain = 6,
+			volume = 0.44,
+			speed = 1.28 + jitter,
+			maxDuration = 0.24,
+			lowGain = -6,
+			midGain = 5,
+			highGain = 5,
 		})
 		spawnShapedLayer({
-			name = "WoodSnapClick",
-			soundId = "rbxasset://sounds/clickfast.wav",
-			volume = 0.16,
-			speed = 1.28 + jitter * 0.5,
-			maxDuration = 0.16,
-			lowGain = -20,
-			midGain = 4,
-			highGain = 6,
+			name = "WoodPunchBody",
+			soundId = "rbxasset://sounds/bass.mp3",
+			volume = 0.26,
+			speed = 1.15 + jitter * 0.4,
+			maxDuration = 0.18,
+			lowGain = 4,
+			midGain = 2,
+			highGain = -10,
 		})
 	elseif kind == "MetalClatter" or kind == "HeavySmash" then
-		-- Subtle metallic clatter at Volume = 0.18
 		spawnShapedLayer({
 			name = "MetalPrimaryHit",
 			soundId = "rbxasset://sounds/metal.ogg",
-			volume = 0.18,
-			speed = 1.15 + jitter,
-			maxDuration = 0.28,
-			lowGain = -18,
-			midGain = 3,
-			highGain = 8,
+			volume = 0.46,
+			speed = 1.08 + jitter,
+			maxDuration = 0.30,
+			lowGain = -4,
+			midGain = 4,
+			highGain = 6,
 		})
 		spawnShapedLayer({
-			name = "MetalClinkSwitch",
+			name = "MetalCrunchBody",
 			soundId = "rbxasset://sounds/switch.wav",
-			volume = 0.18,
-			speed = 1.15 + jitter,
+			volume = 0.34,
+			speed = 0.95 + jitter,
 			maxDuration = 0.22,
-			lowGain = -18,
-			midGain = 3,
-			highGain = 8,
-			pitchOctave = 1.12,
+			lowGain = 2,
+			midGain = 4,
+			highGain = 5,
 		})
 	elseif kind == "HydrantBurst" then
-		-- Subtle hydrant burst at Volume = 0.18
 		spawnShapedLayer({
 			name = "HydrantMetalTap",
-			soundId = "rbxasset://sounds/switch.wav",
-			volume = 0.18,
-			speed = 1.2 + jitter * 0.5,
-			maxDuration = 0.20,
-			lowGain = -18,
-			midGain = 3,
-			highGain = 8,
+			soundId = "rbxasset://sounds/metal.ogg",
+			volume = 0.42,
+			speed = 1.18 + jitter * 0.5,
+			maxDuration = 0.22,
+			lowGain = -6,
+			midGain = 4,
+			highGain = 6,
 		})
-		task.delay(0.03, function()
+		task.delay(0.02, function()
 			spawnShapedLayer({
 				name = "HydrantWaterSpray",
 				soundId = "rbxasset://sounds/action_swim.mp3",
-				volume = 0.18,
+				volume = 0.38,
 				speed = 1.1 + jitter * 0.3,
 				maxDuration = 0.65,
-				lowGain = -14,
-				midGain = 2,
-				highGain = 6,
+				lowGain = -8,
+				midGain = 3,
+				highGain = 5,
 			})
 		end)
+	elseif kind == "SnowWhump" then
+		spawnShapedLayer({
+			name = "SnowWhumpBass",
+			soundId = "rbxasset://sounds/bass.mp3",
+			volume = 0.36,
+			speed = 0.88 + jitter * 0.3,
+			maxDuration = 0.28,
+			lowGain = 5,
+			midGain = -2,
+			highGain = -10,
+		})
+	elseif kind == "GlassShatter" then
+		spawnShapedLayer({
+			name = "GlassTinkle",
+			soundId = "rbxasset://sounds/clickfast.wav",
+			volume = 0.38,
+			speed = 1.55 + jitter,
+			maxDuration = 0.20,
+			lowGain = -14,
+			midGain = 3,
+			highGain = 8,
+		})
+		spawnShapedLayer({
+			name = "GlassSnap",
+			soundId = "rbxasset://sounds/snap.mp3",
+			volume = 0.32,
+			speed = 1.45 + jitter * 0.5,
+			maxDuration = 0.18,
+			lowGain = -12,
+			midGain = 4,
+			highGain = 6,
+		})
 	elseif kind == "CashChime" then
 		playCasinoCoinChime(nil)
-	elseif kind == "LevelUp" or kind == "JackpotFanfare" then
-		playJackpotSlotFanfare()
-	elseif kind == "TrueExplosion" then
-		if now - lastExplosionSoundAt < 0.16 then
+	elseif kind == "LevelUp" or kind == "OverdriveFanfare" then
+		playOverdriveFanfare()
+	elseif kind == "AlienBioCrunch" then
+		if now - lastAlienFoleyAt < 0.08 then
+			return
+		end
+		lastAlienFoleyAt = now
+		spawnShapedLayer({
+			name = "AlienCarapaceCrack",
+			soundId = "rbxasset://sounds/snap.mp3",
+			volume = 0.44,
+			speed = 1.16 + jitter,
+			maxDuration = 0.22,
+			lowGain = -2,
+			midGain = 6,
+			highGain = 5,
+		})
+		spawnShapedLayer({
+			name = "AlienBioIchorBurst",
+			soundId = "rbxasset://sounds/action_swim.mp3",
+			volume = 0.36,
+			speed = 1.48 + jitter * 0.5,
+			maxDuration = 0.22,
+			lowGain = -6,
+			midGain = 4,
+			highGain = 6,
+		})
+		spawnShapedLayer({
+			name = "AlienBumperThud",
+			soundId = "rbxasset://sounds/bass.mp3",
+			volume = 0.36,
+			speed = 1.04 + jitter * 0.3,
+			maxDuration = 0.20,
+			lowGain = 5,
+			midGain = 2,
+			highGain = -8,
+		})
+	elseif kind == "AlienHeavyArmorSlam" then
+		if now - lastAlienFoleyAt < 0.09 then
+			return
+		end
+		lastAlienFoleyAt = now
+		spawnShapedLayer({
+			name = "GoliathArmorBassSlam",
+			soundId = "rbxasset://sounds/bass.mp3",
+			volume = 0.52,
+			speed = 0.72 + jitter * 0.3,
+			maxDuration = 0.38,
+			lowGain = 6,
+			midGain = 3,
+			highGain = -6,
+		})
+		spawnShapedLayer({
+			name = "GoliathChitinMetalClang",
+			soundId = "rbxasset://sounds/metal.ogg",
+			volume = 0.44,
+			speed = 0.84 + jitter * 0.4,
+			maxDuration = 0.32,
+			lowGain = 2,
+			midGain = 5,
+			highGain = 4,
+		})
+	elseif kind == "UFOHullRicochet" then
+		if now - lastUfoRicochetFoleyAt < 0.07 then
+			return
+		end
+		lastUfoRicochetFoleyAt = now
+		spawnShapedLayer({
+			name = "UFOMetallicHullPing",
+			soundId = "rbxasset://sounds/metal.ogg",
+			volume = 0.20,
+			speed = 1.62 + jitter * 1.2,
+			maxDuration = 0.16,
+			lowGain = -10,
+			midGain = 4,
+			highGain = 7,
+		})
+	elseif kind == "WeakpointCritPing" then
+		if now - lastWeakpointCritFoleyAt < 0.09 then
+			return
+		end
+		lastWeakpointCritFoleyAt = now
+		spawnShapedLayer({
+			name = "AlienReactorCoreRupture",
+			soundId = "rbxasset://sounds/electronicpingshort.wav",
+			volume = 0.19,
+			speed = 1.70 + jitter * 0.6,
+			maxDuration = 0.17,
+			lowGain = -8,
+			midGain = 5,
+			highGain = 6,
+		})
+	elseif kind == "UFOSaucerCrash" then
+		if now - lastExplosionSoundAt < 0.12 then
 			return
 		end
 		lastExplosionSoundAt = now
 		lastImpactSoundAt = now
-
+		spawnShapedLayer({
+			name = "UFOCrashHullCrunch",
+			soundId = "rbxasset://sounds/metal.ogg",
+			volume = 0.50,
+			speed = 0.74 + jitter * 0.3,
+			maxDuration = 0.52,
+			lowGain = 2,
+			midGain = 5,
+			highGain = 5,
+		})
+		spawnShapedLayer({
+			name = "UFOCrashCoreBlast",
+			soundId = "rbxasset://sounds/bass.mp3",
+			volume = 0.54,
+			speed = 0.58 + jitter * 0.25,
+			maxDuration = 0.66,
+			lowGain = 6,
+			midGain = 3,
+			highGain = -4,
+		})
+		spawnShapedLayer({
+			name = "UFOCrashPlasmaArc",
+			soundId = "rbxasset://sounds/electronicpingshort.wav",
+			volume = 0.26,
+			speed = 0.66 + jitter * 0.3,
+			maxDuration = 0.38,
+			lowGain = -4,
+			midGain = 4,
+			highGain = 4,
+		})
+	elseif kind == "TrueExplosion" then
+		if now - lastExplosionSoundAt < 0.14 then
+			return
+		end
+		lastExplosionSoundAt = now
+		lastImpactSoundAt = now
 		spawnShapedLayer({
 			name = "TrueExplosionPunch",
 			soundId = "rbxasset://sounds/bass.mp3",
-			volume = 0.32,
+			volume = 0.56,
 			speed = 0.62 + jitter * 0.3,
-			maxDuration = 0.65,
-			lowGain = 5,
-			midGain = 2,
-			highGain = -6,
+			maxDuration = 0.68,
+			lowGain = 6,
+			midGain = 3,
+			highGain = -4,
 		})
 		spawnShapedLayer({
 			name = "TrueExplosionDebris",
-			soundId = "rbxasset://sounds/switch.wav",
-			volume = 0.18,
-			speed = 0.75 + jitter * 0.3,
+			soundId = "rbxasset://sounds/metal.ogg",
+			volume = 0.36,
+			speed = 0.78 + jitter * 0.3,
 			maxDuration = 0.38,
-			lowGain = -6,
+			lowGain = -4,
 			midGain = 4,
-			highGain = 4,
+			highGain = 5,
 		})
 	end
 end
 
--- ==========================================
--- 3. 3D FLOATING BILLBOARD POPUPS (COMPACT, OFFSET & NON-BLOCKING)
--- ==========================================
+--------------------------------------------------------------------------------
+-- 3. 3D FLOATING BILLBOARD POPUPS & LOW-ARC MAGNETIZED GOLD COINS
+--------------------------------------------------------------------------------
 local popupContainer = Workspace:FindFirstChild("WODFloatingPopups")
 if not popupContainer then
 	popupContainer = Instance.new("Folder")
@@ -359,8 +614,8 @@ local function spawn3DPopup(worldPos: Vector3, headline: string, subtext: string
 
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "ImpactBillboard"
-	bb.Size = UDim2.fromOffset(92, 26)
-	bb.StudsOffset = Vector3.new(2.5, 1.8, 0)
+	bb.Size = UDim2.fromOffset(96, 28)
+	bb.StudsOffset = Vector3.new(2.4, 1.8, 0)
 	bb.AlwaysOnTop = false
 	bb.MaxDistance = 160
 	bb.Parent = anchor
@@ -390,7 +645,7 @@ local function spawn3DPopup(worldPos: Vector3, headline: string, subtext: string
 	end
 
 	TweenService:Create(bb, TweenInfo.new(0.65, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
-		StudsOffset = Vector3.new(2.8, 3.2, 0),
+		StudsOffset = Vector3.new(2.7, 3.3, 0),
 	}):Play()
 	TweenService:Create(mainLabel, TweenInfo.new(0.65, Enum.EasingStyle.Linear), {
 		TextTransparency = 1,
@@ -408,51 +663,107 @@ local function spawn3DPopup(worldPos: Vector3, headline: string, subtext: string
 	end)
 end
 
--- ==========================================
--- 3B. LOW-ARC 3D GOLD COINS FROM SMASHED OBJECTS ONLY
---     (Never spawns coins on empty road and never blocks camera view!)
--- ==========================================
-local flyingCoinsFolder = Workspace:FindFirstChild("WODFlyingCoins")
-if existingFxGui and flyingCoinsFolder then
-	flyingCoinsFolder:ClearAllChildren()
+-- Pre-Allocated 60-FPS Pooled 3D Gold Magnet Coins (`Anchored = true, CanCollide = false`, Quadratic Bezier -> Car Roof in 0.45s!)
+for _, legacyCoinFolderName in ipairs({ "WODFlyingCoins", "WODClientMagnetCoins" }) do
+	local oldF = Workspace:FindFirstChild(legacyCoinFolderName)
+	if oldF then
+		oldF:Destroy()
+	end
 end
-if not flyingCoinsFolder then
-	flyingCoinsFolder = Instance.new("Folder")
-	flyingCoinsFolder.Name = "WODFlyingCoins"
-	flyingCoinsFolder.Parent = Workspace
+
+local flyingCoinsFolder = Instance.new("Folder")
+flyingCoinsFolder.Name = "WODClientMagnetCoins"
+flyingCoinsFolder.Parent = Workspace
+
+local COIN_POOL_SIZE = 48
+local PARKED_COIN_CF = CFrame.new(0, -600, 0)
+local coinPartPool: { Part } = {}
+
+for idx = 1, COIN_POOL_SIZE do
+	local coin = Instance.new("Part")
+	coin.Name = "PooledGoldCoin_" .. tostring(idx)
+	coin.Shape = Enum.PartType.Cylinder
+	coin.Size = Vector3.new(0.22, 1.04, 1.04)
+	coin.Color = Color3.fromRGB(255, 208, 36)
+	coin.Material = Enum.Material.Metal
+	coin.Reflectance = 0.42
+	coin.TopSurface = Enum.SurfaceType.Smooth
+	coin.BottomSurface = Enum.SurfaceType.Smooth
+	coin.Anchored = true
+	coin.CanCollide = false
+	coin.CanQuery = false
+	coin.CanTouch = false
+	coin.CastShadow = false
+	coin.Transparency = 1
+	coin.CFrame = PARKED_COIN_CF
+	coin.Parent = flyingCoinsFolder
+	table.insert(coinPartPool, coin)
 end
+
+-- Reusable Roof Gold Flash Light + Highlight (zero per-coin instance churn!)
+local roofFlashHost = Instance.new("Part")
+roofFlashHost.Name = "CoinRoofFlashHost"
+roofFlashHost.Shape = Enum.PartType.Ball
+roofFlashHost.Size = Vector3.new(1.3, 1.3, 1.3)
+roofFlashHost.Color = Color3.fromRGB(255, 224, 72)
+roofFlashHost.Material = Enum.Material.SmoothPlastic
+roofFlashHost.Anchored = true
+roofFlashHost.CanCollide = false
+roofFlashHost.CanQuery = false
+roofFlashHost.CanTouch = false
+roofFlashHost.CastShadow = false
+roofFlashHost.Transparency = 1
+roofFlashHost.CFrame = PARKED_COIN_CF
+roofFlashHost.Parent = flyingCoinsFolder
+
+local roofFlashLight = Instance.new("PointLight")
+roofFlashLight.Color = Color3.fromRGB(255, 214, 64)
+roofFlashLight.Range = 13
+roofFlashLight.Brightness = 0
+roofFlashLight.Shadows = false
+roofFlashLight.Parent = roofFlashHost
+
+local carGoldHighlight = Instance.new("Highlight")
+carGoldHighlight.Name = "WODCarCoinFlash"
+carGoldHighlight.DepthMode = Enum.HighlightDepthMode.Occluded
+carGoldHighlight.FillColor = Color3.fromRGB(255, 212, 48)
+carGoldHighlight.OutlineColor = Color3.fromRGB(255, 244, 152)
+carGoldHighlight.FillTransparency = 1
+carGoldHighlight.OutlineTransparency = 1
+carGoldHighlight.Enabled = false
+carGoldHighlight.Parent = fxGui
+
+local carGoldFlashTimer = 0.0
+local lastHudCoinPulseAt = 0.0
 
 type ActiveFlyingCoin = {
 	part: Part,
-	startPos: Vector3,
-	apexPos: Vector3,
+	p0: Vector3,
+	p1: Vector3,
 	elapsed: number,
-	arcDuration: number,
-	homingDuration: number,
-	delayBeforeHoming: number,
+	staggerDelay: number,
+	duration: number,
 	spinSpeed: number,
 	spinPhase: number,
 	coinIndex: number,
 	totalCoins: number,
-	cashPerCoin: number,
 }
-
 local activeFlyingCoins: { ActiveFlyingCoin } = {}
 
-local function getPlayerBumperTargetPosition(): Vector3
-	local char = player.Character
-	if not char then
-		return Vector3.new(0, 1.5, 0)
+local function acquirePooledCoin(): Part?
+	local n = #coinPartPool
+	if n == 0 then
+		return nil
 	end
-	local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if root then
-		return root.Position - Vector3.new(0, 1.4, 0)
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.SeatPart then
-		return hum.SeatPart.Position - Vector3.new(0, 1.4, 0)
-	end
-	return Vector3.new(0, 1.5, 0)
+	local p = coinPartPool[n]
+	coinPartPool[n] = nil
+	return p
+end
+
+local function releasePooledCoin(coin: Part)
+	coin.Transparency = 1
+	coin.CFrame = PARKED_COIN_CF
+	table.insert(coinPartPool, coin)
 end
 
 local function getPlayerCenterPosition(): Vector3
@@ -469,107 +780,631 @@ local function getPlayerCenterPosition(): Vector3
 		return hum.SeatPart.Position
 	end
 	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if hrp then
-		return hrp.Position
-	end
-	return Vector3.new(0, 4, 0)
+	return if hrp then hrp.Position else Vector3.new(0, 4, 0)
 end
 
-local function spawnCoinArrivalSparkle(pos: Vector3)
-	local sparkAnchor = Instance.new("Part")
-	sparkAnchor.Name = "CoinSparkle"
-	sparkAnchor.Shape = Enum.PartType.Ball
-	sparkAnchor.Size = Vector3.new(0.45, 0.45, 0.45)
-	sparkAnchor.Position = pos + Vector3.new((math.random() - 0.5) * 1.2, 0.2, (math.random() - 0.5) * 1.2)
-	sparkAnchor.Color = Color3.fromRGB(255, 210, 40)
-	sparkAnchor.Material = Enum.Material.Metal
-	sparkAnchor.Reflectance = 0.35
-	sparkAnchor.Transparency = 0.25
-	sparkAnchor.Anchored = true
-	sparkAnchor.CanCollide = false
-	sparkAnchor.CanQuery = false
-	sparkAnchor.CanTouch = false
-	sparkAnchor.Parent = flyingCoinsFolder
-
-	TweenService:Create(sparkAnchor, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(1.1, 1.1, 1.1),
-		Transparency = 1,
-	}):Play()
-	Debris:AddItem(sparkAnchor, 0.20)
+local function getPlayerCarRoofPosition(vehicleRoot: BasePart?, vehicleModel: Model?, fallbackRoot: BasePart?): Vector3
+	if vehicleRoot then
+		local roofTopY = if vehicleModel then tonumber(vehicleModel:GetAttribute("RoofTopY")) else nil
+		local lift = if roofTopY then math.clamp(roofTopY, 1.8, 7.5) else (vehicleRoot.Size.Y * 0.5 + 1.85)
+		return (vehicleRoot.CFrame * CFrame.new(0, lift, 0)).Position
+	end
+	if fallbackRoot then
+		return fallbackRoot.Position + Vector3.new(0, 2.2, 0)
+	end
+	return Vector3.new(0, 3.5, 0)
 end
 
-local function spawnMagnetizedGoldCoins(originPos: Vector3, totalCash: number, desiredCount: number?)
-	-- Cap total simultaneous flying coins for crisp 60fps performance
-	if #activeFlyingCoins > 36 then
-		return
+local function triggerCarRoofGoldFlash(roofPos: Vector3, vehicleModel: Model?)
+	carGoldFlashTimer = 0.14
+	roofFlashHost.Position = roofPos
+	roofFlashHost.Size = Vector3.new(1.5, 1.5, 1.5)
+	roofFlashHost.Transparency = 0.35
+	roofFlashLight.Brightness = 2.2
+
+	if vehicleModel then
+		carGoldHighlight.Adornee = vehicleModel
+		carGoldHighlight.FillTransparency = 0.68
+		carGoldHighlight.OutlineTransparency = 0.38
+		carGoldHighlight.Enabled = true
 	end
 
-	local count = math.clamp(desiredCount or math.random(5, 9), 5, 9)
-	local perCoinCash = math.max(5, math.floor(totalCash / count))
+	local now = os.clock()
+	if now - lastHudCoinPulseAt >= 0.075 then
+		lastHudCoinPulseAt = now
+		player:SetAttribute("WODCoinAbsorbedPulse", now)
+	end
+end
+
+local function spawnMagnetizedGoldCoins(
+	originPos: Vector3,
+	_totalCash: number,
+	desiredCount: number?,
+	allowSmallCount: boolean?,
+	isCritBurst: boolean?
+)
+	local rawCount = desiredCount or math.random(5, 8)
+	local minCoins = if allowSmallCount == true then 1 else 4
+	local count = math.clamp(math.floor(rawCount), minCoins, 12)
+	local carRoofNow = getPlayerCenterPosition() + Vector3.new(0, 2.4, 0)
+	local toCar = carRoofNow - originPos
+	local midBias = if toCar.Magnitude > 2 then toCar * 0.32 else Vector3.zero
+	local critBoostY = if isCritBurst == true then 1.6 else 0.0
+	local critSpreadBoost = if isCritBurst == true then 0.8 else 0.0
 
 	for i = 1, count do
-		local coin = Instance.new("Part")
-		coin.Name = "FlyingGoldCoin"
-		coin.Shape = Enum.PartType.Cylinder
-		coin.Size = Vector3.new(0.16, 0.78, 0.78)
-		coin.Color = Color3.fromRGB(255, 210, 40)
-		coin.Material = Enum.Material.Metal
-		coin.Reflectance = 0.35
-		coin.TopSurface = Enum.SurfaceType.Smooth
-		coin.BottomSurface = Enum.SurfaceType.Smooth
-		coin.Anchored = true
-		coin.CanCollide = false
-		coin.CanQuery = false
-		coin.CanTouch = false
-		coin.Position = originPos + Vector3.new(0, 0.6, 0)
-		coin.Parent = flyingCoinsFolder
+		local coin = acquirePooledCoin()
+		if not coin then
+			break
+		end
 
-		-- Fountain outward and LOW (peak height = +1.4 to +2.4 studs above ground — well BELOW car roof and camera line-of-sight!)
-		local angle = (i / count) * math.pi * 2 + (math.random() - 0.5) * 0.45
-		local radius = 2.0 + math.random() * 2.8
-		local peakHeight = 1.4 + math.random() * 1.0
-		local apexPos = originPos + Vector3.new(math.cos(angle) * radius, peakHeight, math.sin(angle) * radius)
+		local startPos = originPos + Vector3.new(0, 0.85, 0)
+		local angle = (i / math.max(1, count)) * math.pi * 2 + (math.random() - 0.5) * 0.5
+		local spreadRadius = 2.2 + critSpreadBoost + math.random() * 3.0
+		local fountainApexY = 5.6 + critBoostY + math.random() * 3.2
+		-- Quadratic Bezier Control Point P1: pops high upward in a fountain arc toward the car!
+		local controlP1 = startPos
+			+ Vector3.new(math.cos(angle) * spreadRadius, fountainApexY, math.sin(angle) * spreadRadius)
+			+ Vector3.new(midBias.X, 0, midBias.Z)
+
+		coin.Transparency = 0
+		coin.CFrame = CFrame.new(startPos)
 
 		table.insert(activeFlyingCoins, {
 			part = coin,
-			startPos = originPos + Vector3.new(0, 0.6, 0),
-			apexPos = apexPos,
+			p0 = startPos,
+			p1 = controlP1,
 			elapsed = 0,
-			arcDuration = 0.22,
-			homingDuration = 0.32,
-			delayBeforeHoming = (i - 1) * 0.015,
-			spinSpeed = 14 + math.random() * 6,
+			staggerDelay = (i - 1) * 0.018,
+			duration = 0.45,
+			spinSpeed = 16 + math.random() * 6,
 			spinPhase = math.random() * math.pi * 2,
 			coinIndex = i,
 			totalCoins = count,
-			cashPerCoin = perCoinCash,
 		})
 	end
 end
 
--- ==========================================
--- 4. TRAUMA CAMERA SHAKE & IMPACT FLASH
--- ==========================================
+task.spawn(function()
+	local coinFolder = Workspace:WaitForChild("WoDDriveCoins", 30)
+	if not coinFolder then
+		return
+	end
+	local function watchDriveCoin(coin: Instance)
+		if not coin:IsA("BasePart") or tonumber(coin:GetAttribute("DriveCoinOwner")) ~= player.UserId then
+			return
+		end
+		local conn: RBXScriptConnection
+		conn = coin:GetAttributeChangedSignal("PickedUp"):Connect(function()
+			if coin:GetAttribute("PickedUp") == true then
+				conn:Disconnect()
+				local value = tonumber(coin:GetAttribute("DriveCoinValue")) or 8
+				spawnMagnetizedGoldCoins(coin.Position - Vector3.new(0, 0.4, 0), value, 2, true)
+			end
+		end)
+	end
+	for _, c in ipairs(coinFolder:GetChildren()) do
+		watchDriveCoin(c)
+	end
+	coinFolder.ChildAdded:Connect(watchDriveCoin)
+end)
+
+--------------------------------------------------------------------------------
+-- 4. TRAUMA SHAKE, 3D DIRECTIONAL SPRING-DAMPER CAMERA KICK & FOLEY HOOKS
+--------------------------------------------------------------------------------
 local trauma = 0.0
 local currentFov = 70.0
 local lastSpeed = 0.0
 local noiseClock = 0.0
+local lastKillPunchAt = -10.0
+local killPunchUntil = 0.0
+local KILL_PUNCH_FOV = 58
+local KILL_PUNCH_DURATION = 0.15
+local KILL_PUNCH_COOLDOWN = 2.0
+
+-- Wave 13: 3D Directional Spring-Damper Camera Kick State (camera-local translation + roll; zero LookVector fight!)
+local camKickOffset = Vector3.zero
+local camKickVel = Vector3.zero
+local camRollKick = 0.0
+local camRollVel = 0.0
+local CAM_KICK_OMEGA = 26.0
+local CAM_KICK_ZETA = 0.84
+local CAM_ROLL_OMEGA = 24.0
+local CAM_ROLL_ZETA = 0.80
+local CAM_KICK_IMPULSE_GAIN = CAM_KICK_OMEGA * 2.48
+local CAM_ROLL_IMPULSE_GAIN = CAM_ROLL_OMEGA * 2.44
+local camRollAlternateSign = 1
+
+-- Wave 15: Tactical FPS Strafe/Dash Roll, 0.18s Directional Monster Hit Flinch, & Goliath Footstep Micro-Tremor
+local currentStrafeRollRad = 0.0
+local currentEvadeFovBoost = 0.0
+
+local MONSTER_HIT_FLINCH_DURATION = 0.18
+local monsterHitFlinchStartAt = -10.0
+local monsterHitFlinchWorldDir = Vector3.new(0, 0.2, 1)
+local lastHandledPlayerHitClock = -1.0
+
+local stompTremorY = 0.0
+local stompTremorVelY = 0.0
+local STOMP_TREMOR_OMEGA = 15.5
+local STOMP_TREMOR_ZETA = 0.52
+local STOMP_TREMOR_MAX_STUDS = 0.09
+local lastHandledStompTriggerAt = -10.0
+
+local function isCurrentlySeatedInVehicle(): boolean
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	return (hum ~= nil and (hum.Sit == true or hum.SeatPart ~= nil))
+		or (player:GetAttribute("IsDriving") == true)
+		or (player:GetAttribute("InVehicle") == true)
+end
+
+local function getEffectiveImpactShakeScale(): (boolean, number)
+	if player:GetAttribute("ImpactShakeEnabled") == false then
+		return false, 0.0
+	end
+	local rawScale = player:GetAttribute("CameraShakeScale")
+	local scale = if rawScale ~= nil then (tonumber(rawScale) or 1.0) else 1.0
+	if scale <= 0.05 then
+		return false, 0.0
+	end
+	return true, math.clamp(scale, 0.0, 1.5)
+end
+
+local function stepStompTremorSpring(dt: number)
+	if isCurrentlySeatedInVehicle() then
+		stompTremorY = 0.0
+		stompTremorVelY = 0.0
+		return
+	end
+	if math.abs(stompTremorY) < 0.0001 and math.abs(stompTremorVelY) < 0.0008 then
+		stompTremorY = 0.0
+		stompTremorVelY = 0.0
+		return
+	end
+	local substeps = math.clamp(math.ceil(dt / (1 / 120)), 1, 6)
+	local h = dt / substeps
+	local stiff = STOMP_TREMOR_OMEGA * STOMP_TREMOR_OMEGA
+	local damp = 2.0 * STOMP_TREMOR_ZETA * STOMP_TREMOR_OMEGA
+	for _ = 1, substeps do
+		local acc = -stompTremorY * stiff - stompTremorVelY * damp
+		stompTremorVelY += acc * h
+		stompTremorY += stompTremorVelY * h
+	end
+	stompTremorY = math.clamp(stompTremorY, -STOMP_TREMOR_MAX_STUDS, STOMP_TREMOR_MAX_STUDS)
+end
+
+local function triggerMonsterStompTremor(rawAmp: any)
+	if isCurrentlySeatedInVehicle() then
+		stompTremorY = 0.0
+		stompTremorVelY = 0.0
+		return
+	end
+	local shakeEnabled, _ = getEffectiveImpactShakeScale()
+	if not shakeEnabled then
+		return
+	end
+	local now = os.clock()
+	if (now - lastHandledStompTriggerAt) < 0.04 then
+		return
+	end
+	lastHandledStompTriggerAt = now
+
+	local ampNum = tonumber(rawAmp) or 0.65
+	if ampNum <= 0 then
+		return
+	end
+	-- Support both normalized 0..1 amplitude AND direct <= 0.09 stud amplitude while strictly capping <= 0.09 studs
+	local peakStuds = if ampNum > 0.12
+		then math.clamp(ampNum, 0.15, 1.0) * 0.085
+		else math.clamp(ampNum, 0.015, STOMP_TREMOR_MAX_STUDS)
+	stompTremorVelY = math.clamp(
+		stompTremorVelY - peakStuds * (STOMP_TREMOR_OMEGA * 2.30),
+		-2.4,
+		2.4
+	)
+end
+
+local function onPlayerMonsterHitClockChanged()
+	local hitClock = tonumber(player:GetAttribute("LastHitClock"))
+	if not hitClock or hitClock <= 0 or hitClock == lastHandledPlayerHitClock then
+		return
+	end
+	lastHandledPlayerHitClock = hitClock
+
+	local pPos = getPlayerCenterPosition()
+	local fromPos = player:GetAttribute("LastHitFromWorldPos")
+	local awayWorld: Vector3
+	if typeof(fromPos) == "Vector3" then
+		local flatAway = Vector3.new(pPos.X - fromPos.X, 0, pPos.Z - fromPos.Z)
+		awayWorld = if flatAway.Magnitude > 0.05
+			then (flatAway.Unit + Vector3.new(0, 0.22, 0)).Unit
+			else Vector3.new(0, 0.24, 1).Unit
+	else
+		local camNow = Workspace.CurrentCamera
+		local back = if camNow then -camNow.CFrame.LookVector else Vector3.new(0, 0, 1)
+		local flatBack = Vector3.new(back.X, 0, back.Z)
+		awayWorld = if flatBack.Magnitude > 0.05
+			then (flatBack.Unit + Vector3.new(0, 0.22, 0)).Unit
+			else Vector3.new(0, 0.24, 1).Unit
+	end
+
+	monsterHitFlinchWorldDir = awayWorld
+	monsterHitFlinchStartAt = os.clock()
+
+	-- Crisp low-end tactical hit thud routed through WODClientSFXGroup
+	spawnShapedLayer({
+		name = "MonsterHitFlinchThud",
+		soundId = "rbxasset://sounds/bass.mp3",
+		volume = 0.34,
+		speed = 1.12,
+		maxDuration = 0.19,
+		lowGain = 5,
+		midGain = 3,
+		highGain = -8,
+	})
+end
+
+lastHandledPlayerHitClock = tonumber(player:GetAttribute("LastHitClock")) or -1.0
+player:GetAttributeChangedSignal("LastHitClock"):Connect(onPlayerMonsterHitClockChanged)
+
+player:GetAttributeChangedSignal("MonsterStompTremorClock"):Connect(function()
+	if tonumber(player:GetAttribute("MonsterStompTremorClock")) then
+		triggerMonsterStompTremor(
+			player:GetAttribute("MonsterStompTremorAmp") or Workspace:GetAttribute("MonsterStompTremorAmp")
+		)
+	end
+end)
+Workspace:GetAttributeChangedSignal("MonsterStompTremorClock"):Connect(function()
+	if tonumber(Workspace:GetAttribute("MonsterStompTremorClock")) then
+		triggerMonsterStompTremor(
+			Workspace:GetAttribute("MonsterStompTremorAmp") or player:GetAttribute("MonsterStompTremorAmp")
+		)
+	end
+end)
+
+local WEAPON_RECOIL_KICK_STUDS: { [string]: number } = {
+	StarterBlaster = 0.05,
+	PulseRifle = 0.05,
+	LaserMinigun = 0.045,
+	CryoBeam = 0.055,
+	TeslaCaster = 0.11,
+	ScatterShotgun = 0.22,
+	HeavyPlasmaCannon = 0.22,
+	QuantumRailgun = 0.22,
+	NovaLauncher = 0.24,
+	OmegaDisruptor = 0.22,
+}
+
+local function addDirectionalCameraKick(
+	dirVec: Vector3,
+	peakStuds: number,
+	rollPeakDeg: number,
+	isWorldSpace: boolean
+)
+	local cam = Workspace.CurrentCamera
+	local localDir: Vector3
+	if isWorldSpace and cam then
+		local converted = cam.CFrame:VectorToObjectSpace(dirVec)
+		localDir = if converted.Magnitude > 0.001 then converted.Unit else Vector3.new(0, 0, 1)
+	else
+		localDir = if dirVec.Magnitude > 0.001 then dirVec.Unit else Vector3.new(0, 0, 1)
+	end
+
+	camKickVel += localDir * (peakStuds * CAM_KICK_IMPULSE_GAIN)
+	if camKickVel.Magnitude > 38.0 then
+		camKickVel = camKickVel.Unit * 38.0
+	end
+
+	if math.abs(rollPeakDeg) > 0.01 then
+		local signedDeg = rollPeakDeg
+		if math.abs(localDir.X) > 0.12 then
+			signedDeg = math.abs(rollPeakDeg) * (if localDir.X >= 0 then 1 else -1)
+		else
+			camRollAlternateSign = -camRollAlternateSign
+			signedDeg = math.abs(rollPeakDeg) * camRollAlternateSign
+		end
+		camRollVel = math.clamp(
+			camRollVel + math.rad(signedDeg) * CAM_ROLL_IMPULSE_GAIN,
+			-math.rad(145),
+			math.rad(145)
+		)
+	end
+end
+
+local function stepDirectionalCameraKickSpring(dt: number)
+	if
+		camKickOffset.Magnitude < 0.0002
+		and camKickVel.Magnitude < 0.002
+		and math.abs(camRollKick) < 0.0001
+		and math.abs(camRollVel) < 0.001
+	then
+		camKickOffset = Vector3.zero
+		camKickVel = Vector3.zero
+		camRollKick = 0.0
+		camRollVel = 0.0
+		return
+	end
+
+	local substeps = math.clamp(math.ceil(dt / (1 / 120)), 1, 8)
+	local h = dt / substeps
+	local kStiff = CAM_KICK_OMEGA * CAM_KICK_OMEGA
+	local kDamp = 2.0 * CAM_KICK_ZETA * CAM_KICK_OMEGA
+	local rStiff = CAM_ROLL_OMEGA * CAM_ROLL_OMEGA
+	local rDamp = 2.0 * CAM_ROLL_ZETA * CAM_ROLL_OMEGA
+
+	for _ = 1, substeps do
+		local accel = -camKickOffset * kStiff - camKickVel * kDamp
+		camKickVel += accel * h
+		camKickOffset += camKickVel * h
+
+		local rAccel = -camRollKick * rStiff - camRollVel * rDamp
+		camRollVel += rAccel * h
+		camRollKick += camRollVel * h
+	end
+
+	if camKickOffset.Magnitude > 1.15 then
+		camKickOffset = camKickOffset.Unit * 1.15
+	end
+	camRollKick = math.clamp(camRollKick, -math.rad(5.5), math.rad(5.5))
+end
 
 local function addCameraTrauma(amount: number, flashAlpha: number?)
 	trauma = math.clamp(trauma + amount, 0, 1.0)
 	if flashAlpha and flashAlpha > 0 then
-		impactFlash.BackgroundTransparency = math.clamp(1 - flashAlpha, 0.45, 0.95)
-		TweenService:Create(impactFlash, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		impactFlash.BackgroundTransparency = math.clamp(1 - flashAlpha, 0.48, 0.95)
+		TweenService:Create(impactFlash, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			BackgroundTransparency = 1,
 		}):Play()
 	end
 end
 
--- ==========================================
--- 5. REMOTE & ATTRIBUTE LISTENERS
--- ==========================================
+local function triggerNearbyUfoStreetCrashKickAndFoley(crashPos: Vector3)
+	local now = os.clock()
+	if (now - lastUfoCrashEffectAt) < 0.24 then
+		return
+	end
+	local pPos = getPlayerCenterPosition()
+	local toPlayer = pPos - crashPos
+	local dist = toPlayer.Magnitude
+	if dist > 155 then
+		return
+	end
+	lastUfoCrashEffectAt = now
+
+	local atten = math.clamp(1.0 - (dist / 155), 0.24, 1.0)
+	local blastDir = if dist > 0.5
+		then (toPlayer.Unit + Vector3.new(0, -0.34, 0)).Unit
+		else Vector3.new(0, -0.45, 0.89)
+	local kickStuds = 0.24 + 0.36 * atten
+	local rollDeg = 1.5 + 1.5 * atten
+
+	addDirectionalCameraKick(blastDir, kickStuds, rollDeg, true)
+	addCameraTrauma(0.24 + 0.38 * atten, 0.14 * atten)
+	playProceduralSound("UFOSaucerCrash", 0.06)
+end
+
+-- Event-driven ScoutSaucer street crash watcher (catches nearby UFO crash impacts cleanly with 0 polling!)
+do
+	local watchedSaucers: { [Model]: { RBXScriptConnection } } = setmetatable({}, { __mode = "k" }) :: any
+	local saucerTriggered: { [Model]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+
+	local function cleanupSaucerWatch(saucer: Model)
+		local conns = watchedSaucers[saucer]
+		if conns then
+			for _, c in ipairs(conns) do
+				c:Disconnect()
+			end
+			watchedSaucers[saucer] = nil
+		end
+	end
+
+	local function getSaucerWorldPos(saucer: Model): Vector3?
+		local root = saucer.PrimaryPart or saucer:FindFirstChildWhichIsA("BasePart", true)
+		return if root then root.Position else nil
+	end
+
+	local function watchPotentialScoutSaucer(inst: Instance)
+		if not inst:IsA("Model") or watchedSaucers[inst] ~= nil then
+			return
+		end
+		local isSaucer = (tostring(inst:GetAttribute("AlienArchetype") or "") == "ScoutSaucer")
+			or (string.find(inst.Name, "ScoutSaucer", 1, true) ~= nil)
+			or (inst:FindFirstChild("UFOScoutSaucerMesh", true) ~= nil)
+		if not isSaucer then
+			return
+		end
+
+		local lastPos = getSaucerWorldPos(inst)
+		local conns: { RBXScriptConnection } = {}
+
+		local function onSaucerCrashCheck()
+			if saucerTriggered[inst] then
+				return
+			end
+			local curPos = getSaucerWorldPos(inst) or lastPos
+			if curPos then
+				lastPos = curPos
+			end
+			local crashedNow = (inst:GetAttribute("CrashImpacted") == true)
+				or (inst:GetAttribute("Crashed") == true)
+				or (inst:GetAttribute("HasCrashed") == true)
+				or (inst:GetAttribute("Destroyed") == true)
+			local hp = tonumber(inst:GetAttribute("AlienHP") or inst:GetAttribute("HP"))
+			if crashedNow or (hp ~= nil and hp <= 0) then
+				saucerTriggered[inst] = true
+				if lastPos then
+					triggerNearbyUfoStreetCrashKickAndFoley(lastPos)
+				end
+				cleanupSaucerWatch(inst)
+			end
+		end
+
+		table.insert(conns, inst.AttributeChanged:Connect(function(attr: string)
+			if
+				attr == "CrashImpacted"
+				or attr == "Crashed"
+				or attr == "HasCrashed"
+				or attr == "Destroyed"
+				or attr == "AlienHP"
+				or attr == "HP"
+			then
+				onSaucerCrashCheck()
+			end
+		end))
+		table.insert(conns, inst.AncestryChanged:Connect(function(_, parent: Instance?)
+			if parent == nil then
+				local hp = tonumber(inst:GetAttribute("AlienHP") or inst:GetAttribute("HP"))
+				if not saucerTriggered[inst] and ((hp ~= nil and hp <= 0) or inst:GetAttribute("Destroyed") == true) then
+					saucerTriggered[inst] = true
+					if lastPos then
+						triggerNearbyUfoStreetCrashKickAndFoley(lastPos)
+					end
+				end
+				cleanupSaucerWatch(inst)
+			end
+		end))
+		watchedSaucers[inst] = conns
+	end
+
+	for _, inst in ipairs(CollectionService:GetTagged("AlienMonster")) do
+		watchPotentialScoutSaucer(inst)
+	end
+	CollectionService:GetInstanceAddedSignal("AlienMonster"):Connect(watchPotentialScoutSaucer)
+end
+
+local function beginKillCamPunch()
+	local now = os.clock()
+	if now - lastKillPunchAt < KILL_PUNCH_COOLDOWN then
+		return
+	end
+	lastKillPunchAt = now
+	killPunchUntil = now + KILL_PUNCH_DURATION
+	player:SetAttribute("WODFovPunch", true)
+	if killCamMuffle then
+		killCamMuffle.Enabled = true
+	end
+	task.delay(KILL_PUNCH_DURATION, function()
+		if os.clock() >= killPunchUntil - 0.02 then
+			if killCamMuffle then
+				killCamMuffle.Enabled = false
+			end
+			player:SetAttribute("WODFovPunch", false)
+		end
+	end)
+end
+
+-- Frame-0 Zero-Latency Client Predicted Impact Hook (from DestructionSmashClient)
+do
+	local function connectPredictedBE(be: BindableEvent)
+		be.Event:Connect(function(payload: any)
+			if type(payload) ~= "table" then
+				return
+			end
+			if payload.Kind == "WeaponFire" then
+				local wId = tostring(payload.WeaponId or "StarterBlaster")
+				local style = tostring(payload.Style or "Bolt")
+				local kickStuds = WEAPON_RECOIL_KICK_STUDS[wId]
+				if not kickStuds then
+					kickStuds = if (
+						style == "Spread"
+						or style == "PlasmaSplash"
+						or style == "RailBeam"
+						or style == "NovaBlast"
+						or style == "OmegaBeam"
+					)
+						then 0.22
+						else 0.05
+				end
+				local rawShotDir = if typeof(payload.ShotDir) == "Vector3" then payload.ShotDir else Vector3.new(0, 0, -1)
+				local recoilWorldDir = (-rawShotDir + Vector3.new(0, 0.16, 0))
+				local rollDeg = if kickStuds >= 0.18 then 0.85 else 0.0
+				addDirectionalCameraKick(recoilWorldDir, kickStuds, rollDeg, true)
+
+				if payload.HitAlien == true then
+					if payload.IsScoutSaucer == true then
+						playProceduralSound("UFOHullRicochet", 0.08)
+					end
+					if payload.IsWeakpointCrit == true then
+						playProceduralSound("WeakpointCritPing", 0.05)
+					end
+				end
+				return
+			elseif payload.Kind == "AlienRam" then
+				local isHeavy = (payload.IsHeavyArmor == true)
+					or (tostring(payload.AlienArchetype or "") == "GoliathBrute")
+					or (tostring(payload.AlienArchetype or "") == "OverlordTitanBoss")
+				local impactDir = if typeof(payload.ImpactDir) == "Vector3"
+					then payload.ImpactDir
+					else Vector3.new(0, 0, -1)
+				-- Directional physical camera compression along impact deceleration vector + 1.5..3.0 deg roll shudder
+				local compressionDir = if isHeavy
+					then (-impactDir + Vector3.new(0, 0.28, 0))
+					else (-impactDir + Vector3.new(0, -0.22, 0))
+				local kickStuds = if isHeavy then 0.56 else 0.34
+				local rollShudderDeg = if isHeavy then 2.85 else 1.65
+				addDirectionalCameraKick(compressionDir, kickStuds, rollShudderDeg, true)
+				addCameraTrauma(tonumber(payload.Trauma) or (if isHeavy then 0.38 else 0.22), if isHeavy then 0.12 else 0.06)
+				playProceduralSound(if isHeavy then "AlienHeavyArmorSlam" else "AlienBioCrunch", 0.07)
+				return
+			elseif payload.Kind == "UFOCrash" then
+				local cPos = if typeof(payload.Position) == "Vector3" then payload.Position else getPlayerCenterPosition()
+				triggerNearbyUfoStreetCrashKickAndFoley(cPos)
+				return
+			elseif payload.Kind == "Resist" then
+				if typeof(payload.Position) == "Vector3" then
+					local away = getPlayerCenterPosition() - payload.Position
+					addDirectionalCameraKick(away, 0.18, 1.2, true)
+				end
+				addCameraTrauma(tonumber(payload.Trauma) or 0.16, 0.03)
+				return
+			elseif payload.Kind == "Gadget" then
+				addDirectionalCameraKick(Vector3.new(0, 0.25, 1.0), 0.26, 1.1, false)
+				addCameraTrauma(tonumber(payload.Trauma) or 0.30, 0.05)
+				return
+			end
+			lastClientPredictedSmashAt = os.clock()
+			local matFam = payload.MaterialFamily
+			local sfxKind = classifyPropSoundKind("", matFam == "explosion", matFam)
+			playProceduralSound(sfxKind, 0.08)
+			addCameraTrauma(tonumber(payload.Trauma) or 0.22, 0.08)
+			if typeof(payload.Position) == "Vector3" then
+				local away = getPlayerCenterPosition() - payload.Position
+				local reqTier = tonumber(payload.RequiredTier) or 1
+				addDirectionalCameraKick(away, 0.14 + reqTier * 0.04, 0.8 + reqTier * 0.25, true)
+				local predCoins = math.clamp(tonumber(payload.PredictedCoins) or 2, 1, 3)
+				spawnMagnetizedGoldCoins(payload.Position, 20, predCoins, true)
+			end
+			if (tonumber(payload.RequiredTier) or 1) >= 3 then
+				beginKillCamPunch()
+			end
+		end)
+	end
+
+	local existingBE = SoundService:FindFirstChild("WODClientPredictedImpact")
+	if existingBE and existingBE:IsA("BindableEvent") then
+		connectPredictedBE(existingBE)
+	else
+		SoundService.ChildAdded:Connect(function(ch: Instance)
+			if ch.Name == "WODClientPredictedImpact" and ch:IsA("BindableEvent") then
+				connectPredictedBE(ch)
+			end
+		end)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- 5. REMOTE & ATTRIBUTE LISTENERS (`SpawnCoinBurstFX` + Zero-Prose 3D Popups)
+--------------------------------------------------------------------------------
 local lastCashAttr = tonumber(player:GetAttribute("Cash")) or 0
 local lastLevelAttr = tonumber(player:GetAttribute("Level")) or 1
+local lastServerCoinBurstAt = -10.0
+
+player:GetAttributeChangedSignal("GateBounceAt"):Connect(function()
+	if tonumber(player:GetAttribute("GateBounceAt")) then
+		addCameraTrauma(0.22, 0.10)
+	end
+end)
 
 player.AttributeChanged:Connect(function(attr: string)
 	if attr == "Cash" then
@@ -581,10 +1416,9 @@ player.AttributeChanged:Connect(function(attr: string)
 	elseif attr == "Level" then
 		local nowLvl = tonumber(player:GetAttribute("Level")) or 1
 		if nowLvl > lastLevelAttr then
-			playJackpotSlotFanfare()
-			addCameraTrauma(0.35, 0.25)
-			local pPos = getPlayerCenterPosition()
-			spawn3DPopup(pPos, "LEVEL UP! LV." .. tostring(nowLvl), "RANK PROMOTION", Color3.fromRGB(95, 225, 255))
+			playOverdriveFanfare()
+			addCameraTrauma(0.32, 0.20)
+			spawn3DPopup(getPlayerCenterPosition(), "LV." .. tostring(nowLvl), nil, Color3.fromRGB(95, 225, 255))
 		end
 		lastLevelAttr = nowLvl
 	end
@@ -592,8 +1426,9 @@ end)
 
 task.spawn(function()
 	local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
-	if not remotes then return end
-
+	if not remotes then
+		return
+	end
 	local function bindEvent(name: string, callback: (...any) -> ())
 		local r = remotes:FindFirstChild(name)
 		if r and r:IsA("RemoteEvent") then
@@ -601,108 +1436,848 @@ task.spawn(function()
 		end
 	end
 
-	bindEvent("DamageDealt", function(worldPos: any, damageOrCash: any, labelText: any)
+	-- Authoritative 3D Flying Magnet Coin Fountain (`4..12` gleaming pooled Gold Coins -> Car Roof!)
+	bindEvent("SpawnCoinBurstFX", function(posOrPayload: any, countArg: any, cashArg: any, isCritArg: any)
+		local originPos = getPlayerCenterPosition()
+		local coinCount = 6
+		local cashVal = 50
+		local isCrit = (isCritArg == true)
+		if typeof(posOrPayload) == "Vector3" then
+			originPos = posOrPayload
+			coinCount = tonumber(countArg) or 6
+			cashVal = tonumber(cashArg) or 50
+		elseif type(posOrPayload) == "table" then
+			local p = posOrPayload.Position or posOrPayload.position
+			if typeof(p) == "Vector3" then
+				originPos = p
+			end
+			coinCount = tonumber(posOrPayload.Count or posOrPayload.CoinCount or countArg) or 6
+			cashVal = tonumber(posOrPayload.Amount or posOrPayload.Cash or cashArg) or 50
+			isCrit = (posOrPayload.IsCrit == true) or (posOrPayload.isCrit == true) or (isCritArg == true)
+		end
+		lastServerCoinBurstAt = os.clock()
+		spawnMagnetizedGoldCoins(originPos, cashVal, math.clamp(coinCount, 4, 12), false, isCrit)
+		if isCrit then
+			addCameraTrauma(0.16, 0.04)
+		end
+	end)
+
+	bindEvent("DamageDealt", function(worldPos: any, damageOrCash: any)
 		local pos = typeof(worldPos) == "Vector3" and worldPos or getPlayerCenterPosition()
-		local amount = tonumber(damageOrCash) or 100
-		local title = amount >= 0 and ("+$" .. tostring(math.floor(amount))) or tostring(labelText or "SMASH!")
-		local subtitle = typeof(labelText) == "string" and labelText or "DESTRUCTION"
-		spawn3DPopup(pos, title, subtitle, Color3.fromRGB(110, 255, 140))
-		spawnMagnetizedGoldCoins(pos, math.max(25, amount), math.random(5, 9))
-		addCameraTrauma(math.clamp(amount / 750, 0.12, 0.48), 0.10)
-		local sfxKind = classifyPropSoundKind(labelText, false)
-		playProceduralSound(sfxKind, 0.08)
+		local amount = tonumber(damageOrCash) or 50
+		if amount > 0 then
+			spawn3DPopup(pos, "+$" .. tostring(math.floor(amount)), nil, Color3.fromRGB(110, 255, 145))
+		end
+		if (os.clock() - lastServerCoinBurstAt) > 0.12 then
+			spawnMagnetizedGoldCoins(pos, math.max(25, amount), math.random(4, 8), false)
+		end
+		if (os.clock() - lastClientPredictedSmashAt) > 0.28 then
+			addCameraTrauma(math.clamp(amount / 750, 0.14, 0.45), 0.08)
+			playProceduralSound("MetalClatter", 0.08)
+		end
 	end)
 
 	bindEvent("DestructionOccurred", function(worldPosOrPayload: any, propName: any, cashAwarded: any)
 		local pos = Vector3.zero
-		local cash = 75
-		local sub = "PROP WRECKED"
+		local cash = 50
 		local propType: string = typeof(propName) == "string" and propName or ""
 		local isExplosion = false
-		local isJackpotCrate = false
+		local materialFamily: any = nil
+		local requiredTier = 1
 
 		if typeof(worldPosOrPayload) == "Vector3" then
 			pos = worldPosOrPayload
-			cash = tonumber(cashAwarded) or 75
-			sub = propType ~= "" and ("WRECKED " .. string.upper(propType)) or "PROP WRECKED"
+			cash = tonumber(cashAwarded) or 50
 		elseif type(worldPosOrPayload) == "table" then
 			if typeof(worldPosOrPayload.position) == "Vector3" then
 				pos = worldPosOrPayload.position
 			elseif typeof(worldPosOrPayload.Position) == "Vector3" then
 				pos = worldPosOrPayload.Position
 			end
-			cash = tonumber(worldPosOrPayload.cashEarned or worldPosOrPayload.CashReward) or 75
+			cash = tonumber(worldPosOrPayload.cashEarned or worldPosOrPayload.CashReward) or 50
 			local pType = worldPosOrPayload.propType or worldPosOrPayload.Type
 			if typeof(pType) == "string" then
 				propType = pType
-				sub = "WRECKED " .. string.upper(pType)
 			end
+			materialFamily = worldPosOrPayload.materialFamily or worldPosOrPayload.MaterialFamily
 			isExplosion = (worldPosOrPayload.isExplosion == true) or (worldPosOrPayload.IsExplosion == true)
-			isJackpotCrate = (worldPosOrPayload.isJackpotCrate == true) or (propType == "JackpotCrate")
+			requiredTier = tonumber(worldPosOrPayload.requiredTier or worldPosOrPayload.RequiredTier) or 1
 		end
 
-		if isJackpotCrate then
-			sub = "🎰 JACKPOT CRATE 3X! (+35% SPIN)"
-			playJackpotSlotFanfare()
+		spawn3DPopup(pos, "+$" .. tostring(math.floor(cash)), nil, Color3.fromRGB(255, 215, 45))
+
+		-- Fallback coin burst if SpawnCoinBurstFX didn't already fire on this exact smash
+		if (os.clock() - lastServerCoinBurstAt) > 0.12 then
+			local coinCount = math.clamp(math.floor(4 + (cash / 40)), 4, 10)
+			spawnMagnetizedGoldCoins(pos, cash, coinCount, false)
 		end
 
-		spawn3DPopup(pos, "+$" .. tostring(math.floor(cash)), sub, Color3.fromRGB(255, 215, 45))
-
-		-- Spawn 5 to 9 compact, gleaming 3D Gold Coins at worldPos that fountain low and curve into the lower front bumper!
-		local coinCount = if isJackpotCrate then 9 else math.clamp(math.floor(5 + (cash / 45)), 5, 9)
-		spawnMagnetizedGoldCoins(pos, cash, coinCount)
-
-		local sfxKind = classifyPropSoundKind(propType, isExplosion)
-		if sfxKind == "TrueExplosion" then
-			addCameraTrauma(0.55, 0.25)
-		else
-			addCameraTrauma(0.20, 0.08)
+		if (os.clock() - lastClientPredictedSmashAt) > 0.26 then
+			local lowerProp = string.lower(propType)
+			local isUfoProp = string.find(lowerProp, "saucer", 1, true) ~= nil
+				or string.find(lowerProp, "ufo", 1, true) ~= nil
+			if isUfoProp then
+				triggerNearbyUfoStreetCrashKickAndFoley(pos)
+			else
+				local sfxKind = classifyPropSoundKind(propType, isExplosion, materialFamily)
+				addCameraTrauma(if sfxKind == "TrueExplosion" then 0.52 else 0.20, 0.08)
+				playProceduralSound(sfxKind, 0.08)
+				local away = getPlayerCenterPosition() - pos
+				if away.Magnitude < 130 then
+					addDirectionalCameraKick(
+						away,
+						if sfxKind == "TrueExplosion" then 0.42 else 0.18,
+						if sfxKind == "TrueExplosion" then 2.2 else 1.1,
+						true
+					)
+				end
+			end
+			if requiredTier >= 3 then
+				beginKillCamPunch()
+			end
 		end
-		playProceduralSound(sfxKind, 0.08)
 	end)
 
 	bindEvent("StyleCallout", function(payload: any)
-		if type(payload) == "table" and payload.IsJackpotSpin == true then
-			playJackpotSlotFanfare()
-			addCameraTrauma(0.42, 0.30)
+		if type(payload) == "table" and (payload.IsOverdrive == true or payload.IsJackpotSpin == true) then
+			playOverdriveFanfare()
+			addCameraTrauma(0.38, 0.22)
 			local pPos = getPlayerCenterPosition()
-			local prizeTitle = tostring(payload.PrizeTitle or payload.Callout or "JACKPOT WINNER!")
-			spawn3DPopup(pPos + Vector3.new(0, 1.2, 0), "🎰 " .. prizeTitle, "CASINO JACKPOT SPIN!", Color3.fromRGB(255, 215, 35))
+			spawn3DPopup(pPos + Vector3.new(0, 1.2, 0), "2X!", nil, Color3.fromRGB(255, 215, 40))
 		end
 	end)
 
-	bindEvent("ExplosionEffect", function(worldPos: any, radius: any)
+	bindEvent("ExplosionEffect", function(worldPos: any, radius: any, effectKind: any)
 		local pos = typeof(worldPos) == "Vector3" and worldPos or Vector3.zero
 		local r = tonumber(radius) or 35
-		spawn3DPopup(pos, "BOOM!", "EXPLOSIVE CHAIN REACTION", Color3.fromRGB(255, 95, 45))
-		local char = player.Character
-		local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-		local dist = root and (root.Position - pos).Magnitude or 40
-		local intensity = math.clamp(1 - (dist / math.max(80, r * 3)), 0.25, 0.95)
-		addCameraTrauma(intensity, intensity * 0.45)
-		playProceduralSound("TrueExplosion", 0.06)
+		local kindLower = string.lower(typeof(effectKind) == "string" and effectKind or "")
+		local isAlienMiniPop = (kindLower == "alienminigroundpop")
+		local isUfoCrash = string.find(kindLower, "ufo", 1, true) ~= nil
+			or string.find(kindLower, "saucer", 1, true) ~= nil
+
+		local pPos = getPlayerCenterPosition()
+		local toPlayer = pPos - pos
+		local dist = toPlayer.Magnitude
+
+		if isAlienMiniPop then
+			if dist <= 135 then
+				local atten = math.clamp(1.0 - (dist / 135.0), 0.18, 1.0)
+				spawnShapedLayer({
+					name = "AlienMiniPopBass",
+					soundId = "rbxasset://sounds/bass.mp3",
+					volume = 0.34 * atten,
+					speed = 0.88 + (math.random() - 0.5) * 0.10,
+					maxDuration = 0.42,
+					lowGain = 5,
+					midGain = 3,
+					highGain = -3,
+				})
+				spawnShapedLayer({
+					name = "AlienMiniPopSpark",
+					soundId = "rbxasset://sounds/electronicpingshort.wav",
+					volume = 0.15 * atten,
+					speed = 0.56 + (math.random() - 0.5) * 0.08,
+					maxDuration = 0.24,
+					lowGain = -2,
+					midGain = 4,
+					highGain = 4,
+				})
+			end
+			if dist < 48 and not isCurrentlySeatedInVehicle() then
+				local miniIntensity = math.clamp(1.0 - (dist / 48.0), 0.0, 1.0) * 0.16
+				local blastDir = if dist > 0.5
+					then (toPlayer.Unit + Vector3.new(0, -0.25, 0)).Unit
+					else Vector3.new(0, -0.30, 0.95)
+				addDirectionalCameraKick(blastDir, 0.09 * miniIntensity, 0.6 * miniIntensity, true)
+			end
+			return
+		end
+
+		spawn3DPopup(pos, "BOOM!", nil, Color3.fromRGB(255, 95, 45))
+		local intensity = math.clamp(1 - (dist / math.max(95, r * 3.2)), 0.25, 0.92)
+
+		if isUfoCrash then
+			lastUfoCrashEffectAt = os.clock()
+			playProceduralSound("UFOSaucerCrash", 0.06)
+		else
+			playProceduralSound("TrueExplosion", 0.06)
+		end
+
+		local blastDir = if dist > 0.5
+			then (toPlayer.Unit + Vector3.new(0, -0.30, 0)).Unit
+			else Vector3.new(0, -0.35, 0.94)
+		addDirectionalCameraKick(blastDir, 0.22 + 0.40 * intensity, 1.5 + 1.5 * intensity, true)
+		addCameraTrauma(intensity, intensity * 0.40)
 	end)
 
 	bindEvent("ChallengeCompleted", function()
-		playJackpotSlotFanfare()
+		playOverdriveFanfare()
 	end)
 
 	bindEvent("CameraShake", function(intensity: any)
-		addCameraTrauma(tonumber(intensity) or 0.35, 0.15)
+		addCameraTrauma(tonumber(intensity) or 0.35, 0.14)
 	end)
 end)
 
--- ==========================================
--- 6. RENDERSTEPPED CHASE CAMERA, ANTI-OCCLUSION, FOV, LOW-ARC 3D COIN MAGNETISM & VIGNETTE
--- ==========================================
+--------------------------------------------------------------------------------
+-- 6. `[C]` VEHICLE CAMERA CYCLE, `[T]` 1ST/3RD-PERSON SHOOTER TOGGLE & SMART MOUSE-LOCK
+--------------------------------------------------------------------------------
+local CAMERA_MODES = { "Chase", "Wide", "Hood" }
+local CAMERA_MODE_LABELS: { [string]: string } = {
+	Chase = "CAM: CHASE",
+	Wide = "CAM: WIDE",
+	Hood = "CAM: HOOD",
+}
+
+local MODAL_GUI_NAMES = {
+	"HomeMenuOverlay",
+	"SettingsModalBackdrop",
+	"SettingsModal",
+	"SpeedShopModal",
+	"CreatorModal",
+	"ModalBackdrop",
+	"MapModalBackdrop",
+	"InteractiveIronhavenMapModal",
+	"GrandFinaleVictoryModal",
+	"StoryMovieOverlay",
+}
+
+local orbitYawOffset = 0.0 -- radians (vehicle chase/wide orbit)
+local orbitPitchOffset = 0.0 -- radians
+local lastOrbitInputAt = -10.0
+local rightMouseHeld = false
+
+-- On-Foot FPS / 3rd-Person Over-the-Shoulder Shooter Look Angles
+local shooterYaw = 0.0
+local shooterPitch = 0.0
+local hasShooterAngles = false
+local wasSeatedInVehicle = false
+local lastVehicleCamYaw = 0.0
+local lastVehicleCamPitch = 0.0
+local lastHandledExitStamp = -10.0
+local activeTouchLookInput: InputObject? = nil
+
+-- Cached modal GuiObject lookup (refreshed lazily to keep 60-FPS check zero-allocation)
+local cachedModalGuiObjects: { GuiObject } = {}
+local lastModalGuiCacheAt = -10.0
+
+local function isGuiVisibleToRoot(obj: GuiObject): boolean
+	local cur: Instance? = obj
+	while cur and cur ~= playerGui do
+		if cur:IsA("ScreenGui") then
+			if cur.Enabled == false then
+				return false
+			end
+		elseif cur:IsA("LayerCollector") then
+			if cur.Enabled == false then
+				return false
+			end
+		elseif cur:IsA("GuiObject") then
+			if cur.Visible == false then
+				return false
+			end
+		end
+		cur = cur.Parent
+	end
+	return cur == playerGui
+end
+
+local function refreshModalGuiObjectCache(now: number)
+	if (now - lastModalGuiCacheAt) < 0.45 then
+		return
+	end
+	lastModalGuiCacheAt = now
+	table.clear(cachedModalGuiObjects)
+	for _, modalName in ipairs(MODAL_GUI_NAMES) do
+		local found = playerGui:FindFirstChild(modalName, true)
+		if found and found:IsA("GuiObject") then
+			table.insert(cachedModalGuiObjects, found)
+		end
+	end
+end
+
+local function isUiModalOpen(): boolean
+	if
+		player:GetAttribute("HomeMenuActive") == true
+		or player:GetAttribute("HomeMenuCameraActive") == true
+		or player:GetAttribute("StoryCutscenePlaying") == true
+		or player:GetAttribute("TriggerStoryCutscene") == true
+		or player:GetAttribute("StoryMoviePlaying") == true
+		or player:GetAttribute("CutsceneActive") == true
+		or player:GetAttribute("WODIntroCamActive") == true
+		or player:GetAttribute("UIModalOpen") == true
+		or player:GetAttribute("WODModalOpen_Garage") == true
+		or player:GetAttribute("WODModalOpen_Map") == true
+		or player:GetAttribute("WODModalOpen_Settings") == true
+		or player:GetAttribute("WODModalOpen_Wardrobe") == true
+		or player:GetAttribute("WODModalOpen_Guide") == true
+		or tostring(player:GetAttribute("ActiveModal") or "") ~= ""
+	then
+		return true
+	end
+	if UserInputService:GetFocusedTextBox() ~= nil or GuiService.MenuIsOpen then
+		return true
+	end
+	refreshModalGuiObjectCache(os.clock())
+	for _, obj in ipairs(cachedModalGuiObjects) do
+		if obj.Parent and isGuiVisibleToRoot(obj) then
+			return true
+		end
+	end
+	return false
+end
+
+local function isAltFreeCursorHeld(): boolean
+	return UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt)
+		or UserInputService:IsKeyDown(Enum.KeyCode.RightAlt)
+end
+
+local function applySmartMouseLockState(isSeatedNow: boolean, modalOrMenuOpen: boolean)
+	if not UserInputService.MouseEnabled then
+		return
+	end
+	if modalOrMenuOpen or isAltFreeCursorHeld() then
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+		return
+	end
+
+	if not isSeatedNow then
+		-- On foot (both First-Person & 3rd-Person Over-the-Shoulder Shooter): lock mouse center!
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		end
+		if UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = false
+		end
+	else
+		-- Driving a vehicle: free mouse cursor unless right-mouse-orbiting
+		local desiredBehavior = if rightMouseHeld
+			then Enum.MouseBehavior.LockCurrentPosition
+			else Enum.MouseBehavior.Default
+		if UserInputService.MouseBehavior ~= desiredBehavior then
+			UserInputService.MouseBehavior = desiredBehavior
+		end
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+	end
+end
+
+local function normalizeOnFootCamMode(rawVal: any): string
+	return if tostring(rawVal or "") == "ThirdPerson" then "ThirdPerson" else "FirstPerson"
+end
+
+local lastObservedOnFootMode = normalizeOnFootCamMode(player:GetAttribute("OnFootCameraMode"))
+player:GetAttributeChangedSignal("OnFootCameraMode"):Connect(function()
+	local raw = player:GetAttribute("OnFootCameraMode")
+	local mode = normalizeOnFootCamMode(raw)
+	if raw ~= mode then
+		player:SetAttribute("OnFootCameraMode", mode)
+		return
+	end
+	if mode ~= lastObservedOnFootMode then
+		lastObservedOnFootMode = mode
+		showCameraModeToast(
+			if mode == "ThirdPerson" then "CAMERA: THIRD PERSON" else "CAMERA: FIRST PERSON"
+		)
+	end
+end)
+
+player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
+	if player:GetAttribute("InCommandLobby") ~= true and not isCurrentlySeatedInVehicle() then
+		local char = player.Character
+		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if hrp then
+			local lk = hrp.CFrame.LookVector
+			local flat = Vector3.new(lk.X, 0, lk.Z)
+			if flat.Magnitude > 0.01 then
+				local u = flat.Unit
+				shooterYaw = math.atan2(-u.X, -u.Z)
+			end
+			shooterPitch = 0.0
+			hasShooterAngles = true
+		end
+	end
+end)
+
+-- Instant mouse-unlock reaction the exact instant any modal/menu/cutscene attribute changes
+player.AttributeChanged:Connect(function(attrName: string)
+	if
+		attrName == "HomeMenuActive"
+		or attrName == "HomeMenuCameraActive"
+		or attrName == "StoryCutscenePlaying"
+		or attrName == "UIModalOpen"
+		or attrName == "ActiveModal"
+		or string.sub(attrName, 1, 13) == "WODModalOpen_"
+	then
+		if isUiModalOpen() and UserInputService.MouseEnabled then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			UserInputService.MouseIconEnabled = true
+		end
+	end
+end)
+
+local function toggleOnFootCameraMode()
+	local cur = normalizeOnFootCamMode(player:GetAttribute("OnFootCameraMode"))
+	local nextMode = if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson"
+	player:SetAttribute("OnFootCameraMode", nextMode)
+end
+
+local function cycleCameraMode()
+	local cur = tostring(player:GetAttribute("WODCameraMode") or "Chase")
+	local nextMode = "Chase"
+	for i, m in ipairs(CAMERA_MODES) do
+		if m == cur then
+			nextMode = CAMERA_MODES[(i % #CAMERA_MODES) + 1]
+			break
+		end
+	end
+	player:SetAttribute("WODCameraMode", nextMode)
+	player:SetAttribute("WODCabinCam", nextMode == "Hood")
+	orbitYawOffset = 0
+	orbitPitchOffset = 0
+	showCameraModeToast(CAMERA_MODE_LABELS[nextMode] or "CAMERA: CHASE")
+end
+
+-- Keep backwards sync if anything toggles WODCabinCam directly (e.g. [F] key in VehicleClientController)
+player:GetAttributeChangedSignal("WODCabinCam"):Connect(function()
+	local cab = player:GetAttribute("WODCabinCam") == true
+	local cur = tostring(player:GetAttribute("WODCameraMode") or "Chase")
+	if cab and cur ~= "Hood" then
+		player:SetAttribute("WODCameraMode", "Hood")
+		showCameraModeToast(CAMERA_MODE_LABELS.Hood)
+	elseif not cab and cur == "Hood" then
+		player:SetAttribute("WODCameraMode", "Chase")
+		showCameraModeToast(CAMERA_MODE_LABELS.Chase)
+	end
+end)
+
+local function applyShooterLookDelta(deltaX: number, deltaY: number)
+	local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
+	local isAds = (player:GetAttribute("IsAimingDownSights") == true)
+	local adsScale = if isAds then 0.72 else 1.0
+	shooterYaw -= deltaX * 0.0042 * sens * adsScale
+	if shooterYaw > math.pi or shooterYaw < -math.pi then
+		shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
+	end
+	shooterPitch = math.clamp(
+		shooterPitch - deltaY * 0.0036 * sens * adsScale,
+		math.rad(-82),
+		math.rad(82)
+	)
+	hasShooterAngles = true
+	;(shared :: any).WODLocalShooterYaw = shooterYaw
+	;(shared :: any).WODLocalShooterPitch = shooterPitch
+end
+
+-- Allow dragging on the Touch FIRE button to aim smoothly while shooting in both 1st and 3rd person!
+;(shared :: any).WODApplyTouchFireLookDelta = function(dx: number, dy: number)
+	if not isCurrentlySeatedInVehicle() and not isUiModalOpen() then
+		applyShooterLookDelta(dx * 1.25, dy * 1.15)
+	end
+end
+
+local MIN_ONFOOT_ZOOM = 0.48
+local MAX_ONFOOT_ZOOM = 2.65
+local MIN_VEHICLE_ZOOM = 0.56
+local MAX_VEHICLE_ZOOM = 2.20
+local onFootThirdPersonZoom = 1.0
+local smoothOnFootZoom = 1.0
+local vehicleChaseZoom = 1.0
+local smoothVehicleZoom = 1.0
+local lastPinchActiveClock = -10.0
+local pinchSessionActive = false
+local pinchBaseOnFootZoom = 1.0
+local pinchBaseVehicleZoom = 1.0
+
+local function isThirdPersonZoomAllowed(): boolean
+	if isUiModalOpen() then
+		return false
+	end
+	if isCurrentlySeatedInVehicle() then
+		local curVehMode = tostring(player:GetAttribute("WODCameraMode") or "Chase")
+		return curVehMode ~= "Hood"
+	end
+	if player:GetAttribute("InCommandLobby") == true then
+		return true
+	end
+	return normalizeOnFootCamMode(player:GetAttribute("OnFootCameraMode")) == "ThirdPerson"
+end
+
+player:SetAttribute("WODThirdPersonZoom", 1.0)
+player:GetAttributeChangedSignal("WODSetThirdPersonZoom"):Connect(function()
+	local req = tonumber(player:GetAttribute("WODSetThirdPersonZoom"))
+	if req and isThirdPersonZoomAllowed() then
+		if isCurrentlySeatedInVehicle() then
+			vehicleChaseZoom = math.clamp(req, MIN_VEHICLE_ZOOM, MAX_VEHICLE_ZOOM)
+			player:SetAttribute("WODThirdPersonZoom", vehicleChaseZoom)
+		else
+			onFootThirdPersonZoom = math.clamp(req, MIN_ONFOOT_ZOOM, MAX_ONFOOT_ZOOM)
+			player:SetAttribute("WODThirdPersonZoom", onFootThirdPersonZoom)
+		end
+	end
+end)
+
+local function isTouchInControlOrJoystickZone(screenPos: Vector2): boolean
+	local cam = Workspace.CurrentCamera
+	local vp = if cam and cam.ViewportSize.X > 0 then cam.ViewportSize else Vector2.new(1024, 768)
+	-- Exclude bottom-left movement / steering thumbstick quadrant so walking + aiming NEVER counts as a pinch!
+	if screenPos.X < vp.X * 0.40 and screenPos.Y > vp.Y * 0.42 then
+		return true
+	end
+	local inset = GuiService:GetGuiInset()
+	for _, qPt in ipairs({ screenPos, Vector2.new(screenPos.X, math.max(0, screenPos.Y - inset.Y)) }) do
+		local okHits, hits = pcall(function()
+			return playerGui:GetGuiObjectsAtPosition(qPt.X, qPt.Y)
+		end)
+		if okHits and hits then
+			for _, obj in ipairs(hits) do
+				if obj:IsA("GuiButton") and isGuiVisibleToRoot(obj) then
+					return true
+				end
+			end
+		end
+	end
+	local ctrlGui = playerGui:FindFirstChild("WorldOfDestructionTouchGui") or playerGui:FindFirstChild("CrossPlatformControlsGui")
+	if ctrlGui and ctrlGui:IsA("ScreenGui") and ctrlGui.Enabled then
+		local testX = screenPos.X
+		local testY = screenPos.Y
+		for _, clusterName in ipairs({ "TouchDriveCluster", "TouchShootCluster" }) do
+			local cluster = ctrlGui:FindFirstChild(clusterName)
+			if cluster and cluster:IsA("GuiObject") and cluster.Visible then
+				for _, child in ipairs(cluster:GetChildren()) do
+					if child:IsA("GuiButton") and child.Visible then
+						local ap = child.AbsolutePosition
+						local as = child.AbsoluteSize
+						local pad = 12
+						if
+							(testX >= ap.X - pad and testX <= ap.X + as.X + pad and testY >= ap.Y - pad and testY <= ap.Y + as.Y + pad)
+							or (
+								testX >= ap.X + inset.X - pad
+								and testX <= ap.X + inset.X + as.X + pad
+								and testY >= ap.Y + inset.Y - pad
+								and testY <= ap.Y + inset.Y + as.Y + pad
+							)
+						then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+-- Strictly zoom ONLY within Third Person (or 3rd-person Driving Chase/Wide); NEVER switches between 1st and 3rd person!
+local function applyPinchScaleToThirdPersonZoom(scale: number)
+	if not isThirdPersonZoomAllowed() then
+		return
+	end
+	local safeScale = math.clamp(scale, 0.22, 4.5)
+	if isCurrentlySeatedInVehicle() then
+		vehicleChaseZoom = math.clamp(pinchBaseVehicleZoom / safeScale, MIN_VEHICLE_ZOOM, MAX_VEHICLE_ZOOM)
+		player:SetAttribute("WODThirdPersonZoom", vehicleChaseZoom)
+	else
+		onFootThirdPersonZoom = math.clamp(pinchBaseOnFootZoom / safeScale, MIN_ONFOOT_ZOOM, MAX_ONFOOT_ZOOM)
+		player:SetAttribute("WODThirdPersonZoom", onFootThirdPersonZoom)
+	end
+end
+
+UserInputService.TouchPinch:Connect(function(touchPositions: { any }, scale: number, _velocity: number, state: Enum.UserInputState, _gameProcessed: boolean)
+	if not isThirdPersonZoomAllowed() then
+		pinchSessionActive = false
+		return
+	end
+	if state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+		pinchSessionActive = false
+		return
+	end
+	if #touchPositions < 2 then
+		return
+	end
+	local pA = touchPositions[1]
+	local pB = touchPositions[2]
+	if typeof(pA) == "Vector2" and typeof(pB) == "Vector2" then
+		if isTouchInControlOrJoystickZone(pA) or isTouchInControlOrJoystickZone(pB) then
+			return
+		end
+	end
+	if
+		player:GetAttribute("TouchFireWeapon") == true
+		or player:GetAttribute("TouchThrottle") == true
+		or player:GetAttribute("TouchBrake") == true
+		or player:GetAttribute("TouchNitro") == true
+	then
+		return
+	end
+
+	local now = os.clock()
+	if state == Enum.UserInputState.Begin or not pinchSessionActive or (now - lastPinchActiveClock) > 0.25 then
+		pinchSessionActive = true
+		activeTouchLookInput = nil
+		pinchBaseOnFootZoom = onFootThirdPersonZoom
+		pinchBaseVehicleZoom = vehicleChaseZoom
+	end
+	lastPinchActiveClock = now
+	applyPinchScaleToThirdPersonZoom(scale)
+end)
+
+UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		rightMouseHeld = true
+	elseif input.UserInputType == Enum.UserInputType.Touch and not processed then
+		local cam = Workspace.CurrentCamera
+		if
+			cam
+			and input.Position.X >= cam.ViewportSize.X * 0.40
+			and not isCurrentlySeatedInVehicle()
+			and not isUiModalOpen()
+		then
+			activeTouchLookInput = input
+		end
+	end
+	if processed or UserInputService:GetFocusedTextBox() then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.T then
+		if not isCurrentlySeatedInVehicle() and not isUiModalOpen() then
+			toggleOnFootCameraMode()
+		end
+	elseif input.KeyCode == Enum.KeyCode.C then
+		if isCurrentlySeatedInVehicle() and not isUiModalOpen() then
+			cycleCameraMode()
+		end
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		rightMouseHeld = false
+	elseif input == activeTouchLookInput then
+		activeTouchLookInput = nil
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseWheel then
+		-- Zoom with MouseWheel ONLY when already in Third Person (never switches between 1st and 3rd person!)
+		if isThirdPersonZoomAllowed() then
+			local wheelStep = -input.Position.Z * 0.14
+			if math.abs(wheelStep) > 0.001 then
+				if isCurrentlySeatedInVehicle() then
+					vehicleChaseZoom = math.clamp(vehicleChaseZoom + wheelStep, MIN_VEHICLE_ZOOM, MAX_VEHICLE_ZOOM)
+					player:SetAttribute("WODThirdPersonZoom", vehicleChaseZoom)
+				else
+					onFootThirdPersonZoom = math.clamp(onFootThirdPersonZoom + wheelStep, MIN_ONFOOT_ZOOM, MAX_ONFOOT_ZOOM)
+					player:SetAttribute("WODThirdPersonZoom", onFootThirdPersonZoom)
+				end
+			end
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+		if isCurrentlySeatedInVehicle() then
+			if rightMouseHeld and not isUiModalOpen() then
+				orbitYawOffset = math.clamp(orbitYawOffset - input.Delta.X * 0.0055, -math.rad(165), math.rad(165))
+				orbitPitchOffset = math.clamp(orbitPitchOffset + input.Delta.Y * 0.0042, -math.rad(12), math.rad(28))
+				lastOrbitInputAt = os.clock()
+			end
+		elseif not isUiModalOpen() and (not isAltFreeCursorHeld() or rightMouseHeld) then
+			applyShooterLookDelta(input.Delta.X, input.Delta.Y)
+		end
+	elseif input == activeTouchLookInput and input.UserInputType == Enum.UserInputType.Touch then
+		if
+			(os.clock() - lastPinchActiveClock) >= 0.10
+			and not isCurrentlySeatedInVehicle()
+			and not isUiModalOpen()
+		then
+			applyShooterLookDelta(input.Delta.X * 1.35, input.Delta.Y * 1.25)
+		end
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- 7. SINGLE-PASS CAMERA CONTROLLER (`Scriptable` FPS, 3rd-Person OTS, Driving & Home)
+--------------------------------------------------------------------------------
 local sirenPhase = 0.0
 local smoothCamPos = Vector3.new(0, 12, 24)
 local smoothLookTarget = Vector3.new(0, 3, 0)
-local lastFinalChaseCFrame: CFrame? = nil
+local smoothVehicleFocusPos = Vector3.zero
+local smoothVehicleLookVec = Vector3.new(0, 0, -1)
+local smoothVehicleCamYaw = 0.0
+local smoothVehicleCamPitch = 0.0
+local smoothOtsCamPos = Vector3.new(0, 8, 12)
+local smoothOtsDist = 6.6
 local hasSmoothCam = false
+local hasSmoothVehicleFocus = false
+local hasSmoothOtsCam = false
+local scriptOwnsCameraType = false
+local shooterAutoRotateHum: Humanoid? = nil
+
+-- Cached LocalPlayer.Character BaseParts for instant First-Person LocalTransparencyModifier = 1 / 0
+local trackedCharModel: Model? = nil
+local trackedCharParts: { BasePart } = {}
+local trackedCharConns: { RBXScriptConnection } = {}
+local charPartsHiddenForFps = false
+
+local thirdPersonRayParams = RaycastParams.new()
+thirdPersonRayParams.FilterType = Enum.RaycastFilterType.Exclude
+thirdPersonRayParams.IgnoreWater = true
+
+local function restoreShooterAutoRotate()
+	if shooterAutoRotateHum then
+		if shooterAutoRotateHum.Parent then
+			shooterAutoRotateHum.AutoRotate = true
+		end
+		shooterAutoRotateHum = nil
+	end
+end
+
+local function bindCharacterTransparencyCache(char: Model?)
+	if char == trackedCharModel then
+		return
+	end
+	for _, c in ipairs(trackedCharConns) do
+		c:Disconnect()
+	end
+	table.clear(trackedCharConns)
+	for _, p in ipairs(trackedCharParts) do
+		if p.Parent then
+			p.LocalTransparencyModifier = 0
+		end
+	end
+	table.clear(trackedCharParts)
+	trackedCharModel = char
+	charPartsHiddenForFps = false
+
+	if not char then
+		return
+	end
+
+	for _, desc in ipairs(char:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			table.insert(trackedCharParts, desc)
+		end
+	end
+
+	table.insert(trackedCharConns, char.DescendantAdded:Connect(function(desc: Instance)
+		if desc:IsA("BasePart") then
+			table.insert(trackedCharParts, desc)
+			if charPartsHiddenForFps then
+				desc.LocalTransparencyModifier = 1
+			end
+		end
+	end))
+end
+
+local function setCharacterFirstPersonHidden(hideNow: boolean, char: Model?)
+	bindCharacterTransparencyCache(char)
+	if hideNow then
+		charPartsHiddenForFps = true
+		for i = #trackedCharParts, 1, -1 do
+			local p = trackedCharParts[i]
+			if p.Parent then
+				if p.LocalTransparencyModifier ~= 1 then
+					p.LocalTransparencyModifier = 1
+				end
+			else
+				table.remove(trackedCharParts, i)
+			end
+		end
+	elseif charPartsHiddenForFps then
+		charPartsHiddenForFps = false
+		for i = #trackedCharParts, 1, -1 do
+			local p = trackedCharParts[i]
+			if p.Parent then
+				p.LocalTransparencyModifier = 0
+			else
+				table.remove(trackedCharParts, i)
+			end
+		end
+	end
+end
+
+player.CharacterAdded:Connect(function(newChar: Model)
+	hasShooterAngles = false
+	hasSmoothOtsCam = false
+	restoreShooterAutoRotate()
+	bindCharacterTransparencyCache(newChar)
+end)
+
+local function castThirdPersonCameraWallPullback(pivotPos: Vector3, desiredPos: Vector3, char: Model?): Vector3
+	local span = desiredPos - pivotPos
+	local totalDist = span.Magnitude
+	if totalDist < 0.25 then
+		return desiredPos
+	end
+
+	local filterList: { Instance } = {}
+	if char then
+		table.insert(filterList, char)
+	end
+	for _, folderName in ipairs({ "WODClientDebris", "WODWeaponVFX", "WODClientMagnetCoins", "WoDDebris", "WODFloatingPopups" }) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(filterList, f)
+		end
+	end
+	thirdPersonRayParams.FilterDescendantsInstances = filterList
+
+	local dir = span.Unit
+	local curOrigin = pivotPos
+	local remDist = totalDist
+	local traveled = 0.0
+
+	for _ = 1, 5 do
+		if remDist <= 0.15 then
+			break
+		end
+		local hit = Workspace:Raycast(curOrigin, dir * remDist, thirdPersonRayParams)
+		if not hit then
+			return desiredPos
+		end
+		local inst = hit.Instance
+		local skipObstacle = false
+		if inst ~= Workspace.Terrain and inst:IsA("BasePart") then
+			if
+				inst.CanCollide == false
+				or inst.Material == Enum.Material.ForceField
+				or inst.Transparency >= 0.55
+			then
+				skipObstacle = true
+			end
+		end
+		if skipObstacle then
+			local step = math.max(0.20, hit.Distance + 0.20)
+			curOrigin += dir * step
+			traveled += step
+			remDist -= step
+		else
+			local hitDistFromPivot = traveled + hit.Distance
+			local pulledDist = math.max(0.85, hitDistFromPivot - 0.45)
+			return pivotPos + dir * pulledDist
+		end
+	end
+
+	return desiredPos
+end
+
 local occludedCameraParts: { [BasePart]: boolean } = {}
 local cameraOverlapParams = OverlapParams.new()
 cameraOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+
+local function clearOccludedParts()
+	for prevPart in pairs(occludedCameraParts) do
+		if prevPart.Parent then
+			prevPart.LocalTransparencyModifier = 0
+		end
+	end
+	occludedCameraParts = {}
+end
 
 local function isGroundOrRoadPart(part: BasePart): boolean
 	local name = part.Name
@@ -736,97 +2311,72 @@ local function resolveSeatedVehicleRoot(char: Model?, humanoid: Humanoid?, fallb
 		end
 		return humanoid.SeatPart, vehModel
 	end
-	if char then
-		local parentModel = char.Parent
-		if parentModel and parentModel:IsA("Model") and parentModel ~= Workspace then
-			local chassis = parentModel.PrimaryPart or (parentModel:FindFirstChild("Chassis") :: BasePart?)
-			if chassis then
-				return chassis, parentModel
-			end
-		end
-	end
 	return fallbackRoot, nil
 end
 
+-- Single-pass Anti-Occlusion: NEVER fades the player's own `vehicleModel`!
 local function runCameraAntiOcclusionPass(camPos: Vector3, vehicleRoot: BasePart?, vehicleModel: Model?, char: Model?)
-	local newOccluded: { [BasePart]: boolean } = {}
+	local filter: { Instance } = {}
+	if vehicleModel then
+		table.insert(filter, vehicleModel)
+	end
+	if char then
+		table.insert(filter, char)
+	end
+	cameraOverlapParams.FilterDescendantsInstances = filter
 
+	local newOccluded: { [BasePart]: boolean } = {}
 	local function markPartOccluded(part: BasePart)
 		if isGroundOrRoadPart(part) then
+			return
+		end
+		if vehicleModel and part:IsDescendantOf(vehicleModel) then
+			return
+		end
+		if char and part:IsDescendantOf(char) then
 			return
 		end
 		newOccluded[part] = true
 		part.LocalTransparencyModifier = 0.88
 	end
 
-	-- 1. Spatial query for all queryable BaseParts within 9 studs of cam.CFrame.Position
-	local nearbyParts = Workspace:GetPartBoundsInRadius(camPos, 9.0, cameraOverlapParams)
+	local nearbyParts = Workspace:GetPartBoundsInRadius(camPos, 8.5, cameraOverlapParams)
 	for _, part in ipairs(nearbyParts) do
 		markPartOccluded(part)
 	end
 
-	-- 2. Line-of-sight box query between camera and vehicleRoot so no wall, barricade, or police cruiser blocks the car view
 	if vehicleRoot then
 		local toCar = vehicleRoot.Position - camPos
 		local dist = toCar.Magnitude
-		if dist > 2.5 then
+		if dist > 3.0 then
 			local midPos = camPos + toCar * 0.45
 			local boxCF = CFrame.lookAt(midPos, vehicleRoot.Position)
-			local losParts = Workspace:GetPartBoundsInBox(boxCF, Vector3.new(5.5, 4.5, math.max(2.0, dist - 4.0)), cameraOverlapParams)
+			local losParts = Workspace:GetPartBoundsInBox(boxCF, Vector3.new(5.0, 4.2, math.max(2.0, dist - 4.5)), cameraOverlapParams)
 			for _, part in ipairs(losParts) do
-				if not (vehicleModel and part:IsDescendantOf(vehicleModel)) and not (char and part:IsDescendantOf(char)) then
-					markPartOccluded(part)
-				end
+				markPartOccluded(part)
 			end
 		end
 	end
 
-	-- 3. Explicit distance check (< 9 studs) on vehicle, character, police, and nearby non-queryable parts (e.g. TaillightBar, SirenRed)
-	local function checkContainerPartsWithin9Studs(container: Instance?)
-		if not container then
-			return
-		end
-		for _, desc in ipairs(container:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				if (desc.Position - camPos).Magnitude <= 9.0 then
-					markPartOccluded(desc)
-				end
-			end
-		end
-	end
-
-	checkContainerPartsWithin9Studs(vehicleModel)
-	checkContainerPartsWithin9Studs(char)
-	checkContainerPartsWithin9Studs(Workspace:FindFirstChild("PoliceUnits"))
-	checkContainerPartsWithin9Studs(Workspace:FindFirstChild("ActivePolice"))
-
-	for _, child in ipairs(Workspace:GetChildren()) do
-		if child:IsA("BasePart") then
-			if (child.Position - camPos).Magnitude <= 9.0 then
-				markPartOccluded(child)
-			end
-		elseif child:IsA("Model") and child ~= char and child ~= vehicleModel and child.Name ~= "LeoCity" then
-			local primary = child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
-			if primary and (primary.Position - camPos).Magnitude <= 32.0 then
-				checkContainerPartsWithin9Studs(child)
-			end
-		end
-	end
-
-	-- Restore LocalTransparencyModifier = 0 for any part now farther than 9 studs from camera
 	for prevPart in pairs(occludedCameraParts) do
-		if not newOccluded[prevPart] then
-			if prevPart.Parent then
-				prevPart.LocalTransparencyModifier = 0
-			end
+		if not newOccluded[prevPart] and prevPart.Parent then
+			prevPart.LocalTransparencyModifier = 0
 		end
 	end
 	occludedCameraParts = newOccluded
 end
 
-RunService.RenderStepped:Connect(function(dt: number)
+local lastStepClock = os.clock()
+
+RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Camera.Value + 1, function()
+	local now = os.clock()
+	local dt = math.clamp(now - lastStepClock, 1 / 240, 0.1)
+	lastStepClock = now
+
 	local cam = Workspace.CurrentCamera
-	if not cam then return end
+	if not cam then
+		return
+	end
 
 	noiseClock += dt * 28
 	sirenPhase += dt * 8.5
@@ -835,159 +2385,526 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
 
-	-- Compute vehicle/character speed & local collision deceleration trauma
-	local speedMph = tonumber(player:GetAttribute("SpeedMPH")) or 0
-	if root and speedMph == 0 then
-		speedMph = root.AssemblyLinearVelocity.Magnitude * 0.68
-	end
-	local speedDrop = lastSpeed - speedMph
-	if speedDrop > 38 then
-		addCameraTrauma(math.clamp(speedDrop / 105, 0.16, 0.55), 0.14)
-		playProceduralSound("MetalClatter", 0.08)
-	end
+	local isSeatedInVehicle = (humanoid ~= nil and (humanoid.Sit or humanoid.SeatPart ~= nil))
+		or (player:GetAttribute("IsDriving") == true)
+		or (player:GetAttribute("InVehicle") == true)
+
+	local speedMph = if isSeatedInVehicle then (tonumber(player:GetAttribute("VehicleSpeedMPH") or player:GetAttribute("SpeedMPH")) or 0) else 0
 	lastSpeed = speedMph
 
-	-- Dynamic Speed-Based FOV Scaling (70 base -> up to 92 at high speed / nitro)
-	local isSeatedInVehicle = (humanoid ~= nil and (humanoid.Sit or humanoid.SeatPart ~= nil)) or (player:GetAttribute("IsDriving") == true) or (player:GetAttribute("InVehicle") == true)
-	local isDriving = isSeatedInVehicle or (speedMph > 8)
-	local nitroBoost = (player:GetAttribute("TouchNitro") == true) and 5 or 0
-	local targetFov = isDriving and math.clamp(70 + (speedMph / 140) * 18 + nitroBoost, 70, 92) or 70
-	currentFov = currentFov + (targetFov - currentFov) * math.min(1, dt * 8)
-	cam.FieldOfView = currentFov
+	-- 1. SOLE OWNER OF cam.FieldOfView (Vehicle Speed/Nitro vs Start Screen vs On-Foot Hip/Sprint/ADS -- zero fight!)
+	local introCamActive = (player:GetAttribute("WODIntroCamActive") == true)
+		or (player:GetAttribute("StoryCutscenePlaying") == true)
+	local inHomeMenu = (player:GetAttribute("HomeMenuActive") == true)
+		or (player:GetAttribute("HomeMenuCameraActive") == true)
+	local uiModalOpen = inHomeMenu or introCamActive or isUiModalOpen()
 
-	local targetPos = if root then (root.Position - Vector3.new(0, 1.4, 0)) else getPlayerBumperTargetPosition()
+	applySmartMouseLockState(isSeatedInVehicle, uiModalOpen)
 
-	-- Update 3D Magnetized Flying Gold Coins (0.22s low fountain arc -> 0.32s curve into lower front bumper!)
+	local camMode = tostring(player:GetAttribute("WODCameraMode") or "Chase")
+	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
+	local onFootCamMode = if (inCommandLobby and not isSeatedInVehicle)
+		then "ThirdPerson"
+		else normalizeOnFootCamMode(player:GetAttribute("OnFootCameraMode"))
+	local isAdsOnFoot = (not isSeatedInVehicle)
+		and (not uiModalOpen)
+		and (player:GetAttribute("IsAimingDownSights") == true)
+	local punchActive = now < killPunchUntil
+	local isBoosting = isSeatedInVehicle and (player:GetAttribute("IsBoosting") == true)
+	local onFootSprinting = (not isSeatedInVehicle)
+		and (not isAdsOnFoot)
+		and (
+			player:GetAttribute("IsOnFootSprinting") == true
+			or (
+				player:GetAttribute("IsOnFootSprinting") == nil
+				and player:GetAttribute("IsSprinting") == true
+				and humanoid ~= nil
+				and humanoid.MoveDirection.Magnitude > 0.1
+			)
+		)
+	local isEvadeDodging = (not isSeatedInVehicle)
+		and (
+			player:GetAttribute("IsEvadeDodging") == true
+			or player:GetAttribute("IsDodging") == true
+		)
+
+	local targetEvadeBoost = if isEvadeDodging then (if isAdsOnFoot then 1.8 else 3.5) else 0.0
+	local evadeLerpRate = if targetEvadeBoost > currentEvadeFovBoost then 24.0 else 11.5
+	currentEvadeFovBoost += (targetEvadeBoost - currentEvadeFovBoost) * math.min(1, dt * evadeLerpRate)
+
+	local targetFov = 75
+	if punchActive then
+		targetFov = KILL_PUNCH_FOV
+	elseif inHomeMenu and not introCamActive then
+		targetFov = 76
+	elseif isSeatedInVehicle then
+		if camMode == "Hood" then
+			targetFov = 72 + math.clamp((speedMph / 130) * 5, 0, 5) + (if isBoosting then 8 else 0)
+		elseif camMode == "Wide" then
+			targetFov = 78 + math.clamp((speedMph / 130) * 10, 0, 10) + (if isBoosting then 10 else 0)
+		else
+			targetFov = 70 + math.clamp((speedMph / 130) * 12, 0, 12) + (if isBoosting then 12 else 0)
+		end
+	else
+		-- On foot: smooth FOV blend (75 base -> 79.5 while IsOnFootSprinting -> 56 in ADS; +3.5 brief burst during IsEvadeDodging)
+		if isAdsOnFoot then
+			targetFov = 56 + currentEvadeFovBoost
+		elseif onFootSprinting then
+			targetFov = 79.5 + currentEvadeFovBoost
+		else
+			targetFov = 75 + currentEvadeFovBoost
+		end
+	end
+
+	if not introCamActive then
+		if punchActive then
+			currentFov = KILL_PUNCH_FOV
+		else
+			local fovLerpSpeed = if not isSeatedInVehicle then 14.0 else 8.5
+			currentFov = currentFov + (targetFov - currentFov) * math.min(1, dt * fovLerpSpeed)
+		end
+		cam.FieldOfView = currentFov
+	end
+
+	-- 2. Pooled 3D Flying Magnet Coins (Quadratic Bezier Fountain Arc -> Car Roof over 0.45s!)
+	local vehicleRoot, vehicleModel = resolveSeatedVehicleRoot(char, humanoid, root)
+	local targetRoofPos = getPlayerCarRoofPosition(vehicleRoot, vehicleModel, root)
 	if #activeFlyingCoins > 0 then
 		for i = #activeFlyingCoins, 1, -1 do
 			local c = activeFlyingCoins[i]
 			c.elapsed += dt
-			local spinAngle = c.spinPhase + c.elapsed * c.spinSpeed
-
-			if c.elapsed <= c.arcDuration then
-				-- Low fountain arc (+1.4..2.4 studs above ground — well BELOW car roof and camera line-of-sight!)
-				local t = math.clamp(c.elapsed / c.arcDuration, 0, 1)
-				local easeOut = 1 - (1 - t) * (1 - t)
-				local pos = c.startPos:Lerp(c.apexPos, easeOut)
-				c.part.CFrame = CFrame.new(pos) * CFrame.Angles(0, spinAngle, 0)
+			local activeTime = c.elapsed - c.staggerDelay
+			if activeTime <= 0 then
+				c.part.CFrame = CFrame.new(c.p0) * CFrame.Angles(0, c.spinPhase, math.rad(90))
 			else
-				-- Curve into the lower front bumper over 0.32s and immediately Destroy upon reaching 4 studs of bumper!
-				local homeElapsed = c.elapsed - c.arcDuration - c.delayBeforeHoming
-				if homeElapsed <= 0 then
-					c.part.CFrame = CFrame.new(c.apexPos) * CFrame.Angles(0, spinAngle, 0)
-				else
-					local t = math.clamp(homeElapsed / c.homingDuration, 0, 1)
-					local easeIn = t * t
-					local pos = c.apexPos:Lerp(targetPos, easeIn)
-					c.part.CFrame = CFrame.new(pos) * CFrame.Angles(0, spinAngle * 1.35, 0)
+				local u = math.clamp(activeTime / c.duration, 0, 1)
+				local inv = 1 - u
+				-- Quadratic Bezier: B(u) = (1-u)^2 * P0 + 2(1-u)u * P1 + u^2 * P2(live car roof!)
+				local bezierPos = (inv * inv) * c.p0 + (2 * inv * u) * c.p1 + (u * u) * targetRoofPos
+				local spinAngle = c.spinPhase + activeTime * c.spinSpeed
+				c.part.CFrame = CFrame.new(bezierPos) * CFrame.Angles(u * 2.8, spinAngle, math.rad(90))
 
-					local distToBumper = (pos - targetPos).Magnitude
-					if distToBumper <= 4.0 or t >= 1.0 then
-						local pitchRatio = (c.coinIndex - 1) / math.max(1, c.totalCoins - 1)
-						playCasinoCoinChime(pitchRatio)
-						spawnCoinArrivalSparkle(targetPos)
-						c.part:Destroy()
-						table.remove(activeFlyingCoins, i)
-					end
+				if u >= 1.0 then
+					local pitchRatio = (c.coinIndex - 1) / math.max(1, c.totalCoins - 1)
+					playCasinoCoinChime(pitchRatio)
+					triggerCarRoofGoldFlash(targetRoofPos, vehicleModel)
+					releasePooledCoin(c.part)
+					table.remove(activeFlyingCoins, i)
 				end
 			end
 		end
 	end
 
-	local inHomeMenu = (player:GetAttribute("HomeMenuActive") == true) or (player:GetAttribute("HomeMenuCameraActive") == true)
-	local vehicleRoot, vehicleModel = resolveSeatedVehicleRoot(char, humanoid, root)
-
-	-- Dedicated, Un-Blockable Elevated Third-Person Chase Camera when seated in a vehicle
-	if inHomeMenu then
-		hasSmoothCam = false
-		local orbitAngle = os.clock() * 0.22
-		local orbitPos = Vector3.new(math.cos(orbitAngle) * 115, 62, math.sin(orbitAngle) * 115 + 25)
-		cam.CFrame = CFrame.lookAt(orbitPos, Vector3.new(0, 18, -30))
-	elseif isSeatedInVehicle and vehicleRoot then
-		local rawLook = vehicleRoot.CFrame.LookVector
-		local flatCarLook = Vector3.new(rawLook.X, 0, rawLook.Z)
-		if flatCarLook.Magnitude > 0.01 then
-			flatCarLook = flatCarLook.Unit
-		else
-			flatCarLook = Vector3.new(0, 0, -1)
+	-- Decay Car Roof Gold Flash smoothly
+	if carGoldFlashTimer > 0 then
+		carGoldFlashTimer = math.max(0, carGoldFlashTimer - dt)
+		local frac = carGoldFlashTimer / 0.14
+		roofFlashHost.Position = targetRoofPos
+		roofFlashHost.Transparency = 1 - frac * 0.65
+		roofFlashLight.Brightness = frac * 2.2
+		if carGoldHighlight.Enabled then
+			carGoldHighlight.FillTransparency = 1 - frac * 0.32
+			carGoldHighlight.OutlineTransparency = 1 - frac * 0.62
+			if carGoldFlashTimer <= 0.001 then
+				carGoldHighlight.Enabled = false
+				carGoldHighlight.Adornee = nil
+			end
 		end
-
-		local desiredCamPos = vehicleRoot.Position - flatCarLook * 20 + Vector3.new(0, 7.8, 0)
-		local lookTarget = vehicleRoot.Position + flatCarLook * 10 + Vector3.new(0, 2.2, 0)
-
-		if not hasSmoothCam or (smoothCamPos - desiredCamPos).Magnitude > 60 then
-			smoothCamPos = desiredCamPos
-			smoothLookTarget = lookTarget
-			hasSmoothCam = true
-		else
-			local lerpAlpha = math.clamp(dt * 12, 0, 1)
-			smoothCamPos = smoothCamPos:Lerp(desiredCamPos, lerpAlpha)
-			smoothLookTarget = smoothLookTarget:Lerp(lookTarget, lerpAlpha)
+		if carGoldFlashTimer <= 0.001 then
+			roofFlashHost.Transparency = 1
+			roofFlashHost.CFrame = PARKED_COIN_CF
+			roofFlashLight.Brightness = 0
 		end
-
-		-- Clamp camera distance >= 19 studs behind and >= 7.5 studs above vehicleRoot so it never enters the car
-		local relOffset = smoothCamPos - vehicleRoot.Position
-		local horizVec = Vector3.new(relOffset.X, 0, relOffset.Z)
-		if horizVec.Magnitude < 19.0 then
-			local pushDir = if horizVec.Magnitude > 0.1 then horizVec.Unit else -flatCarLook
-			horizVec = pushDir * 19.0
-		end
-		local minCamY = math.max(smoothCamPos.Y, vehicleRoot.Position.Y + 7.5)
-		smoothCamPos = Vector3.new(vehicleRoot.Position.X + horizVec.X, minCamY, vehicleRoot.Position.Z + horizVec.Z)
-
-		cam.CFrame = CFrame.lookAt(smoothCamPos, lookTarget)
-	else
-		hasSmoothCam = false
 	end
 
-	-- Trauma-Based 3D Rotational & Positional Camera Shake (scaled by Settings CameraShakeScale)
-	local shakeScale = tonumber(player:GetAttribute("CameraShakeScale")) or 1.0
-	if trauma > 0.001 and shakeScale > 0 then
-		local shake = trauma * trauma * shakeScale
-		local dx = math.noise(noiseClock, 1.3) * 1.6 * shake
-		local dy = math.noise(1.3, noiseClock) * 1.6 * shake
-		local roll = math.noise(noiseClock, noiseClock) * math.rad(5.5) * shake
+	-- 3. Explicit CameraType & Single-Pass CFrame Control
+	if introCamActive then
+		hasSmoothCam = false
+		hasSmoothVehicleFocus = false
+		hasSmoothOtsCam = false
+		setCharacterFirstPersonHidden(false, char)
+		restoreShooterAutoRotate()
+		return
+	end
+
+	-- Seamless Vehicle <-> On-Foot Shooter Transition
+	if isSeatedInVehicle then
+		wasSeatedInVehicle = true
+		setCharacterFirstPersonHidden(false, char)
+		restoreShooterAutoRotate()
+		hasSmoothOtsCam = false
+	else
+		hasSmoothVehicleFocus = false
+		local exitStamp = tonumber(player:GetAttribute("WODExitVehicleAt")) or -20
+		if wasSeatedInVehicle or (exitStamp > lastHandledExitStamp and (now - exitStamp) < 0.6) then
+			wasSeatedInVehicle = false
+			lastHandledExitStamp = exitStamp
+			local attrExitYaw = tonumber(player:GetAttribute("WODExitVehicleLookYaw"))
+			shooterYaw = if attrExitYaw and (now - exitStamp) < 0.6 then attrExitYaw else lastVehicleCamYaw
+			shooterPitch = math.clamp(lastVehicleCamPitch * 0.45, math.rad(-16), math.rad(16))
+			hasShooterAngles = true
+			hasSmoothCam = false
+			hasSmoothOtsCam = false
+		elseif not hasShooterAngles and root then
+			local lk = root.CFrame.LookVector
+			local flat = Vector3.new(lk.X, 0, lk.Z)
+			if flat.Magnitude > 0.01 then
+				local u = flat.Unit
+				shooterYaw = math.atan2(-u.X, -u.Z)
+			end
+			shooterPitch = 0.0
+			hasShooterAngles = true
+		end
+	end
+
+	-- Gamepad Thumbstick2 Look-Around (Vehicle Orbit vs On-Foot FPS / 3rd-Person Shooter Aim!)
+	if not inHomeMenu and not uiModalOpen then
+		local okPad, padState = pcall(function()
+			return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+		end)
+		if okPad and padState then
+			for _, st in ipairs(padState) do
+				if st.KeyCode == Enum.KeyCode.Thumbstick2 then
+					if math.abs(st.Position.X) > 0.14 or math.abs(st.Position.Y) > 0.14 then
+						if isSeatedInVehicle then
+							orbitYawOffset = math.clamp(orbitYawOffset - st.Position.X * dt * 2.6, -math.rad(165), math.rad(165))
+							orbitPitchOffset = math.clamp(orbitPitchOffset - st.Position.Y * dt * 1.6, -math.rad(12), math.rad(28))
+							lastOrbitInputAt = now
+						else
+							local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
+							local adsScale = if isAdsOnFoot then 0.72 else 1.0
+							shooterYaw -= st.Position.X * dt * 2.85 * sens * adsScale
+							if shooterYaw > math.pi or shooterYaw < -math.pi then
+								shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
+							end
+							shooterPitch = math.clamp(
+								shooterPitch + st.Position.Y * dt * 2.15 * sens * adsScale,
+								math.rad(-82),
+								math.rad(82)
+							)
+							hasShooterAngles = true
+						end
+					end
+					break
+				end
+			end
+		end
+
+		-- Smooth auto-recenter when driving and orbit stick/mouse released
+		if isSeatedInVehicle and not rightMouseHeld and (now - lastOrbitInputAt) > 1.35 and speedMph > 4 then
+			local recenterAlpha = math.min(1, dt * 3.6)
+			orbitYawOffset += (0 - orbitYawOffset) * recenterAlpha
+			orbitPitchOffset += (0 - orbitPitchOffset) * recenterAlpha
+		end
+	end
+
+	local onFootReady = (not isSeatedInVehicle) and (not inHomeMenu) and (root ~= nil) and (humanoid ~= nil)
+	local wantScriptable = inHomeMenu or (isSeatedInVehicle and vehicleRoot ~= nil) or onFootReady
+	if wantScriptable then
+		if cam.CameraType ~= Enum.CameraType.Scriptable then
+			cam.CameraType = Enum.CameraType.Scriptable
+		end
+		scriptOwnsCameraType = true
+	elseif scriptOwnsCameraType then
+		scriptOwnsCameraType = false
+		hasSmoothCam = false
+		hasSmoothVehicleFocus = false
+		hasSmoothOtsCam = false
+		clearOccludedParts()
+		setCharacterFirstPersonHidden(false, char)
+		restoreShooterAutoRotate()
+		cam.CameraType = Enum.CameraType.Custom
+		if humanoid then
+			cam.CameraSubject = humanoid
+		end
+	end
+
+	if inHomeMenu then
+		hasSmoothCam = false
+		hasSmoothVehicleFocus = false
+		hasSmoothOtsCam = false
+		clearOccludedParts()
+		setCharacterFirstPersonHidden(false, char)
+		restoreShooterAutoRotate()
+		local sway = math.sin(now * 0.28)
+		local heroPos = Vector3.new(sway * 18.0, 22.0, 54.0)
+		cam.CFrame = CFrame.lookAt(heroPos, Vector3.new(sway * 3.0, 12.0, -40.0))
+	elseif isSeatedInVehicle and vehicleRoot and camMode == "Hood" then
+		hasSmoothCam = false
+		clearOccludedParts()
+		local rawRootPos = vehicleRoot.Position
+		if not hasSmoothVehicleFocus or (smoothVehicleFocusPos - rawRootPos).Magnitude > 65 then
+			smoothVehicleFocusPos = rawRootPos
+			smoothVehicleLookVec = vehicleRoot.CFrame.LookVector
+			hasSmoothVehicleFocus = true
+		else
+			local yAlpha = math.min(1, dt * 14.0)
+			smoothVehicleFocusPos = Vector3.new(
+				rawRootPos.X,
+				smoothVehicleFocusPos.Y + (rawRootPos.Y - smoothVehicleFocusPos.Y) * yAlpha,
+				rawRootPos.Z
+			)
+			local blendedLook = smoothVehicleLookVec:Lerp(vehicleRoot.CFrame.LookVector, math.min(1, dt * 18.0))
+			smoothVehicleLookVec = if blendedLook.Magnitude > 0.01 then blendedLook.Unit else vehicleRoot.CFrame.LookVector
+		end
+		local roofTopY = if vehicleModel then tonumber(vehicleModel:GetAttribute("RoofTopY")) else nil
+		local hoodTopY = if vehicleModel then tonumber(vehicleModel:GetAttribute("HoodTopY")) else nil
+		local mountY = if hoodTopY then (hoodTopY + 1.15) elseif roofTopY then (roofTopY - 0.35) else (vehicleRoot.Size.Y * 0.5 + 1.8)
+		local look = smoothVehicleLookVec
+		local up = vehicleRoot.CFrame.UpVector
+		local baseOffset = (vehicleRoot.CFrame * CFrame.new(0, mountY, -vehicleRoot.Size.Z * 0.08)).Position - rawRootPos
+		local eye = smoothVehicleFocusPos + baseOffset
+		local lookTarget = eye + look * 18 - up * 1.1
+		cam.CFrame = CFrame.lookAt(eye, lookTarget)
+	elseif isSeatedInVehicle and vehicleRoot then
+		local rawRootPos = vehicleRoot.Position
+		local rawLookVec = vehicleRoot.CFrame.LookVector
+		local flatCarLook = Vector3.new(rawLookVec.X, 0, rawLookVec.Z)
+		flatCarLook = if flatCarLook.Magnitude > 0.01 then flatCarLook.Unit else Vector3.new(0, 0, -1)
+		local targetCarYaw = math.atan2(-flatCarLook.X, -flatCarLook.Z)
+		local targetCarPitch = math.asin(math.clamp(rawLookVec.Y, -0.68, 0.68)) * 0.55
+
+		smoothVehicleZoom += (vehicleChaseZoom - smoothVehicleZoom) * (1 - math.exp(-15.0 * dt))
+
+		if not hasSmoothVehicleFocus or (smoothVehicleFocusPos - rawRootPos).Magnitude > 65 then
+			smoothVehicleFocusPos = rawRootPos
+			smoothVehicleLookVec = rawLookVec
+			smoothVehicleCamYaw = targetCarYaw
+			smoothVehicleCamPitch = targetCarPitch
+			hasSmoothVehicleFocus = true
+		else
+			-- Lock X/Z 1:1 to rawRootPos so camera-to-chassis horizontal distance is mathematically invariant
+			-- across 30/60/120 Hz frames (zero fore-and-aft oscillation while driving!), smoothing only Y & angles!
+			local yAlpha = 1 - math.exp(-16.0 * dt)
+			smoothVehicleFocusPos = Vector3.new(
+				rawRootPos.X,
+				smoothVehicleFocusPos.Y + (rawRootPos.Y - smoothVehicleFocusPos.Y) * yAlpha,
+				rawRootPos.Z
+			)
+			local blendedLook = smoothVehicleLookVec:Lerp(rawLookVec, 1 - math.exp(-16.0 * dt))
+			smoothVehicleLookVec = if blendedLook.Magnitude > 0.01 then blendedLook.Unit else rawLookVec
+
+			local yawDiff = ((targetCarYaw - smoothVehicleCamYaw + math.pi) % (math.pi * 2)) - math.pi
+			local yawRate = if punchActive then 5.5 else 10.5
+			smoothVehicleCamYaw += yawDiff * (1 - math.exp(-yawRate * dt))
+			if smoothVehicleCamYaw > math.pi or smoothVehicleCamYaw < -math.pi then
+				smoothVehicleCamYaw = ((smoothVehicleCamYaw + math.pi) % (math.pi * 2)) - math.pi
+			end
+			smoothVehicleCamPitch += (targetCarPitch - smoothVehicleCamPitch) * (1 - math.exp(-10.5 * dt))
+		end
+
+		local totalYaw = smoothVehicleCamYaw + orbitYawOffset
+		local baseBackDist = if camMode == "Wide" then 26.5 else 20.0
+		local baseUpHeight = if camMode == "Wide" then 12.0 else 9.3
+		local backDist = baseBackDist * smoothVehicleZoom
+		local upHeight = 1.5 + (baseUpHeight - 1.5) * smoothVehicleZoom
+
+		local baseElevRad = math.atan2(upHeight - 1.5, math.max(4.0, backDist)) + orbitPitchOffset - smoothVehicleCamPitch
+		baseElevRad = math.clamp(baseElevRad, math.rad(7), math.rad(54))
+
+		local planarDist = math.cos(baseElevRad) * backDist
+		local vertHeight = 1.5 + math.sin(baseElevRad) * backDist
+		local camOffset = Vector3.new(math.sin(totalYaw) * planarDist, vertHeight, math.cos(totalYaw) * planarDist)
+
+		local finalCamPos = smoothVehicleFocusPos + camOffset
+		local minY = smoothVehicleFocusPos.Y + math.max(2.4, 4.2 * math.min(1.0, smoothVehicleZoom))
+		if finalCamPos.Y < minY then
+			finalCamPos = Vector3.new(finalCamPos.X, minY, finalCamPos.Z)
+		end
+
+		local aimForward = Vector3.new(-math.sin(totalYaw), math.sin(smoothVehicleCamPitch) * 0.8, -math.cos(totalYaw))
+		local finalLookTarget = smoothVehicleFocusPos + aimForward * 9.5 + Vector3.new(0, 1.6, 0)
+
+		smoothCamPos = finalCamPos
+		smoothLookTarget = finalLookTarget
+		hasSmoothCam = true
+		cam.CFrame = CFrame.lookAt(finalCamPos, finalLookTarget)
+	elseif onFootReady and root and humanoid then
+		clearOccludedParts()
+		;(shared :: any).WODLocalShooterYaw = shooterYaw
+		;(shared :: any).WODLocalShooterPitch = shooterPitch
+		local shooterRot = CFrame.Angles(0, shooterYaw, 0) * CFrame.Angles(shooterPitch, 0, 0)
+		local isDodgingNow = (player:GetAttribute("IsDodging") == true)
+
+		if onFootCamMode == "FirstPerson" then
+			hasSmoothOtsCam = false
+			setCharacterFirstPersonHidden(true, char)
+
+			if humanoid.Health > 0 and not isDodgingNow then
+				if humanoid.AutoRotate then
+					humanoid.AutoRotate = false
+				end
+				shooterAutoRotateHum = humanoid
+				local curLook = root.CFrame.LookVector
+				local curYaw = math.atan2(-curLook.X, -curLook.Z)
+				local yawDiff = ((shooterYaw - curYaw + math.pi) % (math.pi * 2)) - math.pi
+				local nextYaw = curYaw + yawDiff * math.min(1, dt * 28.0)
+				root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, nextYaw, 0)
+			end
+
+			local eyePos = root.Position + Vector3.new(0, 1.65, 0)
+			cam.CFrame = CFrame.new(eyePos) * shooterRot
+		else
+			-- Tactical Over-the-Shoulder 3rd-Person Shooter Camera (+2.1, +1.5, +6.6 * zoom)
+			setCharacterFirstPersonHidden(false, char)
+
+			-- On the combat frontline (not InCommandLobby), ALWAYS face the crosshair direction so the
+			-- character continuously points his equipped weapon downrange while standing, walking, or strafing!
+			if humanoid.Health > 0 and not inCommandLobby and not isDodgingNow then
+				if humanoid.AutoRotate then
+					humanoid.AutoRotate = false
+				end
+				shooterAutoRotateHum = humanoid
+				local curLook = root.CFrame.LookVector
+				local curYaw = math.atan2(-curLook.X, -curLook.Z)
+				local yawDiff = ((shooterYaw - curYaw + math.pi) % (math.pi * 2)) - math.pi
+				local nextYaw = curYaw + yawDiff * math.min(1, dt * 25.0)
+				root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, nextYaw, 0)
+			else
+				restoreShooterAutoRotate()
+			end
+
+			smoothOnFootZoom += (onFootThirdPersonZoom - smoothOnFootZoom) * (1 - math.exp(-16.0 * dt))
+			local zoomNow = if isAdsOnFoot then math.min(smoothOnFootZoom, 1.0) else smoothOnFootZoom
+			local shoulderScaleX = math.clamp(0.65 + 0.35 * zoomNow, 0.52, 1.28)
+			local shoulderX = (if isAdsOnFoot then 1.75 else 2.1) * shoulderScaleX
+			local shoulderY = (if isAdsOnFoot then 1.55 else 1.5) + math.max(0.0, zoomNow - 1.0) * 0.48
+			local shoulderZ = (if isAdsOnFoot then 4.8 else 6.6) * zoomNow
+			local pivotPos = root.Position + Vector3.new(0, shoulderY, 0)
+			local desiredOtsPos = (CFrame.new(pivotPos) * shooterRot * CFrame.new(shoulderX, 0, shoulderZ)).Position
+			local pulledOtsPos = castThirdPersonCameraWallPullback(pivotPos, desiredOtsPos, char)
+			local offsetFromPivot = pulledOtsPos - pivotPos
+			local targetDist = offsetFromPivot.Magnitude
+			local dirFromPivot = if targetDist > 0.05 then (offsetFromPivot / targetDist) else -shooterRot.LookVector
+
+			if not hasSmoothOtsCam or math.abs(smoothOtsDist - targetDist) > 25 then
+				smoothOtsDist = targetDist
+				hasSmoothOtsCam = true
+			else
+				local distRate = if targetDist < smoothOtsDist then 28.0 else 18.0
+				smoothOtsDist += (targetDist - smoothOtsDist) * (1 - math.exp(-distRate * dt))
+			end
+			smoothOtsCamPos = pivotPos + dirFromPivot * smoothOtsDist
+
+			cam.CFrame = CFrame.new(smoothOtsCamPos) * shooterRot
+		end
+	end
+
+	-- Continuously track vehicle camera heading so exiting [V] snaps cleanly with zero camera flip!
+	if isSeatedInVehicle and not inHomeMenu then
+		local vehCamLook = cam.CFrame.LookVector
+		local flatVehLook = Vector3.new(vehCamLook.X, 0, vehCamLook.Z)
+		if flatVehLook.Magnitude > 0.01 then
+			local u = flatVehLook.Unit
+			lastVehicleCamYaw = math.atan2(-u.X, -u.Z)
+		end
+		lastVehicleCamPitch = math.asin(math.clamp(vehCamLook.Y, -0.85, 0.85))
+	end
+
+	-- 4. 3D Directional Spring-Damper Camera Kick, Strafe/Dash Roll, Monster Hit Flinch, Stomp Micro-Tremor & Trauma Shake
+	--    (Respects ImpactShakeEnabled & CameraShakeScale; leaves mouse yaw/pitch aim state 100% untouched!)
+	local shakeEnabled, shakeScale = getEffectiveImpactShakeScale()
+	local onFootFpsAtten = if (onFootReady and onFootCamMode == "FirstPerson") then 0.35 else 1.0
+	local seatedVehicleAtten = if isSeatedInVehicle then 0.35 else 1.0
+	local camShakeAtten = onFootFpsAtten * seatedVehicleAtten
+	if isSeatedInVehicle then
+		stompTremorY = 0.0
+		stompTremorVelY = 0.0
+	end
+	stepDirectionalCameraKickSpring(dt)
+	stepStompTremorSpring(dt)
+
+	-- Subtle 1.8 deg camera roll tilt when strafing/dashing sideways on foot (ImpactShakeEnabled ~= false)
+	local targetStrafeRollRad = 0.0
+	if onFootReady and not inHomeMenu and not uiModalOpen and shakeEnabled and root and humanoid then
+		local camRight = cam.CFrame.RightVector
+		local flatRight = Vector3.new(camRight.X, 0, camRight.Z)
+		if flatRight.Magnitude > 0.01 then
+			local unitRight = flatRight.Unit
+			local lateralRatio = 0.0
+			if isEvadeDodging then
+				local v = root.AssemblyLinearVelocity
+				lateralRatio = math.clamp(Vector3.new(v.X, 0, v.Z):Dot(unitRight) / 48.0, -1.0, 1.0)
+			else
+				local mDir = humanoid.MoveDirection
+				local strafeScale = if isAdsOnFoot then 0.42 else 0.72
+				lateralRatio = math.clamp(Vector3.new(mDir.X, 0, mDir.Z):Dot(unitRight), -1.0, 1.0) * strafeScale
+			end
+			targetStrafeRollRad = -lateralRatio * math.rad(1.8) * math.min(1.0, shakeScale)
+		end
+	end
+	currentStrafeRollRad += (targetStrafeRollRad - currentStrafeRollRad) * math.min(1, dt * 13.5)
+	if math.abs(currentStrafeRollRad) < 0.0001 then
+		currentStrafeRollRad = 0.0
+	end
+
+	if not inHomeMenu and shakeEnabled then
+		-- Goliath / Boss Proximity Footstep Vertical Ground Micro-Tremor (<= 0.09 studs on foot; never bounces driving camera!)
+		if not isSeatedInVehicle and math.abs(stompTremorY) > 0.00015 then
+			local tremorY = math.clamp(
+				stompTremorY * math.min(1.0, shakeScale),
+				-STOMP_TREMOR_MAX_STUDS,
+				STOMP_TREMOR_MAX_STUDS
+			)
+			cam.CFrame = cam.CFrame + Vector3.new(0, tremorY, 0)
+		end
+
+		-- Crisp 0.18s Damped Directional Monster Hit Flinch Kick away from attacking monster (LastHitFromWorldPos)
+		local flinchElapsed = now - monsterHitFlinchStartAt
+		local flinchOffsetLocal = Vector3.zero
+		local flinchPitchRad = 0.0
+		local flinchRollRad = 0.0
+		if flinchElapsed >= 0 and flinchElapsed < MONSTER_HIT_FLINCH_DURATION then
+			local u = flinchElapsed / MONSTER_HIT_FLINCH_DURATION
+			local env = math.sin(u * math.pi) * (1.0 - u) * 2.10 * math.min(1.15, shakeScale) * seatedVehicleAtten
+			local localAway = cam.CFrame:VectorToObjectSpace(monsterHitFlinchWorldDir)
+			if localAway.Magnitude > 0.001 then
+				localAway = localAway.Unit
+			else
+				localAway = Vector3.new(0, 0.2, 1)
+			end
+			flinchOffsetLocal = localAway * (0.24 * env)
+			flinchRollRad = -localAway.X * math.rad(2.35) * env
+			flinchPitchRad = localAway.Z * math.rad(1.15) * env
+		end
+
+		local kickScale = shakeScale * camShakeAtten
+		local totalLocalOffset = (camKickOffset * kickScale) + flinchOffsetLocal
+		local totalRoll = (camRollKick * kickScale) + currentStrafeRollRad + flinchRollRad
+		if totalLocalOffset.Magnitude > 0.0002 or math.abs(totalRoll) > 0.00015 or math.abs(flinchPitchRad) > 0.00015 then
+			cam.CFrame = cam.CFrame
+				* CFrame.new(totalLocalOffset)
+				* CFrame.Angles(flinchPitchRad, 0, totalRoll)
+		end
+	else
+		stompTremorY = 0.0
+		stompTremorVelY = 0.0
+	end
+
+	if trauma > 0.001 and shakeEnabled then
+		local shake = trauma * trauma * shakeScale * camShakeAtten
+		local dx = math.noise(noiseClock, 1.3) * 1.5 * shake
+		local dy = math.noise(1.3, noiseClock) * 1.5 * shake
+		local roll = math.noise(noiseClock, noiseClock) * math.rad(5.0) * shake
 		cam.CFrame = cam.CFrame * CFrame.new(dx, dy, 0) * CFrame.Angles(dy * 0.02, dx * 0.02, roll)
-		trauma = math.max(0, trauma - dt * 1.45)
+		trauma = math.max(0, trauma - dt * 1.55)
 	elseif trauma > 0.001 then
 		trauma = 0
 	end
 
-	lastFinalChaseCFrame = cam.CFrame
+	-- 5. Single-Pass Anti-Occlusion (NEVER runs twice, NEVER fades own vehicleModel!)
+	if isSeatedInVehicle and not inHomeMenu and camMode ~= "Hood" then
+		runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char)
+	end
 
-	-- Camera Anti-Occlusion Pass: fade any BasePart within 9 studs of cam.CFrame.Position to LocalTransparencyModifier = 0.88
-	runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char)
-
-	-- Police Siren Screen Vignette at High Heat
+	-- 6. Police Pursuit Screen Vignette
 	local stars = tonumber(player:GetAttribute("HeatStars") or player:GetAttribute("WantedLevel")) or 0
 	if stars >= 1 then
 		local wave = math.sin(sirenPhase)
-		vignetteStroke.Color = (wave >= 0) and Color3.fromRGB(255, 45, 55) or Color3.fromRGB(45, 130, 255)
+		vignetteStroke.Color = if wave >= 0 then Color3.fromRGB(255, 45, 55) else Color3.fromRGB(45, 130, 255)
 		local pulseAlpha = 0.78 - (math.abs(wave) * (0.14 + stars * 0.04))
 		vignetteStroke.Transparency = math.clamp(pulseAlpha, 0.42, 0.92)
 	else
 		vignetteStroke.Transparency = 1
-	end
-end)
-
--- Post-Camera RenderStep lock (Priority Camera + 1) so Roblox's default PopperCam can never override the chase camera
-RunService:BindToRenderStep("WODChaseCameraPostLock", Enum.RenderPriority.Camera.Value + 1, function()
-	local cam = Workspace.CurrentCamera
-	if not cam then
-		return
-	end
-	local inHomeMenu = (player:GetAttribute("HomeMenuActive") == true) or (player:GetAttribute("HomeMenuCameraActive") == true)
-	if inHomeMenu and lastFinalChaseCFrame then
-		cam.CFrame = lastFinalChaseCFrame
-		return
-	end
-	local char = player.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-	local isSeatedInVehicle = (humanoid ~= nil and (humanoid.Sit or humanoid.SeatPart ~= nil)) or (player:GetAttribute("IsDriving") == true) or (player:GetAttribute("InVehicle") == true)
-	if isSeatedInVehicle and hasSmoothCam and lastFinalChaseCFrame then
-		local vehicleRoot, vehicleModel = resolveSeatedVehicleRoot(char, humanoid, root)
-		cam.CFrame = lastFinalChaseCFrame
-		runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char)
 	end
 end)

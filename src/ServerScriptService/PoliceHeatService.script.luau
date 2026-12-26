@@ -1,22 +1,18 @@
 --!strict
 --[[
 	PoliceHeatService.script.luau
-	World of Destruction (Roblox)
-	
-	Full 5-Star Wanted Heat & Autonomous Police Pursuit System:
-	- Heat builds as the player causes destruction; decays when out of police
-	  line-of-sight during the cooldown / evade phase.
-	- Spawns autonomous AI Police units scaled by Heat Stars (1 to 5):
-	  * Star 1: Patrol Cruiser (flashing red/blue lightbar sirens, pursues player).
-	  * Star 2: Multiple Cruisers + aggressive ramming maneuvers.
-	  * Star 3: Police SUV Interceptors + Roadblocks deployed ahead of player.
-	  * Star 4: Heavy SWAT Enforcer trucks + Spike Strips that slow/pop tires.
-	  * Star 5: All units + Helicopter Spotlight tracking from above!
-	- Players can smash/wreck police cruisers at speed for huge Chaos & Cash
-	  bonuses ("COP TAKEDOWN!") and heat relief.
-	- If the player's car is immobilized or boxed in at close range for 4.0
-	  seconds, triggers "BUSTED!" (confiscates a small % of unbanked combo cash,
-	  resets heat, repairs/respawns player at Police Station or Garage).
+	World of Destruction (Roblox) -- Wave 11 Allied City Defense Patrols
+
+	Reframed for Wave 11 "Defend Leo's City":
+	- Police are Allied City Defense Patrols protecting Leo's City alongside players
+	  against Alien Monster Destroyers!
+	- Automatic Wanted Heat Star accumulation and player busting/fining are disabled
+	  during normal Alien Defense gameplay (`HeatStars` stays `0` so no confusing
+	  wanted-bounty bar clutters the HUD and police never arrest the heroes defending
+	  the city!).
+	- All Remotes, Bindables, attributes, and opt-in legacy pursuit handlers
+	  (`Workspace:GetAttribute("EnableLegacyWantedPursuit") == true`) remain 100%
+	  intact for backward compatibility so zero callers ever error.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -26,6 +22,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 local Workspace = game:GetService("Workspace")
+
+local VehicleCatalog: any = (function()
+	local ok, mod = pcall(function()
+		return require(ReplicatedStorage:WaitForChild("Shared", 10):WaitForChild("VehicleCatalog", 10))
+	end)
+	return if ok and type(mod) == "table" then mod else nil
+end)()
 
 --------------------------------------------------------------------------------
 -- Constants & 5-Star Heat Configuration
@@ -57,6 +60,21 @@ local SPIKESTRIP_COOLDOWN = 14.0 -- seconds between spike strip deployments (Sta
 
 local DEFAULT_POLICE_STATION_CFRAME = CFrame.new(0, 4.5, 0)
 
+-- Wave 11 Allied City Defense Framing:
+-- Police are allies helping protect Leo's City! Wanted Heat Stars and player busting
+-- stay disabled during normal Alien Defense gameplay unless explicitly opted in.
+Workspace:SetAttribute("AlliedCityDefensePatrols", true)
+
+local function isAlliedCityDefenseMode(player: Player?): boolean
+	if Workspace:GetAttribute("EnableLegacyWantedPursuit") == true then
+		return false
+	end
+	if player and player:GetAttribute("EnableLegacyWantedPursuit") == true then
+		return false
+	end
+	return true
+end
+
 export type PoliceUnitKind = "Cruiser" | "InterceptorSUV" | "SWATEnforcer"
 
 type UnitArchetype = {
@@ -75,40 +93,49 @@ type UnitArchetype = {
 local UNIT_ARCHETYPES: { [PoliceUnitKind]: UnitArchetype } = {
 	Cruiser = {
 		Kind = "Cruiser",
-		DisplayName = "Police Patrol Cruiser",
+		DisplayName = "Patrol Cruiser",
 		BodySize = Vector3.new(6.2, 3.2, 13.5),
 		BodyColor = Color3.fromRGB(238, 240, 246),
 		AccentColor = Color3.fromRGB(16, 28, 78),
 		Speed = 62,
 		TurnRate = 2.4,
 		MaxHP = 100,
-		TakedownCash = 175,
+		TakedownCash = 350,
 		RamAggression = 1.0,
 	},
 	InterceptorSUV = {
 		Kind = "InterceptorSUV",
-		DisplayName = "Police SUV Interceptor",
+		DisplayName = "Patrol SUV Interceptor",
 		BodySize = Vector3.new(6.8, 4.2, 14.8),
 		BodyColor = Color3.fromRGB(22, 26, 36),
 		AccentColor = Color3.fromRGB(230, 235, 245),
 		Speed = 70,
 		TurnRate = 2.6,
 		MaxHP = 150,
-		TakedownCash = 260,
+		TakedownCash = 650,
 		RamAggression = 1.35,
 	},
 	SWATEnforcer = {
 		Kind = "SWATEnforcer",
-		DisplayName = "Heavy SWAT Enforcer",
+		DisplayName = "Heavy Tactical Enforcer",
 		BodySize = Vector3.new(8.2, 5.8, 18.5),
 		BodyColor = Color3.fromRGB(28, 36, 52),
 		AccentColor = Color3.fromRGB(12, 16, 24),
 		Speed = 56,
 		TurnRate = 1.85,
 		MaxHP = 260,
-		TakedownCash = 400,
+		TakedownCash = 1100,
 		RamAggression = 1.75,
 	},
+}
+
+local HEAT_BOUNTY_MULTIPLIERS: { [number]: number } = {
+	[0] = 1.00,
+	[1] = 1.25,
+	[2] = 1.50,
+	[3] = 2.00,
+	[4] = 2.75,
+	[5] = 3.50,
 }
 
 -- Star-by-Star Force Roster
@@ -182,19 +209,27 @@ local function ensureRemoteEvent(parent: Instance, name: string): RemoteEvent
 end
 
 local serverEventsFolder = ensureFolder(ServerStorage, "Events")
+local destructionServerEventsFolder = ensureFolder(ServerStorage, "ServerEvents")
 local remotesFolder = ensureFolder(ReplicatedStorage, "Remotes")
 local policeWorldFolder = ensureFolder(Workspace, "PoliceUnits")
 
 -- ServerStorage Bindables
 local AddHeatBindable = ensureBindableEvent(ServerStorage, "AddHeatEvent")
+local ClearHeatBindable = ensureBindableEvent(ServerStorage, "ClearHeatEvent")
 local PoliceTakedownBindable = ensureBindableEvent(ServerStorage, "PoliceTakedownEvent")
 local PlayerBustedBindable = ensureBindableEvent(ServerStorage, "PlayerBustedEvent")
+local PoliceEvadedBindable = ensureBindableEvent(ServerStorage, "PoliceEvadedEvent")
 local AddCashBindable = ensureBindableEvent(ServerStorage, "AddCashEvent")
+local _ = AddCashBindable
+local AlienWeaponDamageBindable = ensureBindableEvent(ServerStorage, "AlienWeaponDamageBindable")
+local RoamingAlienDamageBindable = ensureBindableEvent(ServerStorage, "RoamingAlienDamageBindable")
 local VehicleRepairedBindable = ensureBindableEvent(ServerStorage, "VehicleRepairedEvent")
+local GadgetPolicePulseBindable = ensureBindableEvent(destructionServerEventsFolder, "GadgetPolicePulse")
+local MissionBossHeistAlarmBindable = ensureBindableEvent(destructionServerEventsFolder, "MissionBossHeistAlarm")
+local PlayerEnteredSafeBayBindable = ensureBindableEvent(destructionServerEventsFolder, "PlayerEnteredSafeBay")
 
 local FolderAddHeatBindable = ensureBindableEvent(serverEventsFolder, "AddHeatEvent")
-local FolderPoliceTakedownBindable = ensureBindableEvent(serverEventsFolder, "PoliceTakedownEvent")
-local FolderPlayerBustedBindable = ensureBindableEvent(serverEventsFolder, "PlayerBustedEvent")
+local FolderClearHeatBindable = ensureBindableEvent(serverEventsFolder, "ClearHeatEvent")
 
 -- ReplicatedStorage Remotes
 local PoliceAlertRemote = ensureRemoteEvent(remotesFolder, "PoliceAlert")
@@ -202,6 +237,9 @@ local HeatUpdateRemote = ensureRemoteEvent(remotesFolder, "HeatUpdate")
 local PlayerBustedRemote = ensureRemoteEvent(remotesFolder, "PlayerBusted")
 local ReportCopImpactRemote = ensureRemoteEvent(remotesFolder, "ReportCopImpact")
 local StyleCalloutRemote = ensureRemoteEvent(remotesFolder, "StyleCallout")
+local NotificationRemote = ensureRemoteEvent(remotesFolder, "Notification")
+local _ = StyleCalloutRemote
+local _ = NotificationRemote
 
 local RootPoliceAlertRemote = ensureRemoteEvent(ReplicatedStorage, "PoliceAlertEvent")
 local RootPlayerBustedRemote = ensureRemoteEvent(ReplicatedStorage, "PlayerBustedEvent")
@@ -222,19 +260,28 @@ type CopWheelEntry = {
 	BaseOffset: CFrame,
 }
 
+type CopWheelWeldEntry = {
+	Weld: Weld,
+	BaseC0: CFrame,
+}
+
 type ActiveCopUnit = {
 	Id: string,
 	Kind: PoliceUnitKind,
 	Archetype: UnitArchetype,
 	Model: Model,
-	Chassis: Part,
+	Chassis: BasePart,
 	RedSiren: Part,
 	BlueSiren: Part,
 	RedLight: PointLight,
 	BlueLight: PointLight,
 	PartOffsets: { CopPartOffset },
 	Wheels: { CopWheelEntry },
+	WheelWelds: { CopWheelWeldEntry },
 	WheelRadius: number,
+	WheelClearance: number,
+	HalfWheelbase: number,
+	VehicleLength: number,
 	WheelSpin: number,
 	Heading: number,
 	HP: number,
@@ -283,6 +330,8 @@ type PlayerHeatState = {
 	LastRoadblockAt: number,
 	LastSpikeStripAt: number,
 	LastImpactReportAt: number,
+	ShownFirstChaseTip: boolean,
+	BustPausedUntil: number,
 }
 
 local playerHeatStates: { [number]: PlayerHeatState } = {}
@@ -291,26 +340,41 @@ local playerHeatStates: { [number]: PlayerHeatState } = {}
 -- Player & Vehicle Pose / Velocity Helpers
 --------------------------------------------------------------------------------
 local function getPlayerVehicleOrRoot(player: Player): (BasePart?, Model?)
-	local vehiclesFolder = Workspace:FindFirstChild("PlayerVehicles") or Workspace:FindFirstChild("Vehicles")
-	if vehiclesFolder then
-		local vModel = vehiclesFolder:FindFirstChild(player.Name .. "_Vehicle")
-			or vehiclesFolder:FindFirstChild(player.Name)
-			or vehiclesFolder:FindFirstChild("PlayerCar_" .. tostring(player.UserId))
-		if vModel and vModel:IsA("Model") then
-			local primary = vModel.PrimaryPart or vModel:FindFirstChildWhichIsA("BasePart")
-			if primary then
-				return primary, vModel
-			end
-		end
-	end
-
 	local character = player.Character
 	if character then
 		local hum = character:FindFirstChildOfClass("Humanoid")
 		if hum and hum.SeatPart then
 			local seatModel = hum.SeatPart:FindFirstAncestorOfClass("Model")
-			return hum.SeatPart, seatModel
+			if seatModel and seatModel ~= character then
+				local primary = seatModel.PrimaryPart or seatModel:FindFirstChild("Chassis") :: BasePart? or hum.SeatPart
+				return primary, seatModel
+			end
 		end
+	end
+
+	local namePrefix = player.Name .. "_"
+	for _, folderName in ipairs({ "Vehicles", "PlayerVehicles" }) do
+		local vehiclesFolder = Workspace:FindFirstChild(folderName)
+		if vehiclesFolder then
+			for _, child in ipairs(vehiclesFolder:GetChildren()) do
+				if child:IsA("Model") then
+					local ownerId = tonumber(child:GetAttribute("OwnerUserId"))
+					if
+						ownerId == player.UserId
+						or string.sub(child.Name, 1, #namePrefix) == namePrefix
+						or child.Name == player.Name
+					then
+						local primary = child.PrimaryPart or child:FindFirstChild("Chassis") :: BasePart? or child:FindFirstChildWhichIsA("BasePart")
+						if primary then
+							return primary, child
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if character then
 		local hrp = character:FindFirstChild("HumanoidRootPart")
 		if hrp and hrp:IsA("BasePart") then
 			return hrp, character
@@ -319,10 +383,10 @@ local function getPlayerVehicleOrRoot(player: Player): (BasePart?, Model?)
 	return nil, nil
 end
 
-local function getPlayerMotion(player: Player): (Vector3, Vector3, number, Vector3)
+local function getPlayerMotion(player: Player): (Vector3, Vector3, number, Vector3, number)
 	local rootPart, model = getPlayerVehicleOrRoot(player)
 	if not rootPart then
-		return Vector3.new(0, 3, 0), Vector3.new(0, 0, -1), 0, Vector3.zero
+		return Vector3.new(0, 3, 0), Vector3.new(0, 0, -1), 0, Vector3.zero, 13.6
 	end
 
 	local pos = rootPart.Position
@@ -348,13 +412,199 @@ local function getPlayerMotion(player: Player): (Vector3, Vector3, number, Vecto
 		vel = flatLook * attrSpeed
 	end
 
-	return pos, flatLook, speed, vel
+	local playerLen = math.clamp(math.max(rootPart.Size.X, rootPart.Size.Z), 10.5, 28.0)
+	return pos, flatLook, speed, vel, playerLen
+end
+
+--------------------------------------------------------------------------------
+-- Ground-Raycast Tire-Flush Pose & Nearest Green Pit-Stop Safe-Arch Cache
+--------------------------------------------------------------------------------
+local policeGroundRayParams = RaycastParams.new()
+policeGroundRayParams.FilterType = Enum.RaycastFilterType.Exclude
+policeGroundRayParams.IgnoreWater = true
+
+local lastGroundFilterRefreshAt = 0
+
+local function refreshPoliceGroundRayFilter()
+	local now = os.clock()
+	if now - lastGroundFilterRefreshAt < 0.75 then
+		return
+	end
+	lastGroundFilterRefreshAt = now
+
+	local excludeList: { Instance } = { policeWorldFolder }
+	for _, folderName in ipairs({
+		"Vehicles",
+		"PlayerVehicles",
+		"PoliceVehicles",
+		"TrafficVehicles",
+		"ParkedVehicles",
+		"LeoCityAI",
+		"Pedestrians",
+		"IronhavenLootDrops",
+		"WoDSmashFXPool",
+		"WoDDebris",
+	}) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(excludeList, f)
+		end
+	end
+	local leoCity = Workspace:FindFirstChild("LeoCity")
+	if leoCity then
+		for _, subName in ipairs({ "ParkedVehicles", "TrafficVehicles", "Pedestrians" }) do
+			local sub = leoCity:FindFirstChild(subName)
+			if sub then
+				table.insert(excludeList, sub)
+			end
+		end
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			table.insert(excludeList, plr.Character)
+		end
+	end
+	policeGroundRayParams.FilterDescendantsInstances = excludeList
+end
+
+local function sampleRawGroundY(x: number, z: number): number
+	local startY = 60.0
+	for _ = 1, 3 do
+		local hit = Workspace:Raycast(Vector3.new(x, startY, z), Vector3.new(0, -(startY + 25.0), 0), policeGroundRayParams)
+		if not hit then
+			break
+		end
+		local inst = hit.Instance
+		local isTerrain = (inst == Workspace.Terrain)
+		local isDestructibleProp = not isTerrain
+			and (
+				inst:GetAttribute("IsDestructible") == true
+				or CollectionService:HasTag(inst, "Destructible")
+				or (inst.Parent ~= nil and CollectionService:HasTag(inst.Parent, "Destructible"))
+			)
+		local isNonSurface = not isTerrain and (not inst.CanCollide or (inst.Size.X < 9.0 and inst.Size.Z < 9.0 and inst.Size.Y > 1.2))
+		if isDestructibleProp or isNonSurface then
+			startY = hit.Position.Y - 0.25
+			if startY <= -15.0 then
+				break
+			end
+		else
+			return hit.Position.Y
+		end
+	end
+	return 0.16
+end
+
+local function samplePoliceGroundPose(
+	nx: number,
+	nz: number,
+	heading: number,
+	halfWheelbase: number,
+	wheelClearance: number
+): (CFrame, Vector3)
+	refreshPoliceGroundRayFilter()
+	local wb = math.max(2.5, halfWheelbase)
+	local fwdX = -math.sin(heading)
+	local fwdZ = -math.cos(heading)
+	local frontGroundY = sampleRawGroundY(nx + fwdX * wb, nz + fwdZ * wb)
+	local rearGroundY = sampleRawGroundY(nx - fwdX * wb, nz - fwdZ * wb)
+	local centerGroundY = sampleRawGroundY(nx, nz)
+
+	-- Ensure chassis never dips into crest ridges while matching front/rear axle slope smoothly
+	local avgAxleY = 0.5 * (frontGroundY + rearGroundY)
+	local groundY = math.max(avgAxleY, centerGroundY - 0.12)
+	local chassisY = groundY + wheelClearance
+	local pitch = math.clamp(math.atan2(frontGroundY - rearGroundY, wb * 2.0), -math.rad(24), math.rad(24))
+	local poseCF = CFrame.new(nx, chassisY, nz) * CFrame.Angles(0, heading, 0) * CFrame.Angles(pitch, 0, 0)
+	return poseCF, Vector3.new(nx, chassisY, nz)
+end
+
+local cachedPitStopPositions: { Vector3 } = {}
+local lastPitStopRefreshAt = 0
+
+local function extractWorldPosition(inst: Instance): Vector3?
+	if inst:IsA("BasePart") then
+		return inst.Position
+	elseif inst:IsA("Model") then
+		local pp = inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+		if pp then
+			return pp.Position
+		end
+	end
+	return nil
+end
+
+local function refreshPitStopPositions()
+	local now = os.clock()
+	if now - lastPitStopRefreshAt < 3.0 and #cachedPitStopPositions > 0 then
+		return
+	end
+	lastPitStopRefreshAt = now
+	table.clear(cachedPitStopPositions)
+
+	for _, tagName in ipairs({ "GreenSafeBay", "GaragePad", "PitStop", "PitStopPad", "MechanicSpot", "MechanicPad", "SpeedShopPad", "RepairArch" }) do
+		for _, inst in ipairs(CollectionService:GetTagged(tagName)) do
+			local p = extractWorldPosition(inst)
+			if p then
+				table.insert(cachedPitStopPositions, Vector3.new(p.X, math.max(0.5, p.Y), p.Z))
+			end
+		end
+	end
+	local spotsFolder = Workspace:FindFirstChild("GarageSpots")
+	if spotsFolder then
+		for _, child in ipairs(spotsFolder:GetChildren()) do
+			local p = extractWorldPosition(child)
+			if p then
+				table.insert(cachedPitStopPositions, Vector3.new(p.X, math.max(0.5, p.Y), p.Z))
+			end
+		end
+	end
+	if #cachedPitStopPositions == 0 then
+		-- Fallback Ironhaven Central Plaza flush East/West Pit-Stop Arches
+		table.insert(cachedPitStopPositions, Vector3.new(-46, 0.5, -38))
+		table.insert(cachedPitStopPositions, Vector3.new(46, 0.5, -38))
+	end
+end
+
+local function findNearestPitStopPos(playerPos: Vector3): Vector3
+	refreshPitStopPositions()
+	local bestPos = cachedPitStopPositions[1] or Vector3.new(-46, 0.5, -38)
+	local bestDistSq = math.huge
+	for _, p in ipairs(cachedPitStopPositions) do
+		local dx = p.X - playerPos.X
+		local dz = p.Z - playerPos.Z
+		local dSq = dx * dx + dz * dz
+		if dSq < bestDistSq then
+			bestDistSq = dSq
+			bestPos = p
+		end
+	end
+	return bestPos
+end
+
+local function updatePlayerNearestPitStopBeacon(player: Player, state: PlayerHeatState, playerPos: Vector3)
+	local unbanked = tonumber(player:GetAttribute("UnbankedBounty")) or 0
+	if state.HeatStars > 0 or unbanked > 0 then
+		local nearest = findNearestPitStopPos(playerPos)
+		local cur = player:GetAttribute("NearestPitStopPos")
+		if typeof(cur) ~= "Vector3" or (cur - nearest).Magnitude > 1.5 then
+			player:SetAttribute("NearestPitStopPos", nearest)
+		end
+	else
+		if player:GetAttribute("NearestPitStopPos") ~= nil then
+			player:SetAttribute("NearestPitStopPos", nil)
+		end
+	end
 end
 
 --------------------------------------------------------------------------------
 -- Building Obstacle Filters & Road Grid Navigation Helpers
+-- Note: Grand Central Ave runs NS at X = 0, while there is NO EW road at Z = 0
+-- (Z = 0 cuts across Plaza, Bank, Park, and University blocks).
 --------------------------------------------------------------------------------
-local roadCoords: { number } = { -630, -450, -270, -90, 0, 90, 270, 450, 630 }
+local nsRoadCoords: { number } = { -810, -630, -450, -270, -90, 0, 90, 270, 450, 630, 810 }
+local ewRoadCoords: { number } = { -810, -630, -450, -270, -90, 90, 270, 450, 630, 810 }
+local ROAD_CLAMP_EXTENT = 810
 local FEELER_ANGLES_RAD: { number } = {
 	0,
 	math.rad(-25),
@@ -429,11 +679,11 @@ local function refreshObstacleFilters()
 	end
 end
 
-local function nearestRoadCoord(val: number): number
-	local best = roadCoords[1]
+local function nearestCoordInList(val: number, coords: { number }): number
+	local best = coords[1]
 	local bestDiff = math.abs(val - best)
-	for i = 2, #roadCoords do
-		local c = roadCoords[i]
+	for i = 2, #coords do
+		local c = coords[i]
 		local diff = math.abs(val - c)
 		if diff < bestDiff then
 			bestDiff = diff
@@ -441,6 +691,14 @@ local function nearestRoadCoord(val: number): number
 		end
 	end
 	return best
+end
+
+local function nearestNSRoadCoord(val: number): number
+	return nearestCoordInList(val, nsRoadCoords)
+end
+
+local function nearestEWRoadCoord(val: number): number
+	return nearestCoordInList(val, ewRoadCoords)
 end
 
 local function checkBuildingOverlapAt(pos: Vector3, heading: number, bodySize: Vector3): (boolean, BasePart?)
@@ -484,30 +742,30 @@ end
 local function findRoadSnapSpawn(rawPos: Vector3, playerPos: Vector3, bodySize: Vector3): (Vector3, number)
 	refreshObstacleFilters()
 	local spawnY = bodySize.Y * 0.5 + 0.5
-	local nearX = nearestRoadCoord(rawPos.X)
-	local nearZ = nearestRoadCoord(rawPos.Z)
+	local nearX = nearestNSRoadCoord(rawPos.X)
+	local nearZ = nearestEWRoadCoord(rawPos.Z)
 	local distToRoadX = math.abs(rawPos.X - nearX)
 	local distToRoadZ = math.abs(rawPos.Z - nearZ)
 
 	local candidates: { Vector3 } = {}
 	if distToRoadX <= distToRoadZ then
-		table.insert(candidates, Vector3.new(nearX, spawnY, math.clamp(rawPos.Z, -630, 630)))
-		table.insert(candidates, Vector3.new(math.clamp(rawPos.X, -630, 630), spawnY, nearZ))
+		table.insert(candidates, Vector3.new(nearX, spawnY, math.clamp(rawPos.Z, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT)))
+		table.insert(candidates, Vector3.new(math.clamp(rawPos.X, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT), spawnY, nearZ))
 	else
-		table.insert(candidates, Vector3.new(math.clamp(rawPos.X, -630, 630), spawnY, nearZ))
-		table.insert(candidates, Vector3.new(nearX, spawnY, math.clamp(rawPos.Z, -630, 630)))
+		table.insert(candidates, Vector3.new(math.clamp(rawPos.X, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT), spawnY, nearZ))
+		table.insert(candidates, Vector3.new(nearX, spawnY, math.clamp(rawPos.Z, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT)))
 	end
 	table.insert(candidates, Vector3.new(nearX, spawnY, nearZ))
 
-	-- Additional road intersection & boulevard fallbacks around playerPos (150..190 studs out)
-	local playerRoadX = nearestRoadCoord(playerPos.X)
-	local playerRoadZ = nearestRoadCoord(playerPos.Z)
+	-- Additional road intersection & boulevard fallbacks around playerPos (150..190 studs out; EW roads never use Z = 0!)
+	local playerRoadX = nearestNSRoadCoord(playerPos.X)
+	local playerRoadZ = nearestEWRoadCoord(playerPos.Z)
 	for _, offset in ipairs({ -185, -155, 155, 185 }) do
-		table.insert(candidates, Vector3.new(playerRoadX, spawnY, math.clamp(playerPos.Z + offset, -630, 630)))
-		table.insert(candidates, Vector3.new(math.clamp(playerPos.X + offset, -630, 630), spawnY, playerRoadZ))
+		table.insert(candidates, Vector3.new(playerRoadX, spawnY, math.clamp(playerPos.Z + offset, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT)))
+		table.insert(candidates, Vector3.new(math.clamp(playerPos.X + offset, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT), spawnY, playerRoadZ))
 	end
-	for _, rx in ipairs(roadCoords) do
-		for _, rz in ipairs(roadCoords) do
+	for _, rx in ipairs(nsRoadCoords) do
+		for _, rz in ipairs(ewRoadCoords) do
 			local p = Vector3.new(rx, spawnY, rz)
 			local d = (p - playerPos).Magnitude
 			if d >= 140 and d <= 205 then
@@ -535,7 +793,7 @@ local function findRoadSnapSpawn(rawPos: Vector3, playerPos: Vector3, bodySize: 
 		end
 	end
 
-	local fallbackPos = Vector3.new(playerRoadX, spawnY, math.clamp(playerPos.Z + 165, -630, 630))
+	local fallbackPos = Vector3.new(playerRoadX, spawnY, math.clamp(playerPos.Z + 165, -ROAD_CLAMP_EXTENT, ROAD_CLAMP_EXTENT))
 	local toPlayer = Vector3.new(playerPos.X - fallbackPos.X, 0, playerPos.Z - fallbackPos.Z)
 	local fallbackHeading = if toPlayer.Magnitude > 0.1 then math.atan2(-toPlayer.X, -toPlayer.Z) else 0
 	return fallbackPos, fallbackHeading
@@ -556,11 +814,11 @@ local function selectRoadWaypointToward(unitPos: Vector3, seekTarget: Vector3): 
 		return seekTarget
 	end
 
-	-- Building blocks line-of-sight: evaluate nearest Road Intersections & Boulevard corridors
-	local unitRoadX = nearestRoadCoord(unitPos.X)
-	local unitRoadZ = nearestRoadCoord(unitPos.Z)
-	local targetRoadX = nearestRoadCoord(seekTarget.X)
-	local targetRoadZ = nearestRoadCoord(seekTarget.Z)
+	-- Building blocks line-of-sight: evaluate nearest Road Intersections & Boulevard corridors (Z ~= 0 for EW roads!)
+	local unitRoadX = nearestNSRoadCoord(unitPos.X)
+	local unitRoadZ = nearestEWRoadCoord(unitPos.Z)
+	local targetRoadX = nearestNSRoadCoord(seekTarget.X)
+	local targetRoadZ = nearestEWRoadCoord(seekTarget.Z)
 
 	local waypoints: { Vector3 } = {
 		Vector3.new(unitRoadX, unitPos.Y, unitRoadZ),
@@ -569,16 +827,15 @@ local function selectRoadWaypointToward(unitPos: Vector3, seekTarget: Vector3): 
 		Vector3.new(unitRoadX, unitPos.Y, seekTarget.Z),
 		Vector3.new(seekTarget.X, unitPos.Y, unitRoadZ),
 		Vector3.new(0, unitPos.Y, unitRoadZ),
-		Vector3.new(unitRoadX, unitPos.Y, 0),
 	}
 
-	for _, rx in ipairs(roadCoords) do
+	for _, rx in ipairs(nsRoadCoords) do
 		if math.abs(rx - unitPos.X) <= 220 then
 			table.insert(waypoints, Vector3.new(rx, unitPos.Y, unitRoadZ))
 			table.insert(waypoints, Vector3.new(rx, unitPos.Y, targetRoadZ))
 		end
 	end
-	for _, rz in ipairs(roadCoords) do
+	for _, rz in ipairs(ewRoadCoords) do
 		if math.abs(rz - unitPos.Z) <= 220 then
 			table.insert(waypoints, Vector3.new(unitRoadX, unitPos.Y, rz))
 			table.insert(waypoints, Vector3.new(targetRoadX, unitPos.Y, rz))
@@ -666,8 +923,254 @@ local function attachDoorMarking(doorPart: BasePart, face: Enum.NormalId, labelT
 	lbl.Parent = sg
 end
 
+local function weldCopAccessory(chassis: BasePart, part: BasePart, relCF: CFrame)
+	part.Anchored = false
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.CFrame = chassis.CFrame * relCF
+	local w = Instance.new("Weld")
+	w.Name = part.Name .. "_Weld"
+	w.Part0 = chassis
+	w.Part1 = part
+	w.C0 = relCF
+	w.Parent = part
+end
+
+local function tryBuildContouredCatalogPoliceVehicle(
+	kind: PoliceUnitKind,
+	spawnPos: Vector3,
+	heading: number,
+	slotIndex: number
+): ActiveCopUnit?
+	if not VehicleCatalog or type(VehicleCatalog.BuildVehicle) ~= "function" then
+		return nil
+	end
+
+	local arch = UNIT_ARCHETYPES[kind]
+	local isCruiser = (kind == "Cruiser")
+	local isSUV = (kind == "InterceptorSUV")
+	local catalogArchetype = if isCruiser then "Sedan" elseif isSUV then "SUV" else "Van"
+
+	local buildOpts = {
+		IsTraffic = true,
+		PrimaryColor = if isCruiser
+			then Color3.fromRGB(240, 244, 252)
+			elseif isSUV then Color3.fromRGB(22, 26, 36)
+			else Color3.fromRGB(26, 34, 50),
+		SecondaryColor = if isCruiser
+			then Color3.fromRGB(20, 26, 40)
+			elseif isSUV then Color3.fromRGB(236, 240, 248)
+			else Color3.fromRGB(16, 20, 28),
+		AccentColor = if isCruiser
+			then Color3.fromRGB(36, 108, 235)
+			elseif isSUV then Color3.fromRGB(48, 132, 248)
+			else Color3.fromRGB(185, 198, 220),
+		Finish = if kind == "SWATEnforcer" then "MatteArmor" elseif isSUV then "Metallic" else "Gloss",
+		RimIndex = if kind == "SWATEnforcer" then 6 else 2,
+		PlowLevel = if kind == "SWATEnforcer" then 3 else 2,
+	}
+
+	local okBuild, builtModel = pcall(VehicleCatalog.BuildVehicle, catalogArchetype, buildOpts)
+	if not okBuild or typeof(builtModel) ~= "Instance" or not builtModel:IsA("Model") then
+		return nil
+	end
+
+	local chassis = (builtModel.PrimaryPart or builtModel:FindFirstChild("Chassis")) :: BasePart?
+	if not chassis then
+		builtModel:Destroy()
+		return nil
+	end
+
+	-- Strip player seating & tags so autonomous Police Cruisers are never confused with player/traffic cars
+	CollectionService:RemoveTag(builtModel, "Vehicle")
+	CollectionService:RemoveTag(builtModel, "TrafficVehicle")
+	builtModel:SetAttribute("IsTraffic", false)
+	builtModel:SetAttribute("IsPoliceUnit", true)
+	builtModel:SetAttribute("PoliceUnitKind", kind)
+	builtModel:SetAttribute("MaxHP", arch.MaxHP)
+	builtModel:SetAttribute("HP", arch.MaxHP)
+	builtModel.Name = string.format("Police_%s_%d", kind, unitSerial)
+
+	for _, desc in ipairs(builtModel:GetDescendants()) do
+		if desc:IsA("VehicleSeat") or desc:IsA("Seat") or desc:IsA("ProximityPrompt") then
+			desc:Destroy()
+		elseif desc:IsA("BasePart") and desc ~= chassis then
+			desc.Anchored = false
+			desc.CanCollide = false
+			desc.Massless = true
+		end
+	end
+
+	chassis.Anchored = true
+	chassis.CanCollide = true
+	chassis.Transparency = 1
+
+	-- Compute exact tire-bottom clearance & wheelbase directly from the contoured 3D wheels!
+	local wheelRadius = 1.5
+	local halfWheelbase = chassis.Size.Z * 0.33
+	local wheelClearance = tonumber(builtModel:GetAttribute("RideClearance")) or (chassis.Size.Y * 0.5 + 0.45)
+	local wheelWelds: { CopWheelWeldEntry } = {}
+
+	for _, wName in ipairs({ "WheelFL", "WheelFR", "WheelRL", "WheelRR", "WheelML", "WheelMR" }) do
+		local wPart = builtModel:FindFirstChild(wName)
+		if wPart and wPart:IsA("BasePart") then
+			local wWeld = wPart:FindFirstChildOfClass("Weld")
+			if wWeld and wWeld.Part0 == chassis then
+				table.insert(wheelWelds, {
+					Weld = wWeld,
+					BaseC0 = wWeld.C0,
+				})
+				if wName == "WheelFL" then
+					wheelRadius = math.max(0.9, wPart.Size.Y * 0.5)
+					halfWheelbase = math.max(2.5, math.abs(wWeld.C0.Z))
+					-- Exact vertical distance from Chassis center down to tire bottom!
+					wheelClearance = math.max(1.1, -wWeld.C0.Y + wheelRadius)
+				end
+			end
+		end
+	end
+
+	-- Weld iconic Patrol Side Door Shields + Flashing Red/Blue Roof Lightbar directly to Chassis!
+	local cSize = chassis.Size
+	local roofTopY = tonumber(builtModel:GetAttribute("RoofTopY")) or (cSize.Y * 0.5 + 1.45)
+	local cabFrontZ = tonumber(builtModel:GetAttribute("CabinFrontZ")) or (-cSize.Z * 0.16)
+	local cabRearZ = tonumber(builtModel:GetAttribute("CabinRearZ")) or (cSize.Z * 0.16)
+	local cabCenterZ = 0.5 * (cabFrontZ + cabRearZ)
+	local cabW = cSize.X * 0.80
+
+	-- Swap sculpted body mesh to dedicated CarBody_PoliceCruiser 3D MeshPart when available!
+	local hasDedicatedPoliceMesh = false
+	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
+	local policeMeshSrc = if meshTemplates and isCruiser then meshTemplates:FindFirstChild("CarBody_PoliceCruiser") else nil
+	if policeMeshSrc and policeMeshSrc:IsA("MeshPart") then
+		local existingBodyMesh = builtModel:FindFirstChild("WODSculptedBodyMesh")
+		local targetSize = if existingBodyMesh and existingBodyMesh:IsA("BasePart")
+			then existingBodyMesh.Size
+			else Vector3.new(cSize.X * 1.05, wheelClearance + cSize.Y * 0.95, cSize.Z * 1.04)
+		if existingBodyMesh then
+			existingBodyMesh:Destroy()
+		end
+		local copMesh = policeMeshSrc:Clone()
+		copMesh.Name = "WODSculptedBodyMesh"
+		copMesh.Size = targetSize
+		copMesh.Anchored = false
+		copMesh.CanCollide = false
+		copMesh.Massless = true
+		copMesh.Parent = builtModel
+		weldCopAccessory(chassis, copMesh, CFrame.new(0, -wheelClearance + targetSize.Y * 0.5 + 0.04, 0))
+		hasDedicatedPoliceMesh = true
+	end
+
+	local sidePanel = Instance.new("Part")
+	sidePanel.Name = "PatrolLiveryBadge"
+	sidePanel.Size = Vector3.new(cSize.X * 0.99, cSize.Y * 0.34, math.max(3.6, (cabRearZ - cabFrontZ) * 0.88))
+	sidePanel.Color = if isCruiser then Color3.fromRGB(24, 32, 52) elseif isSUV then Color3.fromRGB(238, 242, 250) else Color3.fromRGB(22, 28, 42)
+	sidePanel.Material = Enum.Material.SmoothPlastic
+	sidePanel.Transparency = if hasDedicatedPoliceMesh or builtModel:FindFirstChild("WODSculptedBodyMesh") ~= nil then 1 else 0
+	sidePanel.Parent = builtModel
+	weldCopAccessory(chassis, sidePanel, CFrame.new(0, 0.05, cabCenterZ))
+
+	if sidePanel.Transparency < 1 then
+		local badgeText = if kind == "SWATEnforcer" then "TACTICAL" else "PATROL"
+		local badgeTextColor = if isSUV then Color3.fromRGB(18, 24, 36) else Color3.fromRGB(240, 245, 255)
+		attachDoorMarking(sidePanel, Enum.NormalId.Left, badgeText, badgeTextColor)
+		attachDoorMarking(sidePanel, Enum.NormalId.Right, badgeText, badgeTextColor)
+	end
+
+	local barY = roofTopY + 0.24
+	local barZ = cabCenterZ - 0.35
+
+	local bridge = Instance.new("Part")
+	bridge.Name = "LightbarBridge"
+	bridge.Size = Vector3.new(cabW * 0.88, 0.15, 0.92)
+	bridge.Color = Color3.fromRGB(24, 28, 36)
+	bridge.Material = Enum.Material.Metal
+	bridge.Transparency = if hasDedicatedPoliceMesh then 1 else 0
+	bridge.Parent = builtModel
+	weldCopAccessory(chassis, bridge, CFrame.new(0, barY - 0.16, barZ))
+
+	local speaker = Instance.new("Part")
+	speaker.Name = "SirenSpeakerBox"
+	speaker.Size = Vector3.new(cabW * 0.18, 0.38, 0.94)
+	speaker.Color = Color3.fromRGB(20, 24, 30)
+	speaker.Material = Enum.Material.Metal
+	speaker.Transparency = if hasDedicatedPoliceMesh then 1 else 0
+	speaker.Parent = builtModel
+	weldCopAccessory(chassis, speaker, CFrame.new(0, barY, barZ))
+
+	local redSiren = Instance.new("Part")
+	redSiren.Name = "SirenRed"
+	redSiren.Size = Vector3.new(cabW * 0.34, 0.36, 0.86)
+	redSiren.Color = Color3.fromRGB(255, 38, 38)
+	redSiren.Material = Enum.Material.Neon
+	redSiren.Parent = builtModel
+	weldCopAccessory(chassis, redSiren, CFrame.new(-cabW * 0.27, barY, barZ))
+
+	local redLight = Instance.new("PointLight")
+	redLight.Color = Color3.fromRGB(255, 42, 42)
+	redLight.Range = 28
+	redLight.Brightness = 3.6
+	redLight.Shadows = false
+	redLight.Parent = redSiren
+
+	local blueSiren = Instance.new("Part")
+	blueSiren.Name = "SirenBlue"
+	blueSiren.Size = Vector3.new(cabW * 0.34, 0.36, 0.86)
+	blueSiren.Color = Color3.fromRGB(38, 115, 255)
+	blueSiren.Material = Enum.Material.Neon
+	blueSiren.Parent = builtModel
+	weldCopAccessory(chassis, blueSiren, CFrame.new(cabW * 0.27, barY, barZ))
+
+	local blueLight = Instance.new("PointLight")
+	blueLight.Color = Color3.fromRGB(42, 125, 255)
+	blueLight.Range = 28
+	blueLight.Brightness = 0.5
+	blueLight.Shadows = false
+	blueLight.Parent = blueSiren
+
+	local groundPoseCF = samplePoliceGroundPose(spawnPos.X, spawnPos.Z, heading, halfWheelbase, wheelClearance)
+	chassis.CFrame = groundPoseCF
+
+	CollectionService:AddTag(builtModel, "PoliceUnit")
+	builtModel.Parent = policeWorldFolder
+
+	return {
+		Id = builtModel.Name,
+		Kind = kind,
+		Archetype = arch,
+		Model = builtModel,
+		Chassis = chassis,
+		RedSiren = redSiren,
+		BlueSiren = blueSiren,
+		RedLight = redLight,
+		BlueLight = blueLight,
+		PartOffsets = {},
+		Wheels = {},
+		WheelWelds = wheelWelds,
+		WheelRadius = wheelRadius,
+		WheelClearance = wheelClearance,
+		HalfWheelbase = halfWheelbase,
+		VehicleLength = cSize.Z,
+		WheelSpin = 0,
+		Heading = heading,
+		HP = arch.MaxHP,
+		StunTimer = 0,
+		RamPhase = math.random() * math.pi * 2,
+		SlotIndex = slotIndex,
+	}
+end
+
 local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, heading: number, slotIndex: number): ActiveCopUnit
 	unitSerial += 1
+	local catalogUnit = tryBuildContouredCatalogPoliceVehicle(kind, spawnPos, heading, slotIndex)
+	if catalogUnit then
+		return catalogUnit
+	end
+
 	local arch = UNIT_ARCHETYPES[kind]
 	local w = arch.BodySize.X
 	local h = arch.BodySize.Y
@@ -684,27 +1187,30 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 	local partOffsets: { CopPartOffset } = {}
 	local wheels: { CopWheelEntry } = {}
 
-	-- Primary colors by Police Unit Archetype
-	local lowerHullColor = if kind == "Cruiser"
-		then Color3.fromRGB(18, 22, 30)
-		elseif kind == "InterceptorSUV" then Color3.fromRGB(22, 26, 36)
-		else Color3.fromRGB(28, 36, 52)
-	local doorPanelColor = if kind == "Cruiser"
-		then Color3.fromRGB(242, 245, 250)
-		elseif kind == "InterceptorSUV" then Color3.fromRGB(28, 33, 44)
-		else Color3.fromRGB(22, 30, 46)
-	local roofColor = if kind == "Cruiser"
-		then Color3.fromRGB(242, 245, 250)
-		elseif kind == "InterceptorSUV" then Color3.fromRGB(24, 28, 38)
-		else Color3.fromRGB(26, 34, 50)
-	local hullMaterial = if kind == "SWATEnforcer" then Enum.Material.Metal else Enum.Material.SmoothPlastic
+	-- Livery per Police Unit Archetype
+	local isCruiser = kind == "Cruiser"
+	local isSUV = kind == "InterceptorSUV"
+	local isSWAT = kind == "SWATEnforcer"
+	local bodyColor = if isCruiser then Color3.fromRGB(242, 245, 250) elseif isSUV then Color3.fromRGB(20, 24, 32) else Color3.fromRGB(28, 36, 52)
+	local doorPanelColor = if isCruiser then Color3.fromRGB(242, 245, 250) elseif isSUV then Color3.fromRGB(238, 241, 247) else Color3.fromRGB(24, 32, 48)
+	local stripeColor = if isCruiser then Color3.fromRGB(26, 62, 158) elseif isSUV then Color3.fromRGB(238, 241, 247) else Color3.fromRGB(185, 195, 215)
+	local roofColor = if isCruiser then Color3.fromRGB(242, 245, 250) elseif isSUV then Color3.fromRGB(20, 24, 32) else Color3.fromRGB(26, 34, 50)
+	local trimColor = Color3.fromRGB(22, 24, 30)
+	local chromeColor = Color3.fromRGB(205, 212, 224)
+	local glassColor = Color3.fromRGB(26, 34, 46)
+	local hullMaterial = if isSWAT then Enum.Material.Metal else Enum.Material.SmoothPlastic
+	local okRubber, rubberMat = pcall(function()
+		return (Enum.Material :: any).Rubber
+	end)
+	local tireMaterial: Enum.Material = if okRubber and typeof(rubberMat) == "EnumItem" then rubberMat else Enum.Material.SmoothPlastic
 
-	-- 1. Sculpted Lower Chassis Base
+	-- 1. Invisible collision chassis (same size / center the pursuit AI drives)
 	local chassis = Instance.new("Part")
 	chassis.Name = "Chassis"
 	chassis.Size = Vector3.new(w, h * 0.50, len)
-	chassis.Color = lowerHullColor
+	chassis.Color = bodyColor
 	chassis.Material = hullMaterial
+	chassis.Transparency = 1
 	chassis.Anchored = true
 	chassis.CanCollide = true
 	chassis.TopSurface = Enum.SurfaceType.Smooth
@@ -713,226 +1219,113 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 	chassis.Parent = model
 	model.PrimaryPart = chassis
 
-	-- 2. Pursuit Door Panels / Tactical Side Panels / Armored SWAT Hull
-	local doorLen = if kind == "SWATEnforcer" then len * 0.64 else len * 0.46
-	local doorCenterZ = if kind == "SWATEnforcer" then len * 0.08 else 0.15
-	local doorPanel = addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"PursuitDoorPanels",
-		Vector3.new(w * 1.02, h * 0.48, doorLen),
-		doorPanelColor,
-		hullMaterial,
-		CFrame.new(0, h * 0.04, doorCenterZ)
-	)
-	local doorLabelText = if kind == "SWATEnforcer" then "SWAT" else "POLICE"
-	local doorTextColor = if kind == "Cruiser"
-		then Color3.fromRGB(16, 28, 78)
-		else Color3.fromRGB(235, 240, 252)
-	attachDoorMarking(doorPanel, Enum.NormalId.Left, doorLabelText, doorTextColor)
-	attachDoorMarking(doorPanel, Enum.NormalId.Right, doorLabelText, doorTextColor)
-
-	-- Accent tactical stripe along the sides for InterceptorSUV and SWATEnforcer
-	if kind ~= "Cruiser" then
-		addCopSubPart(
-			model,
-			chassisCF,
-			partOffsets,
-			"Part",
-			"TacticalSideStripe",
-			Vector3.new(w * 1.03, h * 0.10, len * 0.78),
-			if kind == "InterceptorSUV" then Color3.fromRGB(220, 228, 242) else Color3.fromRGB(185, 195, 215),
-			Enum.Material.SmoothPlastic,
-			CFrame.new(0, h * 0.10, 0.2)
-		)
+	local function add(className: string, name: string, size: Vector3, color: Color3, material: Enum.Material, relCF: CFrame, transparency: number?, reflectance: number?): BasePart
+		local p = addCopSubPart(model, chassisCF, partOffsets, className, name, size, color, material, relCF, transparency)
+		p.Reflectance = reflectance or 0
+		return p
+	end
+	local function body(name: string, size: Vector3, relCF: CFrame, color: Color3?): BasePart
+		return add("Part", name, size, color or bodyColor, hullMaterial, relCF, 0, 0.2)
+	end
+	local function glass(name: string, size: Vector3, relCF: CFrame, isWedge: boolean?): BasePart
+		return add(if isWedge then "WedgePart" else "Part", name, size, glassColor, Enum.Material.Glass, relCF, 0.35, 0.3)
+	end
+	local function dark(name: string, size: Vector3, relCF: CFrame, material: Enum.Material?): BasePart
+		return add("Part", name, size, trimColor, material or Enum.Material.Metal, relCF, 0, 0.05)
+	end
+	local function chrome(name: string, size: Vector3, relCF: CFrame): BasePart
+		return add("Part", name, size, chromeColor, Enum.Material.Metal, relCF, 0, 0.6)
 	end
 
-	-- 3. Sloped Front Hood (WedgePart) & Rear Deck / SWAT Troop Bay
-	local hoodLen = if kind == "SWATEnforcer" then len * 0.24 else len * 0.28
-	local hoodH = h * 0.24
-	local hoodZ = -len * 0.5 + hoodLen * 0.5 + 0.15
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"WedgePart",
-		"SlopedHood",
-		Vector3.new(w * 0.96, hoodH, hoodLen),
-		lowerHullColor,
-		hullMaterial,
-		CFrame.new(0, h * 0.25 + hoodH * 0.5, hoodZ)
-	)
+	-- 2. Body lines (chassis spans Y -h*0.25 .. +h*0.25)
+	local lowerBottom = -h * 0.25 + 0.1
+	local lowerTop = h * 0.25
+	local bandH = h * 0.2
+	local bandY = lowerTop + bandH * 0.5
+	local sillTopY = lowerTop + bandH
+	local glassH = if isCruiser then h * 0.36 elseif isSUV then h * 0.36 else h * 0.34
+	local glassY = sillTopY + glassH * 0.5
+	local roofY = sillTopY + glassH
+	local cabW = w * (if isSWAT then 0.92 else 0.86)
+	local cabLen = if isCruiser then len * 0.34 elseif isSUV then len * 0.52 else len * 0.58
+	local cabZ = if isCruiser then 0.3 elseif isSUV then len * 0.1 else len * 0.12
+	local cabFront = cabZ - cabLen * 0.5
+	local cabRear = cabZ + cabLen * 0.5
+	local wsLen = if isCruiser then glassH / math.tan(math.rad(34)) elseif isSUV then glassH / math.tan(math.rad(46)) else glassH / math.tan(math.rad(58))
+	local rwLen = if isCruiser then glassH / math.tan(math.rad(36)) else glassH * 0.3
+	local bodyFront = -len * 0.5 * 0.985
+	local bodyRear = len * 0.5 * 0.985
 
-	-- 4. Cabin Greenhouse, Angled Front Windshield (WedgePart), Painted Roof & Sloped Rear Window
-	local cabW = w * 0.88
-	local cabH = if kind == "Cruiser" then h * 0.54 elseif kind == "InterceptorSUV" then h * 0.58 else h * 0.62
-	local cabLen = if kind == "Cruiser" then len * 0.36 elseif kind == "InterceptorSUV" then len * 0.48 else len * 0.58
-	local cabZ = if kind == "Cruiser" then 0.35 elseif kind == "InterceptorSUV" then 0.85 else 1.25
-	local cabY = h * 0.25 + cabH * 0.5
-
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"Cabin",
-		Vector3.new(cabW, cabH, cabLen),
-		Color3.fromRGB(26, 36, 52),
-		Enum.Material.Glass,
-		CFrame.new(0, cabY, cabZ),
-		0.25
-	)
-
-	-- Angled Front Windshield (WedgePart, Material.Glass)
-	local windLen = if kind == "SWATEnforcer" then 1.35 else 1.75
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"WedgePart",
-		"FrontWindshield",
-		Vector3.new(cabW * 0.98, cabH * 0.96, windLen),
-		Color3.fromRGB(38, 54, 76),
-		Enum.Material.Glass,
-		CFrame.new(0, cabY, cabZ - cabLen * 0.5 - windLen * 0.5),
-		0.2
-	)
-
-	-- Sloped Rear Window (WedgePart rotated 180 deg)
-	local rearWinLen = if kind == "Cruiser" then 1.55 else 0.95
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"WedgePart",
-		"RearWindow",
-		Vector3.new(cabW * 0.96, cabH * 0.94, rearWinLen),
-		Color3.fromRGB(34, 48, 68),
-		Enum.Material.Glass,
-		CFrame.new(0, cabY, cabZ + cabLen * 0.5 + rearWinLen * 0.5) * CFrame.Angles(0, math.rad(180), 0),
-		0.25
-	)
-
-	-- Painted Roof Cap
-	local roofY = h * 0.25 + cabH + 0.12
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"PaintedRoof",
-		Vector3.new(cabW * 1.02, 0.24, cabLen * 0.98),
-		roofColor,
-		hullMaterial,
-		CFrame.new(0, roofY, cabZ)
-	)
-
-	-- Rear Trunk Deck for Cruiser / Armored Step Bumper for SWAT
-	if kind == "Cruiser" then
-		local trunkLen = len * 0.20
-		addCopSubPart(
-			model,
-			chassisCF,
-			partOffsets,
-			"Part",
-			"TrunkDeck",
-			Vector3.new(w * 0.96, h * 0.20, trunkLen),
-			lowerHullColor,
-			Enum.Material.SmoothPlastic,
-			CFrame.new(0, h * 0.25 + h * 0.10, len * 0.5 - trunkLen * 0.5 - 0.1)
-		)
-	elseif kind == "SWATEnforcer" then
-		for _, sx in ipairs({ -1, 1 }) do
-			addCopSubPart(
-				model,
-				chassisCF,
-				partOffsets,
-				"Part",
-				if sx < 0 then "ArmorSkirtL" else "ArmorSkirtR",
-				Vector3.new(0.35, h * 0.36, len * 0.84),
-				Color3.fromRGB(16, 20, 30),
-				Enum.Material.DiamondPlate,
-				CFrame.new(sx * (w * 0.51), -h * 0.08, 0)
-			)
+	-- 3. Lower body, door panels (with POLICE / SWAT markings), stripe, rockers
+	body("BodyLower", Vector3.new(w * 0.98, lowerTop - lowerBottom, len * 0.97), CFrame.new(0, (lowerTop + lowerBottom) * 0.5, 0))
+	local doorLen = if isSWAT then len * 0.6 else len * 0.44
+	local doorPanel = add("Part", "PursuitDoorPanels", Vector3.new(w * 1.0, (lowerTop - lowerBottom) * 0.8 + bandH, doorLen), doorPanelColor, hullMaterial, CFrame.new(0, (lowerTop + lowerBottom) * 0.5 + bandH * 0.5, cabZ + 0.1), 0, 0.2)
+	local doorLabelText = if isSWAT then "SWAT" else "POLICE"
+	local doorTextColor = if isCruiser then Color3.fromRGB(16, 28, 78) elseif isSUV then Color3.fromRGB(16, 20, 28) else Color3.fromRGB(235, 240, 252)
+	attachDoorMarking(doorPanel, Enum.NormalId.Left, doorLabelText, doorTextColor)
+	attachDoorMarking(doorPanel, Enum.NormalId.Right, doorLabelText, doorTextColor)
+	add("Part", "TacticalSideStripe", Vector3.new(w * 1.03, h * 0.07, len * 0.9), stripeColor, Enum.Material.SmoothPlastic, CFrame.new(0, lowerTop - h * 0.06, 0), 0, 0.15)
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		dark("RockerPanel" .. tag, Vector3.new(0.22, 0.35, len * 0.5), CFrame.new(sx * (w * 0.49 + 0.03), lowerBottom + 0.15, 0.2), Enum.Material.SmoothPlastic)
+		dark("DoorSeam" .. tag .. "_1", Vector3.new(0.07, (lowerTop - lowerBottom) * 0.75 + bandH, 0.07), CFrame.new(sx * (w * 0.505), (lowerTop + lowerBottom) * 0.5 + bandH * 0.5 + 0.1, cabFront - 0.1), Enum.Material.SmoothPlastic)
+		dark("DoorSeam" .. tag .. "_2", Vector3.new(0.07, (lowerTop - lowerBottom) * 0.75 + bandH, 0.07), CFrame.new(sx * (w * 0.505), (lowerTop + lowerBottom) * 0.5 + bandH * 0.5 + 0.1, cabZ + 0.2), Enum.Material.SmoothPlastic)
+		chrome("DoorHandle" .. tag, Vector3.new(0.08, 0.1, 0.5), CFrame.new(sx * (w * 0.505), sillTopY - bandH * 0.4, cabZ + 1.1))
+		for _, wz in ipairs({ -len * 0.33, len * 0.33 }) do
+			dark("ArchLip" .. tag, Vector3.new(0.32, 0.14, (if isSWAT then 4.2 elseif isSUV then 3.6 else 3.2)), CFrame.new(sx * (w * 0.49 + 0.08), lowerBottom + (if isSWAT then 1.9 elseif isSUV then 1.6 else 1.4), wz), Enum.Material.SmoothPlastic)
 		end
 	end
 
-	-- 5. Heavy Steel Front Push-Bumper / PIT Bullbar with Vertical Ram Guards & Rear Bumper
-	local bumperZ = -len * 0.5 - 0.42
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"PushBumper",
-		Vector3.new(w * 0.96, h * 0.26, 0.72),
-		Color3.fromRGB(20, 22, 26),
-		Enum.Material.Metal,
-		CFrame.new(0, -h * 0.10, bumperZ)
-	)
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"BullbarCrossTube",
-		Vector3.new(w * 0.68, 0.28, 0.34),
-		Color3.fromRGB(32, 36, 42),
-		Enum.Material.Metal,
-		CFrame.new(0, h * 0.16, bumperZ - 0.12)
-	)
-	for _, sx in ipairs({ -1, 1 }) do
-		addCopSubPart(
-			model,
-			chassisCF,
-			partOffsets,
-			"Part",
-			if sx < 0 then "RamGuardL" else "RamGuardR",
-			Vector3.new(0.36, h * 0.56, 0.52),
-			Color3.fromRGB(24, 28, 34),
-			Enum.Material.Metal,
-			CFrame.new(sx * (w * 0.24), h * 0.02, bumperZ - 0.10)
-		)
+	-- 4. Hood (wedge nose + deck), sill under the glass, trunk / cargo deck
+	local hoodTotal = (cabFront - wsLen) - bodyFront
+	local noseLen = math.clamp(hoodTotal * 0.5, 0.6, 3.0)
+	body("Hood", Vector3.new(w * 0.94, bandH, math.max(0.4, hoodTotal - noseLen)), CFrame.new(0, bandY, bodyFront + noseLen + (hoodTotal - noseLen) * 0.5))
+	if isSWAT then
+		body("HoodNose", Vector3.new(w * 0.94, bandH, noseLen), CFrame.new(0, bandY, bodyFront + noseLen * 0.5))
+	else
+		add("WedgePart", "SlopedHood", Vector3.new(w * 0.94, bandH, noseLen), bodyColor, hullMaterial, CFrame.new(0, bandY, bodyFront + noseLen * 0.5), 0, 0.2)
 	end
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"RearBumper",
-		Vector3.new(w * 0.98, h * 0.24, 0.55),
-		Color3.fromRGB(22, 24, 30),
-		Enum.Material.Metal,
-		CFrame.new(0, -h * 0.12, len * 0.5 + 0.24)
-	)
+	body("CabinSill", Vector3.new(w * 0.94, bandH, cabLen + wsLen + rwLen), CFrame.new(0, bandY, cabZ + (rwLen - wsLen) * 0.5))
+	local trunkLen = bodyRear - (cabRear + rwLen)
+	if trunkLen > 0.2 then
+		body("TrunkDeck", Vector3.new(w * 0.94, bandH, trunkLen), CFrame.new(0, bandY, cabRear + rwLen + trunkLen * 0.5))
+	end
 
-	-- 6. Front Grille, Front LED Headlights (with SpotLight), Rear Red Taillights & Side Mirrors
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"FrontGrille",
-		Vector3.new(w * 0.46, h * 0.26, 0.18),
-		Color3.fromRGB(30, 34, 40),
-		Enum.Material.DiamondPlate,
-		CFrame.new(0, h * 0.06, -len * 0.5 - 0.06)
-	)
-
+	-- 5. Greenhouse: tinted cabin, raked windshield, rear glass, pillars, painted roof
+	glass("Cabin", Vector3.new(cabW, glassH, cabLen - 0.1), CFrame.new(0, glassY, cabZ))
+	glass("FrontWindshield", Vector3.new(cabW * 0.98, glassH, wsLen), CFrame.new(0, glassY, cabFront - wsLen * 0.5), true)
+	glass("RearWindow", Vector3.new(cabW * 0.96, glassH, rwLen), CFrame.new(0, glassY, cabRear + rwLen * 0.5) * CFrame.Angles(0, math.rad(180), 0), true)
+	body("PaintedRoof", Vector3.new(cabW + 0.1, 0.22, cabLen + 0.16), CFrame.new(0, roofY - 0.11, cabZ), roofColor)
+	local wsPillar = math.sqrt(glassH * glassH + wsLen * wsLen)
 	for _, sx in ipairs({ -1, 1 }) do
-		local headlight = addCopSubPart(
-			model,
-			chassisCF,
-			partOffsets,
-			"Part",
-			if sx < 0 then "HeadlightL" else "HeadlightR",
-			Vector3.new(w * 0.20, h * 0.16, 0.20),
-			Color3.fromRGB(240, 248, 255),
-			Enum.Material.Neon,
-			CFrame.new(sx * (w * 0.35), h * 0.08, -len * 0.5 - 0.07)
-		)
+		local tag = if sx < 0 then "L" else "R"
+		dark("APillar" .. tag, Vector3.new(0.15, wsPillar, 0.18), CFrame.new(sx * (cabW * 0.5 - 0.04), glassY, cabFront - wsLen * 0.5) * CFrame.Angles(math.atan2(wsLen, glassH), 0, 0), Enum.Material.SmoothPlastic)
+		dark("BPillar" .. tag, Vector3.new(0.13, glassH, 0.16), CFrame.new(sx * (cabW * 0.5), glassY, cabZ + 0.15), Enum.Material.SmoothPlastic)
+		dark("CPillar" .. tag, Vector3.new(0.15, glassH, 0.18), CFrame.new(sx * (cabW * 0.5), glassY, cabRear - 0.05), Enum.Material.SmoothPlastic)
+		body("SideMirror" .. tag, Vector3.new(0.3, 0.34, 0.5), CFrame.new(sx * (w * 0.47 + 0.42), sillTopY + glassH * 0.3, cabFront - 0.15))
+		dark("SideMirrorArm" .. tag, Vector3.new(0.4, 0.1, 0.14), CFrame.new(sx * (w * 0.47 + 0.18), sillTopY + glassH * 0.3, cabFront - 0.15))
+	end
+	-- A-pillar pursuit spotlight (driver side) + rear antenna
+	dark("PillarSpotlightArm", Vector3.new(0.12, 0.12, 0.5), CFrame.new(-cabW * 0.5 - 0.3, sillTopY + glassH * 0.55, cabFront - wsLen * 0.3))
+	add("Part", "PillarSpotlight", Vector3.new(0.45, 0.45, 0.4), Color3.fromRGB(240, 248, 255), Enum.Material.Neon, CFrame.new(-cabW * 0.5 - 0.3, sillTopY + glassH * 0.55, cabFront - wsLen * 0.3 - 0.3))
+	dark("RoofAntenna", Vector3.new(0.05, 0.9, 0.05), CFrame.new(cabW * 0.3, roofY + 0.4, cabRear - 0.4) * CFrame.Angles(math.rad(-15), 0, 0), Enum.Material.SmoothPlastic)
+
+	-- 6. Dashboard / interior silhouette (visible through tint)
+	dark("Dashboard", Vector3.new(cabW * 0.9, bandH * 0.5, 0.6), CFrame.new(0, sillTopY - bandH * 0.25, cabFront + 0.35), Enum.Material.SmoothPlastic)
+	dark("OfficerSilhouette", Vector3.new(1.3, glassH * 0.85, 0.6), CFrame.new(-w * 0.18, glassY - glassH * 0.05, cabZ + 0.2), Enum.Material.SmoothPlastic)
+	dark("OfficerHelmet", Vector3.new(0.9, 0.9, 0.9), CFrame.new(-w * 0.18, glassY + glassH * 0.32, cabZ + 0.2), Enum.Material.SmoothPlastic)
+
+	-- 7. Push bumper / PIT bullbar, grille, headlights (with SpotLights), front strobes
+	local bumperZ = bodyFront - 0.25
+	body("FrontBumper", Vector3.new(w * 1.02, h * 0.12, 0.55), CFrame.new(0, lowerBottom + h * 0.08, bumperZ))
+	dark("FrontValance", Vector3.new(w * 0.96, h * 0.06, 0.5), CFrame.new(0, lowerBottom + 0.05, bumperZ), Enum.Material.SmoothPlastic)
+	dark("PushBumper", Vector3.new(w * 0.76, h * 0.14, 0.4), CFrame.new(0, lowerBottom + h * 0.1, bumperZ - 0.5))
+	dark("BullbarCrossTube", Vector3.new(w * 0.62, 0.22, 0.3), CFrame.new(0, lowerTop + bandH * 0.3, bumperZ - 0.55))
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		dark("RamGuard" .. tag, Vector3.new(0.3, lowerTop + bandH * 0.3 - lowerBottom, 0.4), CFrame.new(sx * (w * 0.22), (lowerTop + bandH * 0.3 + lowerBottom) * 0.5, bumperZ - 0.55))
+		dark("HeadlightHousing" .. tag, Vector3.new(w * 0.24, h * 0.1, 0.14), CFrame.new(sx * (w * 0.34), lowerTop - h * 0.08, bodyFront - 0.08), Enum.Material.SmoothPlastic)
+		local headlight = add("Part", "Headlight" .. tag, Vector3.new(w * 0.18, h * 0.07, 0.16), Color3.fromRGB(240, 248, 255), Enum.Material.Neon, CFrame.new(sx * (w * 0.33), lowerTop - h * 0.075, bodyFront - 0.12))
 		local spot = Instance.new("SpotLight")
 		spot.Name = "HeadlightSpot"
 		spot.Face = Enum.NormalId.Front
@@ -941,38 +1334,55 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 		spot.Angle = 55
 		spot.Color = Color3.fromRGB(245, 250, 255)
 		spot.Parent = headlight
+		add("Part", "GrilleStrobe" .. tag, Vector3.new(w * 0.08, h * 0.04, 0.14), if sx < 0 then Color3.fromRGB(255, 50, 50) else Color3.fromRGB(50, 120, 255), Enum.Material.Neon, CFrame.new(sx * (w * 0.1), lowerTop - h * 0.04, bodyFront - 0.13))
+		add("Part", "Taillight" .. tag, Vector3.new(w * 0.22, h * 0.07, 0.14), Color3.fromRGB(255, 32, 32), Enum.Material.Neon, CFrame.new(sx * (w * 0.33), lowerTop - h * 0.075, bodyRear + 0.1))
+		dark("TaillightHousing" .. tag, Vector3.new(w * 0.26, h * 0.1, 0.12), CFrame.new(sx * (w * 0.33), lowerTop - h * 0.08, bodyRear + 0.07), Enum.Material.SmoothPlastic)
+	end
+	dark("FrontGrille", Vector3.new(w * 0.42, h * 0.1, 0.14), CFrame.new(0, lowerTop - h * 0.1, bodyFront - 0.1), Enum.Material.DiamondPlate)
+	chrome("GrilleTrim", Vector3.new(w * 0.46, 0.06, 0.12), CFrame.new(0, lowerTop - h * 0.045, bodyFront - 0.1))
 
-		-- Side Mirrors
-		addCopSubPart(
-			model,
-			chassisCF,
-			partOffsets,
-			"Part",
-			if sx < 0 then "SideMirrorL" else "SideMirrorR",
-			Vector3.new(0.55, 0.34, 0.42),
-			lowerHullColor,
-			Enum.Material.SmoothPlastic,
-			CFrame.new(sx * (cabW * 0.5 + 0.25), cabY - cabH * 0.12, cabZ - cabLen * 0.42)
-		)
+	-- 8. Rear bumper, plate, exhaust
+	body("RearBumper", Vector3.new(w * 1.02, h * 0.12, 0.5), CFrame.new(0, lowerBottom + h * 0.08, bodyRear + 0.2))
+	dark("RearValance", Vector3.new(w * 0.96, h * 0.06, 0.46), CFrame.new(0, lowerBottom + 0.05, bodyRear + 0.18), Enum.Material.SmoothPlastic)
+	local plate = add("Part", "LicensePlate", Vector3.new(1.4, 0.65, 0.1), Color3.fromRGB(240, 240, 245), Enum.Material.SmoothPlastic, CFrame.new(0, lowerBottom + h * 0.17, bodyRear + 0.12))
+	attachDoorMarking(plate, Enum.NormalId.Back, string.format("IPD-%d", 1000 + unitSerial), Color3.fromRGB(20, 24, 32))
+	chrome("Exhaust", Vector3.new(0.45, 0.3, 0.3), CFrame.new(w * 0.3, lowerBottom + 0.2, bodyRear + 0.3) * CFrame.Angles(0, math.rad(90), 0))
+	local exhaust = partOffsets[#partOffsets].Part
+	if exhaust:IsA("Part") then
+		exhaust.Shape = Enum.PartType.Cylinder
 	end
 
-	-- Rear Red Taillights
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"TaillightBar",
-		Vector3.new(w * 0.82, h * 0.16, 0.18),
-		Color3.fromRGB(255, 32, 32),
-		Enum.Material.Neon,
-		CFrame.new(0, h * 0.08, len * 0.5 + 0.07)
-	)
+	-- 9. Class extras
+	if isSUV then
+		for _, sx in ipairs({ -1, 1 }) do
+			dark(if sx < 0 then "RoofRailL" else "RoofRailR", Vector3.new(0.16, 0.2, cabLen * 0.8), CFrame.new(sx * (cabW * 0.44), roofY + 0.1, cabZ))
+			dark(if sx < 0 then "SideStepL" else "SideStepR", Vector3.new(0.5, 0.14, len * 0.45), CFrame.new(sx * (w * 0.52 + 0.1), lowerBottom - 0.05, 0.2), Enum.Material.DiamondPlate)
+		end
+		add("Part", "SpareTire", Vector3.new(0.8, 2.2, 2.2), Color3.fromRGB(18, 19, 22), tireMaterial, CFrame.new(w * 0.22, glassY - glassH * 0.2, bodyRear + 0.5) * CFrame.Angles(0, math.rad(90), 0))
+		local spare = partOffsets[#partOffsets].Part
+		if spare:IsA("Part") then
+			spare.Shape = Enum.PartType.Cylinder
+		end
+	elseif isSWAT then
+		for _, sx in ipairs({ -1, 1 }) do
+			dark(if sx < 0 then "ArmorSkirtL" else "ArmorSkirtR", Vector3.new(0.35, h * 0.3, len * 0.84), CFrame.new(sx * (w * 0.51), lowerBottom + h * 0.16, 0), Enum.Material.DiamondPlate)
+			dark(if sx < 0 then "SideStepL" else "SideStepR", Vector3.new(0.6, 0.16, len * 0.5), CFrame.new(sx * (w * 0.52 + 0.15), lowerBottom - 0.05, 0.2), Enum.Material.DiamondPlate)
+			for rivetIdx = -2, 2 do
+				chrome("Rivet", Vector3.new(0.12, 0.2, 0.2), CFrame.new(sx * (w * 0.51 + 0.2), lowerBottom + h * 0.16, rivetIdx * len * 0.15))
+			end
+		end
+		dark("RoofTurretHatch", Vector3.new(cabW * 0.4, 0.3, cabLen * 0.25), CFrame.new(0, roofY + 0.15, cabZ + cabLen * 0.15), Enum.Material.DiamondPlate)
+		dark("GrilleGuard", Vector3.new(w * 0.9, bandH + h * 0.2, 0.2), CFrame.new(0, lowerTop, bumperZ - 0.75), Enum.Material.DiamondPlate)
+		dark("RoofRackFrame", Vector3.new(cabW * 0.95, 0.14, cabLen * 0.8), CFrame.new(0, roofY + 0.07, cabZ + cabLen * 0.2))
+		for _, fx in ipairs({ -0.3, 0, 0.3 }) do
+			add("Part", "RoofFloodlight", Vector3.new(0.5, 0.35, 0.3), Color3.fromRGB(255, 240, 210), Enum.Material.Neon, CFrame.new(cabW * fx, roofY + 0.3, cabFront + 0.4))
+		end
+	end
 
-	-- 7. 4 Cylinder Wheels (WheelFL, WheelFR, WheelRL, WheelRR) with Metallic Rims that spin
-	local wheelRadius = if kind == "Cruiser" then 1.35 elseif kind == "InterceptorSUV" then 1.55 else 1.85
+	-- 10. Wheels (WheelFL, WheelFR, WheelRL, WheelRR) with alloy rims & spokes that spin
+	local wheelRadius = if isCruiser then 1.35 elseif isSUV then 1.55 else 1.85
 	local wheelDiameter = wheelRadius * 2.0
-	local wheelWidth = if kind == "SWATEnforcer" then 1.45 else 1.15
+	local wheelWidth = if isSWAT then 1.45 else 1.15
 	local chassisCenterY = h * 0.5 + 0.5
 	local wheelLocalY = -chassisCenterY + wheelRadius
 	local wheelTrackX = w * 0.5 + wheelWidth * 0.28
@@ -992,8 +1402,8 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 		tire.Name = ws.Name
 		tire.Shape = Enum.PartType.Cylinder
 		tire.Size = Vector3.new(wheelWidth, wheelDiameter, wheelDiameter)
-		tire.Color = Color3.fromRGB(20, 22, 26)
-		tire.Material = Enum.Material.SmoothPlastic
+		tire.Color = Color3.fromRGB(18, 19, 22)
+		tire.Material = tireMaterial
 		tire.Anchored = true
 		tire.CanCollide = false
 		tire.TopSurface = Enum.SurfaceType.Smooth
@@ -1007,6 +1417,7 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 		rim.Size = Vector3.new(wheelWidth + 0.12, wheelDiameter * 0.56, wheelDiameter * 0.56)
 		rim.Color = Color3.fromRGB(190, 198, 212)
 		rim.Material = Enum.Material.Metal
+		rim.Reflectance = 0.35
 		rim.Anchored = true
 		rim.CanCollide = false
 		rim.TopSurface = Enum.SurfaceType.Smooth
@@ -1032,45 +1443,18 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 		})
 	end
 
-	-- 8. Detailed Roof Lightbar Bridge with Center Speaker Box and Red/Blue Strobe Lenses
-	local barY = roofY + 0.36
-	local barZ = cabZ - cabLen * 0.12
+	-- 11. Roof Lightbar: bridge, speaker, red/blue strobe lenses (alternated by the pursuit loop)
+	local barY = roofY + 0.3
+	local barZ = cabZ - cabLen * 0.1
 
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"LightbarBridge",
-		Vector3.new(cabW * 0.86, 0.18, 0.95),
-		Color3.fromRGB(32, 36, 44),
-		Enum.Material.Metal,
-		CFrame.new(0, barY - 0.18, barZ)
-	)
-	addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"SirenSpeakerBox",
-		Vector3.new(cabW * 0.18, 0.44, 0.96),
-		Color3.fromRGB(18, 20, 26),
-		Enum.Material.Metal,
-		CFrame.new(0, barY, barZ)
-	)
+	dark("LightbarBridge", Vector3.new(cabW * 0.9, 0.16, 0.95), CFrame.new(0, barY - 0.2, barZ))
+	for _, sx in ipairs({ -1, 1 }) do
+		dark(if sx < 0 then "LightbarFootL" else "LightbarFootR", Vector3.new(0.2, 0.2, 0.3), CFrame.new(sx * (cabW * 0.35), roofY + 0.05, barZ))
+	end
+	dark("SirenSpeakerBox", Vector3.new(cabW * 0.18, 0.42, 0.96), CFrame.new(0, barY, barZ))
 
-	local redOffset = CFrame.new(-cabW * 0.26, barY, barZ)
-	local redSiren = addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"SirenRed",
-		Vector3.new(cabW * 0.34, 0.42, 0.88),
-		Color3.fromRGB(255, 35, 35),
-		Enum.Material.Neon,
-		redOffset
-	) :: Part
+	local redOffset = CFrame.new(-cabW * 0.27, barY, barZ)
+	local redSiren = add("Part", "SirenRed", Vector3.new(cabW * 0.34, 0.4, 0.88), Color3.fromRGB(255, 35, 35), Enum.Material.Neon, redOffset) :: Part
 
 	local redLight = Instance.new("PointLight")
 	redLight.Color = Color3.fromRGB(255, 40, 40)
@@ -1078,24 +1462,19 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 	redLight.Brightness = 3.5
 	redLight.Parent = redSiren
 
-	local blueOffset = CFrame.new(cabW * 0.26, barY, barZ)
-	local blueSiren = addCopSubPart(
-		model,
-		chassisCF,
-		partOffsets,
-		"Part",
-		"SirenBlue",
-		Vector3.new(cabW * 0.34, 0.42, 0.88),
-		Color3.fromRGB(35, 110, 255),
-		Enum.Material.Neon,
-		blueOffset
-	) :: Part
+	local blueOffset = CFrame.new(cabW * 0.27, barY, barZ)
+	local blueSiren = add("Part", "SirenBlue", Vector3.new(cabW * 0.34, 0.4, 0.88), Color3.fromRGB(35, 110, 255), Enum.Material.Neon, blueOffset) :: Part
 
 	local blueLight = Instance.new("PointLight")
 	blueLight.Color = Color3.fromRGB(40, 120, 255)
 	blueLight.Range = 28
 	blueLight.Brightness = 0.5
 	blueLight.Parent = blueSiren
+
+	local fallbackClearance = chassisCenterY
+	local fallbackHalfWB = wheelBaseZ
+	local groundPoseCF = samplePoliceGroundPose(spawnPos.X, spawnPos.Z, heading, fallbackHalfWB, fallbackClearance)
+	chassis.CFrame = groundPoseCF
 
 	CollectionService:AddTag(model, "PoliceUnit")
 	model.Parent = policeWorldFolder
@@ -1112,7 +1491,11 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 		BlueLight = blueLight,
 		PartOffsets = partOffsets,
 		Wheels = wheels,
+		WheelWelds = {},
 		WheelRadius = wheelRadius,
+		WheelClearance = fallbackClearance,
+		HalfWheelbase = fallbackHalfWB,
+		VehicleLength = len,
 		WheelSpin = 0,
 		Heading = heading,
 		HP = arch.MaxHP,
@@ -1123,7 +1506,7 @@ local function buildPoliceVehicle(kind: PoliceUnitKind, spawnPos: Vector3, headi
 end
 
 local function updateCopModelTransform(unit: ActiveCopUnit, pos: Vector3, heading: number, distanceTraveled: number?)
-	local cf = CFrame.new(pos) * CFrame.Angles(0, heading, 0)
+	local cf = samplePoliceGroundPose(pos.X, pos.Z, heading, unit.HalfWheelbase, unit.WheelClearance)
 	unit.Chassis.CFrame = cf
 
 	for _, entry in ipairs(unit.PartOffsets) do
@@ -1137,6 +1520,13 @@ local function updateCopModelTransform(unit: ActiveCopUnit, pos: Vector3, headin
 		unit.WheelSpin = (unit.WheelSpin - stepDist / unit.WheelRadius) % (math.pi * 2)
 	end
 	local spinCF = CFrame.Angles(unit.WheelSpin, 0, 0)
+
+	for _, ww in ipairs(unit.WheelWelds) do
+		if ww.Weld and ww.Weld.Parent then
+			ww.Weld.C0 = ww.BaseC0 * spinCF
+		end
+	end
+
 	for _, wEntry in ipairs(unit.Wheels) do
 		local wCF = cf * wEntry.BaseOffset * spinCF
 		if wEntry.Tire and wEntry.Tire.Parent then
@@ -1169,17 +1559,28 @@ local function spawnDebrisBurst(position: Vector3, tint: Color3)
 end
 
 local function deployRoadblockAhead(playerPos: Vector3, playerForward: Vector3): ActiveRoadblock
-	local centerPos = Vector3.new(playerPos.X, 2.0, playerPos.Z) + playerForward * 115
+	refreshPoliceGroundRayFilter()
+	local targetXZ = Vector3.new(playerPos.X, 0, playerPos.Z) + playerForward * 115
+	local rbGroundY = sampleRawGroundY(targetXZ.X, targetXZ.Z)
+	local centerPos = Vector3.new(targetXZ.X, rbGroundY + 1.9, targetXZ.Z)
 	local facingCF = CFrame.lookAt(centerPos, centerPos - playerForward)
 	local rightVec = facingCF.RightVector
 
 	local rbModel = Instance.new("Model")
 	rbModel.Name = "PoliceRoadblock"
 	rbModel:SetAttribute("IsPoliceRoadblock", true)
+	rbModel:SetAttribute("IsDestructible", true)
+	rbModel:SetAttribute("PropType", "PoliceRoadblock")
 	rbModel:SetAttribute("DestructibleType", "PoliceRoadblock")
-	rbModel:SetAttribute("CashReward", 120)
+	rbModel:SetAttribute("RequiredTier", 2)
+	rbModel:SetAttribute("CashValue", 250)
+	rbModel:SetAttribute("CashReward", 250)
+	rbModel:SetAttribute("ChaosPoints", 180)
+	rbModel:SetAttribute("BreakThreshold", 5)
+	rbModel:SetAttribute("NoRespawn", true)
 
-	-- Two angled Interceptor barriers + concrete sawhorses in the gap
+	local primaryBarrier: Part? = nil
+	-- Two angled Interceptor barriers + hazard sawhorses in the gap
 	for _, offset in ipairs({ -11, 11 }) do
 		local cruiserBarrier = Instance.new("Part")
 		cruiserBarrier.Name = "RoadblockInterceptor"
@@ -1191,6 +1592,9 @@ local function deployRoadblockAhead(playerPos: Vector3, playerForward: Vector3):
 		cruiserBarrier.CFrame = CFrame.new(centerPos + rightVec * offset)
 			* CFrame.Angles(0, math.rad(if offset < 0 then 72 else -72), 0)
 		cruiserBarrier.Parent = rbModel
+		if not primaryBarrier then
+			primaryBarrier = cruiserBarrier
+		end
 	end
 
 	for _, barricadeOffset in ipairs({ -3.5, 3.5 }) do
@@ -1198,14 +1602,16 @@ local function deployRoadblockAhead(playerPos: Vector3, playerForward: Vector3):
 		barrier.Name = "PoliceBarricade"
 		barrier.Size = Vector3.new(5.5, 3.0, 1.8)
 		barrier.Color = Color3.fromRGB(255, 140, 20)
-		barrier.Material = Enum.Material.Neon
+		barrier.Material = Enum.Material.SmoothPlastic
 		barrier.Anchored = true
 		barrier.CanCollide = true
 		barrier.CFrame = facingCF * CFrame.new(barricadeOffset, -0.3, 0)
 		barrier.Parent = rbModel
 	end
 
+	rbModel.PrimaryPart = primaryBarrier
 	rbModel.Parent = policeWorldFolder
+	CollectionService:AddTag(rbModel, "Destructible")
 	return {
 		Model = rbModel,
 		SpawnedAt = os.clock(),
@@ -1213,7 +1619,10 @@ local function deployRoadblockAhead(playerPos: Vector3, playerForward: Vector3):
 end
 
 local function deploySpikeStripAhead(targetPlayer: Player, playerPos: Vector3, playerForward: Vector3): ActiveSpikeStrip
-	local stripPos = Vector3.new(playerPos.X, 0.35, playerPos.Z) + playerForward * 92
+	refreshPoliceGroundRayFilter()
+	local stripXZ = Vector3.new(playerPos.X, 0, playerPos.Z) + playerForward * 92
+	local stripGroundY = sampleRawGroundY(stripXZ.X, stripXZ.Z)
+	local stripPos = Vector3.new(stripXZ.X, stripGroundY + 0.23, stripXZ.Z)
 	local stripCF = CFrame.lookAt(stripPos, stripPos + playerForward)
 
 	local stripModel = Instance.new("Model")
@@ -1249,34 +1658,27 @@ local function deploySpikeStripAhead(targetPlayer: Player, playerPos: Vector3, p
 		if hit == rootPart or (vehicleModel and hit:IsDescendantOf(vehicleModel)) or (targetPlayer.Character and hit:IsDescendantOf(targetPlayer.Character)) then
 			stateRecord.Triggered = true
 			targetPlayer:SetAttribute("TiresPopped", true)
-			targetPlayer:SetAttribute("SpikeStripSlowUntil", os.clock() + 4.5)
+			targetPlayer:SetAttribute("SpikeStripSlowUntil", os.clock() + 3.8)
+			targetPlayer:SetAttribute("SpikeStripDragMultiplier", 0.52)
+
+			-- Apply clean velocity drag impulse without mutating VehicleSeat.MaxSpeed!
+			local vel = rootPart.AssemblyLinearVelocity
+			rootPart.AssemblyLinearVelocity = Vector3.new(vel.X * 0.48, vel.Y, vel.Z * 0.48)
 
 			if vehicleModel then
 				vehicleModel:SetAttribute("TiresPopped", true)
-				local seat = vehicleModel:FindFirstChildOfClass("VehicleSeat")
-				if seat then
-					local originalSpeed = seat.MaxSpeed
-					seat.MaxSpeed = math.max(24, originalSpeed * 0.45)
-					task.delay(4.5, function()
-						if seat.Parent then
-							seat.MaxSpeed = originalSpeed
-						end
-						if vehicleModel.Parent then
-							vehicleModel:SetAttribute("TiresPopped", false)
-						end
-						if targetPlayer.Parent then
-							targetPlayer:SetAttribute("TiresPopped", false)
-						end
-					end)
-				end
+				vehicleModel:SetAttribute("SpikeStripDragMultiplier", 0.52)
 			end
-
-			StyleCalloutRemote:FireClient(targetPlayer, {
-				Callout = "SPIKE STRIP HIT! TIRES DAMAGED!",
-				Multiplier = tonumber(targetPlayer:GetAttribute("ComboMultiplier")) or 1,
-				ComboCount = tonumber(targetPlayer:GetAttribute("ComboCount")) or 0,
-				CashAwarded = 0,
-			})
+			task.delay(3.8, function()
+				if vehicleModel and vehicleModel.Parent then
+					vehicleModel:SetAttribute("TiresPopped", false)
+					vehicleModel:SetAttribute("SpikeStripDragMultiplier", 1.0)
+				end
+				if targetPlayer.Parent then
+					targetPlayer:SetAttribute("TiresPopped", false)
+					targetPlayer:SetAttribute("SpikeStripDragMultiplier", 1.0)
+				end
+			end)
 		end
 	end)
 
@@ -1402,8 +1804,13 @@ local function syncHeatAttributes(player: Player, state: PlayerHeatState)
 	local isEvading = stars > 0 and not state.InLineOfSight and (os.clock() - state.LastSeenByPoliceAt >= EVADE_COOLDOWN_DELAY)
 	local isWarning = stars == 0 and state.TotalHeat > 0
 
+	local heatBountyMult = HEAT_BOUNTY_MULTIPLIERS[stars] or 1.00
+
 	player:SetAttribute("TotalHeat", math.floor(state.TotalHeat + 0.5))
 	player:SetAttribute("HeatStars", stars)
+	player:SetAttribute("HeatLevel", stars)
+	player:SetAttribute("WantedLevel", stars)
+	player:SetAttribute("HeatBountyMultiplier", heatBountyMult)
 	player:SetAttribute("HeatProgress", state.HeatProgress)
 	player:SetAttribute("HeatProgressNormalized", tonumber(string.format("%.3f", state.HeatProgress / 100)))
 	player:SetAttribute("HeatWarning", isWarning)
@@ -1537,12 +1944,11 @@ local function destroyPoliceUnit(player: Player, state: PlayerHeatState, unitInd
 	end
 	table.remove(state.Units, unitIndex)
 
-	-- Grant slight heat relief when wrecking a pursuer, while firing COP TAKEDOWN!
+	-- Grant slight heat relief when wrecking a pursuer, while firing COP TAKEDOWN! (Fire ONLY ONCE!)
 	state.TotalHeat = math.max(HEAT_POINTS_PER_STAR, state.TotalHeat - 30)
 	syncHeatAttributes(player, state)
 
 	PoliceTakedownBindable:Fire(player, kindName, crashPos, takedownBonus)
-	FolderPoliceTakedownBindable:Fire(player, kindName, crashPos, takedownBonus)
 end
 
 local function findRespawnLocation(player: Player): (CFrame, string)
@@ -1578,13 +1984,19 @@ local function findRespawnLocation(player: Player): (CFrame, string)
 end
 
 local function triggerPlayerBusted(player: Player, state: PlayerHeatState)
+	if isAlliedCityDefenseMode(player) then
+		state.BustedTimer = 0
+		player:SetAttribute("IsBusted", false)
+		syncHeatAttributes(player, state)
+		return
+	end
+
 	player:SetAttribute("IsBusted", true)
 
-	local unbankedCombo = math.max(0, math.floor(tonumber(player:GetAttribute("UnbankedComboCash")) or 0))
 	local currentCash = math.max(0, math.floor(tonumber(player:GetAttribute("Cash")) or 0))
-	local confiscated = if unbankedCombo > 0
-		then math.max(10, math.floor(unbankedCombo * 0.30))
-		else math.min(150, math.floor(currentCash * 0.08))
+	-- Tiny $100 tow fee (never touches banked savings; getting busted forfeits UnbankedBounty!)
+	local confiscated = if currentCash < 200 then 0 else 100
+	local forfeitedBounty = math.max(0, math.floor(tonumber(player:GetAttribute("UnbankedBounty")) or 0))
 
 	local respawnCF, locationName = findRespawnLocation(player)
 
@@ -1593,6 +2005,7 @@ local function triggerPlayerBusted(player: Player, state: PlayerHeatState)
 	state.HeatStars = 0
 	state.HeatProgress = 0
 	state.BustedTimer = 0
+	state.BustPausedUntil = 0
 	state.InLineOfSight = false
 	state.ReachedFiveStarBanner = false
 	state.PursuitDispatchPending = false
@@ -1600,9 +2013,8 @@ local function triggerPlayerBusted(player: Player, state: PlayerHeatState)
 	clearAllPursuitAssets(state)
 	syncHeatAttributes(player, state)
 
-	-- Notify ChaosAndEconomyService to confiscate unbanked combo % & reset combo
-	PlayerBustedBindable:Fire(player, confiscated, respawnCF)
-	FolderPlayerBustedBindable:Fire(player, confiscated, respawnCF)
+	-- Notify ChaosAndEconomyService ONCE to forfeit UnbankedBounty, apply $100 tow fee & reset combo
+	PlayerBustedBindable:Fire(player, confiscated, respawnCF, forfeitedBounty)
 
 	-- Repair & teleport player vehicle or character to Police Station / Garage
 	local maxHealth = tonumber(player:GetAttribute("VehicleMaxHealth")) or 100
@@ -1628,16 +2040,11 @@ local function triggerPlayerBusted(player: Player, state: PlayerHeatState)
 	local bustPayload = {
 		Banner = "BUSTED!",
 		ConfiscatedCash = confiscated,
+		ForfeitedBounty = forfeitedBounty,
 		RespawnLocation = locationName,
 	}
 	PlayerBustedRemote:FireClient(player, bustPayload)
 	RootPlayerBustedRemote:FireClient(player, bustPayload)
-	StyleCalloutRemote:FireClient(player, {
-		Callout = if confiscated > 0 then string.format("BUSTED! -$%d", confiscated) else "BUSTED!",
-		Multiplier = 1,
-		ComboCount = 0,
-		CashAwarded = 0,
-	})
 
 	task.delay(2.0, function()
 		if player.Parent then
@@ -1647,13 +2054,75 @@ local function triggerPlayerBusted(player: Player, state: PlayerHeatState)
 end
 
 --------------------------------------------------------------------------------
--- Heat Escalation Listener
+-- Heat Escalation, Mission 1-2 Protection, Boss Heist Alarm & Green Safe Bay Escape
 --------------------------------------------------------------------------------
-local function addHeatToPlayer(player: Player, heatDelta: number, _reason: string?)
+local function getPlayerMissionNumber(player: Player): number
+	return tonumber(player:GetAttribute("MissionNumber")) or 1
+end
+
+local function isPlayerInProtectedEarlyMissions(player: Player): boolean
+	-- Missions 1 & 2 are 100% stress-free so new players internalize:
+	-- 1. Smash Marked Targets -> 2. Smash Boss -> 3. Drive Thru Green Safe Bay
+	return getPlayerMissionNumber(player) <= 2
+end
+
+local function clearPlayerHeat(player: Player, _reason: string?)
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then
 		return
 	end
+	local state = playerHeatStates[player.UserId]
+	if not state then
+		return
+	end
+	state.TotalHeat = 0
+	state.HeatStars = 0
+	state.HeatProgress = 0
+	state.BustedTimer = 0
+	state.InLineOfSight = false
+	state.ReachedFiveStarBanner = false
+	state.PursuitDispatchPending = false
+	state.PursuitDispatchReadyAt = 0
+	clearAllPursuitAssets(state)
+	syncHeatAttributes(player, state)
+	HeatUpdateRemote:FireClient(player, 0, 0, "CLEARED", 0)
+end
+
+ClearHeatBindable.Event:Connect(clearPlayerHeat)
+FolderClearHeatBindable.Event:Connect(clearPlayerHeat)
+
+-- Entering ANY Green Safe Bay immediately clears Police Heat & despawns chasing cruisers!
+PlayerEnteredSafeBayBindable.Event:Connect(function(player: Player, _padPos: any)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	local state = playerHeatStates[player.UserId]
+	if not state then
+		return
+	end
+	local hadActiveHeatOrPursuit = state.TotalHeat > 0
+		or state.HeatStars > 0
+		or state.PursuitDispatchPending
+		or #state.Units > 0
+		or #state.Roadblocks > 0
+		or #state.SpikeStrips > 0
+		or state.Helicopter ~= nil
+	if hadActiveHeatOrPursuit then
+		clearPlayerHeat(player, "GreenSafeBay")
+	end
+end)
+
+-- Mission 3+ Boss Heist Alarm: immediately launches >= 1-Star Patrol Pursuit while racing back to Green Safe Bay!
+local function triggerMissionBossHeistAlarm(player: Player, _extraArg: any)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	if isAlliedCityDefenseMode(player) then
+		return
+	end
 	if player:GetAttribute("IsBusted") == true then
+		return
+	end
+	if isPlayerInProtectedEarlyMissions(player) then
 		return
 	end
 
@@ -1662,9 +2131,78 @@ local function addHeatToPlayer(player: Player, heatDelta: number, _reason: strin
 		return
 	end
 
-	local delta = math.max(0.5, tonumber(heatDelta) or 3.5)
-	local prevStars = state.HeatStars
 	local now = os.clock()
+	local missionNum = getPlayerMissionNumber(player)
+	local minPursuitStars = if missionNum >= 9 then 3 elseif missionNum >= 6 then 2 else 1
+	local minPursuitHeat = minPursuitStars * HEAT_POINTS_PER_STAR + 35
+
+	if state.TotalHeat < minPursuitHeat then
+		state.TotalHeat = math.clamp(minPursuitHeat, HEAT_POINTS_PER_STAR, MAX_TOTAL_HEAT)
+	end
+	state.LastCrimeAt = now
+	state.LastSeenByPoliceAt = now
+	state.InLineOfSight = true
+	state.PursuitDispatchPending = false
+	state.PursuitDispatchReadyAt = 0
+
+	syncHeatAttributes(player, state)
+	reconcilePoliceForceForStars(player, state)
+
+	if not state.ShownFirstChaseTip and player:GetAttribute("ShownFirstPoliceTip") ~= true then
+		state.ShownFirstChaseTip = true
+		player:SetAttribute("ShownFirstPoliceTip", true)
+	end
+
+	local heistHeadline = string.format("%d-STAR PURSUIT", state.HeatStars)
+	PoliceAlertRemote:FireClient(player, {
+		HeatStars = state.HeatStars,
+		HeatProgress = state.HeatProgress,
+		Headline = heistHeadline,
+	})
+	RootPoliceAlertRemote:FireClient(player, {
+		HeatStars = state.HeatStars,
+		HeatProgress = state.HeatProgress,
+		Headline = heistHeadline,
+	})
+end
+
+MissionBossHeistAlarmBindable.Event:Connect(triggerMissionBossHeistAlarm)
+
+local lastAddHeatToken: { [Player]: number } = {}
+
+local function addHeatToPlayer(player: Player, heatDelta: number, _reason: string?)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	if isAlliedCityDefenseMode(player) then
+		local existingState = playerHeatStates[player.UserId]
+		if existingState and (existingState.TotalHeat > 0 or existingState.HeatStars > 0) then
+			clearPlayerHeat(player, "AlliedCityDefense")
+		end
+		return
+	end
+	if player:GetAttribute("IsBusted") == true then
+		return
+	end
+	-- Suppress Wanted Heat buildup & patrol cruisers during Mission 1 and Mission 2!
+	if isPlayerInProtectedEarlyMissions(player) then
+		return
+	end
+
+	local now = os.clock()
+	if lastAddHeatToken[player] and (now - lastAddHeatToken[player]) < 0.005 then
+		return
+	end
+	lastAddHeatToken[player] = now
+
+	local state = playerHeatStates[player.UserId]
+	if not state then
+		return
+	end
+
+	local buildupMult = math.clamp(tonumber(player:GetAttribute("HeatBuildupMultiplier")) or 1.0, 0.2, 2.0)
+	local delta = math.max(0.25, (tonumber(heatDelta) or 3.5) * buildupMult)
+	local prevStars = state.HeatStars
 
 	state.TotalHeat = math.clamp(state.TotalHeat + delta, 0, MAX_TOTAL_HEAT)
 	state.LastCrimeAt = now
@@ -1682,7 +2220,12 @@ local function addHeatToPlayer(player: Player, heatDelta: number, _reason: strin
 			state.PursuitDispatchReadyAt = now + FIRST_STAR_DISPATCH_DELAY
 			syncHeatAttributes(player, state)
 
-			local dispatchAlert = "DISPATCH ALERT: PATROL UNIT EN ROUTE!"
+			if not state.ShownFirstChaseTip and player:GetAttribute("ShownFirstPoliceTip") ~= true then
+				state.ShownFirstChaseTip = true
+				player:SetAttribute("ShownFirstPoliceTip", true)
+			end
+
+			local dispatchAlert = "PATROL DISPATCHED"
 			PoliceAlertRemote:FireClient(player, {
 				HeatStars = state.HeatStars,
 				HeatProgress = state.HeatProgress,
@@ -1694,12 +2237,6 @@ local function addHeatToPlayer(player: Player, heatDelta: number, _reason: strin
 				HeatProgress = state.HeatProgress,
 				Headline = dispatchAlert,
 				DispatchDelay = FIRST_STAR_DISPATCH_DELAY,
-			})
-			StyleCalloutRemote:FireClient(player, {
-				Callout = dispatchAlert,
-				Multiplier = tonumber(player:GetAttribute("ComboMultiplier")) or 1,
-				ComboCount = tonumber(player:GetAttribute("ComboCount")) or 0,
-				CashAwarded = 0,
 			})
 		else
 			if not state.PursuitDispatchPending then
@@ -1746,14 +2283,18 @@ local function onClientReportCopImpact(player: Player, targetUnitOrId: any, impa
 	end
 	state.LastImpactReportAt = now
 
-	local playerPos, _playerFwd, measuredSpeed = getPlayerMotion(player)
-	local plowMult = tonumber(player:GetAttribute("RammingForceMultiplier")) or 1.0
+	local playerPos, _playerFwd, measuredSpeed, _playerVel, playerLength = getPlayerMotion(player)
+	local basePlowMult = tonumber(player:GetAttribute("PlowDamageMultiplier") or player:GetAttribute("RammingForceMultiplier")) or 1.0
+	local bladeBonus = if tostring(player:GetAttribute("EquippedPassiveGadget") or "") == "SpikedDozerBlade" then 1.35 else 1.0
+	local plowMult = basePlowMult * bladeBonus
 	local effSpeed = math.max(measuredSpeed, math.min(130, tonumber(impactSpeed) or 0)) * plowMult
 
 	for i, u in ipairs(state.Units) do
 		local matches = (u.Model == targetUnitOrId) or (u.Id == targetUnitOrId)
 		local dist = (u.Chassis.Position - playerPos).Magnitude
-		if (matches or dist <= TAKEDOWN_CONTACT_RANGE * 1.45) and dist <= 26 then
+		local minSep = 0.5 * (u.VehicleLength + playerLength) + 0.6
+		local maxHitDist = math.max(26, minSep + 8.0)
+		if (matches or dist <= math.max(TAKEDOWN_CONTACT_RANGE * 1.45, minSep + 4.0)) and dist <= maxHitDist then
 			if effSpeed >= TAKEDOWN_INSTANT_WRECK_SPEED then
 				destroyPoliceUnit(player, state, i)
 			elseif effSpeed >= TAKEDOWN_MIN_SPEED * 0.75 then
@@ -1770,6 +2311,187 @@ end
 
 ReportCopImpactRemote.OnServerEvent:Connect(onClientReportCopImpact)
 RootReportCopImpactRemote.OnServerEvent:Connect(onClientReportCopImpact)
+
+-- Active Gadget Pulses from DestructionService (`EMPJammer` & `ShockwaveSlam`)
+type StunnedAlienEntry = {
+	Model: Model,
+	Root: BasePart?,
+	Humanoid: Humanoid?,
+	HeldCF: CFrame,
+	OrigWalkSpeed: number,
+	StunUntil: number,
+}
+
+local activeStunnedAliens: { [Model]: StunnedAlienEntry } = {}
+
+local function collectAliveAlienModels(): { { Model: Model, Pos: Vector3 } }
+	local out: { { Model: Model, Pos: Vector3 } } = {}
+	local seen: { [Model]: boolean } = {}
+
+	local function consider(inst: Instance?)
+		if not inst or not inst.Parent then
+			return
+		end
+		local mdl: Model? = if inst:IsA("Model") then inst else inst:FindFirstAncestorOfClass("Model")
+		if not mdl or seen[mdl] then
+			return
+		end
+		if mdl:GetAttribute("Destroyed") == true or mdl:GetAttribute("IsDead") == true then
+			return
+		end
+		if Players:GetPlayerFromCharacter(mdl) ~= nil or (tonumber(mdl:GetAttribute("OwnerUserId")) or 0) > 0 then
+			return
+		end
+		local hp = tonumber(mdl:GetAttribute("AlienHP") or mdl:GetAttribute("BossHP") or mdl:GetAttribute("HP"))
+		if hp ~= nil and hp <= 0 then
+			return
+		end
+		seen[mdl] = true
+		local root = mdl.PrimaryPart or (mdl:FindFirstChild("HumanoidRootPart") :: BasePart?)
+		local pos = if root then root.Position else mdl:GetPivot().Position
+		table.insert(out, { Model = mdl, Pos = pos })
+	end
+
+	for _, tagged in ipairs(CollectionService:GetTagged("AlienMonster")) do
+		consider(tagged)
+	end
+	for _, folderName in ipairs({ "LeoCityMissions", "LeoCityEnemyPatrols" }) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			for _, ch in ipairs(f:GetChildren()) do
+				if ch:IsA("Model") then
+					consider(ch)
+				elseif ch:IsA("Folder") then
+					for _, sub in ipairs(ch:GetChildren()) do
+						if sub:IsA("Model") then
+							consider(sub)
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function stunNearbyAliensWithEMP(player: Player, originPos: Vector3, radius: number, stunDurationSec: number)
+	local now = os.clock()
+	local stunUntil = now + stunDurationSec
+	local effRadius = math.max(65.0, tonumber(radius) or 95.0)
+
+	for _, cand in ipairs(collectAliveAlienModels()) do
+		if (cand.Pos - originPos).Magnitude <= effRadius then
+			local mdl = cand.Model
+			local root = mdl.PrimaryPart or (mdl:FindFirstChild("HumanoidRootPart") :: BasePart?)
+			local hum = mdl:FindFirstChildOfClass("Humanoid")
+
+			mdl:SetAttribute("EMPStunned", true)
+			mdl:SetAttribute("StunnedUntil", stunUntil)
+			mdl:SetAttribute("AlienStunUntil", stunUntil)
+
+			local existing = activeStunnedAliens[mdl]
+			local origSpeed = if existing
+				then existing.OrigWalkSpeed
+				elseif hum and hum.WalkSpeed > 0.5 then hum.WalkSpeed
+				else 16.0
+			if hum then
+				hum.WalkSpeed = 0
+			end
+
+			activeStunnedAliens[mdl] = {
+				Model = mdl,
+				Root = root,
+				Humanoid = hum,
+				HeldCF = if root then root.CFrame else mdl:GetPivot(),
+				OrigWalkSpeed = origSpeed,
+				StunUntil = stunUntil,
+			}
+
+			if root and root.Parent then
+				local empSpark = Instance.new("ParticleEmitter")
+				empSpark.Name = "AlienEMPStunSparks"
+				empSpark.Color = ColorSequence.new(Color3.fromRGB(70, 235, 255), Color3.fromRGB(175, 248, 255))
+				empSpark.LightEmission = 1
+				empSpark.Size = NumberSequence.new(0.45, 0)
+				empSpark.Lifetime = NumberRange.new(0.22, 0.48)
+				empSpark.Speed = NumberRange.new(8, 18)
+				empSpark.SpreadAngle = Vector2.new(180, 180)
+				empSpark.Rate = 24
+				empSpark.Parent = root
+				Debris:AddItem(empSpark, stunDurationSec)
+			end
+
+			AlienWeaponDamageBindable:Fire(player, mdl, 25, "EMPJammer", 0.75, cand.Pos)
+			if mdl:GetAttribute("IsRoamingPatrolAlien") == true then
+				RoamingAlienDamageBindable:Fire(player, mdl, 25, cand.Pos)
+			end
+		end
+	end
+end
+
+GadgetPolicePulseBindable.Event:Connect(function(player: Player, gadgetKind: string, originPos: Vector3, radius: number, duration: number)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+
+	-- Wave 12 EMPJammer Stun: stuns nearby AlienMonsters & UFOs for 4.5s even when WantedLevel = 0!
+	if gadgetKind == "EMPJammer" then
+		stunNearbyAliensWithEMP(player, originPos, tonumber(radius) or 95.0, 4.5)
+	end
+
+	local state = playerHeatStates[player.UserId]
+	if not state then
+		return
+	end
+
+	if gadgetKind == "EMPJammer" then
+		state.BustPausedUntil = os.clock() + (tonumber(duration) or 6.0)
+		state.BustedTimer = 0
+		syncHeatAttributes(player, state)
+		for _, unit in ipairs(state.Units) do
+			if unit.Chassis and unit.Chassis.Parent then
+				local dist = (unit.Chassis.Position - originPos).Magnitude
+				if dist <= (tonumber(radius) or 95.0) then
+					unit.StunTimer = math.max(unit.StunTimer, tonumber(duration) or 6.0)
+					local empSpark = Instance.new("ParticleEmitter")
+					empSpark.Color = ColorSequence.new(Color3.fromRGB(70, 230, 255), Color3.fromRGB(165, 245, 255))
+					empSpark.LightEmission = 1
+					empSpark.Size = NumberSequence.new(0.45, 0)
+					empSpark.Lifetime = NumberRange.new(0.25, 0.5)
+					empSpark.Speed = NumberRange.new(10, 22)
+					empSpark.SpreadAngle = Vector2.new(180, 180)
+					empSpark.Rate = 28
+					empSpark.Parent = unit.Chassis
+					Debris:AddItem(empSpark, tonumber(duration) or 6.0)
+				end
+			end
+		end
+	elseif gadgetKind == "ShockwaveSlam" then
+		local toDestroy: { number } = {}
+		for idx, unit in ipairs(state.Units) do
+			if unit.Chassis and unit.Chassis.Parent then
+				local delta = unit.Chassis.Position - originPos
+				local dist = delta.Magnitude
+				if dist <= (tonumber(radius) or 36.0) then
+					unit.HP -= 95
+					if unit.HP <= 0 then
+						table.insert(toDestroy, idx)
+					else
+						unit.StunTimer = math.max(unit.StunTimer, 2.6)
+						local pushDir = if dist > 0.2 then Vector3.new(delta.X, 0, delta.Z).Unit else Vector3.new(1, 0, 0)
+						local pushedPos = unit.Chassis.Position + pushDir * 14
+						if not checkBuildingOverlapAt(pushedPos, unit.Heading, unit.Archetype.BodySize) then
+							updateCopModelTransform(unit, pushedPos, unit.Heading, 14)
+						end
+					end
+				end
+			end
+		end
+		for idx = #toDestroy, 1, -1 do
+			destroyPoliceUnit(player, state, toDestroy[idx])
+		end
+	end
+end)
 
 --------------------------------------------------------------------------------
 -- Player Lifecycle
@@ -1793,9 +2515,14 @@ local function onPlayerAdded(player: Player)
 		LastRoadblockAt = 0,
 		LastSpikeStripAt = 0,
 		LastImpactReportAt = 0,
+		ShownFirstChaseTip = false,
+		BustPausedUntil = 0,
 	}
 	player:SetAttribute("TotalHeat", 0)
 	player:SetAttribute("HeatStars", 0)
+	player:SetAttribute("HeatLevel", 0)
+	player:SetAttribute("WantedLevel", 0)
+	player:SetAttribute("HeatBountyMultiplier", 1.0)
 	player:SetAttribute("HeatProgress", 0)
 	player:SetAttribute("HeatWarning", false)
 	player:SetAttribute("PoliceDispatchPending", false)
@@ -1803,9 +2530,12 @@ local function onPlayerAdded(player: Player)
 	player:SetAttribute("PoliceEvading", false)
 	player:SetAttribute("BustedProgress", 0)
 	player:SetAttribute("IsBusted", false)
+	player:SetAttribute("AlliedDefensePatrols", true)
+	player:SetAttribute("NearestPitStopPos", nil)
 end
 
 local function onPlayerRemoving(player: Player)
+	lastAddHeatToken[player] = nil
 	local state = playerHeatStates[player.UserId]
 	if state then
 		clearAllPursuitAssets(state)
@@ -1820,6 +2550,253 @@ Players.PlayerAdded:Connect(onPlayerAdded)
 Players.PlayerRemoving:Connect(onPlayerRemoving)
 
 --------------------------------------------------------------------------------
+-- Friendly Blue-Light Allied City Defense Cruisers (2 Avenue Patrols, 0 Highlights)
+--------------------------------------------------------------------------------
+type AlliedPatrolCruiser = {
+	Unit: ActiveCopUnit,
+	Axis: "X" | "Z",
+	FixedCoord: number,
+	MinCoord: number,
+	MaxCoord: number,
+	TravelCoord: number,
+	Direction: number,
+	Speed: number,
+	NextLaserShotAt: number,
+}
+
+local alliedPatrolCruisers: { AlliedPatrolCruiser } = {}
+
+local function configureFriendlyBlueLightCruiser(unit: ActiveCopUnit, cruiserName: string)
+	unit.Model.Name = cruiserName
+	unit.Model:SetAttribute("IsAlliedDefenseCruiser", true)
+	unit.Model:SetAttribute("AlliedCityDefense", true)
+	unit.Model:SetAttribute("IsTraffic", true)
+
+	-- Friendly Defender Cyan + Royal Blue lightbars (zero red arrest lights, zero Highlights!)
+	local friendlyCyan = Color3.fromRGB(65, 228, 255)
+	local friendlyBlue = Color3.fromRGB(38, 124, 255)
+	unit.RedSiren.Color = friendlyCyan
+	unit.RedLight.Color = friendlyCyan
+	unit.BlueSiren.Color = friendlyBlue
+	unit.BlueLight.Color = friendlyBlue
+
+	if unit.Chassis then
+		unit.Chassis.CanCollide = false
+	end
+	for _, desc in ipairs(unit.Model:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			desc.CanCollide = false
+			desc.CastShadow = (desc.Name == "WODSculptedBodyMesh" or desc.Name == "BodyLower")
+		elseif desc:IsA("Highlight") then
+			desc:Destroy()
+		end
+	end
+end
+
+local function spawnAlliedCityDefenseCruisers()
+	local deadline = os.clock() + 12.0
+	while Workspace:GetAttribute("LeoCityReady") ~= true and os.clock() < deadline do
+		task.wait(0.2)
+	end
+
+	for _, old in ipairs(alliedPatrolCruisers) do
+		if old.Unit.Model and old.Unit.Model.Parent then
+			old.Unit.Model:Destroy()
+		end
+	end
+	table.clear(alliedPatrolCruisers)
+
+	-- Cruiser 1: East-West HQ North / Midtown Avenue (Z = -90 corridor, X in [-165, 165])
+	local c1Start = Vector3.new(-120, 2.2, -94)
+	local c1Heading = -math.pi * 0.5 -- facing +X
+	local unit1 = buildPoliceVehicle("Cruiser", c1Start, c1Heading, 101)
+	configureFriendlyBlueLightCruiser(unit1, "AlliedDefenseCruiser_1")
+	updateCopModelTransform(unit1, c1Start, c1Heading, 0)
+	table.insert(alliedPatrolCruisers, {
+		Unit = unit1,
+		Axis = "X",
+		FixedCoord = -94,
+		MinCoord = -165,
+		MaxCoord = 165,
+		TravelCoord = -120,
+		Direction = 1,
+		Speed = 38,
+		NextLaserShotAt = os.clock() + 0.9,
+	})
+
+	-- Cruiser 2: North-South West HQ / Midtown Boulevard (X = -90 corridor, Z in [-252, 72])
+	local c2Start = Vector3.new(-86, 2.2, 36)
+	local c2Heading = 0 -- facing -Z
+	local unit2 = buildPoliceVehicle("Cruiser", c2Start, c2Heading, 102)
+	configureFriendlyBlueLightCruiser(unit2, "AlliedDefenseCruiser_2")
+	updateCopModelTransform(unit2, c2Start, c2Heading, 0)
+	table.insert(alliedPatrolCruisers, {
+		Unit = unit2,
+		Axis = "Z",
+		FixedCoord = -86,
+		MinCoord = -252,
+		MaxCoord = 72,
+		TravelCoord = 36,
+		Direction = -1,
+		Speed = 38,
+		NextLaserShotAt = os.clock() + 1.55,
+	})
+end
+
+task.spawn(spawnAlliedCityDefenseCruisers)
+
+local function fireAlliedCruiserLaserTracer(cruiserPos: Vector3, alienModel: Model, alienPos: Vector3)
+	local muzzlePos = cruiserPos + Vector3.new(0, 3.35, 0)
+	local delta = alienPos - muzzlePos
+	local dist = delta.Magnitude
+	if dist < 1.5 or dist > 160 then
+		return
+	end
+
+	local beam = Instance.new("Part")
+	beam.Name = "AlliedCruiserLaserTracer"
+	beam.Size = Vector3.new(0.20, 0.20, dist)
+	beam.Color = Color3.fromRGB(80, 238, 255)
+	beam.Material = Enum.Material.Neon
+	beam.Transparency = 0.15
+	beam.Anchored = true
+	beam.CanCollide = false
+	beam.CanQuery = false
+	beam.CanTouch = false
+	beam.CastShadow = false
+	beam.CFrame = CFrame.lookAt(muzzlePos + delta * 0.5, alienPos)
+	beam.Parent = policeWorldFolder
+	Debris:AddItem(beam, 0.15)
+
+	local spark = Instance.new("Part")
+	spark.Name = "AlliedCruiserLaserHit"
+	spark.Shape = Enum.PartType.Ball
+	spark.Size = Vector3.new(0.85, 0.85, 0.85)
+	spark.Color = Color3.fromRGB(145, 248, 255)
+	spark.Material = Enum.Material.Neon
+	spark.Transparency = 0.18
+	spark.Anchored = true
+	spark.CanCollide = false
+	spark.CanQuery = false
+	spark.CanTouch = false
+	spark.CastShadow = false
+	spark.CFrame = CFrame.new(alienPos)
+	spark.Parent = policeWorldFolder
+	Debris:AddItem(spark, 0.15)
+
+	-- Helpful non-kill-stealing atmospheric support chip when alien HP > 35
+	local curHp = tonumber(alienModel:GetAttribute("AlienHP") or alienModel:GetAttribute("BossHP"))
+	if curHp ~= nil and curHp > 35 then
+		local online = Players:GetPlayers()
+		if #online > 0 then
+			local nearestPlr = online[1]
+			local bestD = math.huge
+			for _, plr in ipairs(online) do
+				local pPos = getPlayerMotion(plr)
+				local d = (pPos - alienPos).Magnitude
+				if d < bestD then
+					bestD = d
+					nearestPlr = plr
+				end
+			end
+			AlienWeaponDamageBindable:Fire(nearestPlr, alienModel, 6, "AlliedDefenseCruiser", 0, alienPos)
+			if alienModel:GetAttribute("IsRoamingPatrolAlien") == true then
+				RoamingAlienDamageBindable:Fire(nearestPlr, alienModel, 6, alienPos)
+			end
+		end
+	end
+end
+
+local function stepAlliedDefenseCruisersAndEMPStuns(dt: number, now: number, toggledSiren: boolean)
+	-- 1. Hold & release EMPJammer-stunned AlienMonsters (4.5s stun window)
+	for mdl, entry in pairs(activeStunnedAliens) do
+		if not mdl.Parent or mdl:GetAttribute("Destroyed") == true or now >= entry.StunUntil then
+			if mdl.Parent then
+				mdl:SetAttribute("EMPStunned", false)
+				if entry.Humanoid and entry.Humanoid.Parent and entry.Humanoid.Health > 0 then
+					entry.Humanoid.WalkSpeed = entry.OrigWalkSpeed
+				end
+			end
+			activeStunnedAliens[mdl] = nil
+		else
+			if entry.Humanoid and entry.Humanoid.Parent then
+				entry.Humanoid.WalkSpeed = 0
+			end
+			if entry.Root and entry.Root.Parent then
+				entry.Root.CFrame = entry.HeldCF
+				entry.Root.AssemblyLinearVelocity = Vector3.zero
+			end
+		end
+	end
+
+	-- 2. Advance the 2 friendly blue-light Allied City Defense Cruisers & fire periodic cyan laser tracers
+	if #alliedPatrolCruisers == 0 then
+		return
+	end
+	local cachedAliens: { { Model: Model, Pos: Vector3 } }? = nil
+
+	for idx, patrol in ipairs(alliedPatrolCruisers) do
+		local u = patrol.Unit
+		if not (u.Model and u.Model.Parent and u.Chassis and u.Chassis.Parent) then
+			continue
+		end
+
+		if toggledSiren then
+			local phaseA = if idx % 2 == 1 then sirenPhaseOn else not sirenPhaseOn
+			u.RedLight.Brightness = if phaseA then 2.8 else 0.45
+			u.BlueLight.Brightness = if phaseA then 0.45 else 2.8
+			u.RedSiren.Transparency = if phaseA then 0.05 else 0.42
+			u.BlueSiren.Transparency = if phaseA then 0.42 else 0.05
+		end
+
+		local stepDist = patrol.Speed * dt
+		patrol.TravelCoord += patrol.Direction * stepDist
+		if patrol.TravelCoord >= patrol.MaxCoord then
+			patrol.TravelCoord = patrol.MaxCoord
+			patrol.Direction = -1
+		elseif patrol.TravelCoord <= patrol.MinCoord then
+			patrol.TravelCoord = patrol.MinCoord
+			patrol.Direction = 1
+		end
+
+		local nextPos: Vector3
+		local heading: number
+		if patrol.Axis == "X" then
+			local laneZ = if patrol.Direction > 0 then -94 else -86
+			nextPos = Vector3.new(patrol.TravelCoord, u.WheelClearance, laneZ)
+			heading = if patrol.Direction > 0 then (-math.pi * 0.5) else (math.pi * 0.5)
+		else
+			local laneX = if patrol.Direction < 0 then -86 else -94
+			nextPos = Vector3.new(laneX, u.WheelClearance, patrol.TravelCoord)
+			heading = if patrol.Direction < 0 then 0 else math.pi
+		end
+		u.Heading = heading
+		updateCopModelTransform(u, nextPos, heading, stepDist)
+
+		if now >= patrol.NextLaserShotAt then
+			patrol.NextLaserShotAt = now + 1.35 + (idx - 1) * 0.22
+			local aliens = cachedAliens or collectAliveAlienModels()
+			cachedAliens = aliens
+			local cPos = u.Chassis.Position
+			local bestAlien: Model? = nil
+			local bestPos: Vector3? = nil
+			local bestDist = 145.0
+			for _, cand in ipairs(aliens) do
+				local d = (cand.Pos - cPos).Magnitude
+				if d < bestDist then
+					bestDist = d
+					bestAlien = cand.Model
+					bestPos = cand.Pos
+				end
+			end
+			if bestAlien and bestPos then
+				fireAlliedCruiserLaserTracer(cPos, bestAlien, bestPos)
+			end
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
 -- Autonomous AI Pursuit, Tactical Deployments, Siren Strobe & Busted Loop
 --------------------------------------------------------------------------------
 local sirenClock = 0
@@ -1828,7 +2805,7 @@ local sirenPhaseOn = true
 RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 
-	-- Toggle red/blue lightbars ~6 times a second
+	-- Toggle lightbars ~6 times a second
 	sirenClock += dt
 	local toggledSiren = false
 	if sirenClock >= 0.16 then
@@ -1837,14 +2814,63 @@ RunService.Heartbeat:Connect(function(dt: number)
 		toggledSiren = true
 	end
 
+	stepAlliedDefenseCruisersAndEMPStuns(dt, now, toggledSiren)
+
 	for _, player in ipairs(Players:GetPlayers()) do
 		local state = playerHeatStates[player.UserId]
 		if not state then
 			continue
 		end
 
+		-- Wave 11 Allied City Defense Patrols: never accumulate Wanted Heat Stars or bust city defenders!
+		if isAlliedCityDefenseMode(player) then
+			if
+				state.TotalHeat > 0
+				or state.HeatStars > 0
+				or state.PursuitDispatchPending
+				or #state.Units > 0
+				or #state.Roadblocks > 0
+				or #state.SpikeStrips > 0
+				or state.Helicopter ~= nil
+			then
+				clearPlayerHeat(player, "AlliedCityDefense")
+			else
+				if (tonumber(player:GetAttribute("HeatStars")) or 0) ~= 0 then
+					player:SetAttribute("HeatStars", 0)
+				end
+				if (tonumber(player:GetAttribute("WantedLevel")) or 0) ~= 0 then
+					player:SetAttribute("WantedLevel", 0)
+				end
+				if player:GetAttribute("IsBusted") == true then
+					player:SetAttribute("IsBusted", false)
+				end
+				updatePlayerNearestPitStopBeacon(player, state, getPlayerMotion(player))
+			end
+			continue
+		end
+
+		-- Mission 1 & Mission 2 Stress-Free Protection: never build heat or maintain patrol cruisers
+		if isPlayerInProtectedEarlyMissions(player) then
+			if
+				state.TotalHeat > 0
+				or state.HeatStars > 0
+				or state.PursuitDispatchPending
+				or #state.Units > 0
+				or #state.Roadblocks > 0
+				or #state.SpikeStrips > 0
+				or state.Helicopter ~= nil
+			then
+				clearPlayerHeat(player, "Mission1And2Protected")
+			else
+				updatePlayerNearestPitStopBeacon(player, state, getPlayerMotion(player))
+			end
+			continue
+		end
+
 		-- 0-Star Warning Phase (0..99 Heat): no police spawned; decays at 10 heat/sec after 3.5s of not smashing
 		if state.HeatStars <= 0 then
+			local curPlayerPos = getPlayerMotion(player)
+			updatePlayerNearestPitStopBeacon(player, state, curPlayerPos)
 			if #state.Units > 0 or #state.Roadblocks > 0 or #state.SpikeStrips > 0 or state.Helicopter then
 				clearAllPursuitAssets(state)
 			end
@@ -1858,11 +2884,18 @@ RunService.Heartbeat:Connect(function(dt: number)
 			continue
 		end
 
+		-- Driving onto any Green Pit-Stop Safe-Zone Pad immediately shakes off the cops!
+		if player:GetAttribute("OnGaragePad") == true then
+			clearPlayerHeat(player, "PitStopSafeArch")
+			continue
+		end
+
 		local stars = state.HeatStars
 		local roster = STAR_ROSTER[stars]
-		local playerPos, playerFwd, playerSpeed, _playerVel = getPlayerMotion(player)
+		local playerPos, playerFwd, playerSpeed, _playerVel, playerLength = getPlayerMotion(player)
+		updatePlayerNearestPitStopBeacon(player, state, playerPos)
 		local playerRight = Vector3.new(-playerFwd.Z, 0, playerFwd.X)
-		local plowMult = tonumber(player:GetAttribute("RammingForceMultiplier")) or 1.0
+		local plowMult = tonumber(player:GetAttribute("PlowDamageMultiplier") or player:GetAttribute("RammingForceMultiplier")) or 1.0
 
 		-- Handle 3.5s first-star dispatch delay before spawning pursuit units 150..190 studs away
 		if state.PursuitDispatchPending then
@@ -1967,12 +3000,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 				local respawnDist = math.random(PURSUIT_SPAWN_MIN_DIST, PURSUIT_SPAWN_MAX_DIST)
 				local rawRespawnPos = Vector3.new(
 					playerPos.X + math.cos(respawnAngle) * respawnDist,
-					unit.Archetype.BodySize.Y * 0.5 + 0.5,
+					unit.WheelClearance,
 					playerPos.Z + math.sin(respawnAngle) * respawnDist
 				)
 				local snappedPos, snappedHeading = findRoadSnapSpawn(rawRespawnPos, playerPos, unit.Archetype.BodySize)
 				unitPos = snappedPos
 				unit.Heading = snappedHeading
+				updateCopModelTransform(unit, unitPos, unit.Heading, 0)
+				unitPos = unit.Chassis.Position
 				toPlayer = Vector3.new(playerPos.X - unitPos.X, 0, playerPos.Z - unitPos.Z)
 				dist = toPlayer.Magnitude
 			end
@@ -1980,6 +3015,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if dist <= LINE_OF_SIGHT_RANGE then
 				anyCopInLineOfSight = true
 			end
+
+			-- Exact bumper separation standoff so cruisers NEVER clip inside the player's trunk!
+			local minPlayerSep = 0.5 * (unit.VehicleLength + playerLength) + 0.6
+			local takedownContactDist = math.max(TAKEDOWN_CONTACT_RANGE, minPlayerSep + 2.4)
+			local bustedContactDist = math.max(BUSTED_RANGE, minPlayerSep + 5.0)
 
 			-- Stunned spin-out state after glancing hit (still prevented from entering buildings)
 			if unit.StunTimer > 0 then
@@ -1996,14 +3036,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 				continue
 			end
 
-			-- Check High-Speed Player Ram -> COP TAKEDOWN!
-			local effRamSpeed = playerSpeed * plowMult
-			if dist <= TAKEDOWN_CONTACT_RANGE and effRamSpeed >= TAKEDOWN_MIN_SPEED then
+			-- Check High-Speed Player Ram -> COP TAKEDOWN! (+35% damage with SpikedDozerBlade passive gadget!)
+			local passiveBladeMult = if tostring(player:GetAttribute("EquippedPassiveGadget") or "") == "SpikedDozerBlade" then 1.35 else 1.0
+			local effRamSpeed = playerSpeed * plowMult * passiveBladeMult
+			if dist <= takedownContactDist and effRamSpeed >= TAKEDOWN_MIN_SPEED then
 				if effRamSpeed >= TAKEDOWN_INSTANT_WRECK_SPEED then
 					table.insert(unitsToDestroy, i)
 					continue
 				else
-					unit.HP -= 55 * plowMult
+					unit.HP -= 55 * plowMult * passiveBladeMult
 					unit.Model:SetAttribute("HP", math.max(0, unit.HP))
 					if unit.HP <= 0 then
 						table.insert(unitsToDestroy, i)
@@ -2015,7 +3056,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 
 			-- Check close-range boxing in / immobilization for BUSTED timer
-			if dist <= BUSTED_RANGE and playerSpeed <= BUSTED_MAX_PLAYER_SPEED then
+			if dist <= bustedContactDist and playerSpeed <= BUSTED_MAX_PLAYER_SPEED then
 				anyCopBoxingInPlayer = true
 			end
 
@@ -2042,7 +3083,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				desiredHeading = math.atan2(-desiredDir.X, -desiredDir.Z)
 			end
 
-			-- 5-Ray Forward Feeler Obstacle Avoidance (0°, -25°, +25°, -55°, +55° up to 26 studs at Y = 2.5)
+			-- 5-Ray Forward Feeler Obstacle Avoidance (0, -25, +25, -55, +55 deg up to 26 studs at Y = 2.5)
 			refreshObstacleFilters()
 			local feelerOrigin = Vector3.new(unitPos.X, BUMPER_RAY_Y, unitPos.Z)
 			local centerOrInnerBlocked = false
@@ -2070,7 +3111,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local turnRateMultiplier = 1.0
 			local avoidanceSpeedScale = 1.0
 			if centerOrInnerBlocked then
-				-- Also sample wide escape angles (-85°, +85°) in case all 5 forward feelers face a wide wall
+				-- Also sample wide escape angles (-85, +85 deg) in case all 5 forward feelers face a wide wall
 				for _, wideOffset in ipairs({ math.rad(-85), math.rad(85) }) do
 					local wideHeading = unit.Heading + wideOffset
 					local wideDir = Vector3.new(-math.sin(wideHeading), 0, -math.cos(wideHeading))
@@ -2100,27 +3141,34 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 
 			local stepDist = unit.Archetype.Speed * speedBoost * dt
-			local targetY = unit.Archetype.BodySize.Y * 0.5 + 0.5
+			local targetY = unitPos.Y
 			local nextPos = Vector3.new(
 				unitPos.X + moveFwd.X * stepDist,
 				targetY,
 				unitPos.Z + moveFwd.Z * stepDist
 			)
 
-			-- Prevent clipping straight inside the player's chassis
+			-- Bumper Separation Standoff: ram cleanly against player's bumper without intersecting inside trunk!
 			local dxP = nextPos.X - playerPos.X
 			local dzP = nextPos.Z - playerPos.Z
 			local dP = math.sqrt(dxP * dxP + dzP * dzP)
-			local minPlayerSep = 8.2
-			if dP < minPlayerSep and dP > 0.01 then
-				nextPos = Vector3.new(
-					playerPos.X + (dxP / dP) * minPlayerSep,
-					nextPos.Y,
-					playerPos.Z + (dzP / dP) * minPlayerSep
-				)
+			if dP < minPlayerSep then
+				if dP > 0.01 then
+					nextPos = Vector3.new(
+						playerPos.X + (dxP / dP) * minPlayerSep,
+						nextPos.Y,
+						playerPos.Z + (dzP / dP) * minPlayerSep
+					)
+				else
+					nextPos = Vector3.new(
+						playerPos.X - playerFwd.X * minPlayerSep,
+						nextPos.Y,
+						playerPos.Z - playerFwd.Z * minPlayerSep
+					)
+				end
 			end
 
-			-- Separation between fellow police units so they form a surrounding box
+			-- Separation between fellow police units so they form a surrounding box without interpenetrating
 			for j = 1, i - 1 do
 				local other = state.Units[j]
 				if other and other.Chassis and other.Chassis.Parent then
@@ -2128,11 +3176,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 					local dxC = nextPos.X - oPos.X
 					local dzC = nextPos.Z - oPos.Z
 					local dC = math.sqrt(dxC * dxC + dzC * dzC)
-					if dC < 10.5 and dC > 0.01 then
+					local minCopSep = 0.5 * (unit.VehicleLength + other.VehicleLength) + 0.5
+					if dC < minCopSep and dC > 0.01 then
 						nextPos = Vector3.new(
-							oPos.X + (dxC / dC) * 10.5,
+							oPos.X + (dxC / dC) * minCopSep,
 							nextPos.Y,
-							oPos.Z + (dzC / dC) * 10.5
+							oPos.Z + (dzC / dC) * minCopSep
 						)
 					end
 				end
@@ -2223,31 +3272,28 @@ RunService.Heartbeat:Connect(function(dt: number)
 			state.LastSeenByPoliceAt = now
 		elseif now - state.LastSeenByPoliceAt >= EVADE_COOLDOWN_DELAY and now - state.LastCrimeAt >= EVADE_COOLDOWN_DELAY then
 			local prevStars = state.HeatStars
-			state.TotalHeat = math.max(0, state.TotalHeat - HEAT_DECAY_PER_SECOND * dt)
+			local evadeMult = math.clamp(tonumber(player:GetAttribute("HeatEvadeMultiplier")) or 1.0, 0.5, 3.0)
+			state.TotalHeat = math.max(0, state.TotalHeat - (HEAT_DECAY_PER_SECOND * evadeMult) * dt)
 			syncHeatAttributes(player, state)
 
 			if state.HeatStars <= 0 then
-				-- Player successfully evaded the pursuit! Reset warning gauge and award Escape Bounty!
+				-- Player successfully evaded the pursuit! Bank 100% of UnbankedBounty + Escape Bonus via PoliceEvadedEvent!
 				state.TotalHeat = 0
 				state.PursuitDispatchPending = false
 				state.PursuitDispatchReadyAt = 0
-				local escapeBounty = math.max(150, prevStars * 175)
+				local escapeBonus = math.max(120, prevStars * 140)
 				clearAllPursuitAssets(state)
 				syncHeatAttributes(player, state)
-				AddCashBindable:Fire(player, escapeBounty, "PoliceEscapeBounty")
-				StyleCalloutRemote:FireClient(player, {
-					Callout = string.format("ESCAPED POLICE! +$%d BOUNTY!", escapeBounty),
-					Multiplier = tonumber(player:GetAttribute("ComboMultiplier")) or 1,
-					ComboCount = tonumber(player:GetAttribute("ComboCount")) or 0,
-					CashAwarded = escapeBounty,
-				})
+				PoliceEvadedBindable:Fire(player, prevStars, escapeBonus)
 				HeatUpdateRemote:FireClient(player, 0, 0, "ESCAPED", 0)
 				continue
 			end
 		end
 
-		-- Update 4-Second "BUSTED!" Immobilized / Boxed-In Timer
-		if anyCopBoxingInPlayer then
+		-- Update 4-Second "BUSTED!" Immobilized / Boxed-In Timer (paused while EMPJammer stun is active!)
+		if now < state.BustPausedUntil then
+			state.BustedTimer = 0
+		elseif anyCopBoxingInPlayer then
 			state.BustedTimer = math.min(BUSTED_HOLD_DURATION, state.BustedTimer + dt)
 			if state.BustedTimer >= BUSTED_HOLD_DURATION then
 				triggerPlayerBusted(player, state)

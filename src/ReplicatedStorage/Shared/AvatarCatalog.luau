@@ -23,6 +23,10 @@ export type AvatarItem = {
 	XPMultiplierBonus: number?,
 	SprintBonus: number?,
 	ChaosBonus: number?,
+	Style: string?,        -- Outfit: Armor (default) | Winter | Santa | Elf | HiVis | Uniform | Scrubs | DJ | Varsity
+	                       -- Headgear: Cap | Beanie | Ushanka | FlatCap | PoliceCap | NurseCap | SantaHat | ElfHat | Headphones | Earmuffs
+	SecondaryColor: Color3?,
+	Hidden: boolean?,      -- runtime-only variants (NPC role recolors) never listed in the shop
 }
 
 export type AvatarLoadout = {
@@ -55,6 +59,14 @@ AvatarCatalog.VIPAvatarMegaBundle = {
 
 AvatarCatalog.Items = {
 	-- ================= OUTFITS =================
+	-- Default: the player's own Roblox avatar. Style "Native" = ApplyLoadoutToCharacter leaves limb colours,
+	-- shirts, pants and accessories exactly as Roblox loaded them (no recolour, no welded clothing).
+	MyRobloxLook = {
+		Id = "MyRobloxLook", Name = "My Roblox Look", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Native",
+		PrimaryColor = Color3.fromRGB(96, 110, 134), AccentColor = Color3.fromRGB(56, 189, 248),
+		Description = "Your own Roblox avatar, clothes and all. Equip any outfit below to suit up.",
+	},
 	StreetRookieHoodie = {
 		Id = "StreetRookieHoodie", Name = "Street Rookie Hoodie", Category = "Outfit",
 		Currency = "Free", Price = 0, Rarity = "Common",
@@ -80,10 +92,10 @@ AvatarCatalog.Items = {
 		Description = "Studded midnight leather jacket with chrome shoulder plates.",
 	},
 	TacticalSWATSet = {
-		Id = "TacticalSWATSet", Name = "Tactical SWAT Set", Category = "Outfit",
+		Id = "TacticalSWATSet", Name = "Alien Hunter Tactical Set", Category = "Outfit",
 		Currency = "Cash", Price = 4500, Rarity = "Rare",
 		PrimaryColor = Color3.fromRGB(30, 58, 138), AccentColor = Color3.fromRGB(96, 165, 250),
-		Description = "Heavy armored tactical vest and knee guards built for high-heat pursuits.",
+		Description = "Heavy armored tactical vest and knee guards built for Alien Hunter defense squads.",
 	},
 	NeonCyberSuit = {
 		Id = "NeonCyberSuit", Name = "Neon Cyber Suit", Category = "Outfit",
@@ -103,6 +115,80 @@ AvatarCatalog.Items = {
 		PrimaryColor = Color3.fromRGB(234, 179, 8), AccentColor = Color3.fromRGB(254, 240, 138),
 		Description = "Solid 24K gold battle armor worn by Leo City royalty.",
 		PerkLabel = "+10% CASH", CashMultiplierBonus = 0.10,
+	},
+
+	-- ================= WINTER LEO'S CITY DEFENDER & STREET OUTFITS (free, part-based clothing) =================
+	KidPufferJacket = {
+		Id = "KidPufferJacket", Name = "Kid Puffer Jacket", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Winter",
+		PrimaryColor = Color3.fromRGB(56, 170, 250), AccentColor = Color3.fromRGB(255, 95, 130), SecondaryColor = Color3.fromRGB(40, 48, 78),
+		Description = "Bright puffer jacket, pink scarf and snow boots for a snow-day in Leo's City.",
+	},
+	TeenStripeHoodie = {
+		Id = "TeenStripeHoodie", Name = "Teen Stripe Hoodie", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Winter",
+		PrimaryColor = Color3.fromRGB(88, 60, 160), AccentColor = Color3.fromRGB(250, 230, 90), SecondaryColor = Color3.fromRGB(30, 34, 46),
+		Description = "Oversized purple hoodie, yellow scarf and ripped black jeans.",
+	},
+	AdultWoolCoat = {
+		Id = "AdultWoolCoat", Name = "Downtown Wool Coat", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Winter",
+		PrimaryColor = Color3.fromRGB(62, 58, 70), AccentColor = Color3.fromRGB(190, 40, 48), SecondaryColor = Color3.fromRGB(36, 40, 52),
+		Description = "Long charcoal wool coat with a red scarf for Grand Avenue commutes.",
+	},
+	ElderlyCardigan = {
+		Id = "ElderlyCardigan", Name = "Grandparent Cardigan", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Winter",
+		PrimaryColor = Color3.fromRGB(128, 104, 84), AccentColor = Color3.fromRGB(205, 210, 220), SecondaryColor = Color3.fromRGB(70, 62, 60),
+		Description = "Cozy knitted cardigan, grey scarf and sensible corduroy trousers.",
+	},
+	TouristParka = {
+		Id = "TouristParka", Name = "Tourist Parka", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Winter",
+		PrimaryColor = Color3.fromRGB(230, 90, 40), AccentColor = Color3.fromRGB(60, 200, 190), SecondaryColor = Color3.fromRGB(44, 50, 70),
+		Description = "Orange expedition parka with a camera strap. First time in Leo's City!",
+	},
+	IronhavenPDUniform = {
+		Id = "IronhavenPDUniform", Name = "Leo's City Defender Uniform", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Uncommon", Style = "Uniform",
+		PrimaryColor = Color3.fromRGB(28, 36, 60), AccentColor = Color3.fromRGB(250, 204, 21), SecondaryColor = Color3.fromRGB(22, 26, 40),
+		Description = "Navy Leo's City Defender jacket with a gold shield badge, duty belt and radio.",
+	},
+	NurseScrubs = {
+		Id = "NurseScrubs", Name = "Leo's City Medic Scrubs", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Scrubs",
+		PrimaryColor = Color3.fromRGB(60, 150, 170), AccentColor = Color3.fromRGB(245, 248, 252), SecondaryColor = Color3.fromRGB(48, 118, 140),
+		Description = "Teal scrubs, white lab coat sleeves and a stethoscope.",
+	},
+	StudentVarsity = {
+		Id = "StudentVarsity", Name = "Leo's City U Varsity", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Varsity",
+		PrimaryColor = Color3.fromRGB(165, 38, 48), AccentColor = Color3.fromRGB(245, 240, 230), SecondaryColor = Color3.fromRGB(34, 42, 62),
+		Description = "Crimson varsity jacket with cream sleeves and a campus backpack strap.",
+	},
+	ConstructionHiVis = {
+		Id = "ConstructionHiVis", Name = "Site Crew Hi-Vis", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "HiVis",
+		PrimaryColor = Color3.fromRGB(255, 140, 20), AccentColor = Color3.fromRGB(230, 240, 90), SecondaryColor = Color3.fromRGB(48, 52, 62),
+		Description = "Orange hi-vis vest with reflective stripes, work gloves and steel-toe boots.",
+	},
+	SantaSuit = {
+		Id = "SantaSuit", Name = "Santa Suit", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Rare", Style = "Santa",
+		PrimaryColor = Color3.fromRGB(200, 28, 36), AccentColor = Color3.fromRGB(250, 250, 252), SecondaryColor = Color3.fromRGB(200, 28, 36),
+		Description = "Classic red suit with white fur trim, black belt and gold buckle.",
+	},
+	ElfTunic = {
+		Id = "ElfTunic", Name = "Workshop Elf Tunic", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Rare", Style = "Elf",
+		PrimaryColor = Color3.fromRGB(40, 160, 70), AccentColor = Color3.fromRGB(220, 40, 50), SecondaryColor = Color3.fromRGB(190, 30, 40),
+		Description = "Green tunic with red trim, candy-stripe leggings and curled boots.",
+	},
+	DJBomber = {
+		Id = "DJBomber", Name = "Rooftop DJ Bomber", Category = "Outfit",
+		Currency = "Free", Price = 0, Rarity = "Uncommon", Style = "DJ",
+		PrimaryColor = Color3.fromRGB(24, 24, 32), AccentColor = Color3.fromRGB(255, 65, 220), SecondaryColor = Color3.fromRGB(30, 30, 40),
+		Description = "Black bomber jacket with a glowing magenta equalizer chest print.",
 	},
 
 	-- ================= HEADGEAR =================
@@ -137,10 +223,10 @@ AvatarCatalog.Items = {
 		Description = "Full-face racing helmet with tinted visor stripe.",
 	},
 	PoliceChiefCap = {
-		Id = "PoliceChiefCap", Name = "Police Chief Cap", Category = "Headgear",
+		Id = "PoliceChiefCap", Name = "Defender Commander Cap", Category = "Headgear",
 		Currency = "Cash", Price = 3000, Rarity = "Rare",
 		PrimaryColor = Color3.fromRGB(30, 41, 59), AccentColor = Color3.fromRGB(250, 204, 21),
-		Description = "Gold-badged commander peaked cap from Leo PD.",
+		Description = "Gold-badged commander peaked cap worn by Leo's City Defenders.",
 	},
 	NeonVisorHelm = {
 		Id = "NeonVisorHelm", Name = "Neon Visor Helm", Category = "Headgear",
@@ -160,6 +246,67 @@ AvatarCatalog.Items = {
 		PrimaryColor = Color3.fromRGB(250, 204, 21), AccentColor = Color3.fromRGB(239, 68, 68),
 		Description = "Jeweled golden sovereign crown forged from wrecked supercars.",
 		PerkLabel = "+10% XP", XPMultiplierBonus = 0.10,
+	},
+
+	WinterBeanie = {
+		Id = "WinterBeanie", Name = "Pom-Pom Beanie", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Beanie",
+		PrimaryColor = Color3.fromRGB(255, 95, 130), AccentColor = Color3.fromRGB(250, 250, 252),
+		Description = "Knitted winter beanie with a fluffy white pom-pom.",
+	},
+	PurpleBeanie = {
+		Id = "PurpleBeanie", Name = "Slouch Beanie", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Beanie",
+		PrimaryColor = Color3.fromRGB(70, 48, 130), AccentColor = Color3.fromRGB(250, 230, 90),
+		Description = "Slouchy knit beanie with a yellow pom.",
+	},
+	FlatCapTweed = {
+		Id = "FlatCapTweed", Name = "Tweed Flat Cap", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "FlatCap",
+		PrimaryColor = Color3.fromRGB(92, 78, 64), AccentColor = Color3.fromRGB(60, 50, 42),
+		Description = "Old-school tweed flat cap.",
+	},
+	GreyEarmuffs = {
+		Id = "GreyEarmuffs", Name = "Fuzzy Earmuffs", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Earmuffs",
+		PrimaryColor = Color3.fromRGB(215, 220, 230), AccentColor = Color3.fromRGB(90, 96, 110),
+		Description = "Warm fuzzy earmuffs for the Frostpeak Park wind.",
+	},
+	TouristUshanka = {
+		Id = "TouristUshanka", Name = "Fur Ushanka", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Ushanka",
+		PrimaryColor = Color3.fromRGB(96, 72, 54), AccentColor = Color3.fromRGB(226, 220, 210),
+		Description = "Fur-lined trapper hat with ear flaps.",
+	},
+	IronhavenPatrolCap = {
+		Id = "IronhavenPatrolCap", Name = "City Defender Cap", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "PoliceCap",
+		PrimaryColor = Color3.fromRGB(28, 36, 60), AccentColor = Color3.fromRGB(250, 204, 21),
+		Description = "Standard Leo's City Defender eight-point cap with gold shield.",
+	},
+	NurseCapWhite = {
+		Id = "NurseCapWhite", Name = "Nurse Cap", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "NurseCap",
+		PrimaryColor = Color3.fromRGB(248, 250, 252), AccentColor = Color3.fromRGB(220, 40, 50),
+		Description = "Crisp white nurse cap with a red cross.",
+	},
+	SantaHat = {
+		Id = "SantaHat", Name = "Santa Hat", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Rare", Style = "SantaHat",
+		PrimaryColor = Color3.fromRGB(200, 28, 36), AccentColor = Color3.fromRGB(250, 250, 252),
+		Description = "Red Santa hat with white fur brim and pom.",
+	},
+	ElfHat = {
+		Id = "ElfHat", Name = "Elf Hat", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Rare", Style = "ElfHat",
+		PrimaryColor = Color3.fromRGB(40, 160, 70), AccentColor = Color3.fromRGB(250, 204, 21),
+		Description = "Pointy green elf hat with a golden bell.",
+	},
+	DJHeadphones = {
+		Id = "DJHeadphones", Name = "DJ Headphones", Category = "Headgear",
+		Currency = "Free", Price = 0, Rarity = "Uncommon", Style = "Headphones",
+		PrimaryColor = Color3.fromRGB(24, 24, 32), AccentColor = Color3.fromRGB(255, 65, 220),
+		Description = "Over-ear DJ headphones with glowing magenta cups.",
 	},
 
 	-- ================= BACK ACCESSORIES =================
@@ -185,7 +332,7 @@ AvatarCatalog.Items = {
 		Id = "GoldBullionDuffel", Name = "Gold Bullion Duffel", Category = "BackAccessory",
 		Currency = "Cash", Price = 5500, Rarity = "Epic",
 		PrimaryColor = Color3.fromRGB(20, 83, 45), AccentColor = Color3.fromRGB(250, 204, 21),
-		Description = "Heist duffel bag overflowing with solid gold bars.",
+		Description = "Armored supply duffel bag overflowing with solid gold bars.",
 	},
 	NitroThrusterJetpack = {
 		Id = "NitroThrusterJetpack", Name = "Nitro Thruster Jetpack", Category = "BackAccessory",
@@ -199,6 +346,31 @@ AvatarCatalog.Items = {
 		Currency = "Robux", Price = 349, ProductId = 0, Rarity = "Legendary",
 		PrimaryColor = Color3.fromRGB(250, 204, 21), AccentColor = Color3.fromRGB(56, 189, 248),
 		Description = "Massive articulated cyber-feathered wings that radiate light.",
+	},
+
+	HolidayShoppingBags = {
+		Id = "HolidayShoppingBags", Name = "Holiday Shopping Bags", Category = "BackAccessory",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Bags",
+		PrimaryColor = Color3.fromRGB(225, 38, 48), AccentColor = Color3.fromRGB(245, 195, 45),
+		Description = "Red and gold Grand Avenue gift bags carried in both hands.",
+	},
+	SchoolBackpack = {
+		Id = "SchoolBackpack", Name = "School Backpack", Category = "BackAccessory",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Backpack",
+		PrimaryColor = Color3.fromRGB(255, 165, 35), AccentColor = Color3.fromRGB(56, 170, 250),
+		Description = "Bright orange school backpack with blue zips.",
+	},
+	CampusBackpack = {
+		Id = "CampusBackpack", Name = "Campus Backpack", Category = "BackAccessory",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Backpack",
+		PrimaryColor = Color3.fromRGB(35, 45, 70), AccentColor = Color3.fromRGB(165, 38, 48),
+		Description = "Navy campus backpack with crimson trim.",
+	},
+	SantaGiftSack = {
+		Id = "SantaGiftSack", Name = "Santa Gift Sack", Category = "BackAccessory",
+		Currency = "Free", Price = 0, Rarity = "Rare", Style = "Sack",
+		PrimaryColor = Color3.fromRGB(120, 60, 30), AccentColor = Color3.fromRGB(250, 204, 21),
+		Description = "Bulging brown gift sack slung over the shoulder.",
 	},
 
 	-- ================= HELD GEAR =================
@@ -231,6 +403,25 @@ AvatarCatalog.Items = {
 		Currency = "Robux", Price = 149, ProductId = 0, Rarity = "Legendary",
 		PrimaryColor = Color3.fromRGB(234, 179, 8), AccentColor = Color3.fromRGB(254, 240, 138),
 		Description = "Colossal solid-gold warhammer of the Destruction King.",
+	},
+
+	WalkingCane = {
+		Id = "WalkingCane", Name = "Wooden Walking Cane", Category = "HeldGear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Cane",
+		PrimaryColor = Color3.fromRGB(115, 72, 38), AccentColor = Color3.fromRGB(215, 175, 65),
+		Description = "Polished wooden cane with a brass handle.",
+	},
+	HotCoffeeCup = {
+		Id = "HotCoffeeCup", Name = "Metro Coffee Cup", Category = "HeldGear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Coffee",
+		PrimaryColor = Color3.fromRGB(245, 248, 252), AccentColor = Color3.fromRGB(40, 90, 200),
+		Description = "Classic blue-and-white deli coffee cup. Steaming hot.",
+	},
+	TouristCamera = {
+		Id = "TouristCamera", Name = "Tourist Camera", Category = "HeldGear",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Camera",
+		PrimaryColor = Color3.fromRGB(30, 32, 40), AccentColor = Color3.fromRGB(200, 205, 215),
+		Description = "Point-and-shoot camera for skyline selfies.",
 	},
 
 	-- ================= AURA TRAILS =================
@@ -267,6 +458,13 @@ AvatarCatalog.Items = {
 	},
 
 	-- ================= SKIN TONES =================
+	-- Default: keep the player's own Roblox body colours (Style "Native" = no head/hand recolour)
+	SkinNative = {
+		Id = "SkinNative", Name = "My Skin", Category = "SkinTone",
+		Currency = "Free", Price = 0, Rarity = "Common", Style = "Native",
+		PrimaryColor = Color3.fromRGB(217, 160, 115), AccentColor = Color3.fromRGB(217, 160, 115),
+		Description = "Your own Roblox skin tone.",
+	},
 	SkinWarmTan = {
 		Id = "SkinWarmTan", Name = "Warm Tan", Category = "SkinTone",
 		Currency = "Free", Price = 0, Rarity = "Common",
@@ -328,7 +526,7 @@ AvatarCatalog.Presets = {
 		},
 	},
 	{
-		Id = "CyberRacer", Name = "Cyber Racer", Badge = "PRO TECH",
+		Id = "CyberRacer", Name = "Alien Hunter", Badge = "ALIEN HUNTER",
 		Loadout = {
 			Outfit = "NeonCyberSuit", Headgear = "NeonVisorHelm", BackAccessory = "BoomboxSpeaker",
 			HeldGear = "PlasmaFlareTorch", AuraTrail = "NeonVoltTrail", SkinTone = "SkinRobotChrome",
@@ -348,23 +546,80 @@ AvatarCatalog.Presets = {
 			HeldGear = "GoldenWreckingHammer", AuraTrail = "SupernovaChaosAura", SkinTone = "SkinWarmTan",
 		},
 	},
+	-- ===== 12 FREE LEO'S CITY DEFENDER & CITIZEN PRESETS (all part-based clothing, visibly distinct) =====
+	{
+		Id = "SnowDayKid", Name = "Snow Day Kid", Badge = "FREE KID",
+		Loadout = { Outfit = "KidPufferJacket", Headgear = "WinterBeanie", BackAccessory = "SchoolBackpack", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinLightPeach" },
+	},
+	{
+		Id = "MetroTeen", Name = "Metro Teen", Badge = "FREE TEEN",
+		Loadout = { Outfit = "TeenStripeHoodie", Headgear = "PurpleBeanie", BackAccessory = "NoneBack", HeldGear = "HotCoffeeCup", AuraTrail = "NoneAura", SkinTone = "SkinDeepBronze" },
+	},
+	{
+		Id = "MidtownCommuter", Name = "Midtown Commuter", Badge = "FREE ADULT",
+		Loadout = { Outfit = "AdultWoolCoat", Headgear = "GreyEarmuffs", BackAccessory = "NoneBack", HeldGear = "HotCoffeeCup", AuraTrail = "NoneAura", SkinTone = "SkinGoldenOlive" },
+	},
+	{
+		Id = "UpperWestElder", Name = "Upper West Elder", Badge = "FREE ELDERLY",
+		Loadout = { Outfit = "ElderlyCardigan", Headgear = "FlatCapTweed", BackAccessory = "NoneBack", HeldGear = "WalkingCane", AuraTrail = "NoneAura", SkinTone = "SkinWarmTan" },
+	},
+	{
+		Id = "NeonPlazaTourist", Name = "Neon Plaza Tourist", Badge = "FREE TOURIST",
+		Loadout = { Outfit = "TouristParka", Headgear = "TouristUshanka", BackAccessory = "HolidayShoppingBags", HeldGear = "TouristCamera", AuraTrail = "NoneAura", SkinTone = "SkinLightPeach" },
+	},
+	{
+		Id = "IronhavenPDOfficer", Name = "Leo's City Defender", Badge = "DEFENDER",
+		Loadout = { Outfit = "IronhavenPDUniform", Headgear = "IronhavenPatrolCap", BackAccessory = "NoneBack", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinRichEbony" },
+	},
+	{
+		Id = "ERNurse", Name = "ER Nurse", Badge = "FREE NURSE",
+		Loadout = { Outfit = "NurseScrubs", Headgear = "NurseCapWhite", BackAccessory = "NoneBack", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinWarmTan" },
+	},
+	{
+		Id = "IronhavenUStudent", Name = "Leo's City U Student", Badge = "FREE STUDENT",
+		Loadout = { Outfit = "StudentVarsity", Headgear = "NoneHeadgear", BackAccessory = "CampusBackpack", HeldGear = "HotCoffeeCup", AuraTrail = "NoneAura", SkinTone = "SkinGoldenOlive" },
+	},
+	{
+		Id = "SiteCrewWorker", Name = "Site Crew Worker", Badge = "FREE BUILDER",
+		Loadout = { Outfit = "ConstructionHiVis", Headgear = "HardHatYellow", BackAccessory = "WreckingToolPack", HeldGear = "NeonWrench", AuraTrail = "NoneAura", SkinTone = "SkinDeepBronze" },
+	},
+	{
+		Id = "GrandAveSanta", Name = "Grand Ave Santa", Badge = "FREE HOLIDAY",
+		Loadout = { Outfit = "SantaSuit", Headgear = "SantaHat", BackAccessory = "SantaGiftSack", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinLightPeach" },
+	},
+	{
+		Id = "WorkshopElf", Name = "Workshop Elf", Badge = "FREE HOLIDAY",
+		Loadout = { Outfit = "ElfTunic", Headgear = "ElfHat", BackAccessory = "HolidayShoppingBags", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinLightPeach" },
+	},
+	{
+		Id = "RooftopDJ", Name = "Rooftop DJ", Badge = "FREE DJ",
+		Loadout = { Outfit = "DJBomber", Headgear = "DJHeadphones", BackAccessory = "BoomboxSpeaker", HeldGear = "NoneHeld", AuraTrail = "NoneAura", SkinTone = "SkinRichEbony" },
+	},
 }
 
+-- New players keep their own Roblox avatar (clothes, body colours, hats) clean by default -- no forced bulky
+-- neon tool pack or wrench clipping through native outfits unless explicitly equipped in the Avatar Shop.
 function AvatarCatalog.GetDefaultLoadout(): AvatarLoadout
 	return {
-		Outfit = "LeoCreatorJacket",
-		Headgear = "StreetSnapback",
-		BackAccessory = "WreckingToolPack",
-		HeldGear = "NeonWrench",
+		Outfit = "MyRobloxLook",
+		Headgear = "NoneHeadgear",
+		BackAccessory = "NoneBack",
+		HeldGear = "NoneHeld",
 		AuraTrail = "NoneAura",
-		SkinTone = "SkinWarmTan",
+		SkinTone = "SkinNative",
 	}
+end
+
+-- True when the loadout asks us to leave the character's own look alone for that slot
+function AvatarCatalog.IsNativeItem(itemId: string?): boolean
+	local item = if itemId then AvatarCatalog.Items[itemId] else nil
+	return item ~= nil and item.Style == "Native"
 end
 
 function AvatarCatalog.GetItemsByCategory(category: string): { AvatarItem }
 	local list = {}
 	for _, item in pairs(AvatarCatalog.Items) do
-		if item.Category == category then
+		if item.Category == category and not item.Hidden then
 			table.insert(list, item)
 		end
 	end
@@ -403,6 +658,21 @@ function AvatarCatalog.ComputePerks(loadout: AvatarLoadout)
 	}
 end
 
+local function applyShapeOrEllipsoid(part: Part, size: Vector3, shape: Enum.PartType?)
+	if not shape then
+		return
+	end
+	if shape == Enum.PartType.Ball and (math.abs(size.X - size.Y) > 0.001 or math.abs(size.Y - size.Z) > 0.001) then
+		-- Roblox PartType.Ball forces a uniform sphere of min(X, Y, Z); Block + SpecialMesh(Sphere) renders true ellipsoids
+		part.Shape = Enum.PartType.Block
+		local mesh = Instance.new("SpecialMesh")
+		mesh.MeshType = Enum.MeshType.Sphere
+		mesh.Parent = part
+	else
+		part.Shape = shape
+	end
+end
+
 local function weldPart(
 	parent: Instance,
 	target: BasePart,
@@ -423,19 +693,124 @@ local function weldPart(
 	p.CanCollide = false
 	p.Massless = true
 	p.Anchored = false
-	if shape then
-		p.Shape = shape
-	end
+	applyShapeOrEllipsoid(p, size, shape)
 	p.CFrame = target.CFrame * offset
+	p:SetAttribute("AvatarCustomAccessory", true)
 	p.Parent = parent
-	local w = Instance.new("WeldConstraint")
+	-- Classic Weld (C0 = offset in the target's space) so the piece follows animated limbs rigidly
+	local w = Instance.new("Weld")
+	w.Name = name .. "_Weld"
 	w.Part0 = target
 	w.Part1 = p
+	w.C0 = offset
+	w.C1 = CFrame.identity
 	w.Parent = p
 	return p
 end
 
-function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: AvatarLoadout)
+-- Part-based winter street clothing (jackets, scarves, belts, boots, gloves) used by the free citizen outfits.
+local function buildStreetClothing(
+	folder: Folder,
+	outfitItem: AvatarItem,
+	torso: BasePart?,
+	leftArm: BasePart?,
+	rightArm: BasePart?,
+	leftLeg: BasePart?,
+	rightLeg: BasePart?,
+	skinColor: Color3
+)
+	local style = outfitItem.Style or "Winter"
+	local primary = outfitItem.PrimaryColor
+	local accent = outfitItem.AccentColor
+	local secondary = outfitItem.SecondaryColor or primary:Lerp(Color3.fromRGB(20, 24, 32), 0.35)
+	local clothMat = Enum.Material.Fabric
+
+	if torso then
+		local tw = math.clamp(torso.Size.X, 1.6, 2.1)
+		local th = math.clamp(torso.Size.Y, 1.4, 2.0)
+		local td = math.clamp(torso.Size.Z, 0.85, 1.15)
+
+		-- Jacket shell (front/back/side panels slightly proud of the torso so it reads as a coat)
+		weldPart(folder, torso, "JacketFront", Vector3.new(tw * 1.02, th * 0.96, 0.14), primary, clothMat, CFrame.new(0, 0, -(td * 0.5 + 0.05)))
+		weldPart(folder, torso, "JacketBack", Vector3.new(tw * 1.02, th * 0.96, 0.14), primary, clothMat, CFrame.new(0, 0, (td * 0.5 + 0.05)))
+		for _, sx in ipairs({ -1, 1 }) do
+			weldPart(folder, torso, if sx < 0 then "JacketSideL" else "JacketSideR", Vector3.new(0.12, th * 0.96, td * 1.08), primary, clothMat, CFrame.new(sx * (tw * 0.5 + 0.04), 0, 0))
+		end
+		-- Zip / button placket
+		weldPart(folder, torso, "JacketZipper", Vector3.new(0.1, th * 0.9, 0.06), secondary, Enum.Material.SmoothPlastic, CFrame.new(0, 0, -(td * 0.5 + 0.13)))
+
+		if style == "Winter" or style == "Varsity" or style == "DJ" or style == "Elf" then
+			-- Chunky scarf wrapped around the neck with a hanging tail
+			weldPart(folder, torso, "WinterScarf", Vector3.new(tw * 0.9, 0.3, td * 1.3), accent, clothMat, CFrame.new(0, th * 0.5 - 0.02, 0))
+			weldPart(folder, torso, "WinterScarfTail", Vector3.new(0.4, th * 0.6, 0.14), accent, clothMat, CFrame.new(-tw * 0.22, th * 0.14, -(td * 0.5 + 0.2)))
+		end
+		if style == "Winter" then
+			-- Fold-over collar + hood bump
+			weldPart(folder, torso, "JacketCollar", Vector3.new(tw * 0.8, 0.22, td * 1.1), secondary, clothMat, CFrame.new(0, th * 0.42, td * 0.1))
+			weldPart(folder, torso, "JacketHemBand", Vector3.new(tw * 1.06, 0.16, td * 1.12), secondary, clothMat, CFrame.new(0, -th * 0.46, 0))
+		elseif style == "Santa" then
+			weldPart(folder, torso, "SantaFurHem", Vector3.new(tw * 1.08, 0.22, td * 1.14), accent, clothMat, CFrame.new(0, -th * 0.46, 0))
+			weldPart(folder, torso, "SantaFurCollar", Vector3.new(tw * 0.9, 0.24, td * 1.12), accent, clothMat, CFrame.new(0, th * 0.44, 0))
+			weldPart(folder, torso, "SantaBelt", Vector3.new(tw * 1.1, 0.24, td * 1.16), Color3.fromRGB(16, 16, 20), Enum.Material.SmoothPlastic, CFrame.new(0, -th * 0.22, 0))
+			weldPart(folder, torso, "SantaBuckle", Vector3.new(0.4, 0.34, 0.1), Color3.fromRGB(250, 204, 21), Enum.Material.Metal, CFrame.new(0, -th * 0.22, -(td * 0.5 + 0.12)))
+		elseif style == "Elf" then
+			weldPart(folder, torso, "ElfBelt", Vector3.new(tw * 1.1, 0.2, td * 1.16), Color3.fromRGB(16, 16, 20), Enum.Material.SmoothPlastic, CFrame.new(0, -th * 0.3, 0))
+			weldPart(folder, torso, "ElfBuckle", Vector3.new(0.34, 0.3, 0.1), Color3.fromRGB(250, 204, 21), Enum.Material.Metal, CFrame.new(0, -th * 0.3, -(td * 0.5 + 0.12)))
+			weldPart(folder, torso, "ElfCollar", Vector3.new(tw * 0.9, 0.2, td * 1.12), secondary, clothMat, CFrame.new(0, th * 0.44, 0))
+		elseif style == "HiVis" then
+			for _, sy in ipairs({ 0.18, -0.12 }) do
+				weldPart(folder, torso, "HiVisStripe", Vector3.new(tw * 1.08, 0.14, td * 1.14), accent, Enum.Material.Neon, CFrame.new(0, th * sy, 0))
+			end
+			weldPart(folder, torso, "ToolBelt", Vector3.new(tw * 1.1, 0.22, td * 1.16), Color3.fromRGB(60, 50, 40), Enum.Material.SmoothPlastic, CFrame.new(0, -th * 0.44, 0))
+		elseif style == "Uniform" then
+			weldPart(folder, torso, "DutyBelt", Vector3.new(tw * 1.1, 0.24, td * 1.16), Color3.fromRGB(16, 16, 20), Enum.Material.SmoothPlastic, CFrame.new(0, -th * 0.42, 0))
+			weldPart(folder, torso, "BadgeShield", Vector3.new(0.26, 0.3, 0.08), accent, Enum.Material.Metal, CFrame.new(-tw * 0.22, th * 0.2, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "RadioMic", Vector3.new(0.18, 0.26, 0.14), Color3.fromRGB(30, 32, 40), Enum.Material.SmoothPlastic, CFrame.new(tw * 0.26, th * 0.3, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "UniformTie", Vector3.new(0.16, th * 0.5, 0.06), Color3.fromRGB(14, 16, 24), clothMat, CFrame.new(0, th * 0.1, -(td * 0.5 + 0.13)))
+		elseif style == "Scrubs" then
+			weldPart(folder, torso, "Stethoscope", Vector3.new(tw * 0.7, 0.1, 0.1), Color3.fromRGB(40, 44, 54), Enum.Material.Metal, CFrame.new(0, th * 0.42, -(td * 0.5 + 0.08)))
+			weldPart(folder, torso, "StethoscopeHead", Vector3.new(0.3, 0.3, 0.1), Color3.fromRGB(200, 205, 215), Enum.Material.Metal, CFrame.new(tw * 0.2, -th * 0.05, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "IDBadge", Vector3.new(0.3, 0.36, 0.06), accent, Enum.Material.SmoothPlastic, CFrame.new(-tw * 0.26, th * 0.12, -(td * 0.5 + 0.14)))
+		elseif style == "Varsity" then
+			weldPart(folder, torso, "VarsityLetter", Vector3.new(0.5, 0.55, 0.06), accent, Enum.Material.SmoothPlastic, CFrame.new(-tw * 0.22, th * 0.12, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "VarsityHem", Vector3.new(tw * 1.06, 0.18, td * 1.12), accent, clothMat, CFrame.new(0, -th * 0.46, 0))
+		elseif style == "DJ" then
+			weldPart(folder, torso, "EqualizerPrint", Vector3.new(tw * 0.6, 0.12, 0.06), accent, Enum.Material.Neon, CFrame.new(0, th * 0.05, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "EqualizerPrint2", Vector3.new(tw * 0.42, 0.12, 0.06), accent, Enum.Material.Neon, CFrame.new(0, th * 0.22, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "EqualizerPrint3", Vector3.new(tw * 0.3, 0.12, 0.06), accent, Enum.Material.Neon, CFrame.new(0, -th * 0.12, -(td * 0.5 + 0.14)))
+			weldPart(folder, torso, "BomberHem", Vector3.new(tw * 1.06, 0.18, td * 1.12), secondary, clothMat, CFrame.new(0, -th * 0.46, 0))
+		end
+	end
+
+	-- Sleeves cuffs + gloves (hands stay skin for scrubs/varsity, gloves otherwise)
+	local gloveColor = if style == "Santa" or style == "Elf" then Color3.fromRGB(250, 250, 252) elseif style == "HiVis" then Color3.fromRGB(230, 200, 90) else secondary
+	for _, armPart in ipairs({ leftArm, rightArm }) do
+		if armPart then
+			local sleeveColor = if style == "Varsity" then outfitItem.AccentColor else primary
+			weldPart(folder, armPart, "SleeveShell", Vector3.new(armPart.Size.X + 0.12, armPart.Size.Y * 0.9, armPart.Size.Z + 0.12), sleeveColor, clothMat, CFrame.new(0, 0, 0))
+			weldPart(folder, armPart, "SleeveCuff", Vector3.new(armPart.Size.X + 0.16, 0.2, armPart.Size.Z + 0.16), if style == "Santa" then outfitItem.AccentColor else secondary, clothMat, CFrame.new(0, -armPart.Size.Y * 0.42, 0))
+			if style ~= "Scrubs" and style ~= "Varsity" then
+				weldPart(folder, armPart, "WinterGlove", Vector3.new(armPart.Size.X + 0.1, 0.34, armPart.Size.Z + 0.1), gloveColor, clothMat, CFrame.new(0, -armPart.Size.Y * 0.5 - 0.1, 0))
+			end
+		end
+	end
+
+	-- Winter boots on the lower legs
+	local bootColor = if style == "Elf" then outfitItem.AccentColor elseif style == "HiVis" then Color3.fromRGB(90, 66, 40) else Color3.fromRGB(28, 26, 30)
+	for _, legPart in ipairs({ leftLeg, rightLeg }) do
+		if legPart then
+			weldPart(folder, legPart, "WinterBoot", Vector3.new(legPart.Size.X + 0.14, legPart.Size.Y * 0.55, legPart.Size.Z + 0.16), bootColor, if style == "HiVis" then Enum.Material.SmoothPlastic else clothMat, CFrame.new(0, -legPart.Size.Y * 0.2, 0))
+			weldPart(folder, legPart, "BootCuff", Vector3.new(legPart.Size.X + 0.18, 0.16, legPart.Size.Z + 0.2), if style == "Santa" or style == "Elf" then Color3.fromRGB(250, 250, 252) else secondary, clothMat, CFrame.new(0, legPart.Size.Y * 0.08, 0))
+		end
+	end
+	local _ = skinColor
+end
+
+function AvatarCatalog.ApplyLoadoutToCharacter(
+	character: Model,
+	loadout: AvatarLoadout,
+	itemOverrides: { [string]: AvatarItem }?
+)
 	if not character then return end
 	local oldFolder = character:FindFirstChild("WODAvatarAttachments")
 	if oldFolder then
@@ -445,6 +820,16 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 	folder.Name = "WODAvatarAttachments"
 	folder.Parent = character
 
+	local function resolveItem(id: string?): AvatarItem?
+		if not id then
+			return nil
+		end
+		if itemOverrides and itemOverrides[id] then
+			return itemOverrides[id]
+		end
+		return AvatarCatalog.Items[id]
+	end
+
 	local torso = (character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso") or character:FindFirstChild("HumanoidRootPart")) :: BasePart?
 	local head = character:FindFirstChild("Head") :: BasePart?
 	local rightHand = (character:FindFirstChild("RightHand") or character:FindFirstChild("RightLowerArm") or character:FindFirstChild("Right Arm")) :: BasePart?
@@ -453,132 +838,159 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 	local leftLeg = (character:FindFirstChild("LeftLowerLeg") or character:FindFirstChild("Left Leg")) :: BasePart?
 	local rightLeg = (character:FindFirstChild("RightLowerLeg") or character:FindFirstChild("Right Leg")) :: BasePart?
 
-	local skinItem = AvatarCatalog.Items[loadout.SkinTone or "SkinWarmTan"] or AvatarCatalog.Items.SkinWarmTan
-	local outfitItem = AvatarCatalog.Items[loadout.Outfit or "LeoCreatorJacket"] or AvatarCatalog.Items.LeoCreatorJacket
+	local skinItem = resolveItem(loadout.SkinTone or "SkinNative") or AvatarCatalog.Items.SkinNative
+	local outfitItem = resolveItem(loadout.Outfit or "MyRobloxLook") or AvatarCatalog.Items.MyRobloxLook
+	local nativeSkin = skinItem.Style == "Native"
+	local nativeOutfit = outfitItem.Style == "Native"
 
-	-- Apply skin tone & outfit colors across character limbs
-	for _, child in ipairs(character:GetChildren()) do
-		if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
-			local n = child.Name
-			if n == "Head" or n:find("Hand") then
-				child.Color = skinItem.PrimaryColor
-			elseif n:find("Torso") or n:find("Arm") then
-				child.Color = outfitItem.PrimaryColor
-			elseif n:find("Leg") or n:find("Foot") then
-				child.Color = outfitItem.PrimaryColor:Lerp(Color3.fromRGB(20, 24, 32), 0.35)
+	-- Recolour limbs ONLY for slots the player actually equipped. "Native" slots keep the Roblox avatar's own
+	-- body colours; shirts / pants / accessories are never touched by this function in either case.
+	if not (nativeSkin and nativeOutfit) then
+		for _, child in ipairs(character:GetChildren()) do
+			if child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" then
+				local n = child.Name
+				if n == "Head" or n:find("Hand") then
+					if not nativeSkin then
+						child.Color = skinItem.PrimaryColor
+					end
+				elseif n:find("Torso") or n:find("Arm") then
+					if not nativeOutfit then
+						child.Color = outfitItem.PrimaryColor
+					end
+				elseif n:find("Leg") or n:find("Foot") then
+					if not nativeOutfit then
+						child.Color = outfitItem.SecondaryColor or outfitItem.PrimaryColor:Lerp(Color3.fromRGB(20, 24, 32), 0.35)
+					end
+				end
 			end
 		end
 	end
 
-	-- 1. Dramatic 3D Chest Cuirass Armor, Glowing Reactor Core, Shoulder Pauldrons & Limb Armor
-	if torso then
-		local tw = math.clamp(torso.Size.X, 1.6, 2.1)
-		local th = math.clamp(torso.Size.Y, 1.4, 2.0)
-		local td = math.clamp(torso.Size.Z, 0.85, 1.15)
-		local armorMat = if outfitItem.Id == "GoldenSovereignArmor" or outfitItem.Id == "TacticalSWATSet" or outfitItem.Id == "NeonCyberSuit"
-			then Enum.Material.Metal
-			else Enum.Material.SmoothPlastic
+	-- Make sure every head has a face (procedural mannequins and failed avatar loads otherwise show a blank grey block)
+	if head and not head:FindFirstChildOfClass("Decal") then
+		local face = Instance.new("Decal")
+		face.Name = "face"
+		face.Face = Enum.NormalId.Front
+		face.Texture = "rbxasset://textures/face.png"
+		face.Parent = head
+	end
 
-		-- Contoured 3D Front & Back Armor Chestplate
-		weldPart(
-			folder,
-			torso,
-			"ChestArmorFront",
-			Vector3.new(tw * 0.94, th * 0.82, 0.16),
-			outfitItem.PrimaryColor,
-			armorMat,
-			CFrame.new(0, 0.06, -(td * 0.5 + 0.06))
-		)
-		weldPart(
-			folder,
-			torso,
-			"ChestArmorCore",
-			Vector3.new(0.46, 0.46, 0.22),
-			outfitItem.AccentColor,
-			Enum.Material.Neon,
-			CFrame.new(0, th * 0.14, -(td * 0.5 + 0.09)) * CFrame.Angles(0, 0, math.rad(45))
-		)
-		weldPart(
-			folder,
-			torso,
-			"ChestStripe",
-			Vector3.new(tw * 0.88, 0.16, 0.18),
-			outfitItem.AccentColor,
-			Enum.Material.Neon,
-			CFrame.new(0, th * 0.14, -(td * 0.5 + 0.07))
-		)
-		weldPart(
-			folder,
-			torso,
-			"UtilityBelt",
-			Vector3.new(tw * 1.04, 0.24, td * 1.06),
-			outfitItem.AccentColor,
-			Enum.Material.Metal,
-			CFrame.new(0, -th * 0.42, 0)
-		)
+	local outfitStyle = outfitItem.Style or "Armor"
+	if outfitStyle == "Native" then
+		-- Player's own Roblox clothing stays visible: no armour plates, no welded jacket panels
+	elseif outfitStyle ~= "Armor" then
+		buildStreetClothing(folder, outfitItem, torso, leftArm, rightArm, leftLeg, rightLeg, skinItem.PrimaryColor)
+	else
+		-- 1. Dramatic 3D Chest Cuirass Armor, Glowing Reactor Core, Shoulder Pauldrons & Limb Armor
+		if torso then
+			local tw = math.clamp(torso.Size.X, 1.6, 2.1)
+			local th = math.clamp(torso.Size.Y, 1.4, 2.0)
+			local td = math.clamp(torso.Size.Z, 0.85, 1.15)
+			local armorMat = if outfitItem.Id == "GoldenSovereignArmor" or outfitItem.Id == "TacticalSWATSet" or outfitItem.Id == "NeonCyberSuit"
+				then Enum.Material.Metal
+				else Enum.Material.SmoothPlastic
 
-		-- Dramatic 3D Shoulder Pauldrons & Raised Collar Trim
-		for _, sx in ipairs({ -1, 1 }) do
+			-- Contoured 3D Front & Back Armor Chestplate
 			weldPart(
 				folder,
 				torso,
-				if sx < 0 then "CollarTrimL" else "CollarTrimR",
-				Vector3.new(0.18, 0.28, td * 0.82),
-				outfitItem.AccentColor,
-				Enum.Material.Neon,
-				CFrame.new(sx * (tw * 0.30), th * 0.52, 0) * CFrame.Angles(0, 0, math.rad(-sx * 14))
-			)
-			weldPart(
-				folder,
-				torso,
-				if sx < 0 then "LeftPauldron" else "RightPauldron",
-				Vector3.new(0.68, 0.36, td * 1.08),
+				"ChestArmorFront",
+				Vector3.new(tw * 0.94, th * 0.82, 0.16),
 				outfitItem.PrimaryColor,
-				Enum.Material.Metal,
-				CFrame.new(sx * (tw * 0.58), th * 0.46, 0) * CFrame.Angles(0, 0, math.rad(-sx * 15))
+				armorMat,
+				CFrame.new(0, 0.06, -(td * 0.5 + 0.06))
 			)
 			weldPart(
 				folder,
 				torso,
-				if sx < 0 then "LeftPauldronTrim" else "RightPauldronTrim",
-				Vector3.new(0.72, 0.14, td * 1.12),
+				"ChestArmorCore",
+				Vector3.new(0.46, 0.46, 0.22),
 				outfitItem.AccentColor,
 				Enum.Material.Neon,
-				CFrame.new(sx * (tw * 0.60), th * 0.56, 0) * CFrame.Angles(0, 0, math.rad(-sx * 15))
+				CFrame.new(0, th * 0.14, -(td * 0.5 + 0.09)) * CFrame.Angles(0, 0, math.rad(45))
 			)
-		end
-	end
+			weldPart(
+				folder,
+				torso,
+				"ChestStripe",
+				Vector3.new(tw * 0.88, 0.16, 0.18),
+				outfitItem.AccentColor,
+				Enum.Material.Neon,
+				CFrame.new(0, th * 0.14, -(td * 0.5 + 0.07))
+			)
+			weldPart(
+				folder,
+				torso,
+				"UtilityBelt",
+				Vector3.new(tw * 1.04, 0.24, td * 1.06),
+				outfitItem.AccentColor,
+				Enum.Material.Metal,
+				CFrame.new(0, -th * 0.42, 0)
+			)
 
-	-- 3D Arm Gauntlets & Shin Greaves so equipping any outfit visibly transforms the entire body!
-	for _, armPart in ipairs({ leftArm, rightArm }) do
-		if armPart then
-			weldPart(
-				folder,
-				armPart,
-				"ArmGauntlet",
-				Vector3.new(armPart.Size.X + 0.14, 0.42, armPart.Size.Z + 0.14),
-				outfitItem.AccentColor,
-				Enum.Material.Metal,
-				CFrame.new(0, -0.15, 0)
-			)
+			-- Dramatic 3D Shoulder Pauldrons & Raised Collar Trim
+			for _, sx in ipairs({ -1, 1 }) do
+				weldPart(
+					folder,
+					torso,
+					if sx < 0 then "CollarTrimL" else "CollarTrimR",
+					Vector3.new(0.18, 0.28, td * 0.82),
+					outfitItem.AccentColor,
+					Enum.Material.Neon,
+					CFrame.new(sx * (tw * 0.30), th * 0.52, 0) * CFrame.Angles(0, 0, math.rad(-sx * 14))
+				)
+				weldPart(
+					folder,
+					torso,
+					if sx < 0 then "LeftPauldron" else "RightPauldron",
+					Vector3.new(0.68, 0.36, td * 1.08),
+					outfitItem.PrimaryColor,
+					Enum.Material.Metal,
+					CFrame.new(sx * (tw * 0.58), th * 0.46, 0) * CFrame.Angles(0, 0, math.rad(-sx * 15))
+				)
+				weldPart(
+					folder,
+					torso,
+					if sx < 0 then "LeftPauldronTrim" else "RightPauldronTrim",
+					Vector3.new(0.72, 0.14, td * 1.12),
+					outfitItem.AccentColor,
+					Enum.Material.Neon,
+					CFrame.new(sx * (tw * 0.60), th * 0.56, 0) * CFrame.Angles(0, 0, math.rad(-sx * 15))
+				)
+			end
 		end
-	end
-	for _, legPart in ipairs({ leftLeg, rightLeg }) do
-		if legPart then
-			weldPart(
-				folder,
-				legPart,
-				"ShinGreave",
-				Vector3.new(legPart.Size.X + 0.12, 0.55, legPart.Size.Z + 0.14),
-				outfitItem.AccentColor,
-				Enum.Material.Metal,
-				CFrame.new(0, 0, -0.04)
-			)
+
+		-- 3D Arm Gauntlets & Shin Greaves so equipping any outfit visibly transforms the entire body!
+		for _, armPart in ipairs({ leftArm, rightArm }) do
+			if armPart then
+				weldPart(
+					folder,
+					armPart,
+					"ArmGauntlet",
+					Vector3.new(armPart.Size.X + 0.14, 0.42, armPart.Size.Z + 0.14),
+					outfitItem.AccentColor,
+					Enum.Material.Metal,
+					CFrame.new(0, -0.15, 0)
+				)
+			end
+		end
+		for _, legPart in ipairs({ leftLeg, rightLeg }) do
+			if legPart then
+				weldPart(
+					folder,
+					legPart,
+					"ShinGreave",
+					Vector3.new(legPart.Size.X + 0.12, 0.55, legPart.Size.Z + 0.14),
+					outfitItem.AccentColor,
+					Enum.Material.Metal,
+					CFrame.new(0, 0, -0.04)
+				)
+			end
 		end
 	end
 
 	-- 2. Properly Scaled Headgear on Head
-	local headItem = AvatarCatalog.Items[loadout.Headgear or "NoneHeadgear"]
+	local headItem = resolveItem(loadout.Headgear or "NoneHeadgear")
 	if head and headItem and headItem.Id ~= "NoneHeadgear" and headItem.Id ~= "None" then
 		if headItem.Id == "CrownOfDestruction" then
 			weldPart(
@@ -669,6 +1081,49 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 				Enum.Material.Neon,
 				CFrame.new(0, 0.10, -0.58)
 			)
+		elseif headItem.Style == "Beanie" then
+			weldPart(folder, head, "BeanieDome", Vector3.new(1.22, 0.7, 1.22), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.42, 0))
+			weldPart(folder, head, "BeanieFold", Vector3.new(1.3, 0.26, 1.3), headItem.PrimaryColor:Lerp(Color3.fromRGB(0, 0, 0), 0.2), Enum.Material.Fabric, CFrame.new(0, 0.18, 0))
+			weldPart(folder, head, "BeaniePom", Vector3.new(0.42, 0.42, 0.42), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(0, 0.9, 0), Enum.PartType.Ball)
+		elseif headItem.Style == "Ushanka" then
+			weldPart(folder, head, "UshankaDome", Vector3.new(1.26, 0.6, 1.26), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.48, 0))
+			weldPart(folder, head, "UshankaFurBand", Vector3.new(1.34, 0.26, 1.34), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(0, 0.26, 0))
+			for _, sx in ipairs({ -1, 1 }) do
+				weldPart(folder, head, if sx < 0 then "UshankaFlapL" else "UshankaFlapR", Vector3.new(0.22, 0.7, 0.6), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(sx * 0.64, -0.1, 0))
+			end
+		elseif headItem.Style == "FlatCap" then
+			weldPart(folder, head, "FlatCapCrown", Vector3.new(1.22, 0.26, 1.2), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.5, 0.05))
+			weldPart(folder, head, "FlatCapBrim", Vector3.new(1.0, 0.08, 0.5), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(0, 0.4, -0.72) * CFrame.Angles(math.rad(8), 0, 0))
+		elseif headItem.Style == "Earmuffs" then
+			weldPart(folder, head, "EarmuffBand", Vector3.new(1.3, 0.1, 0.14), headItem.AccentColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.55, 0))
+			for _, sx in ipairs({ -1, 1 }) do
+				weldPart(folder, head, if sx < 0 then "EarmuffL" else "EarmuffR", Vector3.new(0.3, 0.5, 0.5), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(sx * 0.66, 0.02, 0), Enum.PartType.Ball)
+			end
+		elseif headItem.Style == "PoliceCap" then
+			weldPart(folder, head, "PatrolCapCrown", Vector3.new(1.2, 0.34, 1.2), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.5, 0))
+			weldPart(folder, head, "PatrolCapTop", Vector3.new(1.3, 0.1, 1.3), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.7, -0.05))
+			weldPart(folder, head, "PatrolCapVisor", Vector3.new(1.0, 0.08, 0.5), Color3.fromRGB(14, 14, 18), Enum.Material.SmoothPlastic, CFrame.new(0, 0.34, -0.72))
+			weldPart(folder, head, "PatrolCapShield", Vector3.new(0.26, 0.28, 0.06), headItem.AccentColor, Enum.Material.Metal, CFrame.new(0, 0.5, -0.62))
+		elseif headItem.Style == "NurseCap" then
+			weldPart(folder, head, "NurseCapBase", Vector3.new(1.0, 0.3, 0.7), headItem.PrimaryColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.62, 0.1))
+			weldPart(folder, head, "NurseCapCrossV", Vector3.new(0.12, 0.3, 0.06), headItem.AccentColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.63, -0.26))
+			weldPart(folder, head, "NurseCapCrossH", Vector3.new(0.3, 0.12, 0.06), headItem.AccentColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.63, -0.26))
+		elseif headItem.Style == "SantaHat" then
+			weldPart(folder, head, "SantaHatBrim", Vector3.new(1.34, 0.28, 1.34), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(0, 0.3, 0))
+			weldPart(folder, head, "SantaHatCone", Vector3.new(1.1, 0.7, 1.1), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.7, 0))
+			weldPart(folder, head, "SantaHatTip", Vector3.new(0.6, 0.6, 0.6), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0.3, 1.1, 0.25) * CFrame.Angles(0, 0, math.rad(-35)))
+			weldPart(folder, head, "SantaHatPom", Vector3.new(0.4, 0.4, 0.4), headItem.AccentColor, Enum.Material.Fabric, CFrame.new(0.62, 1.18, 0.45), Enum.PartType.Ball)
+		elseif headItem.Style == "ElfHat" then
+			weldPart(folder, head, "ElfHatBrim", Vector3.new(1.3, 0.2, 1.3), Color3.fromRGB(190, 30, 40), Enum.Material.Fabric, CFrame.new(0, 0.3, 0))
+			weldPart(folder, head, "ElfHatCone", Vector3.new(1.0, 0.8, 1.0), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0, 0.72, 0))
+			weldPart(folder, head, "ElfHatTip", Vector3.new(0.5, 0.7, 0.5), headItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(-0.25, 1.3, 0.2) * CFrame.Angles(0, 0, math.rad(30)))
+			weldPart(folder, head, "ElfHatBell", Vector3.new(0.3, 0.3, 0.3), headItem.AccentColor, Enum.Material.Metal, CFrame.new(-0.5, 1.6, 0.35), Enum.PartType.Ball)
+		elseif headItem.Style == "Headphones" then
+			weldPart(folder, head, "HeadphoneBand", Vector3.new(1.3, 0.12, 0.2), headItem.PrimaryColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.6, 0))
+			for _, sx in ipairs({ -1, 1 }) do
+				weldPart(folder, head, if sx < 0 then "HeadphoneCupL" else "HeadphoneCupR", Vector3.new(0.26, 0.56, 0.56), headItem.PrimaryColor, Enum.Material.SmoothPlastic, CFrame.new(sx * 0.66, 0.0, 0), Enum.PartType.Cylinder)
+				weldPart(folder, head, if sx < 0 then "HeadphoneGlowL" else "HeadphoneGlowR", Vector3.new(0.08, 0.36, 0.36), headItem.AccentColor, Enum.Material.Neon, CFrame.new(sx * 0.82, 0.0, 0), Enum.PartType.Cylinder)
+			end
 		else
 			-- Cap / HardHat
 			weldPart(
@@ -693,7 +1148,7 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 	end
 
 	-- 3. Compact Twin-Thruster Jetpack, Angled Cyber Wings & Sleek Backpacks on UpperTorso
-	local backItem = AvatarCatalog.Items[loadout.BackAccessory or "NoneBack"]
+	local backItem = resolveItem(loadout.BackAccessory or "NoneBack")
 	if torso and backItem and backItem.Id ~= "NoneBack" and backItem.Id ~= "None" then
 		local td = math.clamp(torso.Size.Z, 0.85, 1.15)
 		local backZ = td * 0.5 + 0.22
@@ -793,6 +1248,24 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 				fire.Parent = nozzle
 				local _ = thruster
 			end
+		elseif backItem.Style == "Bags" then
+			-- Shopping bags hang from both hands (fall back to torso sides if no arms)
+			local bagTargets = { { part = leftArm, x = -0.1 }, { part = rightArm, x = 0.1 } }
+			for i, bt in ipairs(bagTargets) do
+				local target = bt.part or torso
+				if target then
+					local col = if i == 1 then backItem.PrimaryColor else backItem.AccentColor
+					local off = if bt.part then CFrame.new(bt.x, -(target.Size.Y * 0.5 + 0.55), 0) else CFrame.new(bt.x * 12, -0.9, 0)
+					weldPart(folder, target, "GiftBag_" .. tostring(i), Vector3.new(0.5, 0.95, 0.85), col, Enum.Material.SmoothPlastic, off)
+					weldPart(folder, target, "GiftBagHandle_" .. tostring(i), Vector3.new(0.08, 0.5, 0.5), Color3.fromRGB(240, 240, 245), Enum.Material.SmoothPlastic, off * CFrame.new(0, 0.55, 0))
+					weldPart(folder, target, "GiftBagTissue_" .. tostring(i), Vector3.new(0.4, 0.3, 0.7), Color3.fromRGB(250, 250, 252), Enum.Material.Fabric, off * CFrame.new(0, 0.52, 0))
+				end
+			end
+		elseif backItem.Style == "Sack" then
+			weldPart(folder, torso, "GiftSack", Vector3.new(1.4, 1.5, 1.1), backItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0.35, 0.3, backZ + 0.45) * CFrame.Angles(0, 0, math.rad(-12)), Enum.PartType.Ball)
+			weldPart(folder, torso, "GiftSackNeck", Vector3.new(0.5, 0.5, 0.5), backItem.PrimaryColor, Enum.Material.Fabric, CFrame.new(0.05, 0.95, backZ + 0.1))
+			weldPart(folder, torso, "GiftSackTie", Vector3.new(0.56, 0.12, 0.56), backItem.AccentColor, Enum.Material.SmoothPlastic, CFrame.new(0.05, 0.85, backZ + 0.1))
+			weldPart(folder, torso, "SackGiftBox", Vector3.new(0.5, 0.5, 0.5), Color3.fromRGB(220, 40, 50), Enum.Material.SmoothPlastic, CFrame.new(0.1, 1.3, backZ + 0.2) * CFrame.Angles(0, math.rad(30), 0))
 		else
 			-- Compact Tactical Pack / Boombox / Duffel
 			weldPart(
@@ -817,8 +1290,27 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 	end
 
 	-- 4. Sleek Proportioned Tools in RightHand
-	local heldItem = AvatarCatalog.Items[loadout.HeldGear or "NoneHeld"]
-	if rightHand and heldItem and heldItem.Id ~= "NoneHeld" and heldItem.Id ~= "None" then
+	local heldItem = resolveItem(loadout.HeldGear or "NoneHeld")
+	if rightHand and heldItem and heldItem.Style == "Cane" then
+		weldPart(folder, rightHand, "CaneShaft", Vector3.new(0.16, 2.4, 0.16), heldItem.PrimaryColor, Enum.Material.Wood, CFrame.new(0, -1.1, -0.1))
+		weldPart(folder, rightHand, "CaneHandle", Vector3.new(0.2, 0.2, 0.6), heldItem.AccentColor, Enum.Material.Metal, CFrame.new(0, 0.0, -0.3))
+		weldPart(folder, rightHand, "CaneTip", Vector3.new(0.22, 0.14, 0.22), Color3.fromRGB(20, 20, 24), Enum.Material.SmoothPlastic, CFrame.new(0, -2.3, -0.1))
+	elseif rightHand and heldItem and heldItem.Style == "Coffee" then
+		weldPart(folder, rightHand, "CoffeeCup", Vector3.new(0.4, 0.5, 0.4), heldItem.PrimaryColor, Enum.Material.SmoothPlastic, CFrame.new(0, -0.1, -0.2), Enum.PartType.Cylinder)
+		local cup = folder:FindFirstChild("CoffeeCup") :: BasePart?
+		if cup then
+			local weld = cup:FindFirstChildOfClass("Weld")
+			if weld then
+				weld.C0 = CFrame.new(0, -0.1, -0.2) * CFrame.Angles(0, 0, math.rad(90))
+			end
+		end
+		weldPart(folder, rightHand, "CoffeeCupBand", Vector3.new(0.44, 0.16, 0.44), heldItem.AccentColor, Enum.Material.SmoothPlastic, CFrame.new(0, -0.1, -0.2) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+		weldPart(folder, rightHand, "CoffeeLid", Vector3.new(0.08, 0.42, 0.42), Color3.fromRGB(245, 245, 248), Enum.Material.SmoothPlastic, CFrame.new(0, 0.16, -0.2) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)
+	elseif rightHand and heldItem and heldItem.Style == "Camera" then
+		weldPart(folder, rightHand, "CameraBody", Vector3.new(0.7, 0.45, 0.3), heldItem.PrimaryColor, Enum.Material.SmoothPlastic, CFrame.new(0, 0.05, -0.35))
+		weldPart(folder, rightHand, "CameraLens", Vector3.new(0.2, 0.3, 0.3), heldItem.AccentColor, Enum.Material.Metal, CFrame.new(0, 0.05, -0.6) * CFrame.Angles(0, math.rad(90), 0), Enum.PartType.Cylinder)
+		weldPart(folder, rightHand, "CameraFlash", Vector3.new(0.18, 0.1, 0.1), Color3.fromRGB(255, 255, 255), Enum.Material.Neon, CFrame.new(0.22, 0.32, -0.35))
+	elseif rightHand and heldItem and heldItem.Id ~= "NoneHeld" and heldItem.Id ~= "None" then
 		-- Grip handle aligned cleanly in the hand extending forward (-Z)
 		weldPart(
 			folder,
@@ -882,7 +1374,7 @@ function AvatarCatalog.ApplyLoadoutToCharacter(character: Model, loadout: Avatar
 	end
 
 	-- 5. 3D Orbiting Aura Rings, Floating Shards & Particle Trail
-	local auraItem = AvatarCatalog.Items[loadout.AuraTrail or "NoneAura"]
+	local auraItem = resolveItem(loadout.AuraTrail or "NoneAura")
 	if torso and auraItem and auraItem.Id ~= "NoneAura" and auraItem.Id ~= "None" then
 		-- 3D Neon Halo Rings & Floating Energy Shards around the character (renders cleanly inside ViewportFrames too!)
 		local ringLower = weldPart(
@@ -954,9 +1446,7 @@ function AvatarCatalog.BuildItemPreviewModel(itemIdOrPresetId: string): Model
 		p.CanCollide = false
 		p.TopSurface = Enum.SurfaceType.Smooth
 		p.BottomSurface = Enum.SurfaceType.Smooth
-		if shape then
-			p.Shape = shape
-		end
+		applyShapeOrEllipsoid(p, size, shape)
 		p.Parent = m
 		return p
 	end

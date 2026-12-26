@@ -2,10 +2,20 @@
   "name": "WorldOfDestruction",
   "tree": {
     "$className": "DataModel",
+    "Players": {
+      "$className": "Players",
+      "$properties": {
+        "CharacterAutoLoads": true,
+        "MaxPlayers": 16
+      }
+    },
     "ReplicatedStorage": {
       "$className": "ReplicatedStorage",
       "Shared": {
         "$path": "src/ReplicatedStorage/Shared"
+      },
+      "Remotes": {
+        "$className": "Folder"
       }
     },
     "ServerScriptService": {
@@ -37,19 +47,92 @@
       "$properties": {
         "FilteringEnabled": true,
         "Gravity": 196.2,
-        "FallenPartsDestroyHeight": -250
+        "FallenPartsDestroyHeight": -250,
+        "StreamingEnabled": false
+      }
+    },
+    "MaterialService": {
+      "$className": "MaterialService",
+      "$properties": {
+        "Use2022Materials": true
       }
     },
     "Lighting": {
       "$className": "Lighting",
       "$properties": {
-        "Ambient": [0.35, 0.38, 0.45],
-        "Brightness": 2.5,
-        "ClockTime": 15.5,
-        "GeographicLatitude": 35.0,
+        "Ambient": [0.3765, 0.4078, 0.4627],
+        "Brightness": 1.6,
+        "ClockTime": 14.2,
+        "ColorShift_Top": [0.7294, 0.7686, 0.8235],
+        "ColorShift_Bottom": [0.3451, 0.3843, 0.4471],
+        "EnvironmentDiffuseScale": 0.85,
+        "EnvironmentSpecularScale": 0.65,
+        "ExposureCompensation": -0.05,
+        "FogColor": [0.6118, 0.6510, 0.7059],
+        "FogStart": 750.0,
+        "FogEnd": 3200.0,
+        "GeographicLatitude": 41.5,
         "GlobalShadows": true,
-        "OutdoorAmbient": [0.55, 0.52, 0.48],
+        "OutdoorAmbient": [0.4863, 0.5255, 0.5804],
+        "ShadowSoftness": 0.58,
         "Technology": "Future"
+      },
+      "WoDSky": {
+        "$className": "Sky",
+        "$properties": {
+          "CelestialBodiesShown": false,
+          "SunAngularSize": 0.0,
+          "MoonAngularSize": 0.0,
+          "StarCount": 0
+        }
+      },
+      "WoDAtmosphere": {
+        "$className": "Atmosphere",
+        "$properties": {
+          "Density": 0.155,
+          "Offset": 0.16,
+          "Glare": 0.0,
+          "Haze": 1.15,
+          "Color": [0.6118, 0.6510, 0.7059],
+          "Decay": [0.4392, 0.4784, 0.5412]
+        }
+      },
+      "WoDBloom": {
+        "$className": "BloomEffect",
+        "$properties": {
+          "Enabled": true,
+          "Intensity": 0.1,
+          "Size": 18.0,
+          "Threshold": 2.25
+        }
+      },
+      "WoDColorCorrection": {
+        "$className": "ColorCorrectionEffect",
+        "$properties": {
+          "Enabled": true,
+          "Brightness": 0.0,
+          "Contrast": 0.14,
+          "Saturation": -0.06,
+          "TintColor": [0.9255, 0.9490, 0.9804]
+        }
+      },
+      "WoDSunRays": {
+        "$className": "SunRaysEffect",
+        "$properties": {
+          "Enabled": false,
+          "Intensity": 0.0,
+          "Spread": 0.5
+        }
+      },
+      "WoDDepthOfField": {
+        "$className": "DepthOfFieldEffect",
+        "$properties": {
+          "Enabled": true,
+          "FarIntensity": 0.1,
+          "FocusDistance": 85.0,
+          "InFocusRadius": 60.0,
+          "NearIntensity": 0.0
+        }
       }
     },
     "SoundService": {

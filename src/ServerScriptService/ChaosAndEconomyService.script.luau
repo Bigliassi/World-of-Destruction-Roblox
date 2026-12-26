@@ -2,217 +2,85 @@
 --[[
 	ChaosAndEconomyService.script.luau
 	World of Destruction (Roblox)
-	
-	Core Gameplay Loop, Chaos Combo Tracker, Cash Economy & Live Chaos Missions:
-	- Configures Roblox `leaderstats` (`Cash`, `ChaosScore`, `MaxCombo`, `HeatLevel`)
-	  and Player Attributes (`Cash`, `ComboCount`, `ComboMultiplier`, `ComboTimer`,
-	  `HeatStars`, `HeatProgress`, `CurrentStreakName`).
-	- Listens for destruction events, stunt jumps (airtime), drift scores,
-	  near-misses, and police takedowns via BindableEvents, RemoteEvents, and
-	  character/vehicle attribute signals.
-	- Implements the Chaos Combo Tracker:
-	  * 4.5s dynamic base combo timer that refreshes on every hit or stunt.
-	  * Multiplier tiers: 1x -> 2x -> 3x -> 5x -> 8x -> 10x OVERDRIVE!
-	  * Style callouts: "SMASH!", "HYDRO BLAST!", "CHAIN EXPLOSION!",
-	    "MEGA AIR!", "DRIFT KING!", "COP TAKEDOWN!", plus "NEAR MISS!" &
-	    "10x OVERDRIVE!".
-	  * Continuously scales cash & chaos points by (ComboMultiplier * CashMagnetMultiplier * WantedHeatMultiplier)
-	    and banks a 25% combo completion bonus when a big combo finishes.
-	- Runs cycling Live Chaos Missions / Timed Challenges (e.g.
-	  "60s Destruction Derby: Cause $5,000 damage!",
-	  "Smash 10 Fire Hydrants!",
-	  "Survive 3-Star Heat for 45s!") with automatic rotation and payouts.
+
+	Wave 2 Calibrated Destruction Economy, Mystery Loot Drops, Unbanked Police Heat Bounty Pot
+	& Skill-Earned 2x GOLDEN OVERDRIVE:
+
+	1. Anti-Hyper-Inflation Calibrated Economy:
+	   - Combo Multiplier capped cleanly at 5.0x (1.0x -> 1.5x -> 2.0x -> 2.5x -> 3.5x -> 5.0x at 25+ hits).
+	   - Direct wallet multiplier (`Combo * ShopMagnet * Overdrive * VIP * AvatarPerk`) capped at 12.0x MAX.
+	   - `+15%` Combo Finish Bank Bonus computed strictly from unmultiplied base combo pot and capped
+	     cleanly (`<= $1,200` early, scaling gently with vehicle Smash Tier).
+	   - Strictly server-authoritative destruction payouts via `ServerStorage.ServerEvents.DestructionOccurred`.
+
+	2. Variable-Reward Dopamine Hook (Kid-Safe Mystery Supply Drops & Critical Jackpot Smashes):
+	   - Critical Jackpot Smash (12% base chance, +20% = 32% with `LootMagnetPulse` passive gadget):
+	     rolls `CRITICAL SMASH! (3x)` or `JACKPOT BREAK! (5x)`.
+	   - Physical Mystery Supply Drops (`Workspace.IronhavenLootDrops`): spawned every 8-12 smashes,
+	     and 100% guaranteed when wrecking a Patrol Cruiser or toppling a District Mega-Tower!
+	     Auto-magnetizes from 38 studs with `LootMagnetPulse` (14-stud drive-over pickup otherwise):
+	       * 60%: Bonus Cash Bundle (+$150 to +$1,800 scaled by Smash Tier)
+	       * 25%: Instant +40% Overdrive Surge
+	       * 15%: `RARE VAULT JACKPOT` (+$600 to +$4,500 + 200 XP + golden shockwave!)
+
+	3. Crystal-Clear Police Purpose -- "UNBANKED HEAT BOUNTY POT":
+	   - At 1..5 Star Wanted Heat (`HeatBountyMultiplier` = 1.25x..3.5x), the extra Heat Bonus portion of
+	     every smash + `+$350..$1,200` Patrol Takedown Bounty accumulates in `UnbankedBounty`.
+	   - Players BANK 100% of `UnbankedBounty` into permanent `Cash` by:
+	       (a) Driving through ANY Pit-Stop / Repair Arch (`GaragePad`), OR
+	       (b) Outrunning / Evading Patrol (`WantedLevel` drops to 0)!
+	   - Getting `BUSTED!` forfeits `UnbankedBounty` (resets to 0) + tiny `$100` tow fee.
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
+local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
 --------------------------------------------------------------------------------
--- Constants & Tuning
+-- Constants & Calibrated Wave 2 Tuning
 --------------------------------------------------------------------------------
-local COMBO_BASE_WINDOW = 4.5 -- seconds before an active combo finishes & banks bonus
-local COMBO_BONUS_RATE = 0.25 -- +25% bonus cash banked when a combo chain >= 3 completes
-local MISSION_INTERMISSION = 6.0 -- seconds between timed Live Chaos Missions
-local REMOTE_RATE_LIMIT = 0.04 -- anti-spam minimum interval for client stunt reports
+local COMBO_BASE_WINDOW = 4.2 -- seconds before an active combo finishes & banks +15% bonus
+local COMBO_BONUS_RATE = 0.15 -- +15% bonus computed strictly on unmultiplied base combo pot
+local MAX_COMBINED_WALLET_MULT = 12.0 -- hard cap on direct wallet multiplier
+local OVERDRIVE_DURATION = 15.0 -- 15 seconds of 2x GOLDEN OVERDRIVE
+local STUNT_COOLDOWN = 1.5 -- minimum interval between verified vehicle stunts
+local TAKEDOWN_DEBOUNCE = 0.25 -- prevents duplicate cop takedown payouts
+local BUSTED_DEBOUNCE = 0.35 -- prevents duplicate busted tow fines
+local BANK_PAD_COOLDOWN = 1.5 -- debounce on Pit-Stop Arch bounty banking
 
--- Multiplier Tiers: 1x -> 2x -> 3x -> 5x -> 8x -> 10x OVERDRIVE!
+-- Calibrated Combo Multiplier Tiers (Capped cleanly at 5.0x at 25+ hits!)
 local MULTIPLIER_TIERS = {
-	{ MinChain = 20, Multiplier = 10, IsOverdrive = true, Label = "10x OVERDRIVE!" },
-	{ MinChain = 13, Multiplier = 8, IsOverdrive = false, Label = "8x MAYHEM!" },
-	{ MinChain = 8, Multiplier = 5, IsOverdrive = false, Label = "5x RAMPAGE!" },
-	{ MinChain = 5, Multiplier = 3, IsOverdrive = false, Label = "3x DESTRUCTION!" },
-	{ MinChain = 2, Multiplier = 2, IsOverdrive = false, Label = "2x COMBO!" },
-	{ MinChain = 0, Multiplier = 1, IsOverdrive = false, Label = "1x" },
+	{ MinChain = 25, Multiplier = 5.0, IsMaxChain = true, Label = "5.0x MAX COMBO!" },
+	{ MinChain = 18, Multiplier = 3.5, IsMaxChain = false, Label = "3.5x MAYHEM!" },
+	{ MinChain = 11, Multiplier = 2.5, IsMaxChain = false, Label = "2.5x RAMPAGE!" },
+	{ MinChain = 6, Multiplier = 2.0, IsMaxChain = false, Label = "2.0x DESTRUCTION!" },
+	{ MinChain = 3, Multiplier = 1.5, IsMaxChain = false, Label = "1.5x COMBO!" },
+	{ MinChain = 0, Multiplier = 1.0, IsMaxChain = false, Label = "1.0x" },
 }
 
--- Wanted Heat Risk-Reward Cash Multiplier (mirrors original Swift wantedBountyMultiplier)
+-- Wanted Heat Bounty Pot Multipliers (extra portion above 1.0x routes into UnbankedBounty!)
 local WANTED_BOUNTY_MULTIPLIER: { [number]: number } = {
-	[0] = 1.0,
+	[0] = 1.00,
 	[1] = 1.25,
-	[2] = 1.5,
-	[3] = 2.0,
-	[4] = 2.5,
-	[5] = 3.0,
+	[2] = 1.50,
+	[3] = 2.00,
+	[4] = 2.75,
+	[5] = 3.50,
 }
 
---------------------------------------------------------------------------------
--- 5-Act Story Campaign ("OPERATION: TAKE BACK LEO CITY") + Live Chaos Missions
---------------------------------------------------------------------------------
-export type CampaignActDefinition = {
-	Act: number,
-	Id: string,
-	ActBadge: string,
-	Title: string,
-	StoryText: string,
-	ObjectiveText: string,
-	Goal: number,
-	RewardCash: number,
-	RewardChaos: number,
-	Kind: "PropsCount" | "HydrantsOrProps" | "DamageValue" | "StuntsAndCops" | "BossFinale",
-}
+local SHOP_MAGNET_TABLE = { 1.00, 1.08, 1.16, 1.24, 1.32, 1.40, 1.48, 1.56, 1.64, 1.72 }
 
-local CAMPAIGN_ACTS: { CampaignActDefinition } = {
-	{
-		Act = 1,
-		Id = "act_1_break_out",
-		ActBadge = "ACT 1/5: BREAK OUT OF LEO PLAZA",
-		Title = "ACT 1/5: BREAK OUT OF LEO PLAZA",
-		StoryText = "Mayor Vance & MegaCorp have locked down Leo Plaza with surveillance barriers. Spark the uprising!",
-		ObjectiveText = "Smash 12 MegaCorp Props or Barriers to spark the uprising!",
-		Goal = 12,
-		RewardCash = 2500,
-		RewardChaos = 3500,
-		Kind = "PropsCount",
-	},
-	{
-		Act = 2,
-		Id = "act_2_midtown_grid",
-		ActBadge = "ACT 2/5: FLOOD THE MIDTOWN GRID",
-		Title = "ACT 2/5: FLOOD THE MIDTOWN GRID",
-		StoryText = "Cut off MegaCorp's downtown surveillance grid by wrecking hydrants and street power poles!",
-		ObjectiveText = "Smash 6 Fire Hydrants or Streetlights & reach a 3x Chaos Combo!",
-		Goal = 6,
-		RewardCash = 5000,
-		RewardChaos = 7500,
-		Kind = "HydrantsOrProps",
-	},
-	{
-		Act = 3,
-		Id = "act_3_industrial_sabotage",
-		ActBadge = "ACT 3/5: INDUSTRIAL SABOTAGE",
-		Title = "ACT 3/5: INDUSTRIAL SABOTAGE",
-		StoryText = "Cripple MegaCorp's supply depots and fuel reserves across the industrial sector!",
-		ObjectiveText = "Cause $15,000 in Destruction Value or detonate Boom Gas Station!",
-		Goal = 15000,
-		RewardCash = 10000,
-		RewardChaos = 15000,
-		Kind = "DamageValue",
-	},
-	{
-		Act = 4,
-		Id = "act_4_break_blockade",
-		ActBadge = "ACT 4/5: BREAK THE BLOCKADE",
-		Title = "ACT 4/5: BREAK THE BLOCKADE",
-		StoryText = "MegaCorp Enforcers have blockaded the avenues! Launch over their traps and wreck their cruisers!",
-		ObjectiveText = "Land 2 Stunt Jumps or Drifts & Wreck 1 Enforcer Cruiser!",
-		Goal = 3,
-		RewardCash = 18000,
-		RewardChaos = 25000,
-		Kind = "StuntsAndCops",
-	},
-	{
-		Act = 5,
-		Id = "act_5_goliath_finale",
-		ActBadge = "ACT 5/5 FINALE: DEFEAT MAYOR VANCE'S GOLIATH CONVOY",
-		Title = "ACT 5/5: DEFEAT MAYOR VANCE'S GOLIATH CONVOY",
-		StoryText = "FINAL SHOWDOWN! Mayor Vance's armored Boss Goliath is patrolling Grand Central Ave. Ram it to liberate Leo City!",
-		ObjectiveText = "Ram & Destroy Mayor Vance's Boss Goliath Convoy on Grand Central Ave!",
-		Goal = 1000,
-		RewardCash = 50000,
-		RewardChaos = 75000,
-		Kind = "BossFinale",
-	},
-}
-
-export type MissionDefinition = {
-	Id: string,
-	Title: string,
-	Description: string,
-	Duration: number,
-	Goal: number,
-	RewardCash: number,
-	RewardChaos: number,
-	Kind: "DamageValue" | "Hydrants" | "SurviveHeat" | "ComboMultiplier" | "Airtime" | "DriftScore" | "CopTakedowns" | "PropsCount",
-	RequiredHeatStars: number?,
-}
-
-local LIVE_CHAOS_MISSIONS: { MissionDefinition } = {
-	{
-		Id = "destruction_derby_5k",
-		Title = "60s Destruction Derby: Cause $5,000 damage!",
-		Description = "Smash props, cars, and structures to rack up $5,000 in chaos value within 60s!",
-		Duration = 60,
-		Goal = 5000,
-		RewardCash = 1200,
-		RewardChaos = 2500,
-		Kind = "DamageValue",
-	},
-	{
-		Id = "smash_10_hydrants",
-		Title = "Smash 10 Fire Hydrants!",
-		Description = "Blast through 10 Fire Hydrants or street water mains for HYDRO BLAST bonuses!",
-		Duration = 60,
-		Goal = 10,
-		RewardCash = 1000,
-		RewardChaos = 2000,
-		Kind = "Hydrants",
-	},
-	{
-		Id = "survive_3star_heat",
-		Title = "Survive 3-Star Heat for 45s!",
-		Description = "Keep at least 3-Star Police Heat and evade getting BUSTED for 45 seconds!",
-		Duration = 75,
-		Goal = 45,
-		RewardCash = 1500,
-		RewardChaos = 3000,
-		Kind = "SurviveHeat",
-		RequiredHeatStars = 3,
-	},
-	{
-		Id = "overdrive_combo",
-		Title = "Reach 8x Combo Multiplier!",
-		Description = "Chain hits, drifts, and jumps without letting your 4.5s combo timer expire!",
-		Duration = 50,
-		Goal = 8,
-		RewardCash = 900,
-		RewardChaos = 1800,
-		Kind = "ComboMultiplier",
-	},
-	{
-		Id = "cop_takedown_spree",
-		Title = "Wreck 3 Police Cruisers!",
-		Description = "Ram pursuing Police units at high speed for COP TAKEDOWN bonuses!",
-		Duration = 65,
-		Goal = 3,
-		RewardCash = 1350,
-		RewardChaos = 2700,
-		Kind = "CopTakedowns",
-	},
-	{
-		Id = "drift_and_air_challenge",
-		Title = "Score 1,500 Drift & Stunt Points!",
-		Description = "Slide around city corners and launch off stunt ramps for MEGA AIR & DRIFT KING!",
-		Duration = 55,
-		Goal = 1500,
-		RewardCash = 950,
-		RewardChaos = 1900,
-		Kind = "DriftScore",
-	},
-}
+-- Mystery Supply Drop / Wave 11 Alien Energy Core Drop Constants
+local MAX_LIVE_LOOT_DROPS = 18
+local LOOT_DROP_LIFETIME = 22.0
+local LOOT_BASE_PICKUP_RADIUS = 14.0
+local LOOT_MAGNET_PULL_RADIUS = 38.0
+local LOOT_ALIEN_CORE_REWARD = 2
 
 --------------------------------------------------------------------------------
 -- Shared Infrastructure Helpers (Bindables & Remotes)
@@ -261,47 +129,117 @@ local function ensureRemoteEvent(parent: Instance, name: string): RemoteEvent
 	return re
 end
 
-local serverEventsFolder = ensureFolder(ServerStorage, "Events")
+local serverEventsFolder = ensureFolder(ServerStorage, "ServerEvents")
+local legacyEventsFolder = ensureFolder(ServerStorage, "Events")
 local remotesFolder = ensureFolder(ReplicatedStorage, "Remotes")
 
--- ServerStorage BindableEvents & BindableFunctions
-local DestructionBindable = ensureBindableEvent(ServerStorage, "DestructionEvent")
-local OnObjectDestroyedBindable = ensureBindableEvent(ServerStorage, "OnObjectDestroyed")
+-- Clean & initialize Workspace.IronhavenLootDrops
+local existingDrops = Workspace:FindFirstChild("IronhavenLootDrops")
+if existingDrops then
+	existingDrops:Destroy()
+end
+local LootDropsFolder = Instance.new("Folder")
+LootDropsFolder.Name = "IronhavenLootDrops"
+LootDropsFolder.Parent = Workspace
+Workspace:SetAttribute("EconomyHandlesCoinBurst", true)
+
+-- Single Canonical Server Bindables
+local VerifiedDestructionBindable = ensureBindableEvent(serverEventsFolder, "DestructionOccurred")
+local MechanicTriggeredBindable = ensureBindableEvent(serverEventsFolder, "MechanicTriggered")
+local SpeedShopTriggeredBindable = ensureBindableEvent(serverEventsFolder, "SpeedShopTriggered")
+local BankHeatBountyBindable = ensureBindableEvent(ServerStorage, "BankHeatBountyEvent")
+local FolderBankHeatBountyBindable = ensureBindableEvent(serverEventsFolder, "BankHeatBountyEvent")
+local LegacyBankHeatBountyBindable = ensureBindableEvent(legacyEventsFolder, "BankHeatBountyEvent")
 local StuntBindable = ensureBindableEvent(ServerStorage, "StuntEvent")
 local PoliceTakedownBindable = ensureBindableEvent(ServerStorage, "PoliceTakedownEvent")
+local PlayerBustedBindable = ensureBindableEvent(ServerStorage, "PlayerBustedEvent")
+local PoliceEvadedBindable = ensureBindableEvent(ServerStorage, "PoliceEvadedEvent")
 local AddCashBindable = ensureBindableEvent(ServerStorage, "AddCashEvent")
+local FolderAddCashBindable = ensureBindableEvent(legacyEventsFolder, "AddCashEvent")
 local SpendCashFunction = ensureBindableFunction(ServerStorage, "SpendCashFunction")
 local AddHeatBindable = ensureBindableEvent(ServerStorage, "AddHeatEvent")
-local PlayerBustedBindable = ensureBindableEvent(ServerStorage, "PlayerBustedEvent")
+local ClearHeatBindable = ensureBindableEvent(ServerStorage, "ClearHeatEvent")
 local UpdatePlayerDataBindable = ensureBindableEvent(ServerStorage, "UpdatePlayerDataEvent")
 local AwardXPBindable = ensureBindableEvent(ServerStorage, "AwardXPEvent")
-local RepairPlayerVehicleBindable = ensureBindableEvent(ServerStorage, "RepairPlayerVehicleEvent")
 
--- Mirror in ServerStorage.Events for scripts expecting subfolder hierarchy
-local FolderDestructionBindable = ensureBindableEvent(serverEventsFolder, "DestructionEvent")
-local FolderStuntBindable = ensureBindableEvent(serverEventsFolder, "StuntEvent")
-local FolderPoliceTakedownBindable = ensureBindableEvent(serverEventsFolder, "PoliceTakedownEvent")
-local FolderAddCashBindable = ensureBindableEvent(serverEventsFolder, "AddCashEvent")
-local FolderAddHeatBindable = ensureBindableEvent(serverEventsFolder, "AddHeatEvent")
-local FolderPlayerBustedBindable = ensureBindableEvent(serverEventsFolder, "PlayerBustedEvent")
-
--- ReplicatedStorage RemoteEvents (both in ReplicatedStorage.Remotes and root ReplicatedStorage)
-local ReportDestructionRemote = ensureRemoteEvent(remotesFolder, "ReportDestruction")
+-- ReplicatedStorage Remotes
 local ReportStuntRemote = ensureRemoteEvent(remotesFolder, "ReportStunt")
 local StyleCalloutRemote = ensureRemoteEvent(remotesFolder, "StyleCallout")
+local ComboUpdatedRemote = ensureRemoteEvent(remotesFolder, "ComboUpdated")
 local ComboCompletedRemote = ensureRemoteEvent(remotesFolder, "ComboCompleted")
-local MissionUpdateRemote = ensureRemoteEvent(remotesFolder, "MissionUpdate")
-local CampaignUpdateRemote = ensureRemoteEvent(remotesFolder, "CampaignUpdate")
+local OverdriveStateChangedRemote = ensureRemoteEvent(remotesFolder, "OverdriveStateChanged")
+local WalletUpdatedRemote = ensureRemoteEvent(remotesFolder, "WalletUpdated")
 local BossUpdateRemote = ensureRemoteEvent(remotesFolder, "BossUpdate")
 local ReportBossImpactRemote = ensureRemoteEvent(remotesFolder, "ReportBossImpact")
 local NotificationRemote = ensureRemoteEvent(remotesFolder, "Notification")
-local SkipMissionRemote = ensureRemoteEvent(remotesFolder, "SkipMission")
+local ExplosionRemote = ensureRemoteEvent(remotesFolder, "ExplosionEffect")
+local SpawnCoinBurstFXRemote = ensureRemoteEvent(remotesFolder, "SpawnCoinBurstFX")
 
--- Root aliases in ReplicatedStorage for broad compatibility
-local RootDestructionRemote = ensureRemoteEvent(ReplicatedStorage, "DestructionEvent")
-local RootStuntRemote = ensureRemoteEvent(ReplicatedStorage, "StuntEvent")
 local RootStyleCalloutRemote = ensureRemoteEvent(ReplicatedStorage, "StyleCalloutEvent")
-local RootMissionUpdateRemote = ensureRemoteEvent(ReplicatedStorage, "MissionUpdateEvent")
+
+--------------------------------------------------------------------------------
+-- GameConfig Vehicle Unlock Ladder Lookup
+--------------------------------------------------------------------------------
+local GameConfig: any = (function()
+	local ok, mod = pcall(function()
+		return require(ReplicatedStorage:WaitForChild("Shared", 10):WaitForChild("GameConfig", 10))
+	end)
+	return if ok and type(mod) == "table" then mod else nil
+end)()
+
+export type VehicleUnlockMilestone = {
+	Id: string,
+	DisplayName: string,
+	Tier: string,
+	UnlockCost: number,
+}
+
+local function buildVehicleUnlockLadder(): { VehicleUnlockMilestone }
+	local ladder: { VehicleUnlockMilestone } = {}
+	if GameConfig and type(GameConfig.VehicleOrder) == "table" and type(GameConfig.Vehicles) == "table" then
+		for _, vehId in ipairs(GameConfig.VehicleOrder) do
+			local spec = GameConfig.Vehicles[vehId]
+			if type(spec) == "table" then
+				local price = tonumber(spec.Price or spec.Cost or spec.UnlockCost) or 0
+				if price > 0 then
+					table.insert(ladder, {
+						Id = tostring(spec.Id or vehId),
+						DisplayName = tostring(spec.DisplayName or spec.Name or vehId),
+						Tier = "T" .. tostring(spec.SmashTier or spec.BaseSmashTier or spec.Tier or 1),
+						UnlockCost = price,
+					})
+				end
+			end
+		end
+	elseif GameConfig and type(GameConfig.VehicleLadder) == "table" and #GameConfig.VehicleLadder > 0 then
+		for _, entry in ipairs(GameConfig.VehicleLadder) do
+			local price = tonumber(entry.Price or entry.Cost or entry.UnlockCost) or 0
+			if price > 0 then
+				table.insert(ladder, {
+					Id = tostring(entry.Id),
+					DisplayName = tostring(entry.DisplayName or entry.Name or entry.Id),
+					Tier = "T" .. tostring(entry.SmashTier or entry.BaseSmashTier or 1),
+					UnlockCost = price,
+				})
+			end
+		end
+	end
+	if #ladder == 0 then
+		ladder = {
+			{ Id = "Sedan", DisplayName = "Street Bruiser V6", Tier = "T2", UnlockCost = 650 },
+			{ Id = "Muscle", DisplayName = "Tempest V8 Muscle", Tier = "T2", UnlockCost = 2200 },
+			{ Id = "Rally", DisplayName = "Frostbite AWD Rally", Tier = "T2", UnlockCost = 5000 },
+			{ Id = "SUV", DisplayName = "Sentinel 4x4 Armored", Tier = "T3", UnlockCost = 10000 },
+			{ Id = "Pickup", DisplayName = "Ranch Rammer 4x4", Tier = "T3", UnlockCost = 16000 },
+			{ Id = "Sports", DisplayName = "Apex GT Supercar", Tier = "T3", UnlockCost = 25000 },
+			{ Id = "MonsterTruck", DisplayName = "Crusher XL Monster", Tier = "T4", UnlockCost = 55000 },
+			{ Id = "Bulldozer", DisplayName = "Goliath Tracked Dozer", Tier = "T5", UnlockCost = 165000 },
+		}
+	end
+	return ladder
+end
+
+local VEHICLE_UNLOCK_LADDER: { VehicleUnlockMilestone } = buildVehicleUnlockLadder()
 
 --------------------------------------------------------------------------------
 -- Per-Player Runtime State
@@ -311,45 +249,33 @@ type PlayerChaosState = {
 	ComboMultiplier: number,
 	ComboTimer: number,
 	UnbankedComboCash: number,
+	ComboBasePot: number,
 	CurrentStreakName: string,
-	JackpotCharge: number,
-	JackpotSpinsCount: number,
-	GoldenFrenzyRemaining: number,
-	CampaignAct: number,
-	CampaignProgress: number,
-	CampaignCompleted: boolean,
-	MissionIndex: number,
-	MissionProgress: number,
-	MissionTimeRemaining: number,
-	MissionIntermission: number,
-	HeatSurvivalAccumulator: number,
-	LastClientReportAt: number,
+	UnbankedBounty: number,
+	OverdriveCharge: number,
+	OverdriveActive: boolean,
+	OverdriveRemaining: number,
+	SmashesUntilLootDrop: number,
+	LastCritCalloutAt: number,
+	LastStuntAt: number,
+	LastTakedownAt: number,
+	LastBustedAt: number,
 	LastBossHitAt: number,
+	LastBountyBankAt: number,
 }
 
 local playerStates: { [number]: PlayerChaosState } = {}
 
 --------------------------------------------------------------------------------
--- Next Vehicle Unlock Progression Ladder
--- (Sedan -> Muscle -> SUV -> Pickup -> Sports -> MonsterTruck -> Bulldozer)
+-- Multiplier & Unlock Ladder Helpers (Popup Spam Silenced -- Visual Coins & HUD Meters Only!)
 --------------------------------------------------------------------------------
-export type VehicleUnlockMilestone = {
-	Id: string,
-	DisplayName: string,
-	Tier: string,
-	UnlockCost: number,
-	UnlockLevel: number,
-}
+local _ = NotificationRemote
+local _ = StyleCalloutRemote
+local _ = RootStyleCalloutRemote
 
-local VEHICLE_UNLOCK_LADDER: { VehicleUnlockMilestone } = {
-	{ Id = "Sedan", DisplayName = "CRUISER V8 Sedan", Tier = "Street", UnlockCost = 250, UnlockLevel = 2 },
-	{ Id = "Muscle", DisplayName = "V8 Hellfire Muscle", Tier = "Muscle", UnlockCost = 650, UnlockLevel = 4 },
-	{ Id = "SUV", DisplayName = "TITAN 4x4 SUV", Tier = "Heavy", UnlockCost = 900, UnlockLevel = 6 },
-	{ Id = "Pickup", DisplayName = "RANCH RAMMER Pickup", Tier = "Heavy", UnlockCost = 1200, UnlockLevel = 9 },
-	{ Id = "Sports", DisplayName = "APEX GT Supercar", Tier = "Super", UnlockCost = 2000, UnlockLevel = 12 },
-	{ Id = "MonsterTruck", DisplayName = "CRUSHER XL Monster Truck", Tier = "Demolition", UnlockCost = 3500, UnlockLevel = 16 },
-	{ Id = "Bulldozer", DisplayName = "GOLIATH DOZER Bulldozer", Tier = "Siege", UnlockCost = 5500, UnlockLevel = 22 },
-}
+local function hasLootMagnetPulse(player: Player): boolean
+	return tostring(player:GetAttribute("EquippedPassiveGadget") or player:GetAttribute("EquippedPassiveMod") or "") == "LootMagnetPulse"
+end
 
 local function isVehicleOwnedByPlayer(player: Player, vehicleId: string): boolean
 	if player:GetAttribute("Unlocked_" .. vehicleId) == true or player:GetAttribute("Owned_" .. vehicleId) == true then
@@ -359,9 +285,15 @@ local function isVehicleOwnedByPlayer(player: Player, vehicleId: string): boolea
 	if string.lower(eq) == string.lower(vehicleId) then
 		return true
 	end
-	local ownedCsv = tostring(player:GetAttribute("OwnedVehicles") or player:GetAttribute("UnlockedVehicles") or "")
-	if ownedCsv ~= "" and string.find(string.lower(ownedCsv), string.lower(vehicleId), 1, true) ~= nil then
-		return true
+	local ownedJson = tostring(player:GetAttribute("OwnedVehicles") or player:GetAttribute("UnlockedVehicles") or "")
+	if ownedJson ~= "" then
+		local lowerOwned = string.lower(ownedJson)
+		local lowerId = string.lower(vehicleId)
+		if string.find(lowerOwned, '"' .. lowerId .. '"', 1, true) ~= nil
+			or string.find("," .. lowerOwned .. ",", "," .. lowerId .. ",", 1, true) ~= nil
+		then
+			return true
+		end
 	end
 	return false
 end
@@ -389,10 +321,7 @@ local function updateNextVehicleUnlockAttributes(player: Player)
 	end
 
 	local canAfford = cash >= targetVehicle.UnlockCost
-	local progressRatio = math.clamp(cash / math.max(1, targetVehicle.UnlockCost), 0, 1)
-	if canAfford then
-		progressRatio = 1.0
-	end
+	local progressRatio = if canAfford then 1.0 else math.clamp(cash / math.max(1, targetVehicle.UnlockCost), 0, 1)
 
 	player:SetAttribute("NextUnlockVehicleId", targetVehicle.Id)
 	player:SetAttribute("NextUnlockVehicleName", targetVehicle.DisplayName)
@@ -402,29 +331,78 @@ local function updateNextVehicleUnlockAttributes(player: Player)
 	player:SetAttribute("CanAffordNextVehicle", canAfford)
 end
 
-local function getMagnetMultiplier(player: Player): number
-	local attrMult = player:GetAttribute("CashMagnetMultiplier")
-	if type(attrMult) == "number" and attrMult >= 1 then
-		return attrMult
+local function getComboWindowForPlayer(player: Player): number
+	local attrWindow = tonumber(player:GetAttribute("ComboMaxTime"))
+	if attrWindow and attrWindow >= COMBO_BASE_WINDOW then
+		return math.clamp(attrWindow, 3.5, 8.0)
 	end
-	local magnetLvl = tonumber(player:GetAttribute("Upgrade_Magnet") or player:GetAttribute("MagnetLevel")) or 1
-	-- Level 1 = 1.0x, Level 2 = 1.15x, Level 3 = 1.35x, Level 4 = 1.60x, Level 5 = 2.0x
-	local tableMult = { 1.0, 1.15, 1.35, 1.60, 2.0 }
-	return tableMult[math.clamp(math.floor(magnetLvl), 1, 5)] or 1.0
+	if player:GetAttribute("Pass_MegaMagnetPass") == true or player:GetAttribute("MegaMagnetPass") == true then
+		return 7.0
+	end
+	return COMBO_BASE_WINDOW
 end
 
-local function getWantedMultiplier(player: Player): number
-	local stars = math.clamp(math.floor(tonumber(player:GetAttribute("HeatStars")) or 0), 0, 5)
+local function getShopMagnetMultiplier(player: Player): number
+	local shopMult = tonumber(player:GetAttribute("ShopMagnetMultiplier"))
+	if not shopMult or shopMult < 1.0 then
+		local magnetLvl = tonumber(
+			player:GetAttribute("Upgrade_BountyMagnet")
+			or player:GetAttribute("BountyMagnetLevel")
+			or player:GetAttribute("Upgrade_Magnet")
+			or player:GetAttribute("Upgrade_CashMagnet")
+			or player:GetAttribute("MagnetLevel")
+		) or 1
+		shopMult = SHOP_MAGNET_TABLE[math.clamp(math.floor(magnetLvl), 1, #SHOP_MAGNET_TABLE)] or 1.0
+	end
+	shopMult = math.clamp(shopMult, 1.0, 1.75)
+	if player:GetAttribute("Pass_MegaMagnetPass") == true or player:GetAttribute("MegaMagnetPass") == true then
+		shopMult += 0.25
+	end
+	return math.min(2.0, shopMult)
+end
+
+local function getHeatBountyMultiplier(player: Player): number
+	local explicit = tonumber(player:GetAttribute("HeatBountyMultiplier"))
+	if explicit and explicit >= 1.0 then
+		return math.clamp(explicit, 1.0, 3.5)
+	end
+	local stars = math.clamp(math.floor(tonumber(player:GetAttribute("WantedLevel") or player:GetAttribute("HeatStars")) or 0), 0, 5)
 	return WANTED_BOUNTY_MULTIPLIER[stars] or 1.0
+end
+
+local function getVIPCashMultiplier(player: Player): number
+	local isVip = (player:GetAttribute("Pass_VIP2xCash") == true) or (player:GetAttribute("VIP2xCash") == true)
+	local storeOverdrive = player:GetAttribute("OverdriveBoostActive") == true
+	local mult = if isVip then 2.0 else 1.0
+	if storeOverdrive then
+		mult *= 1.35
+	end
+	return mult
+end
+
+local function getAvatarPerkCashMultiplier(player: Player): number
+	return math.clamp(tonumber(player:GetAttribute("AvatarPerkCashMult")) or 1.0, 1.0, 1.35)
+end
+
+-- Direct wallet multiplier (Heat bonus is routed into UnbankedBounty instead of direct wallet!)
+-- Strictly capped at 12.0x MAX so 5-minute hyper-inflation is mathematically impossible!
+local function computeDirectWalletScalar(player: Player, state: PlayerChaosState): number
+	local comboMult = math.min(5.0, state.ComboMultiplier)
+	local shopMagnetMult = getShopMagnetMultiplier(player)
+	local overdriveMult = if state.OverdriveActive then 2.0 else 1.0
+	local vipCashMult = getVIPCashMultiplier(player)
+	local avatarPerkCashMult = getAvatarPerkCashMultiplier(player)
+	local combined = comboMult * shopMagnetMult * overdriveMult * vipCashMult * avatarPerkCashMult
+	return math.min(MAX_COMBINED_WALLET_MULT, combined)
 end
 
 local function computeMultiplierTier(chain: number): (number, boolean, string)
 	for _, tier in ipairs(MULTIPLIER_TIERS) do
 		if chain >= tier.MinChain then
-			return tier.Multiplier, tier.IsOverdrive, tier.Label
+			return tier.Multiplier, tier.IsMaxChain, tier.Label
 		end
 	end
-	return 1, false, "1x"
+	return 1.0, false, "1.0x"
 end
 
 --------------------------------------------------------------------------------
@@ -450,7 +428,8 @@ local function ensurePlayerSetup(player: Player): Folder
 		return iv
 	end
 
-	local initialCash = tonumber(player:GetAttribute("Cash")) or 500
+	local attrCash = tonumber(player:GetAttribute("Cash"))
+	local initialCash = if attrCash ~= nil then attrCash else 250
 	local initialChaos = tonumber(player:GetAttribute("ChaosScore")) or 0
 	local initialMaxCombo = tonumber(player:GetAttribute("MaxCombo")) or 0
 	local initialHeat = tonumber(player:GetAttribute("HeatStars")) or 0
@@ -460,7 +439,6 @@ local function ensurePlayerSetup(player: Player): Folder
 	ensureIntValue("MaxCombo", initialMaxCombo)
 	ensureIntValue("HeatLevel", initialHeat)
 
-	-- Required Player Attributes
 	if player:GetAttribute("Cash") == nil then
 		player:SetAttribute("Cash", initialCash)
 	end
@@ -470,36 +448,65 @@ local function ensurePlayerSetup(player: Player): Folder
 	if player:GetAttribute("MaxCombo") == nil then
 		player:SetAttribute("MaxCombo", initialMaxCombo)
 	end
+
 	player:SetAttribute("ComboCount", 0)
 	player:SetAttribute("ComboMultiplier", 1)
 	player:SetAttribute("ComboTimer", 0)
 	player:SetAttribute("ComboTimerRatio", 0)
-	player:SetAttribute("ComboMaxTime", COMBO_BASE_WINDOW)
+	player:SetAttribute("ComboMaxTime", getComboWindowForPlayer(player))
+	player:SetAttribute("CurrentStreakName", "")
+	player:SetAttribute("UnbankedComboCash", 0)
+	player:SetAttribute("UnbankedBounty", 0)
+	player:SetAttribute("HeatBountyMultiplier", 1.0)
+
+	player:SetAttribute("OverdriveCharge", 0)
+	player:SetAttribute("OverdriveActive", false)
+	player:SetAttribute("OverdriveRemaining", 0)
+
 	if player:GetAttribute("HeatStars") == nil then
 		player:SetAttribute("HeatStars", 0)
+	end
+	if player:GetAttribute("WantedLevel") == nil then
+		player:SetAttribute("WantedLevel", 0)
 	end
 	if player:GetAttribute("HeatProgress") == nil then
 		player:SetAttribute("HeatProgress", 0)
 	end
-	player:SetAttribute("CurrentStreakName", "")
-	player:SetAttribute("UnbankedComboCash", 0)
-	if player:GetAttribute("JackpotCharge") == nil then
-		player:SetAttribute("JackpotCharge", 0)
-	end
-	if player:GetAttribute("JackpotSpinsCount") == nil then
-		player:SetAttribute("JackpotSpinsCount", 0)
-	end
-	player:SetAttribute("Golden3xFrenzyActive", false)
-	player:SetAttribute("Golden3xFrenzyRemaining", 0)
+
 	updateNextVehicleUnlockAttributes(player)
+
+	-- Ensure AlienCores & Shield attributes exist if no sibling service initialized an alias first
+	task.delay(0.5, function()
+		if not player.Parent then
+			return
+		end
+		if
+			player:GetAttribute("AlienCores") == nil
+			and player:GetAttribute("AlienEnergyCores") == nil
+			and player:GetAttribute("EnergyCores") == nil
+			and player:GetAttribute("Cores") == nil
+		then
+			player:SetAttribute("AlienCores", 0)
+		end
+		if
+			player:GetAttribute("Shield") == nil
+			and player:GetAttribute("DefenderShield") == nil
+			and player:GetAttribute("PlayerShield") == nil
+		then
+			if player:GetAttribute("MaxShield") == nil then
+				player:SetAttribute("MaxShield", 100)
+			end
+			player:SetAttribute("Shield", tonumber(player:GetAttribute("MaxShield")) or 100)
+		end
+	end)
 
 	return ls
 end
 
 --------------------------------------------------------------------------------
--- Economy Helpers (Cash & ChaosScore)
+-- Economy Helpers (Cash, ChaosScore & Unbanked Police Heat Bounty Pot)
 --------------------------------------------------------------------------------
-local function addCash(player: Player, amount: number, _reason: string?): number
+local function addCash(player: Player, amount: number, reason: string?): number
 	local delta = math.floor(amount)
 	if delta <= 0 then
 		return tonumber(player:GetAttribute("Cash")) or 0
@@ -518,10 +525,11 @@ local function addCash(player: Player, amount: number, _reason: string?): number
 	end
 
 	updateNextVehicleUnlockAttributes(player)
+	WalletUpdatedRemote:FireClient(player, newCash, delta, reason or "Destruction")
 	return newCash
 end
 
-local function debitCash(player: Player, amount: number, _reason: string?): boolean
+local function debitCash(player: Player, amount: number, reason: string?): boolean
 	local cost = math.floor(amount)
 	if cost <= 0 then
 		return true
@@ -543,6 +551,7 @@ local function debitCash(player: Player, amount: number, _reason: string?): bool
 	end
 
 	updateNextVehicleUnlockAttributes(player)
+	WalletUpdatedRemote:FireClient(player, newCash, -cost, reason or "Purchase")
 	return true
 end
 
@@ -569,44 +578,682 @@ local function addChaosScore(player: Player, points: number)
 	end
 end
 
+local function addUnbankedHeatBounty(player: Player, state: PlayerChaosState, bonusAmount: number)
+	local delta = math.floor(bonusAmount)
+	if delta <= 0 then
+		return
+	end
+	-- Cap unbanked pot at $25,000 per chase so stakes are thrilling without runaway inflation
+	state.UnbankedBounty = math.clamp(state.UnbankedBounty + delta, 0, 25000)
+	player:SetAttribute("UnbankedBounty", state.UnbankedBounty)
+end
+
+local function getPlayerBurstPosition(player: Player): Vector3?
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.SeatPart then
+		return hum.SeatPart.Position
+	end
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then
+		return hrp.Position
+	end
+	local vehiclesFolder = Workspace:FindFirstChild("Vehicles")
+	if vehiclesFolder then
+		for _, child in ipairs(vehiclesFolder:GetChildren()) do
+			if child:IsA("Model") and tonumber(child:GetAttribute("OwnerUserId")) == player.UserId then
+				local pp = child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+				if pp then
+					return pp.Position
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function fireCoinBurstFX(player: Player, impactPos: Vector3?, cashEarned: number, isCrit: boolean, forcedCount: number?)
+	if cashEarned <= 0 then
+		return
+	end
+	local burstPos = impactPos or getPlayerBurstPosition(player)
+	if not burstPos then
+		return
+	end
+	local computedCount = if forcedCount ~= nil
+		then math.clamp(math.floor(forcedCount), 3, 12)
+		elseif isCrit then math.clamp(math.floor(7 + math.sqrt(cashEarned) * 0.28), 8, 12)
+		else math.clamp(math.floor(3 + math.sqrt(cashEarned) * 0.35), 3, 12)
+	SpawnCoinBurstFXRemote:FireClient(player, burstPos, computedCount, math.floor(cashEarned), isCrit)
+end
+
+local function bankHeatBountyPot(player: Player, reasonLabel: string, extraEscapeBonus: number?)
+	local state = playerStates[player.UserId]
+	if not state then
+		return
+	end
+	local isPitStopArch = string.find(string.lower(reasonLabel), "outran", 1, true) == nil
+		and string.find(string.lower(reasonLabel), "evad", 1, true) == nil
+
+	local pot = state.UnbankedBounty
+	local bonus = math.max(0, math.floor(tonumber(extraEscapeBonus) or 0))
+	local totalToBank = pot + bonus
+
+	-- Driving through a Green Pit-Stop Safe-Zone Arch ALWAYS shakes off pursuing police!
+	if isPitStopArch then
+		local activeStars = tonumber(player:GetAttribute("WantedLevel") or player:GetAttribute("HeatStars")) or 0
+		if activeStars > 0 then
+			ClearHeatBindable:Fire(player, "PitStopSafeArch")
+		end
+	end
+
+	if totalToBank <= 0 then
+		return
+	end
+
+	local now = os.clock()
+	if pot == 0 and (now - state.LastBountyBankAt) < BANK_PAD_COOLDOWN then
+		return
+	end
+	state.LastBountyBankAt = now
+	state.UnbankedBounty = 0
+	player:SetAttribute("UnbankedBounty", 0)
+	player:SetAttribute("LastBankedBountyAmount", totalToBank)
+	player:SetAttribute("LastBankedBountyAt", now)
+
+	addCash(player, totalToBank, "HeatBountyBanked")
+	addChaosScore(player, totalToBank * 2)
+	fireCoinBurstFX(player, getPlayerBurstPosition(player), totalToBank, true, 12)
+end
+
 --------------------------------------------------------------------------------
--- 5-Act Campaign & Act 5 Boss Goliath Convoy Management
+-- Deterministic Skill-Earned 2x GOLDEN OVERDRIVE Meter
 --------------------------------------------------------------------------------
-local BOSS_MAX_HEALTH = 1000
+local function computeOverdriveChargeGain(
+	requiredTier: number,
+	isPartialHit: boolean,
+	isVehicleWreck: boolean,
+	isExplosion: boolean,
+	isMegaTowerCollapse: boolean
+): number
+	if isMegaTowerCollapse then
+		return 14
+	elseif isPartialHit then
+		return 5
+	elseif requiredTier >= 3 then
+		return 12
+	elseif requiredTier == 2 or isExplosion then
+		return 9
+	elseif isVehicleWreck then
+		return 8
+	end
+	return 6
+end
+
+local function addOverdriveCharge(player: Player, rawGain: number, worldPos: Vector3?, allowSurgeOverflow: boolean?)
+	local state = playerStates[player.UserId]
+	if not state then
+		return
+	end
+
+	if state.OverdriveActive then
+		if allowSurgeOverflow then
+			state.OverdriveRemaining = math.min(20.0, state.OverdriveRemaining + 6.0)
+			player:SetAttribute("OverdriveRemaining", tonumber(string.format("%.1f", state.OverdriveRemaining)))
+			OverdriveStateChangedRemote:FireClient(player, {
+				Active = true,
+				Remaining = state.OverdriveRemaining,
+				Charge = 0,
+				Multiplier = 2.0,
+			})
+		end
+		return
+	end
+
+	local maxStep = if allowSurgeOverflow then 100 else 14
+	local gain = math.clamp(math.floor(rawGain), 5, maxStep)
+	state.OverdriveCharge = math.clamp(state.OverdriveCharge + gain, 0, 100)
+
+	if state.OverdriveCharge >= 100 then
+		state.OverdriveCharge = 0
+		state.OverdriveActive = true
+		state.OverdriveRemaining = OVERDRIVE_DURATION
+
+		player:SetAttribute("OverdriveCharge", 0)
+		player:SetAttribute("OverdriveActive", true)
+		player:SetAttribute("OverdriveRemaining", OVERDRIVE_DURATION)
+
+		OverdriveStateChangedRemote:FireClient(player, {
+			Active = true,
+			Remaining = OVERDRIVE_DURATION,
+			Charge = 0,
+			Multiplier = 2.0,
+		})
+		local _ = worldPos
+	else
+		player:SetAttribute("OverdriveCharge", state.OverdriveCharge)
+		OverdriveStateChangedRemote:FireClient(player, {
+			Active = false,
+			Remaining = 0,
+			Charge = state.OverdriveCharge,
+			Multiplier = 1.0,
+		})
+	end
+end
+
+--------------------------------------------------------------------------------
+-- PHYSICAL MYSTERY SUPPLY DROPS (`Workspace.IronhavenLootDrops`)
+--------------------------------------------------------------------------------
+type ActiveLootDrop = {
+	Model: Model,
+	Core: BasePart,
+	BasePos: Vector3,
+	SpawnedAt: number,
+	Variant: "GoldCrate" | "TechCore",
+	Claimed: boolean,
+}
+
+local activeLootDrops: { ActiveLootDrop } = {}
+local lootRayParams = RaycastParams.new()
+lootRayParams.FilterType = Enum.RaycastFilterType.Exclude
+lootRayParams.IgnoreWater = true
+
+local function spawnGoldenShockwave(originPos: Vector3)
+	local ring = Instance.new("Part")
+	ring.Name = "VaultJackpotShockwave"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.4, 3.0, 3.0)
+	ring.CFrame = CFrame.new(originPos + Vector3.new(0, 0.9, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	ring.Color = Color3.fromRGB(255, 215, 50)
+	ring.Material = Enum.Material.Neon
+	ring.Transparency = 0.15
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Parent = Workspace
+
+	TweenService:Create(
+		ring,
+		TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+		{ Size = Vector3.new(0.25, 42, 42), Transparency = 1.0 }
+	):Play()
+	Debris:AddItem(ring, 0.6)
+
+	if ExplosionRemote then
+		ExplosionRemote:FireAllClients(originPos + Vector3.new(0, 1.5, 0), 22, "VaultJackpot")
+	end
+end
+
+local function spawnMysteryLootDrop(rawPos: Vector3, forceRareVisual: boolean?)
+	while #activeLootDrops >= MAX_LIVE_LOOT_DROPS do
+		local oldest = table.remove(activeLootDrops, 1)
+		if oldest and oldest.Model and oldest.Model.Parent then
+			oldest.Model:Destroy()
+		end
+	end
+
+	local exclude: { Instance } = { LootDropsFolder }
+	local vehiclesFolder = Workspace:FindFirstChild("Vehicles")
+	if vehiclesFolder then
+		table.insert(exclude, vehiclesFolder)
+	end
+	lootRayParams.FilterDescendantsInstances = exclude
+
+	local groundY = 0.4
+	local hit = Workspace:Raycast(Vector3.new(rawPos.X, rawPos.Y + 18, rawPos.Z), Vector3.new(0, -45, 0), lootRayParams)
+	if hit then
+		groundY = hit.Position.Y
+	end
+	local spawnPos = Vector3.new(rawPos.X, groundY + 2.4, rawPos.Z)
+	local variant: "GoldCrate" | "TechCore" = if forceRareVisual or math.random() < 0.35 then "TechCore" else "GoldCrate"
+
+	local dropModel = Instance.new("Model")
+	dropModel.Name = if variant == "TechCore" then "AlienHyperCoreDrop" else "AlienEnergyCoreDrop"
+	dropModel:SetAttribute("LootVariant", variant)
+	dropModel:SetAttribute("IsAlienEnergyCoreDrop", true)
+	dropModel:SetAttribute("AlienCoreReward", LOOT_ALIEN_CORE_REWARD)
+
+	local primaryColor = if variant == "TechCore" then Color3.fromRGB(55, 235, 255) else Color3.fromRGB(55, 245, 165)
+	local trimColor = if variant == "TechCore" then Color3.fromRGB(75, 255, 195) else Color3.fromRGB(35, 210, 245)
+
+	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
+	local coreTemplate = if meshTemplates then meshTemplates:FindFirstChild("Alien_EnergyCorePickup") else nil
+
+	local core: BasePart
+	if coreTemplate and coreTemplate:IsA("BasePart") then
+		local cloned = coreTemplate:Clone()
+		cloned.Name = "LootCore"
+		cloned.Size = if variant == "TechCore" then Vector3.new(3.3, 3.1, 1.55) else Vector3.new(2.9, 2.75, 1.38)
+		if not (cloned:IsA("MeshPart") and cloned.TextureID ~= "") then
+			cloned.Color = primaryColor
+			cloned.Material = Enum.Material.Neon
+		end
+		cloned.CFrame = CFrame.new(spawnPos)
+		cloned.Anchored = true
+		cloned.CanCollide = false
+		cloned.CanQuery = false
+		cloned.CanTouch = false
+		cloned.CastShadow = false
+		cloned.Parent = dropModel
+		core = cloned
+	else
+		-- Fallback glowing cyan/green crystal part when WODMeshTemplates.Alien_EnergyCorePickup is nil
+		local fallbackCrystal = Instance.new("Part")
+		fallbackCrystal.Name = "LootCore"
+		fallbackCrystal.Size = if variant == "TechCore" then Vector3.new(2.5, 3.4, 2.5) else Vector3.new(2.2, 3.0, 2.2)
+		fallbackCrystal.Shape = Enum.PartType.Ball
+		fallbackCrystal.CFrame = CFrame.new(spawnPos)
+		fallbackCrystal.Color = primaryColor
+		fallbackCrystal.Material = Enum.Material.Neon
+		fallbackCrystal.Reflectance = 0.2
+		fallbackCrystal.Anchored = true
+		fallbackCrystal.CanCollide = false
+		fallbackCrystal.CanQuery = false
+		fallbackCrystal.CanTouch = false
+		fallbackCrystal.CastShadow = false
+		fallbackCrystal.Parent = dropModel
+		core = fallbackCrystal
+	end
+	dropModel.PrimaryPart = core
+
+	local band = Instance.new("Part")
+	band.Name = "LootTrimRing"
+	band.Shape = Enum.PartType.Cylinder
+	band.Size = Vector3.new(0.28, 3.6, 3.6)
+	band.CFrame = core.CFrame * CFrame.Angles(0, 0, math.rad(90))
+	band.Color = trimColor
+	band.Material = Enum.Material.Neon
+	band.Transparency = 0.25
+	band.Anchored = false
+	band.CanCollide = false
+	band.CanQuery = false
+	band.CanTouch = false
+	band.CastShadow = false
+	band.Parent = dropModel
+
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = core
+	w.Part1 = band
+	w.Parent = band
+
+	local glow = Instance.new("PointLight")
+	glow.Color = primaryColor
+	glow.Brightness = 1.8
+	glow.Range = 15
+	glow.Shadows = false
+	glow.Parent = core
+
+	-- No Highlight on field energy core drops: Neon LootCore + LootTrimRing + PointLight
+	-- glow vividly while freeing 18 global Highlight slots under Roblox's 31-Highlight cap.
+	dropModel.Parent = LootDropsFolder
+	table.insert(activeLootDrops, {
+		Model = dropModel,
+		Core = core,
+		BasePos = spawnPos,
+		SpawnedAt = os.clock(),
+		Variant = variant,
+		Claimed = false,
+	})
+end
+
+local CORE_ATTR_CANDIDATES = { "AlienCores", "AlienEnergyCores", "EnergyCores", "Cores" }
+local SHIELD_ATTR_PAIRS = {
+	{ Current = "Shield", Max = "MaxShield" },
+	{ Current = "DefenderShield", Max = "DefenderMaxShield" },
+	{ Current = "PlayerShield", Max = "PlayerMaxShield" },
+	{ Current = "ShieldHP", Max = "MaxShieldHP" },
+	{ Current = "EnergyShield", Max = "MaxEnergyShield" },
+}
+
+local function grantAlienEnergyCores(player: Player, deltaCores: number): number
+	local gain = math.max(1, math.floor(deltaCores))
+	local updatedAny = false
+	local primaryNewValue = 0
+
+	for _, attrName in ipairs(CORE_ATTR_CANDIDATES) do
+		local cur = player:GetAttribute(attrName)
+		if cur ~= nil then
+			local nextVal = math.max(0, math.floor(tonumber(cur) or 0)) + gain
+			player:SetAttribute(attrName, nextVal)
+			if not updatedAny then
+				primaryNewValue = nextVal
+			end
+			updatedAny = true
+		end
+	end
+
+	if not updatedAny then
+		primaryNewValue = gain
+		player:SetAttribute("AlienCores", primaryNewValue)
+	end
+
+	local ls = player:FindFirstChild("leaderstats")
+	if ls then
+		for _, statName in ipairs(CORE_ATTR_CANDIDATES) do
+			local iv = ls:FindFirstChild(statName)
+			if iv and iv:IsA("IntValue") then
+				iv.Value = primaryNewValue
+			end
+		end
+	end
+
+	UpdatePlayerDataBindable:Fire(player, {
+		AlienCores = primaryNewValue,
+	})
+	return primaryNewValue
+end
+
+local function rechargeDefenderShield(player: Player, occupiedVehicle: Model?)
+	local rechargedAnyAttr = false
+	for _, pair in ipairs(SHIELD_ATTR_PAIRS) do
+		local curVal = player:GetAttribute(pair.Current)
+		local maxVal = player:GetAttribute(pair.Max)
+		if curVal ~= nil or maxVal ~= nil then
+			local cap = math.max(25, tonumber(maxVal) or 100)
+			local cur = math.max(0, tonumber(curVal) or 0)
+			local restore = math.max(40, math.floor(cap * 0.50))
+			player:SetAttribute(pair.Current, math.min(cap, cur + restore))
+			if maxVal == nil then
+				player:SetAttribute(pair.Max, cap)
+			end
+			rechargedAnyAttr = true
+		end
+	end
+
+	if not rechargedAnyAttr then
+		local cap = math.max(25, tonumber(player:GetAttribute("MaxShield")) or 100)
+		player:SetAttribute("MaxShield", cap)
+		player:SetAttribute("Shield", cap)
+	end
+
+	local char = player.Character
+	if char then
+		if char:GetAttribute("Shield") ~= nil or char:GetAttribute("MaxShield") ~= nil then
+			local cMax = math.max(25, tonumber(char:GetAttribute("MaxShield")) or 100)
+			local cCur = math.max(0, tonumber(char:GetAttribute("Shield")) or 0)
+			char:SetAttribute("Shield", math.min(cMax, cCur + math.max(40, math.floor(cMax * 0.50))))
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 and hum.MaxHealth > 0 then
+			hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.35)
+		end
+	end
+
+	local vehMax = tonumber(player:GetAttribute("VehicleMaxHealth"))
+	local vehCur = tonumber(player:GetAttribute("VehicleHealth"))
+	if vehMax and vehMax > 0 and vehCur ~= nil then
+		local repaired = math.min(vehMax, math.max(0, vehCur) + math.max(30, math.floor(vehMax * 0.35)))
+		player:SetAttribute("VehicleHealth", repaired)
+		if occupiedVehicle and occupiedVehicle.Parent then
+			occupiedVehicle:SetAttribute("Health", repaired)
+			if occupiedVehicle:GetAttribute("Shield") ~= nil then
+				local vShieldMax = math.max(25, tonumber(occupiedVehicle:GetAttribute("MaxShield")) or 100)
+				local vShieldCur = math.max(0, tonumber(occupiedVehicle:GetAttribute("Shield")) or 0)
+				occupiedVehicle:SetAttribute("Shield", math.min(vShieldMax, vShieldCur + math.floor(vShieldMax * 0.50)))
+			end
+		end
+	end
+end
+
+local function grantMysteryLootRoll(player: Player, dropPos: Vector3, occupiedVehicle: Model?)
+	local smashTier = math.clamp(math.floor(tonumber(player:GetAttribute("SmashPowerTier")) or 1), 1, 6)
+	local roll = math.random()
+
+	-- Every Alien Energy Core field drop grants Coins + +2 Alien Energy Cores + Shield Recharge (0 toast spam!)
+	grantAlienEnergyCores(player, LOOT_ALIEN_CORE_REWARD)
+	rechargeDefenderShield(player, occupiedVehicle)
+
+	if roll <= 0.85 then
+		local minCashByTier = { 150, 260, 480, 800, 1150, 1350 }
+		local maxCashByTier = { 260, 480, 820, 1250, 1650, 1800 }
+		local lo = minCashByTier[smashTier] or 150
+		local hi = maxCashByTier[smashTier] or 300
+		local cashBundle = math.random(lo, hi)
+
+		addCash(player, cashBundle, "AlienEnergyCorePickup")
+		addChaosScore(player, cashBundle * 2)
+		if roll > 0.60 then
+			addOverdriveCharge(player, 40, dropPos, true)
+		else
+			addOverdriveCharge(player, 15, dropPos, false)
+		end
+		fireCoinBurstFX(player, dropPos, cashBundle, false, 9)
+	else
+		-- 15%: Hyper Core Surge (+$600 to +$4,500 + 200 XP + shockwave + Coins + +2 Cores + Shield Recharge!)
+		local jackpotByTier = { 600, 1050, 1750, 2700, 3800, 4500 }
+		local baseJackpot = jackpotByTier[smashTier] or 600
+		local jackpotCash = math.clamp(math.floor(baseJackpot * (0.9 + math.random() * 0.2)), 600, 4500)
+
+		addCash(player, jackpotCash, "HyperCoreJackpot")
+		addChaosScore(player, jackpotCash * 3)
+		AwardXPBindable:Fire(player, 200, "HyperCoreJackpot")
+		addOverdriveCharge(player, 40, dropPos, true)
+		spawnGoldenShockwave(dropPos)
+		fireCoinBurstFX(player, dropPos, jackpotCash, true, 12)
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Chaos Combo Tracker, Critical Jackpot Smashes & Style Callouts
+--------------------------------------------------------------------------------
+local function resolveDestructionCallout(
+	objectType: string,
+	isChainExplosion: boolean?,
+	isVehicleWreck: boolean?,
+	calloutOverride: string?,
+	multiplier: number,
+	overdriveActive: boolean
+): string
+	if type(calloutOverride) == "string" and calloutOverride ~= "" then
+		return calloutOverride
+	end
+	if isVehicleWreck then
+		return "CAR WRECKED!"
+	end
+	local upper = string.upper(objectType)
+	if isChainExplosion or string.find(upper, "EXPLOS") or string.find(upper, "TANK") or string.find(upper, "BARREL") or string.find(upper, "GAS") then
+		return "CHAIN EXPLOSION!"
+	elseif string.find(upper, "HYDRANT") or string.find(upper, "WATER") or string.find(upper, "FOUNTAIN") then
+		return "HYDRO BLAST!"
+	elseif string.find(upper, "ROADBLOCK") or string.find(upper, "PATROL") or string.find(upper, "CRUISER") then
+		return "ROADBLOCK SMASH!"
+	elseif overdriveActive then
+		return "2X OVERDRIVE SMASH!"
+	elseif multiplier >= 5.0 then
+		return "5.0x MAX COMBO!"
+	else
+		return "SMASH!"
+	end
+end
+
+local function syncComboAttributes(player: Player, state: PlayerChaosState)
+	local window = getComboWindowForPlayer(player)
+	player:SetAttribute("ComboCount", state.ComboCount)
+	player:SetAttribute("ComboMultiplier", state.ComboMultiplier)
+	player:SetAttribute("ComboTimer", tonumber(string.format("%.2f", state.ComboTimer)))
+	player:SetAttribute("ComboTimerRatio", math.clamp(state.ComboTimer / math.max(1, window), 0, 1))
+	player:SetAttribute("ComboMaxTime", window)
+	player:SetAttribute("CurrentStreakName", state.CurrentStreakName)
+	player:SetAttribute("UnbankedComboCash", state.UnbankedComboCash)
+
+	local maxCombo = math.max(0, math.floor(tonumber(player:GetAttribute("MaxCombo")) or 0))
+	if state.ComboCount > maxCombo then
+		player:SetAttribute("MaxCombo", state.ComboCount)
+		local ls = player:FindFirstChild("leaderstats")
+		if ls then
+			local mcVal = ls:FindFirstChild("MaxCombo") :: IntValue?
+			if mcVal then
+				mcVal.Value = state.ComboCount
+			end
+		end
+	end
+
+	ComboUpdatedRemote:FireClient(player, {
+		Chain = state.ComboCount,
+		Hits = state.ComboCount,
+		Multiplier = state.ComboMultiplier,
+		ComboCash = state.UnbankedComboCash,
+		TimeRemaining = state.ComboTimer,
+		Window = window,
+		Label = state.CurrentStreakName,
+	})
+end
+
+local function registerComboAction(
+	player: Player,
+	baseCash: number,
+	baseChaos: number,
+	styleCallout: string,
+	heatDelta: number,
+	worldPosition: Vector3?,
+	canRollCritical: boolean?
+): (number, number)
+	local state = playerStates[player.UserId]
+	if not state then
+		return 0, 0
+	end
+
+	local comboWindow = getComboWindowForPlayer(player)
+	state.ComboCount += 1
+	state.ComboTimer = comboWindow
+
+	local mult, isMaxChain, _tierLabel = computeMultiplierTier(state.ComboCount)
+	state.ComboMultiplier = mult
+
+	-- Roll Critical Jackpot Smash (12% base chance, +20% = 32% with LootMagnetPulse!)
+	local critMult = 1.0
+	local critPrefix: string? = nil
+	if canRollCritical then
+		local hasMagnetGadget = hasLootMagnetPulse(player)
+		local jackpotChance = if hasMagnetGadget then 0.08 else 0.03
+		local critChance = if hasMagnetGadget then 0.32 else 0.12
+		local r = math.random()
+		if r <= jackpotChance then
+			critMult = 5.0
+			critPrefix = "JACKPOT BREAK! (5x)"
+		elseif r <= critChance then
+			critMult = 3.0
+			critPrefix = "CRITICAL SMASH! (3x)"
+		end
+	end
+
+	local finalCallout = styleCallout
+	if critPrefix and (os.clock() - state.LastCritCalloutAt >= 0.35) then
+		state.LastCritCalloutAt = os.clock()
+		finalCallout = critPrefix
+	elseif isMaxChain and state.ComboCount == 25 then
+		finalCallout = "5.0x MAX COMBO!"
+	end
+	state.CurrentStreakName = finalCallout
+
+	local directWalletScalar = computeDirectWalletScalar(player, state)
+	local awardedCash = math.max(1, math.floor(baseCash * directWalletScalar * critMult))
+	local awardedChaos = math.max(5, math.floor(baseChaos * directWalletScalar * critMult))
+
+	-- Direct wallet deposit (without Heat multiplier; Heat bonus routes into UnbankedBounty!)
+	addCash(player, awardedCash, finalCallout)
+	addChaosScore(player, awardedChaos)
+	state.UnbankedComboCash += awardedCash
+	state.ComboBasePot += baseCash
+
+	-- 3D Flying Magnet Gold Coins bursting out of every smashed prop, vehicle, or vault!
+	if worldPosition then
+		fireCoinBurstFX(player, worldPosition, awardedCash, critMult > 1.0)
+	end
+
+	-- Route Wanted Heat bonus portion into UnbankedBounty Pot when WantedLevel >= 1 Star!
+	local heatBountyMult = getHeatBountyMultiplier(player)
+	if heatBountyMult > 1.0 then
+		local heatBonusPortion = math.max(4, math.floor(baseCash * math.min(state.ComboMultiplier, 2.5) * (heatBountyMult - 1.0)))
+		addUnbankedHeatBounty(player, state, heatBonusPortion)
+	end
+
+	syncComboAttributes(player, state)
+
+	if heatDelta > 0 then
+		AddHeatBindable:Fire(player, heatDelta, finalCallout, worldPosition)
+	end
+
+	return awardedCash, awardedChaos
+end
+
+local function finishAndBankCombo(player: Player, state: PlayerChaosState)
+	local completedChain = state.ComboCount
+	local comboEarned = state.UnbankedComboCash
+	local basePot = state.ComboBasePot
+
+	-- +15% Combo Finish Bank Bonus computed strictly from unmultiplied basePot & capped by Smash Tier!
+	local bankedBonus = 0
+	if completedChain >= 3 and basePot > 0 then
+		local smashTier = math.clamp(math.floor(tonumber(player:GetAttribute("SmashPowerTier")) or 1), 1, 6)
+		local tierBonusCap = math.min(1200, 320 + (smashTier - 1) * 220)
+		local chainScale = math.min(2.2, 1.0 + completedChain * 0.04)
+		local rawBonus = math.floor(basePot * COMBO_BONUS_RATE * chainScale)
+		bankedBonus = math.clamp(rawBonus, 15, tierBonusCap)
+		addCash(player, bankedBonus, "ComboBankBonus")
+		addChaosScore(player, bankedBonus * 2)
+	end
+
+	state.ComboCount = 0
+	state.ComboMultiplier = 1
+	state.ComboTimer = 0
+	state.UnbankedComboCash = 0
+	state.ComboBasePot = 0
+	state.CurrentStreakName = ""
+	syncComboAttributes(player, state)
+
+	if completedChain >= 2 then
+		ComboCompletedRemote:FireClient(player, {
+			CompletedChain = completedChain,
+			BankedBonusCash = bankedBonus,
+			TotalComboCash = comboEarned + bankedBonus,
+		})
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Repeatable Foundry / Derby Avenue Boss Target (Ironclad Goliath Juggernaut)
+--------------------------------------------------------------------------------
+local BOSS_MAX_HEALTH = 1200
+local BOSS_PATROL_CENTER_Z = 360
+local BOSS_PATROL_SPAN_Z = 95
 local activeBossModel: Model? = nil
 local activeBossHull: BasePart? = nil
+local activeBossBillboard: BillboardGui? = nil
 local activeBossHpFill: Frame? = nil
 local activeBossHpLabel: TextLabel? = nil
 local activeBossHealth = BOSS_MAX_HEALTH
 local bossPatrolPhase = 0
+local bossRespawnScheduled = false
+local bossContributors: { [number]: boolean } = {}
 
-local function getCampaignActDef(actNum: number): CampaignActDefinition
-	local clamped = math.clamp(math.floor(actNum), 1, #CAMPAIGN_ACTS)
-	return CAMPAIGN_ACTS[clamped]
-end
-
-local function spawnBossGoliathConvoy(): Model
+local function spawnGoliathStadiumBoss(): Model
 	if activeBossModel and activeBossModel.Parent then
 		return activeBossModel
 	end
 
-	local existing = Workspace:FindFirstChild("MegaCorpBossConvoy")
+	local existing = Workspace:FindFirstChild("StadiumGoliathConvoy") or Workspace:FindFirstChild("MegaCorpBossConvoy")
 	if existing and existing:IsA("Model") then
 		existing:Destroy()
 	end
 
+	table.clear(bossContributors)
+	activeBossHealth = BOSS_MAX_HEALTH
+
 	local m = Instance.new("Model")
-	m.Name = "MegaCorpBossConvoy"
+	m.Name = "StadiumGoliathConvoy"
 	m:SetAttribute("IsBossConvoy", true)
+	m:SetAttribute("RequiredTier", 5)
 	m:SetAttribute("BossMaxHealth", BOSS_MAX_HEALTH)
 	m:SetAttribute("BossHealth", BOSS_MAX_HEALTH)
-	activeBossHealth = BOSS_MAX_HEALTH
 
 	local hull = Instance.new("Part")
 	hull.Name = "GoliathHull"
 	hull.Size = Vector3.new(9.5, 6.2, 22.0)
-	hull.CFrame = CFrame.new(0, 3.8, -80)
-	hull.Color = Color3.fromRGB(22, 24, 32)
+	hull.CFrame = CFrame.new(0, 3.8, BOSS_PATROL_CENTER_Z)
+	hull.Color = Color3.fromRGB(28, 30, 40)
 	hull.Material = Enum.Material.Metal
 	hull.Anchored = true
 	hull.CanCollide = true
@@ -634,19 +1281,7 @@ local function spawnBossGoliathConvoy(): Model
 	plow.CanCollide = false
 	plow.Parent = m
 
-	local beacon = Instance.new("Part")
-	beacon.Name = "BossBeacon"
-	beacon.Shape = Enum.PartType.Cylinder
-	beacon.Size = Vector3.new(12.0, 2.2, 2.2)
-	beacon.CFrame = hull.CFrame * CFrame.new(0, 9.0, 0) * CFrame.Angles(0, 0, math.rad(90))
-	beacon.Color = Color3.fromRGB(255, 45, 55)
-	beacon.Material = Enum.Material.Neon
-	beacon.Transparency = 0.25
-	beacon.Anchored = false
-	beacon.CanCollide = false
-	beacon.Parent = m
-
-	for _, child in ipairs({ goldTrim, plow, beacon }) do
+	for _, child in ipairs({ goldTrim, plow }) do
 		local w = Instance.new("Weld")
 		w.Name = child.Name .. "_Weld"
 		w.Part0 = hull
@@ -655,239 +1290,75 @@ local function spawnBossGoliathConvoy(): Model
 		w.Parent = child
 	end
 
-	-- 3D Floating Boss Health Bar BillboardGui
+	-- Sleek compact proximity-only visual HP bar (140x20) + "T4" pill (zero skyline text clutter!)
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "BossHealthBillboard"
-	bb.Size = UDim2.fromOffset(260, 64)
-	bb.StudsOffset = Vector3.new(0, 8.5, 0)
-	bb.AlwaysOnTop = true
-	bb.MaxDistance = 450
+	bb.Size = UDim2.fromOffset(140, 20)
+	bb.StudsOffset = Vector3.new(0, 7.2, 0)
+	bb.AlwaysOnTop = false
+	bb.MaxDistance = 75
+	bb.Enabled = false
 	bb.Parent = hull
 
 	local card = Instance.new("Frame")
 	card.Size = UDim2.fromScale(1, 1)
 	card.BackgroundColor3 = Color3.fromRGB(16, 18, 28)
-	card.BackgroundTransparency = 0.1
+	card.BackgroundTransparency = 0.12
 	card.BorderSizePixel = 0
 	card.Parent = bb
-
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0, 10)
-	corner.Parent = card
-
-	local stroke = Instance.new("UIStroke")
+	Instance.new("UICorner", card).CornerRadius = UDim.new(0, 6)
+	local stroke = Instance.new("UIStroke", card)
 	stroke.Color = Color3.fromRGB(255, 200, 45)
-	stroke.Thickness = 2.5
-	stroke.Parent = card
+	stroke.Thickness = 1.6
 
-	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Size = UDim2.new(1, -12, 0, 26)
-	titleLbl.Position = UDim2.fromOffset(6, 4)
-	titleLbl.BackgroundTransparency = 1
-	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.Text = "MAYOR VANCE • BOSS GOLIATH [RAM ME!]"
-	titleLbl.TextColor3 = Color3.fromRGB(255, 215, 55)
-	titleLbl.TextScaled = true
-	titleLbl.Parent = card
+	local tierPill = Instance.new("Frame")
+	tierPill.Name = "TierPill"
+	tierPill.Size = UDim2.fromOffset(28, 14)
+	tierPill.Position = UDim2.fromOffset(3, 3)
+	tierPill.BackgroundColor3 = Color3.fromRGB(255, 200, 45)
+	tierPill.BorderSizePixel = 0
+	tierPill.Parent = card
+	Instance.new("UICorner", tierPill).CornerRadius = UDim.new(0, 4)
+
+	local tierLbl = Instance.new("TextLabel")
+	tierLbl.Size = UDim2.fromScale(1, 1)
+	tierLbl.BackgroundTransparency = 1
+	tierLbl.Font = Enum.Font.GothamBlack
+	tierLbl.Text = "T4"
+	tierLbl.TextColor3 = Color3.fromRGB(16, 18, 26)
+	tierLbl.TextScaled = true
+	tierLbl.Parent = tierPill
 
 	local barBg = Instance.new("Frame")
-	barBg.Size = UDim2.new(1, -16, 0, 20)
-	barBg.Position = UDim2.fromOffset(8, 34)
+	barBg.Size = UDim2.new(1, -38, 0, 12)
+	barBg.Position = UDim2.fromOffset(34, 4)
 	barBg.BackgroundColor3 = Color3.fromRGB(36, 20, 24)
 	barBg.BorderSizePixel = 0
 	barBg.Parent = card
-
-	local barCorner = Instance.new("UICorner")
-	barCorner.CornerRadius = UDim.new(0, 6)
-	barCorner.Parent = barBg
+	Instance.new("UICorner", barBg).CornerRadius = UDim.new(0, 4)
 
 	local barFill = Instance.new("Frame")
 	barFill.Name = "Fill"
 	barFill.Size = UDim2.fromScale(1, 1)
-	barFill.BackgroundColor3 = Color3.fromRGB(255, 55, 65)
+	barFill.BackgroundColor3 = Color3.fromRGB(255, 75, 55)
 	barFill.BorderSizePixel = 0
 	barFill.Parent = barBg
-
-	local fillCorner = Instance.new("UICorner")
-	fillCorner.CornerRadius = UDim.new(0, 6)
-	fillCorner.Parent = barFill
-
-	local hpText = Instance.new("TextLabel")
-	hpText.Size = UDim2.fromScale(1, 1)
-	hpText.BackgroundTransparency = 1
-	hpText.Font = Enum.Font.GothamBlack
-	hpText.Text = string.format("HP: %d / %d", BOSS_MAX_HEALTH, BOSS_MAX_HEALTH)
-	hpText.TextColor3 = Color3.fromRGB(255, 255, 255)
-	hpText.TextScaled = true
-	hpText.Parent = barBg
+	Instance.new("UICorner", barFill).CornerRadius = UDim.new(0, 4)
 
 	m.PrimaryPart = hull
 	m.Parent = Workspace
 
 	activeBossModel = m
 	activeBossHull = hull
+	activeBossBillboard = bb
 	activeBossHpFill = barFill
-	activeBossHpLabel = hpText
+	activeBossHpLabel = nil
 	return m
 end
 
-local function spawnGoldCashCrateDrop(pos: Vector3)
-	local crate = Instance.new("Part")
-	crate.Name = "BossGoldCrate"
-	crate.Size = Vector3.new(2.6, 2.6, 2.6)
-	crate.Position = pos + Vector3.new((math.random() - 0.5) * 8, 4.5, (math.random() - 0.5) * 8)
-	crate.Color = Color3.fromRGB(255, 210, 45)
-	crate.Material = Enum.Material.Neon
-	crate.Anchored = false
-	crate.CanCollide = false
-	crate.Parent = Workspace
-	crate.AssemblyLinearVelocity = Vector3.new((math.random() - 0.5) * 28, 22, (math.random() - 0.5) * 28)
-	Debris:AddItem(crate, 2.5)
-end
-
-local function syncCampaignAttributesToPlayer(player: Player, state: PlayerChaosState)
-	local actDef = getCampaignActDef(state.CampaignAct)
-	local bossPos = if activeBossHull and activeBossHull.Parent then activeBossHull.Position else Vector3.new(0, 3.8, -80)
-	local isBossAct = (state.CampaignAct == 5 and not state.CampaignCompleted)
-
-	player:SetAttribute("CampaignAct", state.CampaignAct)
-	player:SetAttribute("CampaignTotalActs", #CAMPAIGN_ACTS)
-	player:SetAttribute("CampaignActTitle", actDef.Title)
-	player:SetAttribute("CampaignStoryText", actDef.StoryText)
-	player:SetAttribute("CampaignObjectiveText", actDef.ObjectiveText)
-	player:SetAttribute("CampaignProgress", math.min(actDef.Goal, math.floor(state.CampaignProgress)))
-	player:SetAttribute("CampaignGoal", actDef.Goal)
-	player:SetAttribute("CampaignRewardCash", actDef.RewardCash)
-	player:SetAttribute("CampaignCompleted", state.CampaignCompleted)
-
-	player:SetAttribute("BossActive", isBossAct)
-	player:SetAttribute("BossHealth", if isBossAct then math.max(0, math.floor(activeBossHealth)) else 0)
-	player:SetAttribute("BossMaxHealth", BOSS_MAX_HEALTH)
-	player:SetAttribute("BossPosition", bossPos)
-
-	-- Keep Mission* attributes synced to Campaign Act while Campaign is in progress so HUD works seamlessly
-	if not state.CampaignCompleted then
-		player:SetAttribute("MissionId", actDef.Id)
-		player:SetAttribute("MissionTitle", actDef.Title .. " — " .. actDef.ObjectiveText)
-		player:SetAttribute("MissionDescription", actDef.StoryText)
-		player:SetAttribute("MissionProgress", math.min(actDef.Goal, math.floor(state.CampaignProgress)))
-		player:SetAttribute("MissionGoal", actDef.Goal)
-		player:SetAttribute("MissionReward", actDef.RewardCash)
-	end
-
-	CampaignUpdateRemote:FireClient(player, {
-		Act = state.CampaignAct,
-		TotalActs = #CAMPAIGN_ACTS,
-		ActTitle = actDef.Title,
-		StoryText = actDef.StoryText,
-		ObjectiveText = actDef.ObjectiveText,
-		Progress = math.min(actDef.Goal, math.floor(state.CampaignProgress)),
-		Goal = actDef.Goal,
-		RewardCash = actDef.RewardCash,
-		Completed = state.CampaignCompleted,
-		BossActive = isBossAct,
-		BossHealth = activeBossHealth,
-		BossMaxHealth = BOSS_MAX_HEALTH,
-		BossPosition = bossPos,
-	})
-end
-
-local function advanceCampaignProgress(player: Player, eventKind: string, amount: number)
+local function damageStadiumBoss(player: Player, rawDamage: number)
 	local state = playerStates[player.UserId]
-	if not state or state.CampaignCompleted then
-		return
-	end
-
-	local actDef = getCampaignActDef(state.CampaignAct)
-	local matched = false
-
-	if actDef.Kind == "PropsCount" and (eventKind == "PropsCount" or eventKind == "Hydrants") then
-		state.CampaignProgress += amount
-		matched = true
-	elseif actDef.Kind == "HydrantsOrProps" and (eventKind == "Hydrants" or eventKind == "PropsCount" or eventKind == "Combo3x") then
-		state.CampaignProgress += amount
-		matched = true
-	elseif actDef.Kind == "DamageValue" and (eventKind == "DamageValue" or eventKind == "GasExplosion") then
-		state.CampaignProgress += amount
-		matched = true
-	elseif actDef.Kind == "StuntsAndCops" and (eventKind == "Stunt" or eventKind == "CopTakedowns" or eventKind == "PropsCount") then
-		state.CampaignProgress += amount
-		matched = true
-	elseif actDef.Kind == "BossFinale" and (eventKind == "BossDamage" or eventKind == "DamageValue") then
-		state.CampaignProgress += amount
-		matched = true
-	end
-
-	if not matched then
-		return
-	end
-
-	if state.CampaignProgress >= actDef.Goal then
-		-- Act Completed!
-		local magnetMult = getMagnetMultiplier(player)
-		local rewardCash = math.floor(actDef.RewardCash * magnetMult)
-		local rewardChaos = math.floor(actDef.RewardChaos * magnetMult)
-		addCash(player, rewardCash, "CampaignAct" .. tostring(state.CampaignAct))
-		addChaosScore(player, rewardChaos)
-
-		if state.CampaignAct < #CAMPAIGN_ACTS then
-			local completedActNum = state.CampaignAct
-			state.CampaignAct += 1
-			state.CampaignProgress = 0
-			if state.CampaignAct == 5 then
-				spawnBossGoliathConvoy()
-			end
-			syncCampaignAttributesToPlayer(player, state)
-
-			local nextActDef = getCampaignActDef(state.CampaignAct)
-			local bannerMsg = string.format("ACT %d COMPLETE! +$%d • NEXT: %s", completedActNum, rewardCash, nextActDef.Title)
-			StyleCalloutRemote:FireClient(player, {
-				Callout = bannerMsg,
-				Multiplier = state.ComboMultiplier,
-				ComboCount = state.ComboCount,
-				CashAwarded = rewardCash,
-				ChaosAwarded = rewardChaos,
-				IsMissionBanner = true,
-			})
-			NotificationRemote:FireClient(player, bannerMsg, "Campaign")
-		else
-			-- ACT 5 GRAND FINALE VICTORY!
-			state.CampaignProgress = actDef.Goal
-			state.CampaignCompleted = true
-			activeBossHealth = 0
-			if activeBossModel and activeBossModel.Parent then
-				activeBossModel:Destroy()
-				activeBossModel = nil
-				activeBossHull = nil
-			end
-			syncCampaignAttributesToPlayer(player, state)
-
-			-- Award 5,000 XP via DestructionBindable / XPGained if available
-			local xpEvent = ServerStorage:FindFirstChild("AwardXPEvent")
-			if xpEvent and xpEvent:IsA("BindableEvent") then
-				xpEvent:Fire(player, 5000, "CampaignVictory")
-			end
-
-			local victoryMsg = "VICTORY! LEO CITY LIBERATED! +$50,000"
-			StyleCalloutRemote:FireClient(player, {
-				Callout = victoryMsg,
-				Multiplier = 10,
-				IsOverdrive = true,
-				ComboCount = state.ComboCount,
-				CashAwarded = rewardCash,
-				ChaosAwarded = rewardChaos,
-				IsMissionBanner = true,
-			})
-			NotificationRemote:FireClient(player, victoryMsg, "Victory")
-		end
-	else
-		syncCampaignAttributesToPlayer(player, state)
-	end
-end
-
-local function damageBossConvoy(player: Player, rawDamage: number)
-	local state = playerStates[player.UserId]
-	if not state or state.CampaignCompleted or state.CampaignAct ~= 5 then
+	if not state or not activeBossHull or not activeBossHull.Parent or activeBossHealth <= 0 then
 		return
 	end
 	local now = os.clock()
@@ -896,8 +1367,21 @@ local function damageBossConvoy(player: Player, rawDamage: number)
 	end
 	state.LastBossHitAt = now
 
-	local dmg = math.clamp(math.floor(rawDamage), 200, 350)
+	local smashTier = tonumber(player:GetAttribute("SmashPowerTier")) or 1
+	if smashTier < 4 then
+		return
+	end
+
+	local plowMult = tonumber(player:GetAttribute("PlowDamageMultiplier")) or 1.0
+	local bladeMult = if tostring(player:GetAttribute("EquippedPassiveGadget") or "") == "SpikedDozerBlade" then 1.35 else 1.0
+	local dmg = math.clamp(math.floor(rawDamage * plowMult * bladeMult), 180, 460)
+	local bossPos = activeBossHull.Position
+	bossContributors[player.UserId] = true
+
 	activeBossHealth = math.max(0, activeBossHealth - dmg)
+	if activeBossBillboard then
+		activeBossBillboard.Enabled = true
+	end
 	if activeBossModel then
 		activeBossModel:SetAttribute("BossHealth", activeBossHealth)
 	end
@@ -905,615 +1389,339 @@ local function damageBossConvoy(player: Player, rawDamage: number)
 		activeBossHpFill.Size = UDim2.fromScale(math.clamp(activeBossHealth / BOSS_MAX_HEALTH, 0, 1), 1)
 	end
 	if activeBossHpLabel then
-		activeBossHpLabel.Text = string.format("HP: %d / %d", activeBossHealth, BOSS_MAX_HEALTH)
-	end
-	if activeBossHull then
-		spawnGoldCashCrateDrop(activeBossHull.Position)
+		activeBossHpLabel.Text = string.format("HP %d / %d", activeBossHealth, BOSS_MAX_HEALTH)
 	end
 
-	addCash(player, 450, "BossGoliathHit")
-	StyleCalloutRemote:FireClient(player, {
-		Callout = string.format("GOLIATH HIT! -%d HP (+$450)", dmg),
-		Multiplier = state.ComboMultiplier,
-		ComboCount = state.ComboCount,
-		CashAwarded = 450,
-	})
+	registerComboAction(player, 140, 260, string.format("GOLIATH RAM! -%d HP", dmg), 8.0, bossPos, false)
+	addOverdriveCharge(player, 12, bossPos)
 	BossUpdateRemote:FireClient(player, {
 		BossHealth = activeBossHealth,
 		BossMaxHealth = BOSS_MAX_HEALTH,
 		DamageDealt = dmg,
 	})
 
-	advanceCampaignProgress(player, "BossDamage", dmg)
+	if activeBossHealth <= 0 then
+		if activeBossModel and activeBossModel.Parent then
+			activeBossModel:Destroy()
+		end
+		activeBossModel = nil
+		activeBossHull = nil
+		activeBossBillboard = nil
+
+		-- Drop 2 guaranteed Mystery Supply Crates where Goliath fell!
+		spawnMysteryLootDrop(bossPos + Vector3.new(-4, 0, 0), true)
+		spawnMysteryLootDrop(bossPos + Vector3.new(4, 0, 0), false)
+
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if bossContributors[plr.UserId] then
+				addCash(plr, 2200, "IroncladGoliathWrecked")
+				addChaosScore(plr, 4500)
+				AwardXPBindable:Fire(plr, 650, "IroncladGoliathWrecked")
+				fireCoinBurstFX(plr, bossPos, 2200, true, 12)
+				VerifiedDestructionBindable:Fire({
+					player = plr,
+					Player = plr,
+					propType = "BossGoliath",
+					Type = "BossGoliath",
+					cashEarned = 500,
+					CashReward = 500,
+					chaosPoints = 1000,
+					position = bossPos,
+					Position = bossPos,
+					requiredTier = 5,
+					RequiredTier = 5,
+					isMegaTowerCollapse = true,
+					fromBossDefeat = true,
+				})
+			end
+		end
+		table.clear(bossContributors)
+
+		if not bossRespawnScheduled then
+			bossRespawnScheduled = true
+			task.delay(50.0, function()
+				bossRespawnScheduled = false
+				spawnGoliathStadiumBoss()
+			end)
+		end
+	end
 end
 
-ReportBossImpactRemote.OnServerEvent:Connect(function(player: Player, impactSpeed: any)
-	local spd = math.clamp(tonumber(impactSpeed) or 65, 20, 160)
-	damageBossConvoy(player, math.clamp(spd * 3.8, 220, 350))
+local function getOccupiedPlayerVehicleChassis(player: Player): (BasePart?, Model?)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not (hum and hum.SeatPart) then
+		return nil, nil
+	end
+	local vehModel = hum.SeatPart:FindFirstAncestorOfClass("Model")
+	if not vehModel or vehModel == char then
+		return nil, nil
+	end
+	local chassis = vehModel.PrimaryPart or vehModel:FindFirstChild("Chassis") :: BasePart? or hum.SeatPart
+	return chassis, vehModel
+end
+
+ReportBossImpactRemote.OnServerEvent:Connect(function(player: Player, _impactSpeed: any)
+	if not activeBossHull or not activeBossHull.Parent then
+		return
+	end
+	local chassis = getOccupiedPlayerVehicleChassis(player)
+	if not chassis then
+		return
+	end
+	local dist = (chassis.Position - activeBossHull.Position).Magnitude
+	local realSpeed = math.max(chassis.AssemblyLinearVelocity.Magnitude, tonumber(player:GetAttribute("VehicleSpeed")) or 0)
+	if dist <= 30.0 and realSpeed >= 18.0 then
+		damageStadiumBoss(player, math.clamp(realSpeed * 3.4, 180, 340))
+	end
 end)
 
---------------------------------------------------------------------------------
--- Live Chaos Missions Management
---------------------------------------------------------------------------------
-local function getActiveMissionDef(state: PlayerChaosState): MissionDefinition
-	local idx = ((state.MissionIndex - 1) % #LIVE_CHAOS_MISSIONS) + 1
-	return LIVE_CHAOS_MISSIONS[idx]
-end
+task.delay(4.0, spawnGoliathStadiumBoss)
 
-local function syncMissionToPlayer(player: Player, state: PlayerChaosState, status: string?)
-	local def = getActiveMissionDef(state)
-	-- While the 5-Act Story Campaign is active, keep MissionTitle/Progress/Goal synced to the Campaign Act!
-	if not state.CampaignCompleted then
-		syncCampaignAttributesToPlayer(player, state)
+--------------------------------------------------------------------------------
+-- Verified Server Event Handlers: Destruction, Stunts, Cop Takedowns, Busted, Banking
+--------------------------------------------------------------------------------
+local function handleVerifiedDestruction(payload: any)
+	if type(payload) ~= "table" then
 		return
 	end
-	player:SetAttribute("MissionId", def.Id)
-	player:SetAttribute("MissionTitle", def.Title)
-	player:SetAttribute("MissionDescription", def.Description)
-	player:SetAttribute("MissionProgress", math.min(def.Goal, math.floor(state.MissionProgress)))
-	player:SetAttribute("MissionGoal", def.Goal)
-	player:SetAttribute("MissionTimeRemaining", math.max(0, math.ceil(state.MissionTimeRemaining)))
-	player:SetAttribute("MissionReward", def.RewardCash)
+	if payload.fromBossDefeat == true then
+		return
+	end
 
-	local payload = {
-		Id = def.Id,
-		Title = def.Title,
-		Description = def.Description,
-		Progress = math.min(def.Goal, math.floor(state.MissionProgress)),
-		Goal = def.Goal,
-		TimeRemaining = math.max(0, math.ceil(state.MissionTimeRemaining)),
-		RewardCash = def.RewardCash,
-		RewardChaos = def.RewardChaos,
-		Status = status or "Active",
-	}
-	MissionUpdateRemote:FireClient(player, payload)
-	RootMissionUpdateRemote:FireClient(player, payload)
-end
-
-local function startMission(player: Player, state: PlayerChaosState, missionIndex: number)
-	state.MissionIndex = missionIndex
-	state.MissionProgress = 0
-	state.MissionIntermission = 0
-	state.HeatSurvivalAccumulator = 0
-	local def = getActiveMissionDef(state)
-	state.MissionTimeRemaining = def.Duration
-	syncMissionToPlayer(player, state, "Started")
-end
-
-local function advanceMissionProgress(player: Player, kind: string, amount: number)
+	local player: Player? = payload.player or payload.Player
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
 	local state = playerStates[player.UserId]
-	if not state or state.MissionIntermission > 0 or state.MissionTimeRemaining <= 0 then
+	if not state then
 		return
 	end
 
-	local def = getActiveMissionDef(state)
-	if def.Kind ~= kind then
-		return
+	local objectType = tostring(payload.propType or payload.Type or "Prop")
+	-- Respect DestructionService's calibrated Wave 2 base cash strictly (no secondary baseCash re-inflation!)
+	local baseCash = math.clamp(math.floor(tonumber(payload.cashEarned or payload.CashReward) or 15), 8, 2500)
+	local pos: Vector3? = if typeof(payload.position) == "Vector3"
+		then payload.position
+		elseif typeof(payload.Position) == "Vector3" then payload.Position
+		else nil
+	local isExplosion = payload.isExplosion == true or payload.IsExplosion == true
+	local isPartialHit = payload.isPartialHit == true or payload.IsPartialHit == true
+	local isVehicleWreck = payload.isVehicleWreck == true or payload.IsVehicleWreck == true
+	local isMegaTowerCollapse = payload.isMegaTowerCollapse == true or payload.IsMegaTowerCollapse == true
+	local requiredTier = math.clamp(math.floor(tonumber(payload.requiredTier or payload.RequiredTier) or 1), 1, 6)
+	local calloutOverride = if type(payload.calloutOverride) == "string" then payload.calloutOverride else nil
+
+	local upperType = string.upper(objectType)
+	local heatGenerated = if isPartialHit then 1.5 else 3.5
+
+	if string.find(upperType, "VAULT") or isMegaTowerCollapse then
+		heatGenerated = 18.0
+	elseif string.find(upperType, "ARMORED") or string.find(upperType, "CASHTRUCK") or string.find(upperType, "BANKVAN") then
+		heatGenerated = 14.0
+	elseif isExplosion or string.find(upperType, "GASPUMP") or string.find(upperType, "BARREL") or string.find(upperType, "TANKER") then
+		heatGenerated = 12.0
+	elseif string.find(upperType, "ATM") then
+		heatGenerated = 8.0
+	elseif string.find(upperType, "HYDRANT") or string.find(upperType, "FOUNTAIN") then
+		heatGenerated = 4.5
+	elseif string.find(upperType, "LIGHT") or string.find(upperType, "BUS") or string.find(upperType, "BILLBOARD") or string.find(upperType, "KIOSK") then
+		heatGenerated = 5.5
 	end
 
-	if kind == "ComboMultiplier" then
-		state.MissionProgress = math.max(state.MissionProgress, amount)
-	else
-		state.MissionProgress = math.min(def.Goal, state.MissionProgress + amount)
+	local baseChaos = math.max(10, tonumber(payload.chaosPoints) or math.floor(baseCash * 1.5))
+	local nextMult = select(1, computeMultiplierTier(state.ComboCount + 1))
+	local callout = resolveDestructionCallout(objectType, isExplosion, isVehicleWreck, calloutOverride, nextMult, state.OverdriveActive)
+
+	if not isPartialHit then
+		local totalDest = (tonumber(player:GetAttribute("TotalDestructions")) or 0) + 1
+		player:SetAttribute("TotalDestructions", totalDest)
 	end
 
-	if state.MissionProgress >= def.Goal then
-		-- Mission Complete!
-		local magnetMult = getMagnetMultiplier(player)
-		local finalCash = math.floor(def.RewardCash * magnetMult)
-		local finalChaos = math.floor(def.RewardChaos * magnetMult)
+	local canRollCrit = (not isPartialHit) and (not isMegaTowerCollapse)
+	registerComboAction(player, baseCash, baseChaos, callout, heatGenerated, pos, canRollCrit)
 
-		addCash(player, finalCash, "MissionComplete:" .. def.Id)
-		addChaosScore(player, finalChaos)
+	local chargeGain = computeOverdriveChargeGain(requiredTier, isPartialHit, isVehicleWreck, isExplosion, isMegaTowerCollapse)
+	addOverdriveCharge(player, chargeGain, pos)
 
-		local completedCount = (tonumber(player:GetAttribute("MissionsCompleted")) or 0) + 1
-		player:SetAttribute("MissionsCompleted", completedCount)
-
-		state.MissionProgress = def.Goal
-		state.MissionIntermission = MISSION_INTERMISSION
-		syncMissionToPlayer(player, state, "Completed")
-
-		StyleCalloutRemote:FireClient(player, {
-			Callout = string.format("CHALLENGE COMPLETE! +$%d", finalCash),
-			Multiplier = state.ComboMultiplier,
-			ComboCount = state.ComboCount,
-			CashAwarded = finalCash,
-			ChaosAwarded = finalChaos,
-			IsMissionBanner = true,
-		})
-	else
-		syncMissionToPlayer(player, state, "Active")
-	end
-end
-
---------------------------------------------------------------------------------
--- Chaos Combo Tracker & Style Callouts
---------------------------------------------------------------------------------
-local function resolveDestructionCallout(objectType: string, isChainExplosion: boolean?, multiplier: number): string
-	local upper = string.upper(objectType)
-	if isChainExplosion or string.find(upper, "EXPLOS") or string.find(upper, "TANK") or string.find(upper, "BARREL") or string.find(upper, "GAS") then
-		return "CHAIN EXPLOSION!"
-	elseif string.find(upper, "HYDRANT") or string.find(upper, "WATER") or string.find(upper, "FOUNTAIN") or string.find(upper, "HYDRO") then
-		return "HYDRO BLAST!"
-	elseif string.find(upper, "POLICE") or string.find(upper, "COP") or string.find(upper, "CRUISER") or string.find(upper, "SWAT") or string.find(upper, "INTERCEPTOR") then
-		return "COP TAKEDOWN!"
-	elseif multiplier >= 10 then
-		return "10x OVERDRIVE!"
-	else
-		return "SMASH!"
-	end
-end
-
-local function syncComboAttributes(player: Player, state: PlayerChaosState)
-	player:SetAttribute("ComboCount", state.ComboCount)
-	player:SetAttribute("ComboMultiplier", state.ComboMultiplier)
-	player:SetAttribute("ComboTimer", tonumber(string.format("%.2f", state.ComboTimer)))
-	player:SetAttribute("ComboTimerRatio", math.clamp(state.ComboTimer / COMBO_BASE_WINDOW, 0, 1))
-	player:SetAttribute("CurrentStreakName", state.CurrentStreakName)
-	player:SetAttribute("UnbankedComboCash", state.UnbankedComboCash)
-
-	local maxCombo = math.max(0, math.floor(tonumber(player:GetAttribute("MaxCombo")) or 0))
-	if state.ComboCount > maxCombo then
-		player:SetAttribute("MaxCombo", state.ComboCount)
-		local ls = player:FindFirstChild("leaderstats")
-		if ls then
-			local mcVal = ls:FindFirstChild("MaxCombo") :: IntValue?
-			if mcVal then
-				mcVal.Value = state.ComboCount
+	-- Mystery Supply Drop Hook: guaranteed on Mega-Tower collapse, or every 8-12 full smashes!
+	if pos and player:GetAttribute("TutorialActive") ~= true then
+		if isMegaTowerCollapse then
+			spawnMysteryLootDrop(pos, true)
+		elseif not isPartialHit then
+			state.SmashesUntilLootDrop -= 1
+			if state.SmashesUntilLootDrop <= 0 then
+				state.SmashesUntilLootDrop = math.random(8, 12)
+				spawnMysteryLootDrop(pos, false)
 			end
 		end
 	end
 end
 
---------------------------------------------------------------------------------
--- Casino Jackpot Fever & Lucky Spin Progression System
---------------------------------------------------------------------------------
-local JACKPOT_PRIZES = {
-	{ Id = "MegaCash", Weight = 32, BaseTitle = "MEGA CASH JACKPOT! +$3,500" },
-	{ Id = "GoldenFrenzy", Weight = 25, BaseTitle = "30s GOLDEN 3X FRENZY!" },
-	{ Id = "SuperNitroRepair", Weight = 20, BaseTitle = "SUPER NITRO & FULL REPAIR JACKPOT!" },
-	{ Id = "InstantLevelUp", Weight = 13, BaseTitle = "INSTANT LEVEL-UP JACKPOT!" },
-	{ Id = "GrandRoyal", Weight = 10, BaseTitle = "GRAND ROYAL JACKPOT! +$10,000" },
-}
-
-local function triggerCasinoJackpotSpin(player: Player, state: PlayerChaosState, worldPosition: Vector3?)
-	state.JackpotCharge = 0
-	state.JackpotSpinsCount += 1
-	player:SetAttribute("JackpotCharge", 0)
-	player:SetAttribute("JackpotSpinsCount", state.JackpotSpinsCount)
-
-	-- Weighted roll among the 5 exciting Casino Jackpot Prizes
-	local totalWeight = 0
-	for _, prize in ipairs(JACKPOT_PRIZES) do
-		totalWeight += prize.Weight
+local function handleVerifiedStunt(player: Player, stuntType: string, rawValue: number?, worldPos: Vector3?)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
 	end
-	local roll = math.random(1, totalWeight)
-	local picked = JACKPOT_PRIZES[1]
-	for _, prize in ipairs(JACKPOT_PRIZES) do
-		if roll <= prize.Weight then
-			picked = prize
-			break
-		end
-		roll -= prize.Weight
-	end
-
-	local level = math.max(1, tonumber(player:GetAttribute("Level")) or 1)
-	local levelScale = 1 + math.min((level - 1) * 0.08, 1.5)
-	local prizeTitle = picked.BaseTitle
-	local cashAwarded = 0
-	local bonusMult = math.max(state.ComboMultiplier, 3)
-
-	if picked.Id == "MegaCash" then
-		cashAwarded = math.floor(3500 * levelScale)
-		prizeTitle = "MEGA CASH JACKPOT! +$3,500"
-		addCash(player, cashAwarded, "Jackpot_MegaCash")
-		addChaosScore(player, cashAwarded * 2)
-	elseif picked.Id == "GoldenFrenzy" then
-		prizeTitle = "30s GOLDEN 3X FRENZY!"
-		cashAwarded = 1500
-		bonusMult = 3
-		state.GoldenFrenzyRemaining = 30.0
-		player:SetAttribute("Golden3xFrenzyActive", true)
-		player:SetAttribute("Golden3xFrenzyRemaining", 30)
-		addCash(player, cashAwarded, "Jackpot_GoldenFrenzy")
-		addChaosScore(player, 4500)
-	elseif picked.Id == "SuperNitroRepair" then
-		prizeTitle = "SUPER NITRO & FULL REPAIR JACKPOT!"
-		cashAwarded = 2000
-		addCash(player, cashAwarded, "Jackpot_SuperNitroRepair")
-		addChaosScore(player, 4000)
-		player:SetAttribute("UnlimitedNitroRemaining", 15)
-		player:SetAttribute("TouchNitro", true)
-		RepairPlayerVehicleBindable:Fire(player)
-		task.delay(6.0, function()
-			if player and player.Parent then
-				player:SetAttribute("TouchNitro", false)
-			end
-		end)
-	elseif picked.Id == "InstantLevelUp" then
-		prizeTitle = "INSTANT LEVEL-UP JACKPOT!"
-		local xpReq = math.max(250, tonumber(player:GetAttribute("XPRequired")) or 500)
-		cashAwarded = math.max(2500, level * 350)
-		addCash(player, cashAwarded, "Jackpot_InstantLevelUp")
-		addChaosScore(player, 5000)
-		AwardXPBindable:Fire(player, xpReq, "CasinoJackpotInstantLevelUp")
-	elseif picked.Id == "GrandRoyal" then
-		cashAwarded = 10000
-		prizeTitle = "GRAND ROYAL JACKPOT! +$10,000"
-		bonusMult = 10
-		addCash(player, cashAwarded, "Jackpot_GrandRoyal")
-		addChaosScore(player, 20000)
-	end
-
-	updateNextVehicleUnlockAttributes(player)
-
-	local spinPayload = {
-		IsJackpotSpin = true,
-		PrizeId = picked.Id,
-		PrizeTitle = prizeTitle,
-		Callout = "🎰 " .. prizeTitle,
-		CashAwarded = cashAwarded,
-		ChaosAwarded = cashAwarded * 2,
-		Multiplier = bonusMult,
-		ComboCount = state.ComboCount,
-		JackpotSpinsCount = state.JackpotSpinsCount,
-		Position = worldPosition,
-	}
-	StyleCalloutRemote:FireClient(player, spinPayload)
-	RootStyleCalloutRemote:FireClient(player, spinPayload)
-	NotificationRemote:FireClient(player, "🎰 CASINO JACKPOT: " .. prizeTitle, "Jackpot")
-end
-
-local function addJackpotCharge(player: Player, amount: number, worldPosition: Vector3?)
 	local state = playerStates[player.UserId]
 	if not state then
 		return
 	end
-	state.JackpotCharge = math.clamp(state.JackpotCharge + math.floor(amount), 0, 100)
-	player:SetAttribute("JackpotCharge", state.JackpotCharge)
+	local now = os.clock()
+	if now - state.LastStuntAt < STUNT_COOLDOWN then
+		return
+	end
+	state.LastStuntAt = now
 
-	if state.JackpotCharge >= 100 then
-		triggerCasinoJackpotSpin(player, state, worldPosition)
+	local kind = string.upper(tostring(stuntType or "STUNT"))
+	local val = math.clamp(tonumber(rawValue) or 1.0, 0.5, 3.0)
+	local pos = if typeof(worldPos) == "Vector3" then worldPos else nil
+
+	if string.find(kind, "AIR") or string.find(kind, "JUMP") then
+		registerComboAction(player, math.floor(18 * val), math.floor(65 * val), "MEGA AIR!", 1.5, pos, false)
+		addOverdriveCharge(player, 6, pos)
+	elseif string.find(kind, "DRIFT") then
+		local normalized = if val > 10 then math.clamp(val / 100, 0.5, 2.5) else math.clamp(val, 0.5, 2.5)
+		registerComboAction(player, math.floor(14 * normalized), math.floor(55 * normalized), "DRIFT KING!", 1.0, pos, false)
+		addOverdriveCharge(player, 5, pos)
+	elseif string.find(kind, "NEAR") or string.find(kind, "MISS") then
+		registerComboAction(player, 16, 60, "NEAR MISS!", 1.0, pos, false)
+		addOverdriveCharge(player, 5, pos)
 	end
 end
 
-local function registerComboAction(
-	player: Player,
-	baseCash: number,
-	baseChaos: number,
-	styleCallout: string,
-	heatDelta: number,
-	worldPosition: Vector3?
-): (number, number)
+local function handlePoliceTakedown(player: Player, _unitType: string?, worldPos: Vector3?, customBountyCash: number?)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
 	local state = playerStates[player.UserId]
 	if not state then
-		return 0, 0
+		return
+	end
+	local now = os.clock()
+	if now - state.LastTakedownAt < TAKEDOWN_DEBOUNCE then
+		return
+	end
+	state.LastTakedownAt = now
+
+	-- Route Patrol Takedown Bounty (+$350..$1,200) directly into UnbankedBounty Pot!
+	local patrolBounty = math.clamp(math.floor(tonumber(customBountyCash) or 350), 350, 1200)
+	local pos = if typeof(worldPos) == "Vector3" then worldPos else nil
+
+	local takedowns = (tonumber(player:GetAttribute("CopTakedowns")) or 0) + 1
+	player:SetAttribute("CopTakedowns", takedowns)
+
+	addUnbankedHeatBounty(player, state, patrolBounty)
+	-- Small direct scrap chip + combo chain upkeep
+	registerComboAction(
+		player,
+		45,
+		patrolBounty * 2,
+		string.format("PATROL WRECKED! +$%d BOUNTY POT!", patrolBounty),
+		10,
+		pos,
+		false
+	)
+	addOverdriveCharge(player, 14, pos)
+
+	-- Guaranteed Physical Mystery Supply Crate drop right where the Patrol Cruiser was wrecked!
+	if pos then
+		spawnMysteryLootDrop(pos, false)
 	end
 
-	-- Advance chain and refresh 4.5s dynamic combo timer
-	state.ComboCount += 1
-	state.ComboTimer = COMBO_BASE_WINDOW
-
-	local mult, isOverdrive, _tierLabel = computeMultiplierTier(state.ComboCount)
-	state.ComboMultiplier = mult
-
-	-- Upgrade callout to 10x OVERDRIVE! on exact threshold crossing
-	local finalCallout = styleCallout
-	if isOverdrive and state.ComboCount == 20 then
-		finalCallout = "10x OVERDRIVE!"
-	end
-	state.CurrentStreakName = finalCallout
-
-	-- Scale reward by ComboMultiplier * CashMagnetMultiplier * WantedHeatMultiplier * Golden3xFrenzy
-	local magnetMult = getMagnetMultiplier(player)
-	local wantedMult = getWantedMultiplier(player)
-	local frenzyMult = if state.GoldenFrenzyRemaining > 0 or player:GetAttribute("Golden3xFrenzyActive") == true then 3.0 else 1.0
-	local totalScalar = mult * magnetMult * wantedMult * frenzyMult
-
-	local awardedCash = math.max(1, math.floor(baseCash * totalScalar))
-	local awardedChaos = math.max(5, math.floor(baseChaos * totalScalar))
-
-	-- Continuously credit cash & chaos score AND accumulate unbanked combo bonus pool
-	addCash(player, awardedCash, finalCallout)
-	addChaosScore(player, awardedChaos)
-	state.UnbankedComboCash += awardedCash
-
-	syncComboAttributes(player, state)
-
-	-- Advance active missions & 5-Act Story Campaign
-	advanceMissionProgress(player, "DamageValue", awardedCash * 15)
-	advanceMissionProgress(player, "ComboMultiplier", state.ComboMultiplier)
-	advanceCampaignProgress(player, "DamageValue", awardedCash * 18)
-	if state.ComboMultiplier >= 3 then
-		advanceCampaignProgress(player, "Combo3x", 1)
-	end
-
-	-- Broadcast Heat increase to PoliceHeatService
-	if heatDelta > 0 then
-		AddHeatBindable:Fire(player, heatDelta, finalCallout, worldPosition)
-	end
-
-	-- Fire Style Callout to Client HUD
-	local payload = {
-		Callout = finalCallout,
-		Multiplier = state.ComboMultiplier,
-		IsOverdrive = isOverdrive,
-		ComboCount = state.ComboCount,
-		ComboTimer = state.ComboTimer,
-		CashAwarded = awardedCash,
-		ChaosAwarded = awardedChaos,
-		Position = worldPosition,
-	}
-	StyleCalloutRemote:FireClient(player, payload)
-	RootStyleCalloutRemote:FireClient(player, payload)
-
-	return awardedCash, awardedChaos
+	UpdatePlayerDataBindable:Fire(player, {
+		CopTakedowns = takedowns,
+	})
 end
 
-local function finishAndBankCombo(player: Player, state: PlayerChaosState)
-	local completedChain = state.ComboCount
-	local comboEarned = state.UnbankedComboCash
+local function onPlayerBusted(player: Player, penaltyOverride: number?)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	local state = playerStates[player.UserId]
+	if not state then
+		return
+	end
+	local now = os.clock()
+	if now - state.LastBustedAt < BUSTED_DEBOUNCE then
+		return
+	end
+	state.LastBustedAt = now
 
-	local bankedBonus = 0
-	if completedChain >= 3 and comboEarned > 0 then
-		local magnetMult = getMagnetMultiplier(player)
-		bankedBonus = math.max(10, math.floor(comboEarned * COMBO_BONUS_RATE * magnetMult))
-		addCash(player, bankedBonus, "ComboBankBonus")
-		addChaosScore(player, bankedBonus * 2)
+	-- Forfeit UnbankedBounty Pot + tiny $100 tow fee (never touches banked savings!)
+	state.UnbankedBounty = 0
+	player:SetAttribute("UnbankedBounty", 0)
+
+	local currentCash = math.max(0, math.floor(tonumber(player:GetAttribute("Cash")) or 0))
+	local confiscated = if type(penaltyOverride) == "number"
+		then math.clamp(math.floor(penaltyOverride), 0, 100)
+		else (if currentCash < 200 then 0 else 100)
+
+	if confiscated > 0 then
+		debitCash(player, confiscated, "BustedTowFee")
 	end
 
 	state.ComboCount = 0
 	state.ComboMultiplier = 1
 	state.ComboTimer = 0
 	state.UnbankedComboCash = 0
-	state.CurrentStreakName = ""
+	state.ComboBasePot = 0
+	state.CurrentStreakName = "BUSTED!"
 	syncComboAttributes(player, state)
-
-	if completedChain >= 2 then
-		ComboCompletedRemote:FireClient(player, {
-			CompletedChain = completedChain,
-			BankedBonusCash = bankedBonus,
-			TotalComboCash = comboEarned + bankedBonus,
-		})
-	end
 end
 
---------------------------------------------------------------------------------
--- Event Handlers: Destruction, Stunts (Air/Drift/Near-Miss), Cop Takedowns
---------------------------------------------------------------------------------
-local function handleDestructionEvent(
-	playerOrPayload: any,
-	objectTypeOrInfo: any,
-	baseCashReward: number?,
-	worldPos: Vector3?,
-	extraMeta: { [string]: any }?
-)
-	local player: Player = playerOrPayload
-	if type(playerOrPayload) == "table" and objectTypeOrInfo == nil then
-		player = playerOrPayload.player or playerOrPayload.Player
-		objectTypeOrInfo = playerOrPayload
-		baseCashReward = tonumber(playerOrPayload.cashEarned or playerOrPayload.CashReward)
-		worldPos = playerOrPayload.position or playerOrPayload.Position
-	end
+local function onPoliceEvaded(player: Player, _prevStars: number?, escapeBonus: number?)
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then
 		return
 	end
-
-	local objectType = "Prop"
-	local baseCash = tonumber(baseCashReward) or 25
-	local pos = if typeof(worldPos) == "Vector3" then worldPos else nil
-	local isChainExplosion = false
-	-- Paced Police Heat per prop:
-	-- Small/medium street props (Crate, Fence, Bench, TrashCan, Mailbox, Cone): 3.5 heat (~28 small props to trigger 1 Star!)
-	-- Streetlights / Hydrants / Bus Stops / Billboards: 5.0 heat
-	-- Gas Pumps / Explosive Barrels: 14.0 heat
-	local heatGenerated = 3.5
-
-	if type(objectTypeOrInfo) == "table" then
-		objectType = tostring(objectTypeOrInfo.Type or objectTypeOrInfo.propType or objectTypeOrInfo.Category or objectTypeOrInfo.Name or "Prop")
-		baseCash = tonumber(objectTypeOrInfo.CashReward or objectTypeOrInfo.cashEarned or objectTypeOrInfo.CoinReward or objectTypeOrInfo.Value) or baseCash
-		if typeof(objectTypeOrInfo.Position) == "Vector3" then
-			pos = objectTypeOrInfo.Position
-		elseif typeof(objectTypeOrInfo.position) == "Vector3" then
-			pos = objectTypeOrInfo.position
-		end
-		isChainExplosion = objectTypeOrInfo.IsExplosion == true or objectTypeOrInfo.isExplosion == true or objectTypeOrInfo.ChainExplosion == true
-	elseif type(objectTypeOrInfo) == "string" then
-		objectType = objectTypeOrInfo
-	elseif typeof(objectTypeOrInfo) == "Instance" then
-		objectType = objectTypeOrInfo:GetAttribute("DestructibleType")
-			or objectTypeOrInfo:GetAttribute("Category")
-			or objectTypeOrInfo.Name
-		baseCash = tonumber(objectTypeOrInfo:GetAttribute("CashReward") or objectTypeOrInfo:GetAttribute("CoinReward")) or baseCash
-		if objectTypeOrInfo:IsA("BasePart") then
-			pos = objectTypeOrInfo.Position
-		elseif objectTypeOrInfo:IsA("Model") and objectTypeOrInfo.PrimaryPart then
-			pos = objectTypeOrInfo.PrimaryPart.Position
-		end
-	end
-
-	if extraMeta and type(extraMeta) == "table" then
-		if extraMeta.IsChainExplosion or extraMeta.IsExplosion then
-			isChainExplosion = true
-		end
-	end
-
-	local upperType = string.upper(objectType)
-	local isJackpotCrate = (upperType == "JACKPOTCRATE") or (string.find(upperType, "JACKPOT") ~= nil)
-	if type(objectTypeOrInfo) == "table" and (objectTypeOrInfo.isJackpotCrate == true or objectTypeOrInfo.IsJackpotCrate == true) then
-		isJackpotCrate = true
-	end
-
-	local isGoldATM = (upperType == "GOLDATM") or (string.find(upperType, "ATM") ~= nil)
-	local isArmoredCashTruck = (upperType == "ARMOREDCASH_TRUCK")
-		or (upperType == "ARMOREDCASHTRUCK")
-		or (string.find(upperType, "ARMORED") ~= nil and string.find(upperType, "TRUCK") ~= nil)
-		or (string.find(upperType, "CASHTRUCK") ~= nil)
-	local isMegaCorpBankVault = (upperType == "MEGACORPBANKVAULT")
-		or (string.find(upperType, "VAULT") ~= nil)
-		or (string.find(upperType, "BANK") ~= nil)
-
-	if string.find(upperType, "LIGHT") or string.find(upperType, "HYDRANT") or string.find(upperType, "BUS") or string.find(upperType, "BILLBOARD") or string.find(upperType, "TOWER") then
-		heatGenerated = 5.0
-	end
-
-	baseCash = math.clamp(math.floor(baseCash), 5, 2500)
-	local baseChaos = baseCash * 3
-
-	local state = playerStates[player.UserId]
-	local nextMult = if state then select(1, computeMultiplierTier(state.ComboCount + 1)) else 1
-	local callout = resolveDestructionCallout(objectType, isChainExplosion, nextMult)
-	local highTierChargeBonus: number? = nil
-
-	if isMegaCorpBankVault then
-		baseCash = math.max(baseCash * 3, 550)
-		baseChaos = math.max(baseChaos * 3, 1650)
-		heatGenerated = 20.0
-		callout = "BANK VAULT HEIST!"
-		highTierChargeBonus = 50
-	elseif isArmoredCashTruck then
-		baseCash = math.max(baseCash * 2, 380)
-		baseChaos = math.max(baseChaos * 2, 1140)
-		heatGenerated = 15.0
-		callout = "ARMORED TRUCK SMASH!"
-		highTierChargeBonus = 40
-	elseif isJackpotCrate then
-		baseCash = math.max(baseCash * 2, 250)
-		baseChaos = math.max(baseChaos * 2, 750)
-		callout = "JACKPOT CRATE 3X!"
-		highTierChargeBonus = 35
-	elseif isGoldATM then
-		baseCash = math.max(baseCash * 2, 200)
-		baseChaos = math.max(baseChaos * 2, 600)
-		heatGenerated = 8.0
-		callout = "GOLD ATM BUST!"
-		highTierChargeBonus = 25
-	elseif callout == "CHAIN EXPLOSION!" then
-		baseCash = math.floor(baseCash * 1.6)
-		baseChaos = math.floor(baseChaos * 1.8)
-		heatGenerated = 14.0
-		advanceCampaignProgress(player, "GasExplosion", 5000)
-	elseif callout == "HYDRO BLAST!" then
-		baseCash = math.floor(baseCash * 1.35)
-		baseChaos = math.floor(baseChaos * 1.4)
-		heatGenerated = 5.0
-		advanceMissionProgress(player, "Hydrants", 1)
-		advanceCampaignProgress(player, "Hydrants", 1)
-	elseif callout == "COP TAKEDOWN!" then
-		baseCash = math.max(baseCash, 150)
-		baseChaos = math.max(baseChaos, 500)
-		heatGenerated = 18.0
-		advanceMissionProgress(player, "CopTakedowns", 1)
-		advanceCampaignProgress(player, "CopTakedowns", 1)
-	end
-
-	local totalDest = (tonumber(player:GetAttribute("TotalDestructions")) or 0) + 1
-	player:SetAttribute("TotalDestructions", totalDest)
-	advanceMissionProgress(player, "PropsCount", 1)
-	advanceCampaignProgress(player, "PropsCount", 1)
-
-	-- If player is in Act 5 and smashes props near the Boss Convoy, deal bonus collateral damage to Goliath!
-	if state and state.CampaignAct == 5 and not state.CampaignCompleted then
-		if pos and activeBossHull and (pos - activeBossHull.Position).Magnitude <= 85 then
-			damageBossConvoy(player, 200)
-		end
-	end
-
-	registerComboAction(player, baseCash, baseChaos, callout, heatGenerated, pos)
-
-	-- Advance Casino Jackpot Fever Charge (+25 to +50 for high-tier targets: GoldATM, JackpotCrate, ArmoredCashTruck, MegaCorpBankVault; +9 to +18 for regular props!)
-	local chargeGain = highTierChargeBonus or math.random(9, 18)
-	if type(objectTypeOrInfo) == "table" and tonumber(objectTypeOrInfo.jackpotChargeGain) then
-		chargeGain = math.max(chargeGain, tonumber(objectTypeOrInfo.jackpotChargeGain) :: number)
-	end
-	addJackpotCharge(player, chargeGain, pos)
-end
-
-local function handleStuntEvent(player: Player, stuntType: string, rawValue: number?, worldPos: Vector3?)
-	if typeof(player) ~= "Instance" or not player:IsA("Player") then
-		return
-	end
-	local kind = string.upper(tostring(stuntType or "STUNT"))
-	local val = math.max(0.1, tonumber(rawValue) or 1.0)
-	local pos = if typeof(worldPos) == "Vector3" then worldPos else nil
-
-	if string.find(kind, "AIR") or string.find(kind, "JUMP") then
-		-- Airtime jump (val = seconds in air or height)
-		local clampedAir = math.clamp(val, 0.4, 12.0)
-		local baseCash = math.floor(35 * clampedAir)
-		local baseChaos = math.floor(120 * clampedAir)
-		registerComboAction(player, baseCash, baseChaos, "MEGA AIR!", 2.5, pos)
-		advanceMissionProgress(player, "DriftScore", baseChaos)
-		advanceMissionProgress(player, "Airtime", math.ceil(clampedAir))
-		advanceCampaignProgress(player, "Stunt", 1)
-	elseif string.find(kind, "DRIFT") then
-		-- Drift score (val = drift duration seconds or drift score points)
-		local normalized = if val > 25 then math.clamp(val / 100, 0.5, 10) else math.clamp(val, 0.5, 10)
-		local baseCash = math.floor(30 * normalized)
-		local baseChaos = math.floor(110 * normalized)
-		registerComboAction(player, baseCash, baseChaos, "DRIFT KING!", 2.0, pos)
-		advanceMissionProgress(player, "DriftScore", baseChaos)
-		advanceCampaignProgress(player, "Stunt", 1)
-	elseif string.find(kind, "NEAR") or string.find(kind, "MISS") then
-		-- High-speed traffic/police near-miss
-		local baseCash = 40
-		local baseChaos = 125
-		registerComboAction(player, baseCash, baseChaos, "NEAR MISS!", 1.5, pos)
-		advanceMissionProgress(player, "DriftScore", baseChaos)
-		advanceCampaignProgress(player, "Stunt", 1)
-	end
-end
-
-local function handlePoliceTakedown(player: Player, unitType: string?, worldPos: Vector3?, customBonusCash: number?)
-	if typeof(player) ~= "Instance" or not player:IsA("Player") then
-		return
-	end
-	local unit = tostring(unitType or "Patrol Cruiser")
-	local baseCash = math.clamp(tonumber(customBonusCash) or 175, 100, 1000)
-	local baseChaos = baseCash * 4
-	local pos = if typeof(worldPos) == "Vector3" then worldPos else nil
-
-	local takedowns = (tonumber(player:GetAttribute("CopTakedowns")) or 0) + 1
-	player:SetAttribute("CopTakedowns", takedowns)
-
-	advanceMissionProgress(player, "CopTakedowns", 1)
-	advanceCampaignProgress(player, "CopTakedowns", 1)
-	registerComboAction(player, baseCash, baseChaos, "COP TAKEDOWN!", 18, pos)
-
-	-- Persist milestone update
-	UpdatePlayerDataBindable:Fire(player, {
-		CopTakedowns = takedowns,
-	})
-	local _ = unit
+	bankHeatBountyPot(player, "Outran Ironhaven Patrol", escapeBonus or 120)
 end
 
 --------------------------------------------------------------------------------
--- Wire BindableEvents & RemoteEvents
+-- Wire Single Authoritative Bindables, Pit-Stop Banking & Validated Stunt Remote
 --------------------------------------------------------------------------------
-DestructionBindable.Event:Connect(handleDestructionEvent)
-OnObjectDestroyedBindable.Event:Connect(handleDestructionEvent)
-FolderDestructionBindable.Event:Connect(handleDestructionEvent)
-
-local serverEventsAlt = ensureFolder(ServerStorage, "ServerEvents")
-local altDestructionBindable = ensureBindableEvent(serverEventsAlt, "DestructionOccurred")
-altDestructionBindable.Event:Connect(handleDestructionEvent)
-
-StuntBindable.Event:Connect(handleStuntEvent)
-FolderStuntBindable.Event:Connect(handleStuntEvent)
-
+VerifiedDestructionBindable.Event:Connect(handleVerifiedDestruction)
+StuntBindable.Event:Connect(handleVerifiedStunt)
 PoliceTakedownBindable.Event:Connect(handlePoliceTakedown)
-FolderPoliceTakedownBindable.Event:Connect(handlePoliceTakedown)
+PlayerBustedBindable.Event:Connect(onPlayerBusted)
+PoliceEvadedBindable.Event:Connect(onPoliceEvaded)
 
-AddCashBindable.Event:Connect(function(player: Player, amount: number, reason: string?)
+MechanicTriggeredBindable.Event:Connect(function(player: any)
 	if typeof(player) == "Instance" and player:IsA("Player") then
-		addCash(player, tonumber(amount) or 0, reason)
+		bankHeatBountyPot(player, "Pit-Stop Repair Arch", 0)
 	end
 end)
-FolderAddCashBindable.Event:Connect(function(player: Player, amount: number, reason: string?)
+
+SpeedShopTriggeredBindable.Event:Connect(function(player: any)
 	if typeof(player) == "Instance" and player:IsA("Player") then
-		addCash(player, tonumber(amount) or 0, reason)
+		bankHeatBountyPot(player, "Garage Pit-Stop Pad", 0)
 	end
 end)
+
+local function onBankHeatBountySignal(player: any, reason: any)
+	if typeof(player) == "Instance" and player:IsA("Player") then
+		local label = if type(reason) == "string" and reason ~= "" then reason else "Pit-Stop Arch"
+		bankHeatBountyPot(player, label, 0)
+	end
+end
+BankHeatBountyBindable.Event:Connect(onBankHeatBountySignal)
+FolderBankHeatBountyBindable.Event:Connect(onBankHeatBountySignal)
+LegacyBankHeatBountyBindable.Event:Connect(onBankHeatBountySignal)
+
+local lastAddCashToken: { [Player]: number } = {}
+local function handleExternalAddCash(player: Player, amount: number, reason: string?)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") then
+		return
+	end
+	local now = os.clock()
+	if lastAddCashToken[player] and (now - lastAddCashToken[player]) < 0.005 then
+		return
+	end
+	lastAddCashToken[player] = now
+	addCash(player, tonumber(amount) or 0, reason)
+end
+
+AddCashBindable.Event:Connect(handleExternalAddCash)
+FolderAddCashBindable.Event:Connect(handleExternalAddCash)
 
 SpendCashFunction.OnInvoke = function(player: Player, amount: number, reason: string?): boolean
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then
@@ -1522,90 +1730,59 @@ SpendCashFunction.OnInvoke = function(player: Player, amount: number, reason: st
 	return debitCash(player, tonumber(amount) or 0, reason)
 end
 
--- Handle "BUSTED!" penalty from PoliceHeatService:
--- Confiscates a small % of unbanked combo cash (plus a small capped fine if no combo is active)
-local function onPlayerBusted(player: Player, penaltyOverride: number?)
-	if typeof(player) ~= "Instance" or not player:IsA("Player") then
-		return
-	end
-	local state = playerStates[player.UserId]
-	local confiscated = 0
-
-	if state then
-		if state.UnbankedComboCash > 0 then
-			-- Confiscate 30% of unbanked combo cash
-			confiscated = math.max(10, math.floor(state.UnbankedComboCash * 0.30))
-		else
-			-- Small 8% wallet fine capped at $150
-			local currentCash = tonumber(player:GetAttribute("Cash")) or 0
-			confiscated = math.min(150, math.floor(currentCash * 0.08))
-		end
-
-		if type(penaltyOverride) == "number" and penaltyOverride > 0 then
-			confiscated = math.floor(penaltyOverride)
-		end
-
-		if confiscated > 0 then
-			debitCash(player, confiscated, "BustedPenalty")
-		end
-
-		-- Reset active combo without banking bonus
-		state.ComboCount = 0
-		state.ComboMultiplier = 1
-		state.ComboTimer = 0
-		state.UnbankedComboCash = 0
-		state.CurrentStreakName = "BUSTED!"
-		syncComboAttributes(player, state)
-	end
-end
-
-PlayerBustedBindable.Event:Connect(onPlayerBusted)
-FolderPlayerBustedBindable.Event:Connect(onPlayerBusted)
-
--- Client Remote listeners (with basic rate limiting & validation)
-local function onClientDestructionReport(player: Player, objectTypeOrInfo: any, baseCash: any, worldPos: any, extraMeta: any)
+ReportStuntRemote.OnServerEvent:Connect(function(player: Player, stuntType: any, value: any, _worldPos: any)
 	local state = playerStates[player.UserId]
 	if not state then
 		return
 	end
-	local now = os.clock()
-	if now - state.LastClientReportAt < REMOTE_RATE_LIMIT then
+	if os.clock() - state.LastStuntAt < STUNT_COOLDOWN then
 		return
 	end
-	state.LastClientReportAt = now
-	local clampedCash = math.clamp(tonumber(baseCash) or 25, 5, 400)
-	handleDestructionEvent(player, objectTypeOrInfo, clampedCash, worldPos, extraMeta)
-end
-
-ReportDestructionRemote.OnServerEvent:Connect(onClientDestructionReport)
-RootDestructionRemote.OnServerEvent:Connect(onClientDestructionReport)
-
-local function onClientStuntReport(player: Player, stuntType: any, value: any, worldPos: any)
-	local state = playerStates[player.UserId]
-	if not state then
+	local chassis, vehModel = getOccupiedPlayerVehicleChassis(player)
+	if not chassis or not vehModel then
 		return
 	end
-	local now = os.clock()
-	if now - state.LastClientReportAt < REMOTE_RATE_LIMIT then
+	local ownerId = tonumber(vehModel:GetAttribute("OwnerUserId"))
+	if ownerId and ownerId > 0 and ownerId ~= player.UserId then
 		return
 	end
-	state.LastClientReportAt = now
-	handleStuntEvent(player, tostring(stuntType or "Jump"), tonumber(value) or 1, worldPos)
-end
-
-ReportStuntRemote.OnServerEvent:Connect(onClientStuntReport)
-RootStuntRemote.OnServerEvent:Connect(onClientStuntReport)
-
-SkipMissionRemote.OnServerEvent:Connect(function(player: Player)
-	local state = playerStates[player.UserId]
-	if not state then
+	local measuredSpeed = math.max(
+		chassis.AssemblyLinearVelocity.Magnitude,
+		math.abs(tonumber(player:GetAttribute("VehicleSpeed")) or 0)
+	)
+	if measuredSpeed < 22.0 then
 		return
 	end
-	startMission(player, state, state.MissionIndex + 1)
+	local clampedVal = math.clamp(tonumber(value) or 1.0, 0.5, 3.0)
+	handleVerifiedStunt(player, tostring(stuntType or "Jump"), clampedVal, chassis.Position)
 end)
 
 --------------------------------------------------------------------------------
--- Player Lifecycle & HeatLevel Leaderstat Mirroring
+-- Cached Pit-Stop / GaragePad Positions (for instant drive-through Bounty Banking)
+--------------------------------------------------------------------------------
+local cachedGaragePadPositions: { Vector3 } = {}
+
+local function refreshGaragePadPositions()
+	local list: { Vector3 } = {}
+	for _, tag in ipairs({ "GaragePad", "SpeedShopPad", "MechanicSpot" }) do
+		for _, inst in ipairs(CollectionService:GetTagged(tag)) do
+			if inst:IsA("BasePart") then
+				table.insert(list, inst.Position)
+			elseif inst:IsA("Model") then
+				table.insert(list, inst:GetPivot().Position)
+			end
+		end
+	end
+	cachedGaragePadPositions = list
+end
+refreshGaragePadPositions()
+CollectionService:GetInstanceAddedSignal("GaragePad"):Connect(function()
+	task.defer(refreshGaragePadPositions)
+end)
+task.delay(5.0, refreshGaragePadPositions)
+
+--------------------------------------------------------------------------------
+-- Player Lifecycle
 --------------------------------------------------------------------------------
 local function onPlayerAdded(player: Player)
 	local ls = ensurePlayerSetup(player)
@@ -1614,26 +1791,24 @@ local function onPlayerAdded(player: Player)
 		ComboMultiplier = 1,
 		ComboTimer = 0,
 		UnbankedComboCash = 0,
+		ComboBasePot = 0,
 		CurrentStreakName = "",
-		JackpotCharge = tonumber(player:GetAttribute("JackpotCharge")) or 0,
-		JackpotSpinsCount = tonumber(player:GetAttribute("JackpotSpinsCount")) or 0,
-		GoldenFrenzyRemaining = 0,
-		CampaignAct = 1,
-		CampaignProgress = 0,
-		CampaignCompleted = false,
-		MissionIndex = 1,
-		MissionProgress = 0,
-		MissionTimeRemaining = LIVE_CHAOS_MISSIONS[1].Duration,
-		MissionIntermission = 0,
-		HeatSurvivalAccumulator = 0,
-		LastClientReportAt = 0,
+		UnbankedBounty = 0,
+		OverdriveCharge = 0,
+		OverdriveActive = false,
+		OverdriveRemaining = 0,
+		SmashesUntilLootDrop = math.random(8, 11),
+		LastCritCalloutAt = 0,
+		LastStuntAt = 0,
+		LastTakedownAt = 0,
+		LastBustedAt = 0,
 		LastBossHitAt = 0,
+		LastBountyBankAt = 0,
 	}
 	playerStates[player.UserId] = state
-	syncCampaignAttributesToPlayer(player, state)
 	updateNextVehicleUnlockAttributes(player)
 
-	for _, attrName in ipairs({ "Cash", "Level", "EquippedVehicle", "SelectedVehicle", "OwnedVehicles", "UnlockedVehicles" }) do
+	for _, attrName in ipairs({ "Cash", "Level", "EquippedVehicle", "SelectedVehicle", "OwnedVehicles", "UnlockedVehicles", "DataLoaded" }) do
 		player:GetAttributeChangedSignal(attrName):Connect(function()
 			updateNextVehicleUnlockAttributes(player)
 		end)
@@ -1642,31 +1817,39 @@ local function onPlayerAdded(player: Player)
 		player:GetAttributeChangedSignal("Unlocked_" .. milestone.Id):Connect(function()
 			updateNextVehicleUnlockAttributes(player)
 		end)
-		player:GetAttributeChangedSignal("Owned_" .. milestone.Id):Connect(function()
-			updateNextVehicleUnlockAttributes(player)
-		end)
 	end
 
-	-- Mirror HeatStars attribute to leaderstats.HeatLevel automatically
+	-- Instant Heat Bounty Banking whenever player drives onto ANY GaragePad / Pit-Stop Arch!
+	player:GetAttributeChangedSignal("OnGaragePad"):Connect(function()
+		if player:GetAttribute("OnGaragePad") == true then
+			bankHeatBountyPot(player, "Pit-Stop Garage Pad", 0)
+		end
+	end)
+
 	player:GetAttributeChangedSignal("HeatStars"):Connect(function()
 		local stars = math.clamp(math.floor(tonumber(player:GetAttribute("HeatStars")) or 0), 0, 5)
 		local heatVal = ls:FindFirstChild("HeatLevel") :: IntValue?
 		if heatVal then
 			heatVal.Value = stars
 		end
-	end)
-
-	-- Start first Live Chaos Mission / Campaign Act shortly after join
-	task.delay(1.5, function()
-		if player.Parent and playerStates[player.UserId] == state then
-			syncCampaignAttributesToPlayer(player, state)
-			startMission(player, state, 1)
+		-- Safety net: if WantedLevel drops to 0 while not busted and UnbankedBounty > 0, bank it!
+		if stars == 0 and player:GetAttribute("IsBusted") ~= true then
+			local curState = playerStates[player.UserId]
+			if curState and curState.UnbankedBounty > 0 then
+				task.defer(function()
+					if player.Parent and player:GetAttribute("IsBusted") ~= true then
+						bankHeatBountyPot(player, "Outran Ironhaven Patrol", 0)
+					end
+				end)
+			end
 		end
 	end)
 end
 
 local function onPlayerRemoving(player: Player)
 	playerStates[player.UserId] = nil
+	lastAddCashToken[player] = nil
+	bossContributors[player.UserId] = nil
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
@@ -1676,103 +1859,236 @@ Players.PlayerAdded:Connect(onPlayerAdded)
 Players.PlayerRemoving:Connect(onPlayerRemoving)
 
 --------------------------------------------------------------------------------
--- Main Heartbeat Loop: Dynamic Combo Timer & Live Chaos Mission Cycling
+-- Main Heartbeat Loop: Combo Timer, Overdrive, Mystery Loot Drops & Boss Patrol
 --------------------------------------------------------------------------------
-local missionSyncAccumulator = 0
+local overdriveBroadcastAccum = 0
+local lootSpinClock = 0
 
 RunService.Heartbeat:Connect(function(dt: number)
-	missionSyncAccumulator += dt
-	local shouldBroadcastMission = missionSyncAccumulator >= 1.0
-	if shouldBroadcastMission then
-		missionSyncAccumulator = 0
+	overdriveBroadcastAccum += dt
+	lootSpinClock += dt
+	local tickHalfSec = overdriveBroadcastAccum >= 0.5
+	if tickHalfSec then
+		overdriveBroadcastAccum = 0
 	end
 
-	-- Update Act 5 Boss Goliath Convoy patrol along Grand Central Avenue ((-140 <-> 140)) & check player ramming
-	if activeBossHull and activeBossHull.Parent and activeBossHealth > 0 then
-		bossPatrolPhase += dt * 0.45
-		local zPos = math.sin(bossPatrolPhase) * 140
-		local dirZ = math.cos(bossPatrolPhase)
-		local yaw = if dirZ >= 0 then math.pi else 0
-		activeBossHull.CFrame = CFrame.new(0, 3.8, zPos) * CFrame.Angles(0, yaw, 0)
+	local now = os.clock()
 
-		for _, plr in ipairs(Players:GetPlayers()) do
-			local st = playerStates[plr.UserId]
-			if st and st.CampaignAct == 5 and not st.CampaignCompleted then
-				plr:SetAttribute("BossPosition", activeBossHull.Position)
-				local char = plr.Character
-				local hum = char and char:FindFirstChildOfClass("Humanoid")
-				local refPart: BasePart? = if hum and hum.SeatPart then hum.SeatPart else (char and char:FindFirstChild("HumanoidRootPart") :: BasePart?)
-				if refPart then
-					local dist = (refPart.Position - activeBossHull.Position).Magnitude
-					local spd = refPart.AssemblyLinearVelocity.Magnitude
-					if dist <= 22.0 and spd >= 24.0 then
-						damageBossConvoy(plr, math.clamp(spd * 4.0, 220, 350))
+	-- 1. Spin, Magnetize & Pickup Physical Mystery Supply Drops (`Workspace.IronhavenLootDrops`)
+	if #activeLootDrops > 0 then
+		for i = #activeLootDrops, 1, -1 do
+			local drop = activeLootDrops[i]
+			if drop.Claimed or not drop.Model.Parent or not drop.Core.Parent or (now - drop.SpawnedAt >= LOOT_DROP_LIFETIME) then
+				if drop.Model and drop.Model.Parent then
+					drop.Model:Destroy()
+				end
+				table.remove(activeLootDrops, i)
+				continue
+			end
+
+			local bestPlayer: Player? = nil
+			local bestPos: Vector3? = nil
+			local bestVeh: Model? = nil
+			local bestDist = math.huge
+			local pullTowardPos: Vector3? = nil
+
+			for _, plr in ipairs(Players:GetPlayers()) do
+				local chassis, vehModel = getOccupiedPlayerVehicleChassis(plr)
+				local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local pPos = if chassis then chassis.Position elseif hrp then hrp.Position else nil
+				if pPos then
+					local d = (pPos - drop.Core.Position).Magnitude
+					local hasMagnet = hasLootMagnetPulse(plr)
+					if d <= LOOT_BASE_PICKUP_RADIUS and d < bestDist then
+						bestDist = d
+						bestPlayer = plr
+						bestPos = pPos
+						bestVeh = vehModel
+					elseif hasMagnet and d <= LOOT_MAGNET_PULL_RADIUS then
+						pullTowardPos = pPos
+						if d <= 16.5 and d < bestDist then
+							bestDist = d
+							bestPlayer = plr
+							bestPos = pPos
+							bestVeh = vehModel
+						end
 					end
 				end
+			end
+
+			if bestPlayer and bestPos then
+				drop.Claimed = true
+				local claimPos = drop.Core.Position
+				if drop.Model.Parent then
+					drop.Model:Destroy()
+				end
+				table.remove(activeLootDrops, i)
+				grantMysteryLootRoll(bestPlayer, claimPos, bestVeh)
+			elseif pullTowardPos then
+				-- Smooth magnetic pull into bumper when player owns `LootMagnetPulse`!
+				local nextPos = drop.Core.Position:Lerp(pullTowardPos + Vector3.new(0, 1.5, 0), math.min(1, dt * 9.5))
+				drop.BasePos = nextPos
+				drop.Core.CFrame = CFrame.new(nextPos) * CFrame.Angles(0, lootSpinClock * 4.5, 0)
+			else
+				local bob = math.sin(lootSpinClock * 3.2 + i) * 0.45
+				drop.Core.CFrame = CFrame.new(drop.BasePos + Vector3.new(0, bob, 0))
+					* CFrame.Angles(0, lootSpinClock * 2.6 + i, math.rad(12))
 			end
 		end
 	end
 
+	-- 2. Patrol Avenue Goliath Boss & reveal health bar ONLY within 75 studs or when damaged
+	if activeBossHull and activeBossHull.Parent and activeBossHealth > 0 then
+		bossPatrolPhase += dt * 0.42
+		local zPos = BOSS_PATROL_CENTER_Z + math.sin(bossPatrolPhase) * BOSS_PATROL_SPAN_Z
+		local dirZ = math.cos(bossPatrolPhase)
+		local yaw = if dirZ >= 0 then math.pi else 0
+		activeBossHull.CFrame = CFrame.new(0, 3.8, zPos) * CFrame.Angles(0, yaw, 0)
+
+		local anyNearBoss = activeBossHealth < BOSS_MAX_HEALTH
+		for _, plr in ipairs(Players:GetPlayers()) do
+			local chassis = getOccupiedPlayerVehicleChassis(plr)
+			if chassis then
+				local dist = (chassis.Position - activeBossHull.Position).Magnitude
+				if dist <= 75.0 then
+					anyNearBoss = true
+				end
+				local spd = math.max(chassis.AssemblyLinearVelocity.Magnitude, tonumber(plr:GetAttribute("VehicleSpeed")) or 0)
+				if dist <= 22.0 and spd >= 22.0 then
+					damageStadiumBoss(plr, math.clamp(spd * 3.6, 180, 340))
+				end
+			end
+		end
+		if activeBossBillboard then
+			activeBossBillboard.Enabled = anyNearBoss
+		end
+	end
+
+	-- 3. Per-player Combo Timer, Overdrive Countdown & Pit-Stop Pad Proximity Check
 	for _, player in ipairs(Players:GetPlayers()) do
 		local state = playerStates[player.UserId]
 		if not state then
 			continue
 		end
 
-		-- 1. Tick dynamic 4.5s Chaos Combo timer
 		if state.ComboCount > 0 and state.ComboTimer > 0 then
+			local window = getComboWindowForPlayer(player)
 			state.ComboTimer = math.max(0, state.ComboTimer - dt)
 			player:SetAttribute("ComboTimer", tonumber(string.format("%.2f", state.ComboTimer)))
-			player:SetAttribute("ComboTimerRatio", math.clamp(state.ComboTimer / COMBO_BASE_WINDOW, 0, 1))
+			player:SetAttribute("ComboTimerRatio", math.clamp(state.ComboTimer / math.max(1, window), 0, 1))
 
 			if state.ComboTimer <= 0 then
 				finishAndBankCombo(player, state)
 			end
 		end
 
-		-- 1B. Tick 30s Golden 3X Frenzy Jackpot buff
-		if state.GoldenFrenzyRemaining > 0 then
-			state.GoldenFrenzyRemaining = math.max(0, state.GoldenFrenzyRemaining - dt)
-			if state.GoldenFrenzyRemaining <= 0 then
-				player:SetAttribute("Golden3xFrenzyActive", false)
-				player:SetAttribute("Golden3xFrenzyRemaining", 0)
-			elseif shouldBroadcastMission then
-				player:SetAttribute("Golden3xFrenzyRemaining", math.ceil(state.GoldenFrenzyRemaining))
+		if state.OverdriveActive then
+			state.OverdriveRemaining = math.max(0, state.OverdriveRemaining - dt)
+			if state.OverdriveRemaining <= 0 then
+				state.OverdriveActive = false
+				state.OverdriveRemaining = 0
+				player:SetAttribute("OverdriveActive", false)
+				player:SetAttribute("OverdriveRemaining", 0)
+				OverdriveStateChangedRemote:FireClient(player, {
+					Active = false,
+					Remaining = 0,
+					Charge = state.OverdriveCharge,
+					Multiplier = 1.0,
+				})
+			elseif tickHalfSec then
+				player:SetAttribute("OverdriveRemaining", tonumber(string.format("%.1f", state.OverdriveRemaining)))
 			end
 		end
 
-		-- 2. Tick Live Chaos Mission / Timed Challenge
-		if state.MissionIntermission > 0 then
-			state.MissionIntermission = math.max(0, state.MissionIntermission - dt)
-			if state.MissionIntermission <= 0 then
-				startMission(player, state, state.MissionIndex + 1)
-			end
-		elseif state.MissionTimeRemaining > 0 then
-			state.MissionTimeRemaining = math.max(0, state.MissionTimeRemaining - dt)
-
-			-- Check "Survive 3-Star Heat for 45s!" mission type
-			local def = getActiveMissionDef(state)
-			if def.Kind == "SurviveHeat" then
-				local reqStars = def.RequiredHeatStars or 3
-				local currentStars = tonumber(player:GetAttribute("HeatStars")) or 0
-				local isBusted = player:GetAttribute("IsBusted") == true
-				if currentStars >= reqStars and not isBusted then
-					state.HeatSurvivalAccumulator += dt
-					if state.HeatSurvivalAccumulator >= 1.0 then
-						local wholeSeconds = math.floor(state.HeatSurvivalAccumulator)
-						state.HeatSurvivalAccumulator -= wholeSeconds
-						advanceMissionProgress(player, "SurviveHeat", wholeSeconds)
+		-- Check Pit-Stop / GaragePad proximity every 0.5s when player carries UnbankedBounty > 0
+		if tickHalfSec and state.UnbankedBounty > 0 and #cachedGaragePadPositions > 0 then
+			local chassis = getOccupiedPlayerVehicleChassis(player)
+			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+			local pPos = if chassis then chassis.Position elseif hrp then hrp.Position else nil
+			if pPos then
+				for _, padPos in ipairs(cachedGaragePadPositions) do
+					if (Vector3.new(pPos.X, 0, pPos.Z) - Vector3.new(padPos.X, 0, padPos.Z)).Magnitude <= 23.0 then
+						bankHeatBountyPot(player, "Pit-Stop Repair Arch", 0)
+						break
 					end
 				end
-			end
-
-			if state.MissionTimeRemaining <= 0 and state.MissionIntermission <= 0 then
-				-- Mission timer expired; rotate to next mission after short intermission
-				state.MissionIntermission = MISSION_INTERMISSION * 0.65
-				syncMissionToPlayer(player, state, "Expired")
-			elseif shouldBroadcastMission then
-				player:SetAttribute("MissionTimeRemaining", math.max(0, math.ceil(state.MissionTimeRemaining)))
 			end
 		end
 	end
 end)
+
+-- Also spawn physical Alien Energy Core field drops periodically on weapon Alien defeats!
+local hookedAlienDropBindables: { [Instance]: boolean } = {}
+local function tryHookAlienDropBindable(inst: Instance?)
+	if not inst or not inst:IsA("BindableEvent") or hookedAlienDropBindables[inst] then
+		return
+	end
+	if inst.Name ~= "AlienWeaponDamageBindable" then
+		return
+	end
+	hookedAlienDropBindables[inst] = true
+	inst.Event:Connect(function(arg1: any, arg2: any, _arg3: any, arg4: any)
+		local player: Player? = nil
+		local isKill = false
+		local dropPos: Vector3? = nil
+
+		if typeof(arg1) == "Instance" and arg1:IsA("Player") then
+			player = arg1
+			if arg4 == true then
+				isKill = true
+			elseif typeof(arg2) == "Instance" then
+				local remHp = tonumber(arg2:GetAttribute("HP") or arg2:GetAttribute("Health"))
+				if arg2:GetAttribute("Destroyed") == true or arg2:GetAttribute("Dead") == true or (remHp ~= nil and remHp <= 0) then
+					isKill = true
+				end
+			end
+			if typeof(arg2) == "Instance" then
+				if arg2:IsA("Model") then
+					dropPos = arg2:GetPivot().Position
+				elseif arg2:IsA("BasePart") then
+					dropPos = arg2.Position
+				end
+			end
+		elseif type(arg1) == "table" then
+			local p = arg1.Player or arg1.player
+			if typeof(p) == "Instance" and p:IsA("Player") then
+				player = p
+			end
+			if
+				arg1.Killed == true
+				or arg1.killed == true
+				or arg1.IsKill == true
+				or arg1.Defeated == true
+				or arg1.Destroyed == true
+				or (tonumber(arg1.RemainingHP or arg1.HP) ~= nil and (tonumber(arg1.RemainingHP or arg1.HP) :: number) <= 0)
+			then
+				isKill = true
+			end
+			if typeof(arg1.Position) == "Vector3" then
+				dropPos = arg1.Position
+			elseif typeof(arg1.position) == "Vector3" then
+				dropPos = arg1.position
+			elseif typeof(arg1.Target) == "Instance" and arg1.Target:IsA("Model") then
+				dropPos = arg1.Target:GetPivot().Position
+			end
+		end
+
+		if player and isKill and dropPos then
+			local st = playerStates[player.UserId]
+			if st then
+				st.SmashesUntilLootDrop -= 2
+				if st.SmashesUntilLootDrop <= 0 then
+					st.SmashesUntilLootDrop = math.random(8, 12)
+					spawnMysteryLootDrop(dropPos, false)
+				end
+			end
+		end
+	end)
+end
+
+tryHookAlienDropBindable(ServerStorage:FindFirstChild("AlienWeaponDamageBindable"))
+tryHookAlienDropBindable(serverEventsFolder:FindFirstChild("AlienWeaponDamageBindable"))
+ServerStorage.ChildAdded:Connect(tryHookAlienDropBindable)
+serverEventsFolder.ChildAdded:Connect(tryHookAlienDropBindable)
+
+print("[ChaosAndEconomyService] Ready: Wave 11 Calibrated Economy, Alien_EnergyCorePickup Field Drops (Coins + +2 Cores + Shield Recharge), 2x Golden Overdrive.")

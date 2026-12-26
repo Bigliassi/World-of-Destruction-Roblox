@@ -3,7 +3,7 @@
 	Remotes.luau
 	Auto-creates (on Server) or fetches (on Client) the `Remotes` folder in
 	`ReplicatedStorage` with all RemoteEvent and RemoteFunction instances needed
-	across World of Destruction v1.0.
+	across World of Destruction (Ironhaven Edition v1.0).
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -18,7 +18,7 @@ export type RemoteSpec = {
 }
 
 local REMOTE_SPECS: { RemoteSpec } = {
-	-- Core Combat, Destruction & Combo Remotes
+	-- Core Combat, Destruction, Combo, Server Events & Deterministic Overdrive Remotes
 	{ Name = "DamageDealt", ClassName = "RemoteEvent" },
 	{ Name = "DestructionOccurred", ClassName = "RemoteEvent" },
 	{ Name = "ReportDestruction", ClassName = "RemoteEvent" },
@@ -27,11 +27,15 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	{ Name = "StuntJumpTriggered", ClassName = "RemoteEvent" },
 	{ Name = "ComboUpdated", ClassName = "RemoteEvent" },
 	{ Name = "ComboCompleted", ClassName = "RemoteEvent" },
+	{ Name = "OverdriveStateChanged", ClassName = "RemoteEvent" },
+	{ Name = "ServerEventUpdate", ClassName = "RemoteEvent" },
+	{ Name = "SpawnCoinBurstFX", ClassName = "RemoteEvent" },
 	{ Name = "StyleCallout", ClassName = "RemoteEvent" },
 	{ Name = "WalletUpdated", ClassName = "RemoteEvent" },
 	{ Name = "MissionUpdate", ClassName = "RemoteEvent" },
 	{ Name = "SelectMission", ClassName = "RemoteEvent" },
 	{ Name = "TeleportToMission", ClassName = "RemoteEvent" },
+	{ Name = "TeleportToPlayer", ClassName = "RemoteEvent" },
 	{ Name = "MissionStateUpdated", ClassName = "RemoteEvent" },
 	{ Name = "CampaignUpdate", ClassName = "RemoteEvent" },
 	{ Name = "BossUpdate", ClassName = "RemoteEvent" },
@@ -41,7 +45,14 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	{ Name = "Notification", ClassName = "RemoteEvent" },
 	{ Name = "ExplosionEffect", ClassName = "RemoteEvent" },
 
-	-- Police & Wanted Heat Remotes
+	-- Atmosphere & Cold Overcast Weather Preset Selection
+	{ Name = "SelectWeatherPreset", ClassName = "RemoteEvent" },
+
+	-- Demolition Gadgets ([Q] Active & Passive Mods)
+	{ Name = "PurchaseOrEquipGadget", ClassName = "RemoteFunction" },
+	{ Name = "ActivateGadget", ClassName = "RemoteEvent" },
+
+	-- Patrol & Wanted Heat Remotes
 	{ Name = "HeatUpdated", ClassName = "RemoteEvent" },
 	{ Name = "HeatUpdate", ClassName = "RemoteEvent" },
 	{ Name = "PoliceAlert", ClassName = "RemoteEvent" },
@@ -63,7 +74,7 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	{ Name = "VehicleVFX", ClassName = "RemoteEvent" },
 	{ Name = "ToggleHeadlights", ClassName = "RemoteEvent" },
 
-	-- Speed Shop, Garage & Profile Persistence Remotes
+	-- Garage, Upgrades, Gadgets, Car Customization & Profile Persistence Remotes
 	{ Name = "OpenSpeedShop", ClassName = "RemoteEvent" },
 	{ Name = "SpeedShopToggle", ClassName = "RemoteEvent" },
 	{ Name = "GarageAction", ClassName = "RemoteEvent" },
@@ -72,8 +83,11 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	{ Name = "UpgradeVehicle", ClassName = "RemoteEvent" },
 	{ Name = "UnlockVehicle", ClassName = "RemoteEvent" },
 	{ Name = "PurchaseVehicle", ClassName = "RemoteEvent" },
+	{ Name = "QuickUnlockNextVehicle", ClassName = "RemoteFunction" },
 	{ Name = "EquipVehicle", ClassName = "RemoteEvent" },
 	{ Name = "SelectVehicle", ClassName = "RemoteEvent" },
+	{ Name = "SelectPaint", ClassName = "RemoteEvent" },
+	{ Name = "CustomizeVehicle", ClassName = "RemoteFunction" },
 	{ Name = "GarageNotification", ClassName = "RemoteEvent" },
 	{ Name = "ProfileSync", ClassName = "RemoteEvent" },
 	{ Name = "PurchaseUpgrade", ClassName = "RemoteFunction" },
@@ -96,14 +110,53 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	{ Name = "AvatarUpdated", ClassName = "RemoteEvent" },
 	{ Name = "OpenAvatarEditor", ClassName = "RemoteEvent" },
 
-	-- Viral Retention, Playtime Gifts & Rebirth Remotes
+	-- Legacy Retention Remotes (kept registered for backward compatibility)
 	{ Name = "ClaimPlaytimeGift", ClassName = "RemoteFunction" },
 	{ Name = "RequestRebirth", ClassName = "RemoteFunction" },
+
+	-- First-Session Onboarding Tutorial (client <-> OnboardingTutorialService)
+	{ Name = "TutorialEvent", ClassName = "RemoteEvent" },
+
+	-- Wave 11 Alien Invasion Defense: Weapons, Safe Shelters, 4-Player Lobby & Story Movies
+	{ Name = "FirePlayerWeapon", ClassName = "RemoteEvent" },
+	{ Name = "WeaponFXBroadcast", ClassName = "RemoteEvent" },
+	{ Name = "PurchaseOrEquipWeapon", ClassName = "RemoteFunction" },
+	{ Name = "GetWeaponLoadout", ClassName = "RemoteFunction" },
+	{ Name = "AlienWaveStateUpdated", ClassName = "RemoteEvent" },
+	{ Name = "ShelterStatusUpdated", ClassName = "RemoteEvent" },
+	{ Name = "PlayStoryMovie", ClassName = "RemoteEvent" },
+
+	-- Wave 16 Dynamic District Side Missions & Versioned Opening Cinema Persistence
+	{ Name = "SideMissionUpdated", ClassName = "RemoteEvent" },
+	{ Name = "MarkIntroCinemaSeen", ClassName = "RemoteEvent" },
+
+	-- Wave 18 Tactical Armor Vests, Connected Side-Story Chronicles & Milestones/Awards/Prizes System
+	{ Name = "PurchaseOrEquipArmorVest", ClassName = "RemoteFunction" },
+	{ Name = "GetMilestonesAndAwards", ClassName = "RemoteFunction" },
+	{ Name = "ClaimMilestonePrize", ClassName = "RemoteFunction" },
+	{ Name = "MilestoneUnlocked", ClassName = "RemoteEvent" },
+	{ Name = "SideStoryStateUpdated", ClassName = "RemoteEvent" },
+	{ Name = "SelectSideStoryArc", ClassName = "RemoteEvent" },
+
+	-- Public Release In-Game Player Feedback & Beta Survey System
+	{ Name = "SubmitPlayerFeedback", ClassName = "RemoteFunction" },
+
+	-- 3D 4-Player Squad Matchmaking Booths & Walk-Up Command Lobby Remotes
+	{ Name = "SquadDeployNow", ClassName = "RemoteEvent" },
+	{ Name = "ReturnToCommandLobby", ClassName = "RemoteEvent" },
 }
 
 local SPEC_BY_NAME: { [string]: RemoteSpec } = {}
 for _, spec in ipairs(REMOTE_SPECS) do
 	SPEC_BY_NAME[spec.Name] = spec
+end
+
+local warnedUnregistered: { [string]: boolean } = {}
+local function warnIfUnregistered(key: string)
+	if not SPEC_BY_NAME[key] and not warnedUnregistered[key] then
+		warnedUnregistered[key] = true
+		warn("[Remotes] Unregistered remote requested: " .. tostring(key))
+	end
 end
 
 local Remotes = {}
@@ -166,7 +219,6 @@ local function ensureRemote(name: string, className: ("RemoteEvent" | "RemoteFun
 
 	if IS_SERVER then
 		local inst = Instance.new(targetClass)
-		local _ = inst
 		inst.Name = name
 		inst.Parent = folder
 		return inst
@@ -188,17 +240,20 @@ end
 
 function Remotes.Get(arg1: any, arg2: any): any
 	local name = normalizeName(arg1, arg2)
+	warnIfUnregistered(name)
 	return ensureRemote(name, nil)
 end
 
 function Remotes.GetEvent(arg1: any, arg2: any): RemoteEvent
 	local name = normalizeName(arg1, arg2)
+	warnIfUnregistered(name)
 	local inst = ensureRemote(name, "RemoteEvent")
 	return inst :: RemoteEvent
 end
 
 function Remotes.GetFunction(arg1: any, arg2: any): RemoteFunction
 	local name = normalizeName(arg1, arg2)
+	warnIfUnregistered(name)
 	local inst = ensureRemote(name, "RemoteFunction")
 	return inst :: RemoteFunction
 end
@@ -223,10 +278,11 @@ end
 -- Auto-initialize on require so scripts can immediately access `Remotes.DamageDealt`, etc.
 Remotes.Init()
 
--- Dynamic fallback lookup so `Remotes.<AnyCustomRemote>` resolves from ReplicatedStorage.Remotes
+-- Dynamic fallback lookup: logs an explicit warning when an unregistered remote is requested so typos never hide silently
 setmetatable(Remotes :: any, {
 	__index = function(tbl, key)
 		if type(key) == "string" then
+			warnIfUnregistered(key)
 			local inst = ensureRemote(key, nil)
 			rawset(tbl, key, inst)
 			return inst

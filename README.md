@@ -1,91 +1,62 @@
-# World of Destruction — Roblox Edition
+# World of Destruction: Alien City Defense (Roblox Studio)
 
-An open-world 3D vehicular destruction sandbox built in Luau for **Roblox Studio**.
+> **Idealized by:** Leo Bigliassi  
+> **Developed by:** Marcelo Bigliassi  
+> **Live Roblox Experience:** [World of Destruction: Alien City Defense](https://www.roblox.com/games/128291983319158)
 
-> **Idealized by:** Leo Bigliassi (age 7)  
-> **Developed by:** Marcelo Bigliassi
-
-Drive across **Leo City**, smash through fire hydrants, fences, street lights, supply crates, bus stops, snack kiosks, billboards, and explosive gas pumps, build up massive **×20 Destruction Combos**, outrun (or wreck!) **5-star Police Pursuits**, and spend your Destruction Cash at the **Speed Shop** to unlock 8 vehicles (from the nimble *Compact Hatch* and *Thunder V8 Muscle* up to the *Crusher XL Monster Truck* and *Rampage Demolition Tank*) and 5 upgrade tracks!
-
----
-
-## Quick Start: Opening & Testing in Roblox Studio
-
-There are two ways to open and play **World of Destruction** in Roblox Studio:
-
-### Option A: Open `WorldOfDestruction.rbxlx` Directly (Fastest — Zero Setup)
-
-1. Launch **Roblox Studio**.
-2. Click **File → Open from File...** (or press `Cmd + O` on macOS / `Ctrl + O` on Windows).
-3. Select `Roblox/WorldOfDestruction.rbxlx`.
-4. Press **Play (`F5`)** to jump straight into Leo City!
+A cross-platform **First- & Third-Person Shooter + Armored Turret Vehicle Alien-Invasion Defense** experience built in strict Luau for **Tablets, Consoles (PS5 / Xbox), and PC**.
 
 ---
 
-### Option B: Live Sync with Rojo (Recommended for Development)
+## Opening, Building & Verifying
 
-If you want to edit the `.luau` source files in Cursor / VS Code and sync changes live into Roblox Studio:
+1. Open **`WorldOfDestruction.rbxlx`** in **Roblox Studio** (or open the cloud place directly from Roblox Studio).
+2. Press **Play (`F5`)** -> step into a **Sky Command Lobby Squad Pod** (`1–4` players with live launch countdown) or click **DEPLOY**.
 
-1. **Install Rojo** (v7.4+):
-   - Via Rokit / Aftman / Foreman, or Homebrew on macOS:
-     ```bash
-     brew install rojo
-     ```
-2. **Start the Rojo Dev Server**:
-   ```bash
-   cd Roblox
-   rojo serve default.project.json
-   ```
-3. **Connect from Roblox Studio**:
-   - Open Roblox Studio (either a new Baseplate or `WorldOfDestruction.rbxlx`).
-   - In the **Plugins** tab, open the **Rojo** plugin and click **Connect** (`localhost:34872`).
-4. **(Optional) Build the standalone `.rbxlx` place file from CLI**:
-   ```bash
-   cd Roblox
-   rojo build default.project.json -o WorldOfDestruction.rbxlx
-   ```
+```bash
+# Rebuild WorldOfDestruction.rbxlx from src/ + assets/ and run all 7 zero-tolerance verification gates:
+python3 tools/build_rbxlx.py && python3 tools/verify_v1.py
 
----
-
-## Controls
-
-| Action | Keyboard / Mouse | Gamepad | Touch / UI |
-|---|---|---|---|
-| **Throttle / Brake & Reverse** | `W` / `S` or `Up` / `Down` | `R2` / `L2` | On-screen Pedals |
-| **Steer Left / Right** | `A` / `D` or `Left` / `Right` | Left Stick | Steer Buttons |
-| **Nitro Boost** | `Left Shift` or `Space` | `Button A` / `Button X` | **NITRO** Button |
-| **Handbrake / Drift** | `E` or `Left Control` | `Button B` | **DRIFT** Button |
-| **Spawn / Reset Vehicle** | `R` | `Button Y` | **SPAWN / REPAIR** HUD Button |
-| **Open Garage & Speed Shop** | `G` | `DPad Up` | **GARAGE** HUD Button |
-| **Exit / Enter Vehicle** | `F` | `DPad Down` | Roblox Seat / HUD Button |
-
----
-
-## Project Architecture (`src/`)
-
-```text
-Roblox/
-├── default.project.json               # Rojo project mapping
-├── WorldOfDestruction.rbxlx           # Standalone Roblox Studio place file
-├── README.md                          # This guide
-└── src/
-    ├── ReplicatedStorage/
-    │   └── Shared/
-    │       ├── GameConfig.luau        # Central balance & tuning (vehicles, props, combos, police, upgrades, city)
-    │       ├── Types.luau             # Shared Luau strict type definitions
-    │       └── Remotes.luau           # Auto-provisioned ReplicatedStorage.Remotes events & functions
-    ├── ServerScriptService/           # Server-side city generation, vehicle physics, destruction, economy & police AI
-    ├── StarterPlayer/
-    │   └── StarterPlayerScripts/      # Client vehicle controls, camera shake, VFX/SFX & debris particles
-    └── StarterGui/                    # HUD (Cash, Combo meter, Wanted Stars, Speedometer, Garage & Upgrade Shop)
+# Save & push all wave changes to https://github.com/Bigliassi/World-of-Destruction-Roblox:
+bash tools/sync_github.sh "feat(wave): summary of changes"
 ```
 
 ---
 
-## Core Systems Overview
+## Cross-Platform Controls
 
-- **8 Vehicle Classes**: `Compact` (Starter), `Sedan`, `Pickup`, `Muscle`, `SUV`, `Sports`, `MonsterTruck`, and `Tank`.
-- **8 Destructible Tiers**: `Hydrant` (with water geyser), `Fence`, `Crate`, `StreetLight`, `BusStop`, `Kiosk`, `Billboard`, and explosive `GasPump` (triggers area-of-effect blast damage).
-- **Combo Multiplier System**: Chaining hits within `3.5s` scales rewards from `×1` → `×2` → `×3` → `×5` → `×8` → `×12` → `×20`, plus a `25%` completion bonus when the combo finishes.
-- **5-Star Police Heat System**: Escalates from `Cruiser` patrols at 1–2★ to `Interceptor` units at 3★, `SWATVan` roadblocks at 4★, and heavy `Enforcer` units at 5★. Players can ram police cars to wreck them or escape to the **Hideout Garage**.
-- **Garage Upgrades**: 5 tracks × 5 levels (`Engine`, `Armor`, `Nitro`, `Plow`, `CashMagnet`).
+| Action | Keyboard & Mouse | Console / PS5 Gamepad | Tablet / Touch |
+| :--- | :--- | :--- | :--- |
+| **Fire Weapon / ADS Aim** | `Left Click` / `Right Click` | `R2` / `L2` | `FIRE` (drag-aim supported) / `AIM` |
+| **Move / Sprint / Drive** | `WASD` / `Left Shift` | Left Stick / `R2` Gas, `L2` Rev | Left Thumbstick + `GAS` / `REV` Pedals |
+| **3rd-Person Camera Zoom** | Mouse Wheel *(3rd Person)* | Right Stick | Two-Finger Pinch *(3rd Person)* |
+| **Switch 1st / 3rd Person** | Settings Menu (`P`) / View Pill | Settings Menu | `1ST VIEW` / `3RD VIEW` HUD Toggle |
+| **Tactical Evade Dash** | `Q` or `C` *(on foot)* | `Button B / Circle` | `DASH` Button |
+| **Enter / Exit Vehicle** | `V` *(or `E` near car)* | `DPad Left` | `DRIVE` / `CAR` Button |
+| **Armory, Vehicles, Armor & VIP** | `B` | `DPad Up` + Virtual Cursor | `WEAPONS` / `VEHICLES` / `ARMOR` / `VIP` |
+| **City Defense & Story Map** | `M` | `Touchpad / Share` | `MAP` Dock Button |
+
+---
+
+## Core Gameplay & Progression Systems
+
+- **Cinematic Family Invasion Story & New-Alien Arrival Cameras:** Starts with Dad (bald, bearded, tattooed), Mom (golden blonde), Leo, and his blonde little sister having Sunday lunch when breaking news interrupts and the Alien Mothership descends over Leo's City, followed by grounded street evacuation and `FOV 70` unobstructed alien arrival framing.
+- **Sky Command Lobby & `1–4` Player Squad Pods:** Walk into any Squad Pod to choose party size (`1`, `2`, `3`, or `4` Defenders) with a live countdown (`START NOW` or `LEAVE`), plus physical **Weapons**, **Vehicles**, **Armor/Upgrades**, and **VIP** showroom booths.
+- **Biomechanical 3D Aliens, Organic Locomotion & UFO Light-Beam Abduction:** Sculpted 3D dorsal spines, twin mandibles, glowing chest bio-ribs, forearm scythes, 8-legged bio-spiders, and hovering UFOs whose downward tractor beams abduct players walking directly underneath **on foot** (shoot the UFO to break free; driving vehicles is 100% immune), plus dramatic street knockdowns and bio-plasma ground explosions on defeat.
+- **50-Wave 5-Act Campaign, Multi-Objective Missions & 16-Chapter Connected Side Stories:** Simple beginner-friendly Waves 1–2 followed in Waves 3+ by multi-step interactive missions—talking to waving 3D district NPCs, picking up encrypted data drives / power cells / cryo cylinders, activating shield & EMP relays, rescuing stranded survivors, and battling raid bosses.
+- **Deep Arsenal & Vehicle Garage:**
+  - **24 Distinct 3D Weapons** & **10 3D Armor Vests**
+  - **24 Buildable Vehicles** (14 cash progression tiers + 10 special/exotic combat rigs) with 16 paints, 4 finishes, 6 rims, and underglows
+  - **16 Upgrade Tracks x 30 Levels (`480` upgrade tiers)** + **6 Tactical Gadgets**, **25 Milestones**, and **30 Trophies**
+- **Full Persistent Save & World-Location Resume:** Saves currencies, level/XP, wave & mission progress, side-story chapters, all owned weapons/vests/cars/customizations/upgrades, and live street world coordinates (`DataStoreService`) so returning players resume right where they left off.
+
+---
+
+## Repository Layout
+
+- `src/` — 40 strict-Luau shared modules, server services, client controllers, and responsive cross-platform UI scripts
+- `WorldOfDestruction.rbxlx` — Self-contained Roblox Studio XML place file synced with `src/` and `assets/`
+- `assets/wod_studio_assets.xml` — 110+ cloud-published 3D `MeshPart` templates & PBR `MaterialVariant` definitions
+- `release_kit/` — Store listing guide, `512x512` / `1024x1024` icons, `1920x1080` thumbnails, 3D showcase renders, and gameplay/story trailers
+- `tools/` — `build_rbxlx.py`, `verify_v1.py`, and `sync_github.sh`
+- `tests/` — `run_all_tests.py`, `test_core_headless.luau`, and `test_world_and_ux_simulation.luau`

@@ -1,7 +1,7 @@
 --!strict
 --[[
 	CrossPlatformController.client.luau
-	Complete Cross-Platform Controller Compatibility & Haptic Feedback for World of Destruction (Leo City).
+	Complete Cross-Platform Controller Compatibility & Haptic Feedback for World of Destruction (Ironhaven).
 
 	Features:
 	  1. Automatic Input Device Detection ("Keyboard", "Gamepad", "Touch"):
@@ -14,25 +14,35 @@
 	     - DPadLeft: Toggle Garage & Speed Shop (ToggleShopUI attribute)
 	     - DPadRight: Toggle Avatar Shop (ToggleAvatarUI attribute)
 	     - DPadDown: Instant Repair Vehicle (RepairVehicle remote)
-	     - ButtonSelect / ButtonStart: Toggle Home Menu / Settings (ToggleHomeMenu attribute)
+	     - ButtonStart (PS5 Options / Xbox Menu): Toggle Settings modal cleanly without resetting gameplay
+	     - ButtonSelect (PS5 Touchpad Click): Left 100% untouched for native Roblox Virtual Mouse Cursor!
 	     - ButtonB (B / Circle): Close any open UI modal (HomeMenu, SpeedShop, AvatarShop, Guide), or Tactical Dodge when on foot
-	     - Gamepad Modal Focus Management (GuiService.SelectedObject) for D-Pad / Left Stick menu navigation + ButtonA selection
+	     - Gamepad Virtual Cursor & Modal Focus Management (GamepadService + GuiService.SelectedObject)
 	     - Controller Haptic Rumble (HapticService): Pulses Large/Small vibration motors on DestructionOccurred, IsBoosting, and StyleCallout
 	  3. Ergonomic iPad & Mobile Touch Driving/On-Foot HUD (WorldOfDestructionTouchGui):
-	     - Bottom-Left Analog Virtual Steering Thumbstick (140x140) writing continuous [-1.0 .. 1.0] to TouchSteer
-	     - Bottom-Right Arcade Pedal Cluster: GAS PEDAL (TouchThrottle = true), BRAKE / REV PEDAL (TouchBrake = true),
-	       NITRO BOOST (TouchNitro = true), DRIFT (TouchDrift = true), and Context ENTER CAR / EXIT CAR button
+	     - Left-Thumb Native Driving: Roblox's native left movement thumbstick remains 100% unobstructed while seated
+	       (custom thumbstick, GAS, and REV buttons permanently hidden)
+	     - Cohesive High-Contrast AAA Circular Glass-Obsidian Tactical Controls:
+	       * Seated: BOOST (74x74 amber-gold rim) & EXIT (68x68 coral-red rim) in bottom-right corner
+	       * On-Foot: FIRE (amber-gold rim), AIM (cool silver rim + amber-gold ADS active fill), and CAR (cool silver rim)
 ]]
 
 local CollectionService = game:GetService("CollectionService")
+local GamepadService = game:GetService("GamepadService")
 local GuiService = game:GetService("GuiService")
 local HapticService = game:GetService("HapticService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
+
+pcall(function()
+	StarterGui.VirtualCursorMode = Enum.VirtualCursorMode.Enabled
+end)
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -55,6 +65,20 @@ end
 if localPlayer:GetAttribute("TouchDrift") == nil then
 	localPlayer:SetAttribute("TouchDrift", false)
 end
+if localPlayer:GetAttribute("TouchHorn") == nil then
+	localPlayer:SetAttribute("TouchHorn", false)
+end
+if localPlayer:GetAttribute("TouchFireWeapon") == nil then
+	localPlayer:SetAttribute("TouchFireWeapon", false)
+end
+
+local gamepadR1FireHeld = false
+local touchFireBtnHeld = false
+
+local exitRayParams = RaycastParams.new()
+exitRayParams.FilterType = Enum.RaycastFilterType.Exclude
+exitRayParams.IgnoreWater = true
+exitRayParams.RespectCanCollide = true
 
 --------------------------------------------------------------------------------
 -- Remote & Seat Helpers
@@ -80,6 +104,9 @@ local function getHumanoid(): Humanoid?
 end
 
 local function isPlayerSeated(): boolean
+	if localPlayer:GetAttribute("InVehicle") == true then
+		return true
+	end
 	local hum = getHumanoid()
 	return (hum ~= nil and (hum.SeatPart ~= nil or hum.Sit == true))
 end
@@ -89,11 +116,10 @@ local function findNearestVehicle(origin: Vector3, maxDist: number): Model?
 	local bestDist = maxDist
 
 	for _, veh in ipairs(CollectionService:GetTagged("Vehicle")) do
-		if veh:IsA("Model") then
+		if veh:IsA("Model") and veh:GetAttribute("IsWrecked") ~= true and veh:GetAttribute("IsShowcase") ~= true and veh:GetAttribute("NonDrivable") ~= true then
 			local seat = veh:FindFirstChild("DriveSeat") :: VehicleSeat?
-			local primary = seat or veh.PrimaryPart
-			if primary then
-				local dist = (primary.Position - origin).Magnitude
+			if seat and not seat.Disabled then
+				local dist = (seat.Position - origin).Magnitude
 				if dist < bestDist then
 					bestDist = dist
 					bestModel = veh
@@ -129,6 +155,7 @@ end
 
 local function repairCurrentVehicle()
 	local now = os.clock()
+	localPlayer:SetAttribute("WODTriggerInstantFlip", now)
 	if now - lastRepairAt < 0.8 then
 		return
 	end
@@ -157,22 +184,83 @@ local function enterOrExitVehicleAction()
 	end
 
 	if hum.SeatPart ~= nil or hum.Sit == true then
-		-- Exit vehicle cleanly
+		-- Exit vehicle cleanly & offset beside door so DriveSeat TouchTransmitter never immediately re-sits!
+		local seatPart = hum.SeatPart
+		local vehModel = if seatPart then seatPart:FindFirstAncestorOfClass("Model") else nil
+		local chassis = if vehModel then (vehModel.PrimaryPart or (vehModel:FindFirstChild("Chassis") :: BasePart?)) else nil
+		if chassis then
+			local v = chassis.AssemblyLinearVelocity
+			chassis.AssemblyLinearVelocity = Vector3.new(v.X * 0.15, math.min(0, v.Y), v.Z * 0.15)
+			chassis.AssemblyAngularVelocity = Vector3.zero
+		end
+
+		local refPart: BasePart = chassis or seatPart or hrp
+		local filter: { Instance } = {}
+		if char then
+			table.insert(filter, char)
+		end
+		if vehModel then
+			table.insert(filter, vehModel)
+		elseif seatPart then
+			table.insert(filter, seatPart)
+		end
+		exitRayParams.FilterDescendantsInstances = filter
+
+		local refCF = refPart.CFrame
+		local flatLook = Vector3.new(refCF.LookVector.X, 0, refCF.LookVector.Z)
+		flatLook = if flatLook.Magnitude > 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
+		local flatRight = Vector3.new(refCF.RightVector.X, 0, refCF.RightVector.Z)
+		flatRight = if flatRight.Magnitude > 0.05 then flatRight.Unit else Vector3.new(1, 0, 0)
+		local sideOffset = math.max(2.4, refPart.Size.X * 0.5) + 3.8
+		local probeOrigin = refPart.Position + Vector3.new(0, 1.8, 0)
+		local exitPos: Vector3
+		if not Workspace:Raycast(probeOrigin, -flatRight * (sideOffset + 1.0), exitRayParams) then
+			exitPos = refPart.Position - flatRight * sideOffset + Vector3.new(0, 2.2, 0)
+		elseif not Workspace:Raycast(probeOrigin, flatRight * (sideOffset + 1.0), exitRayParams) then
+			exitPos = refPart.Position + flatRight * sideOffset + Vector3.new(0, 2.2, 0)
+		else
+			exitPos = refPart.Position - flatLook * (math.max(3.5, refPart.Size.Z * 0.5) + 3.8) + Vector3.new(0, 2.4, 0)
+		end
+		local safeExitCF = CFrame.lookAt(exitPos, exitPos + flatLook)
+
+		if seatPart then
+			local seatWeld = seatPart:FindFirstChild("SeatWeld")
+			if seatWeld then
+				pcall(function()
+					seatWeld:Destroy()
+				end)
+			end
+		end
+
+		hum.AutoRotate = true
 		hum.Sit = false
 		hum.Jump = true
 		hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		hrp.CFrame = safeExitCF
+		hrp.AssemblyLinearVelocity = Vector3.new(0, 6, 0)
+
+		task.defer(function()
+			if char and char.Parent and hrp.Parent and hum.Parent and hum.Health > 0 then
+				hum.Sit = false
+				hrp.CFrame = safeExitCF
+				hrp.AssemblyLinearVelocity = Vector3.new(0, 4, 0)
+			end
+		end)
+
 		local exitRemote = getRemoteEvent("VehicleExited")
 		if exitRemote then
 			exitRemote:FireServer()
 		end
 	else
-		-- Enter / Hijack nearest vehicle when on foot (or summon if none nearby on touch button)
-		local nearest = findNearestVehicle(hrp.Position, 26)
+		-- Enter / Hijack nearest vehicle when on foot, or summon Defender Vehicle if none nearby
+		local nearest = findNearestVehicle(hrp.Position, 24)
 		if nearest then
 			local enterRemote = getRemoteEvent("EnterNearestVehicle")
 			if enterRemote then
 				enterRemote:FireServer(nearest)
 			end
+		else
+			summonPersonalVehicle()
 		end
 	end
 end
@@ -180,16 +268,17 @@ end
 --------------------------------------------------------------------------------
 -- UI Modal Inspection & Gamepad Focus Management (GuiService.SelectedObject)
 --------------------------------------------------------------------------------
-local function getHomeMenuFrames(): (Frame?, Frame?, Frame?)
+local function getHomeMenuFrames(): (Frame?, GuiObject?, Frame?, GuiObject?)
 	local gui = playerGui:FindFirstChild("WorldOfDestructionHomeMenuGui")
 		or playerGui:FindFirstChild("HomeMenuAndSettingsUI")
 	if not gui then
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	end
 	local homeOverlay = gui:FindFirstChild("HomeMenuOverlay") :: Frame?
-	local settingsModal = gui:FindFirstChild("SettingsModal") :: Frame?
+	local settingsModal = (gui:FindFirstChild("SettingsModalBackdrop") or gui:FindFirstChild("SettingsModal")) :: GuiObject?
 	local victoryModal = gui:FindFirstChild("GrandFinaleVictoryModal") :: Frame?
-	return homeOverlay, settingsModal, victoryModal
+	local feedbackModal = gui:FindFirstChild("FeedbackModalBackdrop") :: GuiObject?
+	return homeOverlay, settingsModal, victoryModal, feedbackModal
 end
 
 local function getSpeedShopModal(): Frame?
@@ -210,17 +299,29 @@ local function getAvatarShopModal(): Frame?
 	return gui:FindFirstChild("CreatorModal") :: Frame?
 end
 
-local function getGuideModal(): Frame?
-	local gui = playerGui:FindFirstChild("TutorialAndGuideGui")
+local function getGuideModal(): GuiObject?
+	local gui = playerGui:FindFirstChild("CommanderAwardsGui")
+		or playerGui:FindFirstChild("TutorialAndGuideGui")
 		or playerGui:FindFirstChild("TutorialAndGuideUI")
 	if not gui then
 		return nil
 	end
-	return gui:FindFirstChild("ModalBackdrop") :: Frame?
+	return (gui:FindFirstChild("CommanderAwardsModal", true) or gui:FindFirstChild("ModalBackdrop")) :: GuiObject?
+end
+
+local function getMapModal(): GuiObject?
+	local gui = playerGui:FindFirstChild("WODMapModalGui")
+	if not gui then
+		return nil
+	end
+	return (gui:FindFirstChild("MapModalBackdrop") or gui:FindFirstChild("InteractiveIronhavenMapModal")) :: GuiObject?
 end
 
 local function getActiveModalRoot(): GuiObject?
-	local homeOverlay, settingsModal, victoryModal = getHomeMenuFrames()
+	local homeOverlay, settingsModal, victoryModal, feedbackModal = getHomeMenuFrames()
+	if feedbackModal and feedbackModal.Visible then
+		return feedbackModal
+	end
 	if victoryModal and victoryModal.Visible then
 		return victoryModal
 	end
@@ -235,6 +336,10 @@ local function getActiveModalRoot(): GuiObject?
 	if shopModal and shopModal.Visible then
 		return shopModal
 	end
+	local mapModal = getMapModal()
+	if mapModal and mapModal.Visible then
+		return mapModal
+	end
 	local guideModal = getGuideModal()
 	if guideModal and guideModal.Visible then
 		return guideModal
@@ -246,6 +351,15 @@ local function getActiveModalRoot(): GuiObject?
 end
 
 local function isAnyModalOpen(): boolean
+	if
+		tostring(localPlayer:GetAttribute("ActiveModal") or "") ~= ""
+		or localPlayer:GetAttribute("StoryCutscenePlaying") == true
+		or localPlayer:GetAttribute("TriggerStoryCutscene") == true
+		or localPlayer:GetAttribute("StoryMoviePlaying") == true
+		or localPlayer:GetAttribute("CutsceneActive") == true
+	then
+		return true
+	end
 	return getActiveModalRoot() ~= nil
 end
 
@@ -280,6 +394,10 @@ local function findPrimaryButtonInModal(modalRoot: GuiObject): GuiObject?
 	-- Priority primary button candidates by name across HomeMenu, Settings, SpeedShop, AvatarShop, Guide
 	local preferredNames = {
 		"PlayNowBtn",
+		"ClaimAllReadyButton",
+		"TabBtn_Roadmap",
+		"WeaponsTabBtn",
+		"VestsTabBtn",
 		"PlayCampaignBtn",
 		"ContinueOverdriveBtn",
 		"ActionBtn",
@@ -314,6 +432,15 @@ local function findPrimaryButtonInModal(modalRoot: GuiObject): GuiObject?
 end
 
 local lastFocusedModal: GuiObject? = nil
+local lastCursorEnabledModal: GuiObject? = nil
+local lastSquadDeployAt = 0
+
+local function isGamepadVirtualCursorActive(): boolean
+	local ok, enabled = pcall(function()
+		return GamepadService.GamepadCursorEnabled
+	end)
+	return ok and enabled == true
+end
 
 local function updateGamepadModalFocus()
 	local activePlatform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
@@ -322,6 +449,12 @@ local function updateGamepadModalFocus()
 	localPlayer:SetAttribute("UIModalOpen", modalOpen)
 
 	if activePlatform ~= "Console" then
+		if lastCursorEnabledModal ~= nil then
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+			lastCursorEnabledModal = nil
+		end
 		if GuiService.SelectedObject ~= nil then
 			GuiService.SelectedObject = nil
 		end
@@ -330,10 +463,19 @@ local function updateGamepadModalFocus()
 	end
 
 	if not modalRoot then
-		if GuiService.SelectedObject ~= nil then
+		if lastCursorEnabledModal ~= nil then
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+			lastCursorEnabledModal = nil
+			GuiService.SelectedObject = nil
+			lastFocusedModal = nil
+		elseif lastFocusedModal ~= nil then
+			GuiService.SelectedObject = nil
+			lastFocusedModal = nil
+		elseif not isGamepadVirtualCursorActive() and GuiService.SelectedObject ~= nil then
 			GuiService.SelectedObject = nil
 		end
-		lastFocusedModal = nil
 		return
 	end
 
@@ -341,6 +483,29 @@ local function updateGamepadModalFocus()
 		GuiService.GuiNavigationEnabled = true
 		GuiService.AutoSelectGuiEnabled = true
 	end)
+	ensureButtonsSelectable(modalRoot)
+
+	-- Auto-enable PS5 / Xbox Virtual Mouse Cursor ONCE per modal open transition so players can freely glide
+	-- the pointer across Weapon/Car/Upgrade cards without resetting cursor position every 0.12s!
+	if modalRoot ~= lastCursorEnabledModal then
+		local primaryBtn = findPrimaryButtonInModal(modalRoot)
+		pcall(function()
+			GamepadService:EnableGamepadCursor(primaryBtn or modalRoot)
+		end)
+		lastCursorEnabledModal = modalRoot
+		if primaryBtn and not isGamepadVirtualCursorActive() then
+			GuiService.SelectedObject = primaryBtn
+		end
+		lastFocusedModal = modalRoot
+		return
+	end
+
+	-- CRITICAL: While GamepadService.GamepadCursorEnabled == true on Console, NEVER force-overwrite
+	-- GuiService.SelectedObject in RenderStepped (that would yank the PS5 virtual cursor back to the default button!).
+	if isGamepadVirtualCursorActive() then
+		lastFocusedModal = modalRoot
+		return
+	end
 
 	local currentSel = GuiService.SelectedObject
 	local needsFocus = (modalRoot ~= lastFocusedModal)
@@ -357,26 +522,36 @@ local function updateGamepadModalFocus()
 	end
 end
 
-local function toggleHomeMenuModal()
-	local homeOverlay, settingsModal, _ = getHomeMenuFrames()
-	local wasOpen = if homeOverlay then homeOverlay.Visible else false
-
-	local nextFlag = not (localPlayer:GetAttribute("ToggleHomeMenu") == true)
-	localPlayer:SetAttribute("ToggleHomeMenu", nextFlag)
-
-	-- Ensure compatibility if HomeMenuAndSettingsUI listens to ToggleHomeMenuUI
-	if homeOverlay and homeOverlay.Visible == wasOpen then
-		local nextUIFlag = not (localPlayer:GetAttribute("ToggleHomeMenuUI") == true)
-		localPlayer:SetAttribute("ToggleHomeMenuUI", nextUIFlag)
+local function toggleSettingsOrMenuModal()
+	local homeOverlay, settingsModal, _, feedbackModal = getHomeMenuFrames()
+	if feedbackModal and feedbackModal.Visible then
+		feedbackModal.Visible = false
+		task.defer(updateGamepadModalFocus)
+		return
 	end
-	if homeOverlay and homeOverlay.Visible == wasOpen then
-		local targetState = not wasOpen
-		homeOverlay.Visible = targetState
-		localPlayer:SetAttribute("HomeMenuActive", targetState)
-		localPlayer:SetAttribute("HomeMenuCameraActive", targetState)
+
+	if settingsModal and settingsModal.Visible then
+		local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
+		localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
+		if settingsModal.Visible then
+			settingsModal.Visible = false
+		end
+		if tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Settings" then
+			localPlayer:SetAttribute("ActiveModal", if homeOverlay and homeOverlay.Visible then "HomeMenu" else "")
+		end
+		task.defer(updateGamepadModalFocus)
+		return
 	end
-	if settingsModal and settingsModal.Visible and homeOverlay and not homeOverlay.Visible then
-		settingsModal.Visible = false
+
+	-- If another shop/wardrobe/map modal is currently open, close it cleanly before opening Settings
+	if not (homeOverlay and homeOverlay.Visible) and getActiveModalRoot() ~= nil then
+		closeAnyOpenModal()
+	end
+
+	local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
+	localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
+	if settingsModal and not settingsModal.Visible then
+		localPlayer:SetAttribute("ActiveModal", "Settings")
 	end
 
 	task.defer(updateGamepadModalFocus)
@@ -384,14 +559,24 @@ end
 
 local function closeAnyOpenModal(): boolean
 	local closedAny = false
-	local homeOverlay, settingsModal, victoryModal = getHomeMenuFrames()
+	local homeOverlay, settingsModal, victoryModal, feedbackModal = getHomeMenuFrames()
 
+	if feedbackModal and feedbackModal.Visible then
+		feedbackModal.Visible = false
+		closedAny = true
+	end
 	if victoryModal and victoryModal.Visible then
 		victoryModal.Visible = false
 		closedAny = true
 	end
 	if settingsModal and settingsModal.Visible then
 		settingsModal.Visible = false
+		closedAny = true
+	end
+
+	local mapModal = getMapModal()
+	if mapModal and mapModal.Visible then
+		mapModal.Visible = false
 		closedAny = true
 	end
 
@@ -420,12 +605,14 @@ local function closeAnyOpenModal(): boolean
 	end
 
 	if not closedAny and homeOverlay and homeOverlay.Visible then
-		toggleHomeMenuModal()
-		if homeOverlay.Visible then
-			homeOverlay.Visible = false
-			localPlayer:SetAttribute("HomeMenuActive", false)
-			localPlayer:SetAttribute("HomeMenuCameraActive", false)
-		end
+		homeOverlay.Visible = false
+		localPlayer:SetAttribute("HomeMenuActive", false)
+		localPlayer:SetAttribute("HomeMenuCameraActive", false)
+		closedAny = true
+	end
+
+	if tostring(localPlayer:GetAttribute("ActiveModal") or "") ~= "" then
+		localPlayer:SetAttribute("ActiveModal", "")
 		closedAny = true
 	end
 
@@ -439,14 +626,83 @@ local function closeAnyOpenModal(): boolean
 end
 
 --------------------------------------------------------------------------------
--- 1. Automatic Input Device Detection ("Keyboard", "Gamepad", "Touch")
+-- 1. Automatic Device & Input Recognition ("PC", "Tablet", "Phone", "Console")
+--    Uses Roblox's UserInputService.PreferredInput + GuiService:IsTenFootInterface()
+--    + ViewportSize physical form-factor classification + instant hot-swap!
 --------------------------------------------------------------------------------
 local touchGui: ScreenGui? = nil
+local layoutTouchZonesRef: (() -> ())? = nil
+
+local function isTenFootConsole(): boolean
+	local ok, res = pcall(function()
+		return GuiService:IsTenFootInterface()
+	end)
+	return ok and res == true
+end
+
+local function readPreferredInputName(): string
+	local ok, pref = pcall(function()
+		return (UserInputService :: any).PreferredInput
+	end)
+	if ok and pref ~= nil then
+		local pName = if typeof(pref) == "EnumItem" then pref.Name else tostring(pref)
+		return pName
+	end
+	return ""
+end
+
+local function classifyTouchFormFactor(): ("Tablet" | "Phone")
+	local cam = Workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1024, 768)
+	if touchGui and touchGui.AbsoluteSize.X > vp.X then
+		vp = touchGui.AbsoluteSize
+	end
+	local minEdge = math.min(vp.X, vp.Y)
+	local maxEdge = math.max(vp.X, vp.Y)
+	local aspect = if minEdge > 0 then (maxEdge / minEdge) else 1.77
+	-- Real phones report shortest logical axis in [100..579] with wide aspect > 1.66; tablets >= 580 or 4:3/16:10 >= 500
+	if minEdge >= 100 and minEdge < 580 and not (minEdge >= 500 and aspect <= 1.66) then
+		return "Phone"
+	end
+	return "Tablet"
+end
 
 local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard" | "Gamepad" | "Touch")
-	local lastType = inputType or UserInputService:GetLastInputType()
-	local name = lastType.Name
+	local prefName = readPreferredInputName()
+	local isPureTouchPref = (string.find(prefName, "Touch") ~= nil)
+		or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and not UserInputService.GamepadEnabled)
 
+	-- 1) Immediate explicit hardware event trigger when switching mid-session
+	if inputType ~= nil then
+		local eName = inputType.Name
+		if string.find(eName, "Gamepad") ~= nil then
+			return "Gamepad"
+		elseif inputType == Enum.UserInputType.Touch then
+			return "Touch"
+		elseif inputType == Enum.UserInputType.Keyboard then
+			return "Keyboard"
+		elseif string.find(eName, "Mouse") ~= nil and UserInputService.KeyboardEnabled and not isPureTouchPref then
+			return "Keyboard"
+		end
+	end
+
+	-- 2) Ten-foot console TV interface (Xbox / PlayStation)
+	if isTenFootConsole() then
+		return "Gamepad"
+	end
+
+	-- 3) Official Roblox UserInputService.PreferredInput (handles hybrid touchscreen laptops, iPads with controllers, etc.)
+	if string.find(prefName, "Gamepad") ~= nil then
+		return "Gamepad"
+	elseif string.find(prefName, "Touch") ~= nil then
+		return "Touch"
+	elseif string.find(prefName, "Keyboard") ~= nil then
+		return "Keyboard"
+	end
+
+	-- 4) Fallback to LastInputType & capability flags
+	local lastType = UserInputService:GetLastInputType()
+	local name = lastType.Name
 	if string.find(name, "Gamepad") ~= nil then
 		return "Gamepad"
 	elseif lastType == Enum.UserInputType.Touch then
@@ -459,7 +715,6 @@ local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard"
 		return "Keyboard"
 	end
 
-	-- Startup fallback before first input event
 	if UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
 		return "Gamepad"
 	elseif UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
@@ -468,36 +723,45 @@ local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard"
 	return "Keyboard"
 end
 
-local function resolveActiveInputPlatform(lastInputType: Enum.UserInputType?): ("PC" | "Console" | "Touch", "Keyboard" | "Gamepad" | "Touch")
+local function resolveActiveInputPlatform(
+	lastInputType: Enum.UserInputType?
+): ("PC" | "Console" | "Touch", "Keyboard" | "Gamepad" | "Touch", "PC" | "Tablet" | "Phone" | "Console")
 	local override = tostring(localPlayer:GetAttribute("ControlSchemeOverride") or "Auto")
 	local lower = string.lower(override)
 
 	if string.find(lower, "console") ~= nil or string.find(lower, "gamepad") ~= nil then
-		return "Console", "Gamepad"
-	elseif string.find(lower, "ipad") ~= nil or string.find(lower, "touch") ~= nil or string.find(lower, "mobile") ~= nil then
-		return "Touch", "Touch"
+		return "Console", "Gamepad", "Console"
+	elseif string.find(lower, "ipad") ~= nil or string.find(lower, "tablet") ~= nil then
+		return "Touch", "Touch", "Tablet"
+	elseif string.find(lower, "phone") ~= nil then
+		return "Touch", "Touch", "Phone"
+	elseif string.find(lower, "touch") ~= nil or string.find(lower, "mobile") ~= nil then
+		return "Touch", "Touch", classifyTouchFormFactor()
 	elseif string.find(lower, "pc") ~= nil or string.find(lower, "keyboard") ~= nil then
-		return "PC", "Keyboard"
+		return "PC", "Keyboard", "PC"
 	end
 
 	local rawDevice = detectRawInputDevice(lastInputType)
 	if rawDevice == "Gamepad" then
-		return "Console", "Gamepad"
+		return "Console", "Gamepad", "Console"
 	elseif rawDevice == "Touch" then
-		return "Touch", "Touch"
+		return "Touch", "Touch", classifyTouchFormFactor()
 	else
-		return "PC", "Keyboard"
+		return "PC", "Keyboard", "PC"
 	end
 end
 
 local function refreshInputPlatform(lastInputType: Enum.UserInputType?)
-	local platform, device = resolveActiveInputPlatform(lastInputType)
+	local platform, device, deviceProfile = resolveActiveInputPlatform(lastInputType)
 
 	if localPlayer:GetAttribute("ActiveInputPlatform") ~= platform then
 		localPlayer:SetAttribute("ActiveInputPlatform", platform)
 	end
 	if localPlayer:GetAttribute("InputDevice") ~= device then
 		localPlayer:SetAttribute("InputDevice", device)
+	end
+	if localPlayer:GetAttribute("ActiveDeviceProfile") ~= deviceProfile then
+		localPlayer:SetAttribute("ActiveDeviceProfile", deviceProfile)
 	end
 
 	-- Hide legacy basic TouchControls in WorldOfDestructionHUD so only our ergonomic WorldOfDestructionTouchGui renders
@@ -511,9 +775,21 @@ local function refreshInputPlatform(lastInputType: Enum.UserInputType?)
 
 	if touchGui then
 		local homeActive = localPlayer:GetAttribute("HomeMenuActive") == true
-		touchGui.Enabled = (platform == "Touch") and (not homeActive)
+		local activeModal = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+		local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
+		local tutHidden = (tutStage ~= nil and tutStage < 1)
+		local inLobbyNow = localPlayer:GetAttribute("InCommandLobby") == true
+		touchGui.Enabled = (platform == "Touch")
+			and (not inLobbyNow)
+			and (not homeActive)
+			and (activeModal == "")
+			and (not isAnyModalOpen())
+			and (not tutHidden)
 	end
 
+	if layoutTouchZonesRef then
+		layoutTouchZonesRef()
+	end
 	updateGamepadModalFocus()
 end
 
@@ -678,7 +954,12 @@ local function updateTouchHudScale()
 	end
 	local vp = cam.ViewportSize
 	if vp.X > 0 and vp.Y > 0 then
-		touchScale.Scale = math.clamp(math.min(vp.X / 1180, vp.Y / 720), 0.72, 1.08)
+		if math.min(vp.X, vp.Y) >= 600 then
+			-- 1.0x crisp tablet scale on 1024x768+ iPads so button offsets match Roblox native TouchGui JumpButton!
+			touchScale.Scale = math.clamp(math.min(vp.X / 1024, vp.Y / 720), 0.85, 1.05)
+		else
+			touchScale.Scale = math.clamp(math.min(vp.X / 960, vp.Y / 500), 0.65, 0.90)
+		end
 	end
 end
 if Workspace.CurrentCamera then
@@ -692,36 +973,69 @@ Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 	end
 end)
 
+local TOUCH_OBSIDIAN_FILL = Color3.fromRGB(12, 16, 23)     -- Matte glass-obsidian fill
+local TOUCH_AMBER_GOLD = Color3.fromRGB(245, 158, 11)      -- #F59E0B primary rim & ADS active fill
+local TOUCH_COOL_SILVER = Color3.fromRGB(203, 213, 225)    -- #CBD5E1 secondary rim
+local TOUCH_CORAL_RED = Color3.fromRGB(248, 113, 113)      -- #F87171 exit rim
+local TOUCH_LABEL_WHITE = Color3.fromRGB(248, 250, 252)    -- #F8FAFC bold white labels
+
 local function addCorner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
 	c.CornerRadius = UDim.new(0, radius)
 	c.Parent = parent
 end
 
+local function addCircleCorner(parent: Instance)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0.5, 0)
+	c.Parent = parent
+end
+
 local function addStroke(parent: Instance, color: Color3, thickness: number, transparency: number?): UIStroke
 	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Color = color
 	s.Thickness = thickness
-	s.Transparency = transparency or 0.25
+	s.Transparency = transparency or 0.08
 	s.Parent = parent
 	return s
 end
 
--- 3A. Bottom-Left Analog Virtual Steering Thumbstick (140x140)
+-- 3A. Dedicated Full-Screen Transparent Containers: touchDriveCluster (Seated) & touchShootCluster (On-Foot)
+local touchDriveCluster = Instance.new("Frame")
+touchDriveCluster.Name = "TouchDriveCluster"
+touchDriveCluster.Size = UDim2.fromScale(1, 1)
+touchDriveCluster.Position = UDim2.fromOffset(0, 0)
+touchDriveCluster.BackgroundTransparency = 1
+touchDriveCluster.Active = false
+touchDriveCluster.Visible = false
+touchDriveCluster.Parent = createdTouchGui
+
+local touchShootCluster = Instance.new("Frame")
+touchShootCluster.Name = "TouchShootCluster"
+touchShootCluster.Size = UDim2.fromScale(1, 1)
+touchShootCluster.Position = UDim2.fromOffset(0, 0)
+touchShootCluster.BackgroundTransparency = 1
+touchShootCluster.Active = false
+touchShootCluster.Visible = false
+touchShootCluster.Parent = createdTouchGui
+
+-- Legacy custom left thumbstick kept permanently hidden & inactive so Roblox's native TouchGui
+-- left movement thumbstick remains 100% active and unobstructed for walking-identical driving!
 local thumbstickBase = Instance.new("Frame")
 thumbstickBase.Name = "VirtualSteeringThumbstick"
-thumbstickBase.Size = UDim2.fromOffset(140, 140)
-thumbstickBase.Position = UDim2.new(0, 28, 1, -68)
+thumbstickBase.Size = UDim2.fromOffset(128, 128)
+thumbstickBase.Position = UDim2.new(0, 20, 1, -220)
 thumbstickBase.AnchorPoint = Vector2.new(0, 1)
-thumbstickBase.BackgroundColor3 = Color3.fromRGB(16, 22, 36)
-thumbstickBase.BackgroundTransparency = 0.24
+thumbstickBase.BackgroundColor3 = TOUCH_OBSIDIAN_FILL
+thumbstickBase.BackgroundTransparency = 0.18
 thumbstickBase.BorderSizePixel = 0
-thumbstickBase.Active = true
-thumbstickBase.Parent = createdTouchGui
-addCorner(thumbstickBase, 70)
-local thumbstickStroke = addStroke(thumbstickBase, Color3.fromRGB(70, 185, 255), 2.5, 0.2)
+thumbstickBase.Active = false
+thumbstickBase.Visible = false
+thumbstickBase.Parent = touchDriveCluster
+addCircleCorner(thumbstickBase)
+local thumbstickStroke = addStroke(thumbstickBase, TOUCH_COOL_SILVER, 1.8, 0.08)
 
--- Subtle horizontal axis guide & left/right chevrons inside the 140x140 wheel base
 local axisBar = Instance.new("Frame")
 axisBar.Name = "SteerAxisGuide"
 axisBar.Size = UDim2.new(1, -28, 0, 3)
@@ -739,7 +1053,7 @@ leftHint.Position = UDim2.new(0, 8, 0.5, 0)
 leftHint.AnchorPoint = Vector2.new(0, 0.5)
 leftHint.BackgroundTransparency = 1
 leftHint.Font = Enum.Font.GothamBlack
-leftHint.Text = "◀"
+leftHint.Text = "<"
 leftHint.TextColor3 = Color3.fromRGB(130, 205, 255)
 leftHint.TextSize = 14
 leftHint.Parent = thumbstickBase
@@ -750,37 +1064,25 @@ rightHint.Position = UDim2.new(1, -8, 0.5, 0)
 rightHint.AnchorPoint = Vector2.new(1, 0.5)
 rightHint.BackgroundTransparency = 1
 rightHint.Font = Enum.Font.GothamBlack
-rightHint.Text = "▶"
+rightHint.Text = ">"
 rightHint.TextColor3 = Color3.fromRGB(130, 205, 255)
 rightHint.TextSize = 14
 rightHint.Parent = thumbstickBase
 
-local steerCaption = Instance.new("TextLabel")
-steerCaption.Name = "SteerCaption"
-steerCaption.Size = UDim2.new(1, 0, 0, 16)
-steerCaption.Position = UDim2.new(0.5, 0, 0, 10)
-steerCaption.AnchorPoint = Vector2.new(0.5, 0)
-steerCaption.BackgroundTransparency = 1
-steerCaption.Font = Enum.Font.GothamBlack
-steerCaption.Text = "STEER"
-steerCaption.TextColor3 = Color3.fromRGB(150, 215, 255)
-steerCaption.TextSize = 10
-steerCaption.Parent = thumbstickBase
-
 local thumbstickKnob = Instance.new("Frame")
 thumbstickKnob.Name = "ThumbstickKnob"
-thumbstickKnob.Size = UDim2.fromOffset(58, 58)
+thumbstickKnob.Size = UDim2.fromOffset(52, 52)
 thumbstickKnob.Position = UDim2.fromScale(0.5, 0.5)
 thumbstickKnob.AnchorPoint = Vector2.new(0.5, 0.5)
 thumbstickKnob.BackgroundColor3 = Color3.fromRGB(55, 175, 255)
 thumbstickKnob.BackgroundTransparency = 0.08
 thumbstickKnob.BorderSizePixel = 0
 thumbstickKnob.Parent = thumbstickBase
-addCorner(thumbstickKnob, 29)
+addCorner(thumbstickKnob, 26)
 addStroke(thumbstickKnob, Color3.fromRGB(220, 245, 255), 2, 0.15)
 
 local activeSteerInput: InputObject? = nil
-local MAX_STICK_RADIUS = 46
+local MAX_STICK_RADIUS = 42
 
 local function applyThumbstickScreenPosition(screenPos: Vector2)
 	local absPos = thumbstickBase.AbsolutePosition
@@ -790,7 +1092,7 @@ local function applyThumbstickScreenPosition(screenPos: Vector2)
 	local delta = (screenPos - center) / scale
 
 	local clampedX = math.clamp(delta.X, -MAX_STICK_RADIUS, MAX_STICK_RADIUS)
-	local clampedY = math.clamp(delta.Y * 0.35, -16, 16)
+	local clampedY = math.clamp(delta.Y * 0.35, -14, 14)
 	thumbstickKnob.Position = UDim2.new(0.5, clampedX, 0.5, clampedY)
 
 	local normalizedX = clampedX / MAX_STICK_RADIUS
@@ -818,6 +1120,9 @@ local function resetThumbstick()
 end
 
 thumbstickBase.InputBegan:Connect(function(input: InputObject)
+	if not thumbstickBase.Visible then
+		return
+	end
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		activeSteerInput = input
 		applyThumbstickScreenPosition(Vector2.new(input.Position.X, input.Position.Y))
@@ -844,91 +1149,74 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 	end
 end)
 
--- 3B. Bottom-Right Arcade Pedal Cluster
-local pedalCluster = Instance.new("Frame")
-pedalCluster.Name = "ArcadePedalCluster"
-pedalCluster.Size = UDim2.fromOffset(250, 210)
-pedalCluster.Position = UDim2.new(1, -24, 1, -110)
-pedalCluster.AnchorPoint = Vector2.new(1, 1)
-pedalCluster.BackgroundTransparency = 1
-pedalCluster.Parent = createdTouchGui
-
-local function createPedalButton(params: {
+local function createTouchClusterButton(params: {
+	parent: Instance,
 	name: string,
 	title: string,
-	subtitle: string?,
 	size: UDim2,
 	position: UDim2,
 	baseColor: Color3,
 	strokeColor: Color3,
-	cornerRadius: number,
+	pressedColor: Color3?,
+	cornerRadius: UDim?,
+	textSize: number?,
 	onHoldChanged: ((boolean) -> ())?,
 	onPressed: (() -> ())?,
-}): (TextButton, TextLabel)
+}): (TextButton, TextLabel, UIStroke)
 	local btn = Instance.new("TextButton")
 	btn.Name = params.name
 	btn.Size = params.size
 	btn.Position = params.position
+	btn.AnchorPoint = Vector2.new(1, 1)
 	btn.BackgroundColor3 = params.baseColor
-	btn.BackgroundTransparency = 0.14
+	btn.BackgroundTransparency = 0.18
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
 	btn.Text = ""
-	btn.Parent = pedalCluster
-	addCorner(btn, params.cornerRadius)
-	local stroke = addStroke(btn, params.strokeColor, 2.2, 0.15)
-
-	local grad = Instance.new("UIGradient")
-	grad.Rotation = 90
-	grad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(
-			0,
-			Color3.new(
-				math.min(1, params.baseColor.R + 0.16),
-				math.min(1, params.baseColor.G + 0.16),
-				math.min(1, params.baseColor.B + 0.16)
-			)
-		),
-		ColorSequenceKeypoint.new(
-			1,
-			Color3.new(params.baseColor.R * 0.78, params.baseColor.G * 0.78, params.baseColor.B * 0.78)
-		),
-	})
-	grad.Parent = btn
+	btn.Parent = params.parent
+	if params.cornerRadius then
+		local c = Instance.new("UICorner")
+		c.CornerRadius = params.cornerRadius
+		c.Parent = btn
+	else
+		addCircleCorner(btn)
+	end
+	local stroke = addStroke(btn, params.strokeColor, 1.8, 0.08)
 
 	local mainLbl = Instance.new("TextLabel")
 	mainLbl.Name = "TitleLabel"
-	mainLbl.Size = UDim2.new(1, -8, if params.subtitle then 0.58 else 1, 0)
-	mainLbl.Position = UDim2.fromOffset(4, if params.subtitle then 4 else 0)
+	mainLbl.Size = UDim2.new(1, -14, 1, -14)
+	mainLbl.Position = UDim2.fromOffset(7, 7)
 	mainLbl.BackgroundTransparency = 1
 	mainLbl.Font = Enum.Font.GothamBlack
 	mainLbl.Text = params.title
-	mainLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
-	mainLbl.TextSize = 14
+	mainLbl.TextColor3 = TOUCH_LABEL_WHITE
+	mainLbl.TextStrokeColor3 = TOUCH_OBSIDIAN_FILL
+	mainLbl.TextStrokeTransparency = 0.45
+	mainLbl.TextSize = params.textSize or 15
 	mainLbl.TextScaled = true
 	mainLbl.Parent = btn
 
-	if params.subtitle then
-		local subLbl = Instance.new("TextLabel")
-		subLbl.Name = "SubLabel"
-		subLbl.Size = UDim2.new(1, -8, 0.34, 0)
-		subLbl.Position = UDim2.new(0, 4, 0.60, 0)
-		subLbl.BackgroundTransparency = 1
-		subLbl.Font = Enum.Font.GothamBold
-		subLbl.Text = params.subtitle
-		subLbl.TextColor3 = Color3.fromRGB(225, 240, 255)
-		subLbl.TextSize = 10
-		subLbl.Parent = btn
-	end
+	local tc = Instance.new("UITextSizeConstraint")
+	tc.MinTextSize = 10
+	tc.MaxTextSize = params.textSize or 16
+	tc.Parent = mainLbl
 
 	local isDown = false
+	local heldInputObj: InputObject? = nil
+	local isFireLookDragBtn = (params.name == "FireWeaponButton")
+
 	local function setPressed(down: boolean)
 		if isDown == down then
 			return
 		end
 		isDown = down
-		btn.BackgroundTransparency = if down then 0.0 else 0.14
-		stroke.Thickness = if down then 3.2 else 2.2
+		if not down then
+			heldInputObj = nil
+		end
+		btn.BackgroundColor3 = if down and params.pressedColor then params.pressedColor else params.baseColor
+		btn.BackgroundTransparency = if down then 0.05 else 0.18
+		stroke.Thickness = if down then 2.8 else 1.8
 		if params.onHoldChanged then
 			params.onHoldChanged(down)
 		end
@@ -938,12 +1226,34 @@ local function createPedalButton(params: {
 	end
 
 	btn.InputBegan:Connect(function(inp: InputObject)
+		if not btn.Visible then
+			return
+		end
 		if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+			heldInputObj = inp
 			setPressed(true)
 		end
 	end)
 	btn.InputEnded:Connect(function(inp: InputObject)
-		if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 and inp == heldInputObj then
+			setPressed(false)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(inp: InputObject)
+		if isFireLookDragBtn and isDown and inp == heldInputObj and inp.UserInputType == Enum.UserInputType.Touch then
+			local lookFn = (shared :: any).WODApplyTouchFireLookDelta
+			if type(lookFn) == "function" then
+				lookFn(inp.Delta.X, inp.Delta.Y)
+			end
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(inp: InputObject)
+		if isDown and inp == heldInputObj then
+			setPressed(false)
+		end
+	end)
+	btn:GetPropertyChangedSignal("Visible"):Connect(function()
+		if not btn.Visible and isDown then
 			setPressed(false)
 		end
 	end)
@@ -953,111 +1263,400 @@ local function createPedalButton(params: {
 		end
 	end)
 
-	return btn, mainLbl
+	return btn, mainLbl, stroke
 end
 
--- 1. Tall Green GAS PEDAL (TouchThrottle = true)
-createPedalButton({
+-- 3B. Vehicle Driving Touch Cluster (active ONLY while seated in a vehicle and InCommandLobby ~= true):
+--     Dedicated tactile right-hand GAS & REV pedals + circular BOOST & EXIT above them, while Roblox's
+--     bottom-left thumbstick handles smooth left/right steering ONLY!
+local TOUCH_PEDAL_EMERALD = Color3.fromRGB(52, 211, 153)
+local TOUCH_PEDAL_EMERALD_ACTIVE = Color3.fromRGB(16, 88, 62)
+local TOUCH_PEDAL_REV_ACTIVE = Color3.fromRGB(36, 48, 66)
+
+local gasBtn, gasTitleLbl = createTouchClusterButton({
+	parent = touchDriveCluster,
 	name = "GasPedal",
 	title = "GAS",
-	subtitle = "▲ THROTTLE",
-	size = UDim2.fromOffset(78, 128),
-	position = UDim2.new(1, -78, 1, -128),
-	baseColor = Color3.fromRGB(34, 188, 92),
-	strokeColor = Color3.fromRGB(115, 255, 165),
-	cornerRadius = 14,
+	size = UDim2.fromOffset(78, 116),
+	position = UDim2.new(1, -18, 1, -18),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	pressedColor = TOUCH_PEDAL_EMERALD_ACTIVE,
+	strokeColor = TOUCH_PEDAL_EMERALD,
+	cornerRadius = UDim.new(0, 18),
+	textSize = 18,
 	onHoldChanged = function(down: boolean)
 		localPlayer:SetAttribute("TouchThrottle", down)
 	end,
 })
+gasTitleLbl.Size = UDim2.new(1, -12, 0, 32)
+gasTitleLbl.Position = UDim2.fromOffset(6, 14)
+for treadIdx = 1, 3 do
+	local tread = Instance.new("Frame")
+	tread.Name = "PedalTread_" .. tostring(treadIdx)
+	tread.Size = UDim2.new(1, -24, 0, 5)
+	tread.Position = UDim2.new(0.5, 0, 1, -(16 + (treadIdx - 1) * 14))
+	tread.AnchorPoint = Vector2.new(0.5, 1)
+	tread.BackgroundColor3 = TOUCH_PEDAL_EMERALD
+	tread.BackgroundTransparency = 0.42
+	tread.BorderSizePixel = 0
+	tread.Active = false
+	tread.Parent = gasBtn
+	addCorner(tread, 3)
+end
 
--- 2. Red BRAKE / REV PEDAL (TouchBrake = true)
-createPedalButton({
+local brakeBtn, brakeTitleLbl = createTouchClusterButton({
+	parent = touchDriveCluster,
 	name = "BrakePedal",
-	title = "BRAKE",
-	subtitle = "▼ REV",
-	size = UDim2.fromOffset(78, 92),
-	position = UDim2.new(1, -166, 1, -92),
-	baseColor = Color3.fromRGB(218, 56, 64),
-	strokeColor = Color3.fromRGB(255, 130, 135),
-	cornerRadius = 14,
+	title = "REV",
+	size = UDim2.fromOffset(68, 86),
+	position = UDim2.new(1, -108, 1, -18),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	pressedColor = TOUCH_PEDAL_REV_ACTIVE,
+	strokeColor = TOUCH_COOL_SILVER,
+	cornerRadius = UDim.new(0, 16),
+	textSize = 15,
 	onHoldChanged = function(down: boolean)
 		localPlayer:SetAttribute("TouchBrake", down)
 	end,
 })
+brakeTitleLbl.Size = UDim2.new(1, -10, 0, 26)
+brakeTitleLbl.Position = UDim2.fromOffset(5, 11)
+for treadIdx = 1, 2 do
+	local tread = Instance.new("Frame")
+	tread.Name = "BrakeTread_" .. tostring(treadIdx)
+	tread.Size = UDim2.new(1, -22, 0, 4)
+	tread.Position = UDim2.new(0.5, 0, 1, -(14 + (treadIdx - 1) * 12))
+	tread.AnchorPoint = Vector2.new(0.5, 1)
+	tread.BackgroundColor3 = TOUCH_COOL_SILVER
+	tread.BackgroundTransparency = 0.48
+	tread.BorderSizePixel = 0
+	tread.Active = false
+	tread.Parent = brakeBtn
+	addCorner(tread, 2)
+end
 
--- 3. Blue NITRO BOOST Button (TouchNitro = true)
-createPedalButton({
+local boostBtn = createTouchClusterButton({
+	parent = touchDriveCluster,
 	name = "NitroBoostButton",
-	title = "🔥 NITRO",
-	subtitle = "BOOST",
-	size = UDim2.fromOffset(78, 66),
-	position = UDim2.new(1, -78, 0, 8),
-	baseColor = Color3.fromRGB(32, 152, 245),
-	strokeColor = Color3.fromRGB(125, 225, 255),
-	cornerRadius = 14,
+	title = "BOOST",
+	size = UDim2.fromOffset(68, 68),
+	position = UDim2.new(1, -23, 1, -146),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_AMBER_GOLD,
+	textSize = 14,
 	onHoldChanged = function(down: boolean)
 		localPlayer:SetAttribute("TouchNitro", down)
 		localPlayer:SetAttribute("TouchBoost", down)
-		localPlayer:SetAttribute("TouchSprint", down)
 	end,
 })
 
--- 4. Orange DRIFT Button (TouchDrift = true)
-createPedalButton({
-	name = "DriftButton",
-	title = "💨 DRIFT",
-	subtitle = "SLIDE / ROLL",
-	size = UDim2.fromOffset(78, 66),
-	position = UDim2.new(1, -166, 0, 44),
-	baseColor = Color3.fromRGB(235, 132, 32),
-	strokeColor = Color3.fromRGB(255, 205, 95),
-	cornerRadius = 14,
-	onHoldChanged = function(down: boolean)
-		localPlayer:SetAttribute("TouchDrift", down)
-		if down and not isPlayerSeated() then
-			localPlayer:SetAttribute("TouchDodge", true)
-		else
-			localPlayer:SetAttribute("TouchDodge", false)
-		end
-	end,
-})
-
--- 5. Context Button: ENTER CAR / EXIT CAR (EnterNearestVehicle / jump out)
-local contextCarBtn, contextCarLabel = createPedalButton({
-	name = "EnterExitCarButton",
-	title = "🚗 ENTER CAR",
-	subtitle = nil,
-	size = UDim2.fromOffset(166, 32),
-	position = UDim2.new(1, -166, 0, -28),
-	baseColor = Color3.fromRGB(128, 72, 225),
-	strokeColor = Color3.fromRGB(195, 155, 255),
-	cornerRadius = 10,
+local exitDriveBtn = createTouchClusterButton({
+	parent = touchDriveCluster,
+	name = "ExitCarTouchButton",
+	title = "EXIT",
+	size = UDim2.fromOffset(62, 62),
+	position = UDim2.new(1, -111, 1, -116),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_CORAL_RED,
+	textSize = 14,
 	onPressed = function()
 		if isPlayerSeated() then
 			enterOrExitVehicleAction()
-		else
-			local char = localPlayer.Character
-			local hrp = if char then char:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
-			local nearest = if hrp then findNearestVehicle(hrp.Position, 26) else nil
-			if nearest then
-				enterOrExitVehicleAction()
-			else
-				summonPersonalVehicle()
+		end
+	end,
+})
+local _ = { gasBtn, brakeBtn, boostBtn, exitDriveBtn }
+
+-- 3C. On-Foot Combat Touch Cluster (active ONLY when on foot and InCommandLobby ~= true):
+--     Cohesive circular glass-obsidian tactical controls framed cleanly around Roblox's native JumpButton!
+local fireTouchBtn = createTouchClusterButton({
+	parent = touchShootCluster,
+	name = "FireWeaponButton",
+	title = "FIRE",
+	size = UDim2.fromOffset(86, 86),
+	position = UDim2.new(1, -18, 1, -132),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_AMBER_GOLD,
+	textSize = 17,
+	onHoldChanged = function(down: boolean)
+		touchFireBtnHeld = down
+		localPlayer:SetAttribute("TouchFireWeapon", down or gamepadR1FireHeld)
+		localPlayer:SetAttribute("TouchFire", down or gamepadR1FireHeld)
+	end,
+})
+
+local aimTouchBtn, _, aimTouchStroke = createTouchClusterButton({
+	parent = touchShootCluster,
+	name = "AimTouchButton",
+	title = "AIM",
+	size = UDim2.fromOffset(68, 68),
+	position = UDim2.new(1, -116, 1, -136),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_COOL_SILVER,
+	textSize = 15,
+	onPressed = function()
+		local curAds = (localPlayer:GetAttribute("TouchADS") == true) or (localPlayer:GetAttribute("IsAimingDownSights") == true)
+		local nextAds = not curAds
+		localPlayer:SetAttribute("TouchADS", nextAds)
+		localPlayer:SetAttribute("IsAimingDownSights", nextAds)
+	end,
+})
+
+local reloadTouchBtn = createTouchClusterButton({
+	parent = touchShootCluster,
+	name = "ReloadTouchButton",
+	title = "RELOAD",
+	size = UDim2.fromOffset(60, 60),
+	position = UDim2.new(1, -124, 1, -64),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_COOL_SILVER,
+	textSize = 12,
+	onPressed = function()
+		local now = os.clock()
+		localPlayer:SetAttribute("TouchReload", now)
+		localPlayer:SetAttribute("TriggerReloadWeapon", now)
+		local sfxScale = tonumber(localPlayer:GetAttribute("SFXVolume")) or 1.0
+		if sfxScale > 0.001 then
+			local clickSnd = Instance.new("Sound")
+			clickSnd.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+			clickSnd.Volume = 0.20 * sfxScale
+			clickSnd.PlaybackSpeed = 1.18
+			local grp = SoundService:FindFirstChild("WODClientSFXGroup")
+			if grp and grp:IsA("SoundGroup") then
+				clickSnd.SoundGroup = grp
 			end
+			clickSnd.Parent = SoundService
+			clickSnd:Play()
+			task.delay(0.4, function()
+				if clickSnd.Parent then
+					clickSnd:Destroy()
+				end
+			end)
 		end
 	end,
 })
 
-local function updateContextCarButtonVisual()
-	if isPlayerSeated() then
-		contextCarLabel.Text = "🚪 EXIT CAR"
-		contextCarBtn.BackgroundColor3 = Color3.fromRGB(215, 95, 45)
+local carShootBtn = createTouchClusterButton({
+	parent = touchShootCluster,
+	name = "EnterCarTouchButton",
+	title = "CAR",
+	size = UDim2.fromOffset(68, 68),
+	position = UDim2.new(1, -198, 1, -64),
+	baseColor = TOUCH_OBSIDIAN_FILL,
+	strokeColor = TOUCH_COOL_SILVER,
+	textSize = 15,
+	onPressed = function()
+		local char = localPlayer.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
+		local nearest = if hrp then findNearestVehicle(hrp.Position, 26) else nil
+		if nearest then
+			enterOrExitVehicleAction()
+		else
+			summonPersonalVehicle()
+		end
+	end,
+})
+
+local lastSeatedMode: boolean? = nil
+local lastLobbyMode: boolean? = nil
+local cachedNativeJumpButton: GuiObject? = nil
+
+local function findNativeRobloxJumpButton(): GuiObject?
+	if cachedNativeJumpButton and cachedNativeJumpButton.Parent ~= nil then
+		return cachedNativeJumpButton
+	end
+	local rbxTouchGui = playerGui:FindFirstChild("TouchGui")
+	if rbxTouchGui then
+		local jb = rbxTouchGui:FindFirstChild("JumpButton", true)
+		if jb and jb:IsA("GuiObject") then
+			cachedNativeJumpButton = jb
+			return jb
+		end
+	end
+	return nil
+end
+
+local function clearHeldTouchInputs()
+	resetThumbstick()
+	if touchFireBtnHeld then
+		touchFireBtnHeld = false
+		localPlayer:SetAttribute("TouchFireWeapon", gamepadR1FireHeld)
+		localPlayer:SetAttribute("TouchFire", gamepadR1FireHeld)
+	end
+	localPlayer:SetAttribute("TouchThrottle", false)
+	localPlayer:SetAttribute("TouchBrake", false)
+	localPlayer:SetAttribute("TouchNitro", false)
+	localPlayer:SetAttribute("TouchBoost", false)
+	localPlayer:SetAttribute("TouchADS", false)
+end
+
+local jumpBtnLayoutBound = false
+local function layoutTouchZones()
+	local jumpBtn = findNativeRobloxJumpButton()
+	if jumpBtn and not jumpBtnLayoutBound then
+		jumpBtnLayoutBound = true
+		jumpBtn:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			if layoutTouchZonesRef then
+				layoutTouchZonesRef()
+			end
+		end)
+		jumpBtn:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			if layoutTouchZonesRef then
+				layoutTouchZonesRef()
+			end
+		end)
+	end
+
+	local inLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
+	if inLobby then
+		if jumpBtn then
+			jumpBtn.Visible = true
+		end
+		touchShootCluster.Visible = false
+		touchDriveCluster.Visible = false
+		clearHeldTouchInputs()
+		return
+	end
+
+	local seated = isPlayerSeated()
+	touchDriveCluster.Visible = seated
+	touchShootCluster.Visible = not seated
+
+	local scale = math.max(0.5, touchScale.Scale)
+	local cam = Workspace.CurrentCamera
+	local vp = if cam and cam.ViewportSize.X > 0 then cam.ViewportSize else Vector2.new(1024, 768)
+
+	-- Keep custom left thumbstick hidden so Roblox's native TouchGui left thumbstick handles clean left/right steering!
+	thumbstickBase.Visible = false
+	thumbstickBase.Active = false
+
+	if seated then
+		-- Hide Roblox's redundant JumpButton while driving (we provide a dedicated crisp EXIT button!)
+		if jumpBtn then
+			jumpBtn.Visible = false
+		end
+
+		-- Tactile right-hand driving pedal cluster (zero overlap):
+		--   GAS (78x116) at (1, -18, 1, -18), REV (68x86) at (1, -108, 1, -18),
+		--   BOOST (68x68) above GAS at (1, -23, 1, -146), EXIT (62x62) above REV at (1, -111, 1, -116)
+		gasBtn.Visible = true
+		gasBtn.Active = true
+		gasBtn.AnchorPoint = Vector2.new(1, 1)
+		gasBtn.Size = UDim2.fromOffset(78, 116)
+		gasBtn.Position = UDim2.new(1, -18, 1, -18)
+
+		brakeBtn.Visible = true
+		brakeBtn.Active = true
+		brakeBtn.AnchorPoint = Vector2.new(1, 1)
+		brakeBtn.Size = UDim2.fromOffset(68, 86)
+		brakeBtn.Position = UDim2.new(1, -108, 1, -18)
+
+		boostBtn.Visible = true
+		boostBtn.AnchorPoint = Vector2.new(1, 1)
+		boostBtn.Size = UDim2.fromOffset(68, 68)
+		boostBtn.Position = UDim2.new(1, -23, 1, -146)
+
+		exitDriveBtn.Visible = true
+		exitDriveBtn.AnchorPoint = Vector2.new(1, 1)
+		exitDriveBtn.Size = UDim2.fromOffset(62, 62)
+		exitDriveBtn.Position = UDim2.new(1, -111, 1, -116)
 	else
-		contextCarLabel.Text = "🚗 ENTER CAR"
-		contextCarBtn.BackgroundColor3 = Color3.fromRGB(128, 72, 225)
+		gasBtn.Visible = false
+		gasBtn.Active = false
+		brakeBtn.Visible = false
+		brakeBtn.Active = false
+		if jumpBtn then
+			jumpBtn.Visible = true
+		end
+
+		reloadTouchBtn.Visible = false
+
+		-- Dynamically frame circular FIRE, AIM & CAR around Roblox's native TouchGui.JumpButton on both Tablet and Phone
+		if jumpBtn and jumpBtn.AbsoluteSize.X > 10 and jumpBtn.AbsoluteSize.Y > 10 then
+			local jbTopFromBottom = math.ceil((vp.Y - jumpBtn.AbsolutePosition.Y) / scale)
+			local jbBottomFromBottom = math.floor((vp.Y - (jumpBtn.AbsolutePosition.Y + jumpBtn.AbsoluteSize.Y)) / scale)
+			local jbLeftFromRight = math.ceil((vp.X - jumpBtn.AbsolutePosition.X) / scale)
+			local jbRightFromRight = math.max(16, math.floor((vp.X - (jumpBtn.AbsolutePosition.X + jumpBtn.AbsoluteSize.X)) / scale))
+
+			if jbBottomFromBottom >= 92 then
+				-- Tablet layout (e.g. iPad 1375x1032 where JumpButton sits mid-lower right with >=130px space below it):
+				-- FIRE cleanly ABOVE JumpButton, AIM cleanly LEFT of JumpButton, CAR cleanly BELOW JumpButton!
+				fireTouchBtn.Size = UDim2.fromOffset(86, 86)
+				fireTouchBtn.Position = UDim2.new(1, -math.max(22, jbRightFromRight - 4), 1, -(jbTopFromBottom + 14))
+
+				local midBottom = math.floor((jbTopFromBottom + jbBottomFromBottom) * 0.5 - 34)
+				aimTouchBtn.Size = UDim2.fromOffset(68, 68)
+				aimTouchBtn.Position = UDim2.new(1, -(jbLeftFromRight + 14), 1, -math.max(24, midBottom))
+
+				carShootBtn.Size = UDim2.fromOffset(68, 68)
+				carShootBtn.Position = UDim2.new(1, -math.max(22, jbRightFromRight + 5), 1, -16)
+			else
+				-- Compact Phone layout (where JumpButton sits near bottom-right corner):
+				-- FIRE above JumpButton, AIM left of FIRE, CAR left of JumpButton!
+				local fireBot = math.max(118, jbTopFromBottom + 12)
+				fireTouchBtn.Size = UDim2.fromOffset(82, 82)
+				fireTouchBtn.Position = UDim2.new(1, -18, 1, -fireBot)
+
+				aimTouchBtn.Size = UDim2.fromOffset(66, 66)
+				aimTouchBtn.Position = UDim2.new(1, -110, 1, -(fireBot + 8))
+
+				carShootBtn.Size = UDim2.fromOffset(64, 64)
+				carShootBtn.Position = UDim2.new(1, -(jbLeftFromRight + 14), 1, -18)
+			end
+		else
+			fireTouchBtn.Size = UDim2.fromOffset(86, 86)
+			fireTouchBtn.Position = UDim2.new(1, -22, 1, -264)
+
+			aimTouchBtn.Size = UDim2.fromOffset(68, 68)
+			aimTouchBtn.Position = UDim2.new(1, -182, 1, -168)
+
+			carShootBtn.Size = UDim2.fromOffset(68, 68)
+			carShootBtn.Position = UDim2.new(1, -22, 1, -18)
+		end
 	end
 end
+
+local function updateContextCarButtonVisual()
+	local inLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
+	local seated = isPlayerSeated()
+	local adsOn = (localPlayer:GetAttribute("TouchADS") == true) or (localPlayer:GetAttribute("IsAimingDownSights") == true)
+	aimTouchBtn.BackgroundColor3 = if adsOn then TOUCH_AMBER_GOLD else TOUCH_OBSIDIAN_FILL
+	aimTouchBtn.BackgroundTransparency = if adsOn then 0.08 else 0.18
+	aimTouchStroke.Color = if adsOn then TOUCH_AMBER_GOLD else TOUCH_COOL_SILVER
+
+	if seated ~= lastSeatedMode or inLobby ~= lastLobbyMode then
+		lastSeatedMode = seated
+		lastLobbyMode = inLobby
+		if inLobby then
+			clearHeldTouchInputs()
+		elseif not seated then
+			resetThumbstick()
+			localPlayer:SetAttribute("TouchThrottle", false)
+			localPlayer:SetAttribute("TouchBrake", false)
+			localPlayer:SetAttribute("TouchNitro", false)
+			localPlayer:SetAttribute("TouchBoost", false)
+		else
+			localPlayer:SetAttribute("TouchADS", false)
+			localPlayer:SetAttribute("IsAimingDownSights", false)
+		end
+		if layoutTouchZonesRef then
+			layoutTouchZonesRef()
+		end
+	end
+end
+
+layoutTouchZonesRef = layoutTouchZones
+layoutTouchZones()
+touchScale:GetPropertyChangedSignal("Scale"):Connect(layoutTouchZones)
+if Workspace.CurrentCamera then
+	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(layoutTouchZones)
+end
+playerGui.ChildAdded:Connect(function(ch: Instance)
+	if ch.Name == "TouchGui" then
+		cachedNativeJumpButton = nil
+		task.delay(0.15, layoutTouchZones)
+	end
+end)
 
 --------------------------------------------------------------------------------
 -- Console Gamepad Global Navigation & Shortcuts (Xbox / PlayStation DualSense)
@@ -1071,14 +1670,34 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 
 	local key = input.KeyCode
 	local modalOpen = isAnyModalOpen()
+	local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
+	local tutorialRunning = (localPlayer:GetAttribute("TutorialActive") == true) or (tutStage ~= nil and tutStage < 5)
 
-	-- 1. ButtonSelect / ButtonStart: Toggle Home Menu / Settings (ToggleHomeMenu attribute)
-	if key == Enum.KeyCode.ButtonSelect or key == Enum.KeyCode.ButtonStart then
-		toggleHomeMenuModal()
+	-- 1. ButtonStart ONLY (PS5 Options / Xbox Menu): Toggle Settings modal cleanly without resetting gameplay!
+	--    NEVER handle or sink Enum.KeyCode.ButtonSelect (PS5 Touchpad Click) so Roblox's native Virtual Mouse Cursor works!
+	if key == Enum.KeyCode.ButtonStart then
+		if not tutorialRunning then
+			toggleSettingsOrMenuModal()
+		end
 		return
 	end
 
-	-- 2. ButtonB (B / Circle): Close any open UI modal, or Tactical Dodge when on foot with no modal open!
+	-- 1B. 4-Player Squad Booth Instant-Start Shortcut (ButtonX / Square on PS5, X on Xbox, or keyboard [E])
+	if (tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0) > 0 and not modalOpen and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+		if key == Enum.KeyCode.ButtonX or (key == Enum.KeyCode.E and not gameProcessed) then
+			local now = os.clock()
+			if (now - lastSquadDeployAt) >= 0.35 then
+				lastSquadDeployAt = now
+				local deployRemote = getRemoteEvent("SquadDeployNow")
+				if deployRemote then
+					deployRemote:FireServer()
+				end
+			end
+			return
+		end
+	end
+
+	-- 2. ButtonB (B / Circle): Close any open UI modal first, or Tactical Dodge when on foot with no modal open!
 	if key == Enum.KeyCode.ButtonB then
 		if closeAnyOpenModal() then
 			return
@@ -1089,7 +1708,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		return
 	end
 
-	-- 3. ButtonY (Y / Triangle): Enter/Hijack nearest vehicle when on foot, or Exit vehicle when driving!
+	-- 3. ButtonY (Y / Triangle): Sole gamepad handler for Enter/Hijack or Exit vehicle!
 	if key == Enum.KeyCode.ButtonY then
 		if not modalOpen then
 			enterOrExitVehicleAction()
@@ -1097,16 +1716,54 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		return
 	end
 
-	-- 4. D-Pad Global Shortcuts (when not navigating inside an open UI modal with GuiService)
+	-- 3B. Gamepad ButtonR2 (Right Trigger on foot) & ButtonR1 Hold-to-Fire Weapon!
+	if key == Enum.KeyCode.ButtonR1 or (key == Enum.KeyCode.ButtonR2 and not isPlayerSeated()) then
+		if not modalOpen and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+			gamepadR1FireHeld = true
+			localPlayer:SetAttribute("TouchFireWeapon", true)
+		end
+		return
+	end
+
+	-- 3B2. Gamepad ButtonR3 (Right Stick Click): Toggle 1st / 3rd Person Camera when on foot!
+	if key == Enum.KeyCode.ButtonR3 and not isPlayerSeated() then
+		if not modalOpen and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+			local curCam = tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson")
+			localPlayer:SetAttribute("OnFootCameraMode", if curCam == "FirstPerson" then "ThirdPerson" else "FirstPerson")
+		end
+		return
+	end
+
+	-- 3C. Active Vehicle Gadget Trigger (Seated `Q` or Gamepad `ButtonL1`; on-foot `Q` is reserved for Tactical Dodge!)
+	if key == Enum.KeyCode.ButtonL1 or (key == Enum.KeyCode.Q and isPlayerSeated()) then
+		if not modalOpen and not gameProcessed then
+			localPlayer:SetAttribute("WODTriggerGadgetRequest", os.clock())
+		end
+		return
+	end
+
+	-- 4. D-Pad Global Console Shortcuts (Armory, Awards/Milestones Hub, Summon Car, Map / Repair)
 	if key == Enum.KeyCode.DPadLeft then
-		if not modalOpen or (getSpeedShopModal() and (getSpeedShopModal() :: Frame).Visible) then
-			localPlayer:SetAttribute("ToggleShopUI", not (localPlayer:GetAttribute("ToggleShopUI") == true))
-			task.defer(updateGamepadModalFocus)
+		if not modalOpen or tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Garage" or tostring(localPlayer:GetAttribute("ActiveModal") or "") == "SpeedShop" then
+			local curM = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+			local wantOpen = (curM ~= "Garage" and curM ~= "SpeedShop")
+			localPlayer:SetAttribute("ActiveModal", if wantOpen then "Garage" else "")
+			task.defer(function()
+				if (localPlayer:GetAttribute("WODModalOpen_Garage") == true) ~= wantOpen then
+					localPlayer:SetAttribute("ToggleShopUI", not (localPlayer:GetAttribute("ToggleShopUI") == true))
+				end
+				updateGamepadModalFocus()
+			end)
 		end
 		return
 	elseif key == Enum.KeyCode.DPadRight then
-		if not modalOpen or (getAvatarShopModal() and (getAvatarShopModal() :: Frame).Visible) then
-			localPlayer:SetAttribute("ToggleAvatarUI", not (localPlayer:GetAttribute("ToggleAvatarUI") == true))
+		local curM = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+		if not modalOpen or curM == "Awards" or curM == "Guide" then
+			if curM == "Awards" or curM == "Guide" then
+				localPlayer:SetAttribute("ActiveModal", "")
+			else
+				localPlayer:SetAttribute("OpenAwardsHubRequested", os.clock())
+			end
 			task.defer(updateGamepadModalFocus)
 		end
 		return
@@ -1116,16 +1773,44 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		end
 		return
 	elseif key == Enum.KeyCode.DPadDown then
-		if not modalOpen and not gameProcessed then
-			repairCurrentVehicle()
+		if isPlayerSeated() then
+			if not modalOpen and not gameProcessed then
+				repairCurrentVehicle()
+			end
+		else
+			local curM = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+			if not modalOpen or curM == "Map" then
+				localPlayer:SetAttribute("ActiveModal", if curM == "Map" then "" else "Map")
+				task.defer(updateGamepadModalFocus)
+			end
 		end
 		return
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if input.KeyCode == Enum.KeyCode.ButtonR1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
+		if gamepadR1FireHeld or localPlayer:GetAttribute("TouchFireWeapon") == true then
+			gamepadR1FireHeld = false
+			localPlayer:SetAttribute("TouchFireWeapon", touchFireBtnHeld)
+		end
 	end
 end)
 
 UserInputService.LastInputTypeChanged:Connect(function(lastInputType: Enum.UserInputType)
 	refreshInputPlatform(lastInputType)
 end)
+
+pcall(function()
+	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+		refreshInputPlatform(nil)
+	end)
+end)
+if Workspace.CurrentCamera then
+	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+		refreshInputPlatform(nil)
+	end)
+end
 
 localPlayer:GetAttributeChangedSignal("ControlSchemeOverride"):Connect(function()
 	refreshInputPlatform(nil)
@@ -1135,7 +1820,52 @@ localPlayer:GetAttributeChangedSignal("HomeMenuActive"):Connect(function()
 	refreshInputPlatform(nil)
 end)
 
--- Periodic lightweight sync for modal focus & context button label
+localPlayer:GetAttributeChangedSignal("ActiveModal"):Connect(function()
+	refreshInputPlatform(nil)
+	task.delay(0.08, updateGamepadModalFocus)
+end)
+
+localPlayer:GetAttributeChangedSignal("TutorialHudStage"):Connect(function()
+	refreshInputPlatform(nil)
+end)
+
+localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
+	updateContextCarButtonVisual()
+	layoutTouchZones()
+	refreshInputPlatform(nil)
+end)
+
+localPlayer:GetAttributeChangedSignal("IsAimingDownSights"):Connect(function()
+	updateContextCarButtonVisual()
+end)
+
+localPlayer:GetAttributeChangedSignal("TouchADS"):Connect(function()
+	updateContextCarButtonVisual()
+end)
+
+localPlayer:GetAttributeChangedSignal("InVehicle"):Connect(function()
+	updateContextCarButtonVisual()
+	layoutTouchZones()
+end)
+local function hookCharacterSeated(char: Model?)
+	if not char then
+		return
+	end
+	local hum = char:FindFirstChildOfClass("Humanoid") or char:WaitForChild("Humanoid", 5)
+	if hum and hum:IsA("Humanoid") then
+		hum.Seated:Connect(function()
+			updateContextCarButtonVisual()
+		end)
+	end
+end
+if localPlayer.Character then
+	task.spawn(hookCharacterSeated, localPlayer.Character)
+end
+localPlayer.CharacterAdded:Connect(function(char: Model)
+	task.spawn(hookCharacterSeated, char)
+end)
+
+-- Periodic lightweight sync for modal focus, touch HUD visibility & context button label
 local focusPollAccum = 0
 RunService.RenderStepped:Connect(function(dt: number)
 	focusPollAccum += dt
@@ -1143,6 +1873,38 @@ RunService.RenderStepped:Connect(function(dt: number)
 		return
 	end
 	focusPollAccum = 0
+
+	if touchGui then
+		local platform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
+		local homeActive = localPlayer:GetAttribute("HomeMenuActive") == true
+		local activeModal = tostring(localPlayer:GetAttribute("ActiveModal") or "")
+		local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
+		local tutHidden = (tutStage ~= nil and tutStage < 1)
+		local inLobbyNow = (localPlayer:GetAttribute("InCommandLobby") == true)
+		local wantTouch = (platform == "Touch")
+			and (not inLobbyNow)
+			and (not homeActive)
+			and (activeModal == "")
+			and (not isAnyModalOpen())
+			and (not tutHidden)
+		if touchGui.Enabled ~= wantTouch then
+			touchGui.Enabled = wantTouch
+		end
+		if inLobbyNow then
+			if touchShootCluster.Visible then
+				touchShootCluster.Visible = false
+			end
+			if touchDriveCluster.Visible then
+				touchDriveCluster.Visible = false
+			end
+		end
+	end
+
+	if (localPlayer:GetAttribute("HomeMenuActive") == true or isAnyModalOpen()) and (gamepadR1FireHeld or touchFireBtnHeld) then
+		gamepadR1FireHeld = false
+		touchFireBtnHeld = false
+		localPlayer:SetAttribute("TouchFireWeapon", false)
+	end
 
 	updateContextCarButtonVisual()
 	updateGamepadModalFocus()
