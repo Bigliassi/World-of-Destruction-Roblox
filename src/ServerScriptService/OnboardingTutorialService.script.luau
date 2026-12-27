@@ -270,6 +270,7 @@ type TutorialState = {
 	eggPodMesh: BasePart?,
 	eggPodBaseSize: Vector3,
 	eggPodBaseCenter: Vector3,
+	bioConduitParts: { BasePart },
 	hiveLeaderRig: Model?,
 	hiveLeaderRoot: BasePart?,
 	hiveLeaderHumanoid: Humanoid?,
@@ -335,6 +336,7 @@ local function getState(player: Player): TutorialState
 		eggPodMesh = nil,
 		eggPodBaseSize = Vector3.new(5.0, 5.2, 4.4),
 		eggPodBaseCenter = Vector3.new(0, 3.0, GOLDEN_CHEST_Z),
+		bioConduitParts = {},
 		hiveLeaderRig = nil,
 		hiveLeaderRoot = nil,
 		hiveLeaderHumanoid = nil,
@@ -581,37 +583,146 @@ local function buildDominoCrate(container: Model, slotIndex: number, ownerUserId
 	crate:SetAttribute("MissionSlotOwner", ownerUserId)
 	crate:SetAttribute("NoRespawn", true)
 
+	local function addCrateDetail(
+		detailName: string,
+		detailSize: Vector3,
+		relCF: CFrame,
+		col: Color3,
+		mat: Enum.Material,
+		shape: Enum.PartType?,
+		refl: number?
+	): Part
+		local b = Instance.new("Part")
+		b.Name = detailName
+		if shape then
+			b.Shape = shape
+		end
+		b.Size = detailSize
+		b.Color = col
+		b.Material = mat
+		if refl then
+			b.Reflectance = refl
+		end
+		b.TopSurface = Enum.SurfaceType.Smooth
+		b.BottomSurface = Enum.SurfaceType.Smooth
+		b.Anchored = false
+		b.CanCollide = false
+		b.CanQuery = false
+		b.CanTouch = false
+		b.Massless = true
+		b.CastShadow = false
+		b.CFrame = cf * relCF
+		b.Parent = crate
+		local w = Instance.new("WeldConstraint")
+		w.Part0 = crate
+		w.Part1 = b
+		w.Parent = b
+		return b
+	end
+
+	-- Beveled armored corner bumper ribs + top/bottom tactical rim frames
+	local armorRibColor = Color3.fromRGB(34, 40, 52)
+	local steelTrimColor = Color3.fromRGB(58, 66, 80)
+	local hazardCoreColor = if spec.IsBonus then Color3.fromRGB(255, 208, 64) else ALIEN_BIO_GREEN
+	local halfS = size * 0.5
+	local cornerIdx = 0
+	for _, sx in ipairs({ -1, 1 }) do
+		for _, sz in ipairs({ -1, 1 }) do
+			cornerIdx += 1
+			addCrateDetail(
+				"CornerBumperRib_" .. tostring(cornerIdx),
+				Vector3.new(0.28, size + 0.08, 0.28),
+				CFrame.new(sx * (halfS - 0.04), 0, sz * (halfS - 0.04)) * CFrame.Angles(0, math.rad(45), 0),
+				armorRibColor,
+				Enum.Material.Metal,
+				nil,
+				0.18
+			)
+		end
+	end
+	for _, sy in ipairs({ -1, 1 }) do
+		local rimTag = if sy > 0 then "TopArmorCollar" else "BottomArmorCollar"
+		addCrateDetail(
+			rimTag,
+			Vector3.new(size + 0.10, 0.22, size + 0.10),
+			CFrame.new(0, sy * (halfS - 0.08), 0),
+			armorRibColor,
+			Enum.Material.Metal,
+			nil,
+			0.16
+		)
+	end
+
+	-- Front & rear glowing alien bio-sample hazard core windows
+	local windowDiam = size * 0.42
+	for _, fz in ipairs({ -1, 1 }) do
+		local faceTag = if fz > 0 then "F" else "B"
+		addCrateDetail(
+			"BioCoreBezel_" .. faceTag,
+			Vector3.new(0.10, windowDiam + 0.22, windowDiam + 0.22),
+			CFrame.new(0, 0, fz * (halfS + 0.02)) * CFrame.Angles(0, math.rad(90), 0),
+			armorRibColor,
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder,
+			0.20
+		)
+		addCrateDetail(
+			"BioHazardCoreWindow_" .. faceTag,
+			Vector3.new(0.13, windowDiam, windowDiam),
+			CFrame.new(0, 0, fz * (halfS + 0.03)) * CFrame.Angles(0, math.rad(90), 0),
+			hazardCoreColor,
+			Enum.Material.Neon,
+			Enum.PartType.Cylinder
+		)
+		addCrateDetail(
+			"BioCoreGuardBar_" .. faceTag,
+			Vector3.new(windowDiam + 0.16, 0.12, 0.08),
+			CFrame.new(0, 0, fz * (halfS + 0.06)),
+			steelTrimColor,
+			Enum.Material.Metal,
+			nil,
+			0.22
+		)
+	end
+
+	-- Twin top lifting handles + stanchion lugs
+	local handleOffsetX = size * 0.28
+	local handleLenZ = size * 0.44
+	for _, hx in ipairs({ -1, 1 }) do
+		local hTag = if hx < 0 then "L" else "R"
+		addCrateDetail(
+			"TopLiftHandleBar_" .. hTag,
+			Vector3.new(0.12, 0.12, handleLenZ),
+			CFrame.new(hx * handleOffsetX, halfS + 0.22, 0),
+			steelTrimColor,
+			Enum.Material.Metal,
+			nil,
+			0.24
+		)
+		for _, hz in ipairs({ -1, 1 }) do
+			addCrateDetail(
+				string.format("TopLiftLug_%s_%d", hTag, if hz < 0 then 1 else 2),
+				Vector3.new(0.16, 0.22, 0.16),
+				CFrame.new(hx * handleOffsetX, halfS + 0.10, hz * (handleLenZ * 0.42)),
+				armorRibColor,
+				Enum.Material.Metal,
+				nil,
+				0.18
+			)
+		end
+	end
+
 	if spec.IsBonus then
 		crate:SetAttribute("IsGiftBox", true)
-		local strapColor = Color3.fromRGB(40, 44, 54)
-		local function addStrap(strapName: string, strapSize: Vector3)
-			local b = Instance.new("Part")
-			b.Name = strapName
-			b.Size = strapSize
-			b.Color = strapColor
-			b.Material = Enum.Material.Metal
-			b.Anchored = false
-			b.CanCollide = false
-			b.CanQuery = false
-			b.CanTouch = false
-			b.Massless = true
-			b.CastShadow = false
-			b.CFrame = cf
-			b.Parent = crate
-			local w = Instance.new("WeldConstraint")
-			w.Part0 = crate
-			w.Part1 = b
-			w.Parent = b
-		end
-		addStrap("StrapX", Vector3.new(size + 0.14, size + 0.14, 0.85))
-		addStrap("StrapZ", Vector3.new(0.85, size + 0.14, size + 0.14))
+		addCrateDetail("StrapX", Vector3.new(size + 0.14, size + 0.14, 0.72), CFrame.identity, armorRibColor, Enum.Material.Metal, nil, 0.16)
+		addCrateDetail("StrapZ", Vector3.new(0.72, size + 0.14, size + 0.14), CFrame.identity, armorRibColor, Enum.Material.Metal, nil, 0.16)
 	end
 
 	local glow = Instance.new("PointLight")
 	glow.Name = "CrateGlow"
-	glow.Color = Color3.fromRGB(242, 184, 82)
-	glow.Brightness = if spec.IsBonus then 0.65 else 0.35
-	glow.Range = if spec.IsBonus then 9 else 5
+	glow.Color = hazardCoreColor
+	glow.Brightness = if spec.IsBonus then 0.75 else 0.45
+	glow.Range = if spec.IsBonus then 9 else 6
 	glow.Shadows = false
 	glow.Parent = crate
 
@@ -1170,6 +1281,7 @@ local function buildGoldenLandingChest(container: Model, st: TutorialState, owne
 	st.slowTintActive = false
 	st.nextScannerRingAt = 2.2
 	table.clear(st.damageByUserId)
+	table.clear(st.bioConduitParts)
 
 	local chest = Instance.new("Model")
 	chest.Name = "GoldenLandingChest"
@@ -1238,16 +1350,124 @@ local function buildGoldenLandingChest(container: Model, st: TutorialState, owne
 	chest.PrimaryPart = chestBody
 
 	-- Flush Plinth sitting at groundY + 0.00 (preserved for Gate 7 ground-flush check!)
+	local plinthSize = if hasLiveTemplates then Vector3.new(8.2, 0.48, 6.2) else Vector3.new(bodyW + 0.5, 0.48, bodyD + 0.5)
 	local goldPlinth = makeDecorPart(
 		chest,
 		"GoldPlinth",
-		if hasLiveTemplates then Vector3.new(8.2, 0.48, 6.2) else Vector3.new(bodyW + 0.5, 0.48, bodyD + 0.5),
+		plinthSize,
 		CFrame.new(basePos + Vector3.new(0, 0.24, 0)),
 		if hasLiveTemplates then chitinDark else goldMetal,
 		Enum.Material.Metal,
 		nil
 	)
 	goldPlinth.Reflectance = if hasLiveTemplates then 0.10 else 0.28
+
+	-- 4 Angled Dark-Titanium / Chitin Bio-Containment Anchor Claws + Pulsing Bioluminescent Energy Conduits
+	-- (Strictly within Z in [-66.3, -58.7] inside [-69.0, -54.0] and bottom Y >= groundY + 0.04 so Gate 7 passes 100%!)
+	local clawDarkTitanium = Color3.fromRGB(26, 34, 42)
+	local clawChitinTrim = Color3.fromRGB(38, 48, 56)
+	local conduitFeedTarget = if hasLiveTemplates
+		then (basePos + Vector3.new(0, 1.45, -0.45))
+		else (basePos + Vector3.new(0, 1.35, 0))
+
+	local collarRing = makeDecorPart(
+		chest,
+		"BioContainmentCollarRing",
+		Vector3.new(0.16, 4.9, 4.9),
+		CFrame.new(basePos + Vector3.new(0, 0.52, if hasLiveTemplates then -0.35 else 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		ALIEN_BIO_GREEN,
+		Enum.Material.Neon,
+		Enum.PartType.Cylinder
+	)
+	collarRing.Transparency = 0.18
+	table.insert(st.bioConduitParts, collarRing)
+
+	local plinthHalfX = plinthSize.X * 0.5
+	local plinthHalfZ = plinthSize.Z * 0.5
+	local clawIdx = 0
+	for _, sx in ipairs({ -1, 1 }) do
+		for _, sz in ipairs({ -1, 1 }) do
+			clawIdx += 1
+			local cornerBase = basePos + Vector3.new(sx * (plinthHalfX - 0.18), 0, sz * (plinthHalfZ - 0.18))
+			local inwardLookTarget = Vector3.new(conduitFeedTarget.X, cornerBase.Y, conduitFeedTarget.Z)
+			local clawYawCF = CFrame.lookAt(cornerBase, inwardLookTarget)
+
+			-- Anchored base lug sitting at groundY + 0.04..0.56 (never below groundY!)
+			local footPart = makeDecorPart(
+				chest,
+				"BioAnchorFoot_" .. tostring(clawIdx),
+				Vector3.new(0.76, 0.52, 0.96),
+				clawYawCF * CFrame.new(0, 0.30, 0),
+				clawDarkTitanium,
+				Enum.Material.Metal,
+				nil
+			)
+			footPart.Reflectance = 0.18
+
+			-- Lower angled dark-titanium claw strut sweeping up the perimeter
+			local lowerStrut = makeDecorPart(
+				chest,
+				"BioAnchorLowerStrut_" .. tostring(clawIdx),
+				Vector3.new(0.42, 1.78, 0.52),
+				clawYawCF * CFrame.new(0, 1.24, 0.12) * CFrame.Angles(math.rad(-16), 0, 0),
+				clawChitinTrim,
+				Enum.Material.Metal,
+				nil
+			)
+			lowerStrut.Reflectance = 0.20
+
+			-- Upper inward-hooked bio-containment talon + glowing green talon node
+			local upperTalon = makeDecorPart(
+				chest,
+				"BioAnchorUpperTalon_" .. tostring(clawIdx),
+				Vector3.new(0.32, 1.32, 0.44),
+				clawYawCF * CFrame.new(0, 2.46, -0.34) * CFrame.Angles(math.rad(34), 0, 0),
+				clawDarkTitanium,
+				Enum.Material.Metal,
+				nil
+			)
+			upperTalon.Reflectance = 0.22
+
+			local clawTip = makeDecorPart(
+				chest,
+				"BioAnchorClawTip_" .. tostring(clawIdx),
+				Vector3.new(0.20, 0.36, 0.22),
+				clawYawCF * CFrame.new(0, 3.02, -0.74) * CFrame.Angles(math.rad(42), 0, 0),
+				ALIEN_BIO_GREEN,
+				Enum.Material.Neon,
+				nil
+			)
+			table.insert(st.bioConduitParts, clawTip)
+
+			-- Pulsing bioluminescent energy conduit + armored coupler feeding the AlienHatchingEggPod
+			local conduitStart = (clawYawCF * CFrame.new(0, 0.62, -0.18)).Position
+			local span = conduitFeedTarget - conduitStart
+			local spanLen = math.max(0.4, span.Magnitude)
+			local midPos = conduitStart + span * 0.5
+			local conduitCF = CFrame.lookAt(midPos, conduitFeedTarget) * CFrame.Angles(0, math.rad(90), 0)
+
+			local conduitTube = makeDecorPart(
+				chest,
+				"BioEnergyConduit_" .. tostring(clawIdx),
+				Vector3.new(spanLen, 0.20, 0.20),
+				conduitCF,
+				ALIEN_BIO_GREEN,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder
+			)
+			table.insert(st.bioConduitParts, conduitTube)
+
+			makeDecorPart(
+				chest,
+				"BioConduitCoupler_" .. tostring(clawIdx),
+				Vector3.new(0.34, 0.30, 0.30),
+				CFrame.lookAt(conduitStart + span * 0.32, conduitFeedTarget) * CFrame.Angles(0, math.rad(90), 0),
+				clawDarkTitanium,
+				Enum.Material.Metal,
+				Enum.PartType.Cylinder
+			).Reflectance = 0.20
+		end
+	end
 
 	local lidPivot: BasePart? = nil
 	local crownCoin: BasePart? = nil
@@ -1467,6 +1687,7 @@ local function buildRunwayGauntlet(player: Player, st: TutorialState)
 	st.hiveStaggerTrack = nil
 	st.hiveKnockVel = Vector3.zero
 	st.eggPodMesh = nil
+	table.clear(st.bioConduitParts)
 
 	if not hasWorldBuilderStarterRunway() then
 		for i = 1, #RUNWAY_DOMINO_SLOTS do
@@ -1504,6 +1725,7 @@ local function destroyCluster(playerUserId: number?, st: TutorialState)
 	st.chestBillboard = nil
 	table.clear(st.hpSegments)
 	table.clear(st.damageByUserId)
+	table.clear(st.bioConduitParts)
 	if st.container then
 		local container = st.container
 		st.container = nil
@@ -2021,6 +2243,16 @@ local function playChestOpenSpectacle(st: TutorialState)
 			}
 		)
 	end
+	for _, conduitPart in ipairs(st.bioConduitParts) do
+		if conduitPart and conduitPart.Parent then
+			playAndCleanupTween(
+				conduitPart,
+				TweenInfo.new(0.42, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Transparency = 1.0 }
+			)
+		end
+	end
+	table.clear(st.bioConduitParts)
 	if st.chestLidPivot and st.chestLidPivot.Parent then
 		local openCF = st.chestLidPivot.CFrame * CFrame.Angles(math.rad(112), 0, 0)
 		playAndCleanupTween(
@@ -2514,7 +2746,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					applyChestHighlightStyle(st, isBossStep)
 				end
 
-				-- Organic breathing pulse on Alien_EggPod
+				-- Organic breathing pulse on Alien_EggPod + pulsing bioluminescent energy conduits
 				if st.eggPodMesh and st.eggPodMesh.Parent then
 					local pulse = 1.0 + math.sin(spinClock * 3.1) * 0.045
 					local bobY = math.sin(spinClock * 2.4) * 0.14
@@ -2528,6 +2760,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 						then Vector3.new(playerPos.X, podCenter.Y, playerPos.Z)
 						else Vector3.new(0, podCenter.Y, 20)
 					st.eggPodMesh.CFrame = CFrame.lookAt(podCenter, lookAtTarget)
+				end
+				if #st.bioConduitParts > 0 then
+					local lowCol = if st.slowTintActive then Color3.fromRGB(58, 175, 225) else Color3.fromRGB(54, 210, 92)
+					local highCol = if st.slowTintActive then CRYO_ICE_CYAN else Color3.fromRGB(172, 255, 195)
+					for idx, cPart in ipairs(st.bioConduitParts) do
+						if cPart and cPart.Parent then
+							local wave = 0.5 + 0.5 * math.sin(spinClock * 4.4 - idx * 0.72)
+							cPart.Color = lowCol:Lerp(highCol, wave)
+							cPart.Transparency = 0.34 - wave * 0.30
+						end
+					end
 				end
 
 				-- Drive R15 Alien Hive Leader patrol across Z = -62.5 (X = +-8 studs) via Humanoid:MoveTo!

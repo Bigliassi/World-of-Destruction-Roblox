@@ -521,7 +521,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009b9</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0001">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://102473238598780</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX0000000B">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -805,7 +819,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009bb</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0002">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://136573905544435</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX0000000D">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -1231,7 +1259,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009be</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0003">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://126593481626331</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000010">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -1373,7 +1415,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009bf</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0004">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://104091055779197</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000011">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -1515,7 +1571,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009c0</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0005">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://98195566303917</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000012">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -1941,7 +2011,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009c3</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0006">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://71587390163517</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000015">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -2367,7 +2451,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009c6</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0007">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://138987291406931</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000018">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -3077,7 +3175,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009cb</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0008">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://114819154447898</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX0000001D">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -3503,7 +3615,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009ce</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0009">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://77384047181110</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000020">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -3929,7 +4055,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009d1</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0010">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://72721552088890</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000023">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -4071,7 +4211,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009d2</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0011">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://116517567429106</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000024">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -4213,7 +4367,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009d3</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0012">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://71449980817937</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000025">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -4355,7 +4523,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009d4</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0013">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://127759579691739</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX00000026">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -5349,7 +5531,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f89000009db</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0014">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://117988790322306</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBX0000002D">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -40939,7 +41135,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f8900001606</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0015">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://123908234900916</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBXW16MESH07">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -41065,7 +41275,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f8900001607</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0016">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://126763092766100</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBXW16MESH08">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -41317,7 +41541,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f8900001701</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0017">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://76791332007522</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBXW17MESH02">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -41443,7 +41681,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f8900001702</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0018">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://93649330933699</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBXW17MESH03">
 				<Properties>
 					<bool name="DoubleSided">false</bool>
@@ -42955,7 +43207,21 @@
 					<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
 					<UniqueId name="UniqueId">0f79933234df6dec0b3d5f8900001808</UniqueId>
 				</Properties>
-			</Item>
+							<Item class="SurfaceAppearance" referent="RBXWODSA0019">
+					<Properties>
+						<token name="AlphaMode">0</token>
+						<Color3 name="Color">
+							<R>1</R>
+							<G>1</G>
+							<B>1</B>
+						</Color3>
+						<Content name="ColorMapContent">
+							<uri>rbxassetid://85156063394119</uri>
+						</Content>
+						<string name="Name">WODTintableAppearance</string>
+					</Properties>
+				</Item>
+</Item>
 			<Item class="MeshPart" referent="RBXW18MESH09">
 				<Properties>
 					<bool name="DoubleSided">false</bool>

@@ -4062,20 +4062,29 @@ local function buildWeaponVisualBody(weaponCfg: WeaponDef, scaleMult: number): (
 		then (weaponCfg.AccentColor :: Color3)
 		else boltColor
 	local attachStyle = tostring(weaponCfg.AttachmentStyle or "")
+	local darkTitanium = Color3.fromRGB(28, 34, 44)
+	local brushedSteel = Color3.fromRGB(64, 74, 90)
+	local warmGold = Color3.fromRGB(245, 198, 48)
+	local warheadRed = Color3.fromRGB(235, 58, 48)
 
 	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
 	local meshName = tostring(weaponCfg.MeshTemplate or "Weapon_StarterBlaster")
 	local templateInst = if meshTemplates then meshTemplates:FindFirstChild(meshName) else nil
 	if not templateInst and meshTemplates then
 		local fallbackCandidates = {
-			"Weapon_PlasmaDiscThrower",
-			"Weapon_ThermalBeamLance",
+			"Weapon_AlienSingularityGun",
+			"Weapon_CryoFreezeCannon",
 			"Weapon_FPSAssaultRifle",
 			"Weapon_FPSPlasmaShotgun",
-			"Weapon_PulseRifle",
 			"Weapon_HeavyPlasmaCannon",
-			"Weapon_TeslaRailgun",
+			"Weapon_PlasmaDiscThrower",
+			"Weapon_PulseRifle",
+			"Weapon_RocketPodLauncher",
+			"Weapon_RotaryMinigun",
+			"Weapon_SniperGaussRifle",
 			"Weapon_StarterBlaster",
+			"Weapon_TeslaRailgun",
+			"Weapon_ThermalBeamLance",
 		}
 		for _, fbName in ipairs(fallbackCandidates) do
 			local found = meshTemplates:FindFirstChild(fbName)
@@ -4101,7 +4110,7 @@ local function buildWeaponVisualBody(weaponCfg: WeaponDef, scaleMult: number): (
 			math.max(1.25, baseSize.Z * zScale * scaleMult)
 		)
 		if attachStyle == "SolarGoldPrisms" then
-			cloned.Color = Color3.fromRGB(245, 198, 48)
+			cloned.Color = warmGold
 		elseif attachStyle == "IncendiaryFuelTorch" then
 			cloned.Color = Color3.fromRGB(72, 34, 24)
 		end
@@ -4133,7 +4142,15 @@ local function buildWeaponVisualBody(weaponCfg: WeaponDef, scaleMult: number): (
 		table.insert(extraParts, upperRail)
 	end
 
-	local function addExtra(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, shape: Enum.PartType?)
+	local function addExtra(
+		name: string,
+		size: Vector3,
+		relCF: CFrame,
+		col: Color3,
+		mat: Enum.Material,
+		shape: Enum.PartType?,
+		refl: number?
+	): Part
 		local p = Instance.new("Part")
 		p.Name = name
 		if shape then
@@ -4142,77 +4159,303 @@ local function buildWeaponVisualBody(weaponCfg: WeaponDef, scaleMult: number): (
 		p.Size = size
 		p.Color = col
 		p.Material = mat
+		if refl then
+			p.Reflectance = refl
+		elseif mat == Enum.Material.Metal then
+			p.Reflectance = 0.16
+		end
 		p.TopSurface = Enum.SurfaceType.Smooth
 		p.BottomSurface = Enum.SurfaceType.Smooth
 		configureNonPhysicalWeaponPart(p)
 		p.CFrame = corePart.CFrame * relCF
 		table.insert(extraParts, p)
+		return p
 	end
 
-	-- Distinct 3D silhouette attachments on 3rd-person handheld & car roof turret weapons (all 18 AttachmentStyles)
+	local muzzleExtraZ = 0.0
+
+	-- Distinct high-detail 3D attachment kits across all 24 weapon archetypes (3rd-person hands & car roof turrets)
 	if attachStyle == "TacticalLaserSidearm" then
-		addExtra("UnderbarrelLaserModule", Vector3.new(0.18 * scaleMult, 0.16 * scaleMult, 0.58 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.36, -barrelHalfLen * 0.45), accentColor, Enum.Material.Neon)
+		addExtra("UnderbarrelLaserHousing", Vector3.new(0.22 * scaleMult, 0.18 * scaleMult, 0.62 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.34, -barrelHalfLen * 0.42), darkTitanium, Enum.Material.Metal)
+		addExtra("UnderbarrelLaserEmitter", Vector3.new(0.10 * scaleMult, 0.12 * scaleMult, 0.12 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.34, -(barrelHalfLen * 0.42 + 0.32 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("SlideCompensatorHood", Vector3.new(0.26 * scaleMult, 0.24 * scaleMult, 0.28 * scaleMult), CFrame.new(0, 0.12 * scaleMult, -(barrelHalfLen + 0.08 * scaleMult)), brushedSteel, Enum.Material.Metal, nil, 0.22)
+		addExtra("TopMicroReflexSight", Vector3.new(0.16 * scaleMult, 0.14 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.50, 0.12 * scaleMult), accentColor, Enum.Material.Neon)
+		muzzleExtraZ = 0.14 * scaleMult
 	elseif attachStyle == "AkimboTwinBarrel" then
-		addExtra("TwinShockSideBarrel", corePart.Size * Vector3.new(0.85, 0.85, 0.95), CFrame.new(-corePart.Size.X * 1.25, 0, 0), Color3.fromRGB(32, 42, 60), Enum.Material.Metal)
-	elseif attachStyle == "CompactSuppressorSMG" then
-		addExtra("TacticalSuppressor", Vector3.new(0.75 * scaleMult, 0.24 * scaleMult, 0.24 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.32 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(22, 26, 34), Enum.Material.Metal, Enum.PartType.Cylinder)
-	elseif attachStyle == "HoloTacticalAR" then
-		addExtra("HoloReflexSight", Vector3.new(0.24 * scaleMult, 0.24 * scaleMult, 0.36 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.54, 0.04 * scaleMult), accentColor, Enum.Material.Neon)
-	elseif attachStyle == "BreacherPump" then
-		addExtra("BreacherUnderPump", Vector3.new(0.32 * scaleMult, 0.22 * scaleMult, 0.78 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.36, -barrelHalfLen * 0.36), Color3.fromRGB(36, 42, 52), Enum.Material.Metal)
-	elseif attachStyle == "CryoFrostCanister" or attachStyle == "IncendiaryFuelTorch" then
-		local tankCol = if attachStyle == "IncendiaryFuelTorch" then Color3.fromRGB(255, 98, 28) else Color3.fromRGB(108, 228, 255)
-		for _, side in ipairs({ -1, 1 }) do
-			addExtra("SidePressurizedTank", Vector3.new(0.82 * scaleMult, 0.26 * scaleMult, 0.26 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.65), -0.06 * scaleMult, 0.05 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), tankCol, Enum.Material.Neon, Enum.PartType.Cylinder)
+		local twinX = -corePart.Size.X * 1.18
+		addExtra("TwinShockSideBarrel", corePart.Size * Vector3.new(0.86, 0.86, 0.96), CFrame.new(twinX, 0, 0), Color3.fromRGB(32, 42, 60), Enum.Material.Metal)
+		addExtra("TwinShockBridgeYoke", Vector3.new(math.abs(twinX), 0.14 * scaleMult, 0.38 * scaleMult), CFrame.new(twinX * 0.5, -0.04 * scaleMult, -0.06 * scaleMult), darkTitanium, Enum.Material.Metal)
+		for _, xOff in ipairs({ 0.0, twinX }) do
+			addExtra("ShockArcRail", Vector3.new(0.12 * scaleMult, 0.12 * scaleMult, corePart.Size.Z * 0.72), CFrame.new(xOff, corePart.Size.Y * 0.44, -0.08 * scaleMult), accentColor, Enum.Material.Neon)
+			addExtra("ShockUnderCapacitor", Vector3.new(0.46 * scaleMult, 0.16 * scaleMult, 0.16 * scaleMult), CFrame.new(xOff, -corePart.Size.Y * 0.34, -barrelHalfLen * 0.38) * CFrame.Angles(0, math.rad(90), 0), boltColor, Enum.Material.Neon, Enum.PartType.Cylinder)
 		end
-	elseif attachStyle == "MarksmanACOGBarrel" or attachStyle == "LongRangeGaussOptic" then
-		local scopeLen = if attachStyle == "LongRangeGaussOptic" then 1.05 else 0.68
-		addExtra("PrecisionOpticScope", Vector3.new(scopeLen * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.56, -0.05 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(20, 26, 36), Enum.Material.Metal, Enum.PartType.Cylinder)
+	elseif attachStyle == "CompactSuppressorSMG" then
+		addExtra("TacticalSuppressorBody", Vector3.new(0.78 * scaleMult, 0.26 * scaleMult, 0.26 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.34 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("SuppressorVentCollar", Vector3.new(0.14 * scaleMult, 0.30 * scaleMult, 0.30 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.12 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("AngledForegrip", Vector3.new(0.18 * scaleMult, 0.34 * scaleMult, 0.20 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.44, -barrelHalfLen * 0.42) * CFrame.Angles(math.rad(22), 0, 0), darkTitanium, Enum.Material.Metal)
+		addExtra("HoloSightFrame", Vector3.new(0.20 * scaleMult, 0.18 * scaleMult, 0.30 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.52, 0.06 * scaleMult), brushedSteel, Enum.Material.Metal)
+		muzzleExtraZ = 0.68 * scaleMult
+	elseif attachStyle == "HoloTacticalAR" then
+		addExtra("HoloReflexHood", Vector3.new(0.24 * scaleMult, 0.22 * scaleMult, 0.36 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.54, 0.04 * scaleMult), darkTitanium, Enum.Material.Metal)
+		addExtra("HoloReflexLens", Vector3.new(0.18 * scaleMult, 0.16 * scaleMult, 0.08 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.54, 0.04 * scaleMult), accentColor, Enum.Material.Neon)
+		for _, side in ipairs({ -1, 1 }) do
+			addExtra("CryoHeatPipe", Vector3.new(0.68 * scaleMult, 0.12 * scaleMult, 0.12 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.56), 0.06 * scaleMult, -barrelHalfLen * 0.32) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		end
+		addExtra("CryoMuzzleDiffuser", Vector3.new(0.26 * scaleMult, 0.28 * scaleMult, 0.28 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen + 0.10 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder)
+		muzzleExtraZ = 0.18 * scaleMult
+	elseif attachStyle == "BreacherPump" then
+		addExtra("BreacherUnderPump", Vector3.new(0.34 * scaleMult, 0.24 * scaleMult, 0.82 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.36, -barrelHalfLen * 0.36), darkTitanium, Enum.Material.Metal)
+		addExtra("BreacherChokeShroud", Vector3.new(0.38 * scaleMult, 0.34 * scaleMult, 0.34 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.06 * scaleMult)), brushedSteel, Enum.Material.Metal)
+		for shellIdx = 1, 3 do
+			local zPos = (-0.24 + (shellIdx - 1) * 0.22) * scaleMult
+			addExtra("SidePlasmaShell_" .. tostring(shellIdx), Vector3.new(0.24 * scaleMult, 0.11 * scaleMult, 0.11 * scaleMult), CFrame.new(corePart.Size.X * 0.58, 0.06 * scaleMult, zPos) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		end
+	elseif attachStyle == "CryoFrostCanister" or attachStyle == "IncendiaryFuelTorch" then
+		-- Twin ribbed pressurized side tanks + braided manifold bridge + shrouded nozzle collar
+		local isTorch = (attachStyle == "IncendiaryFuelTorch")
+		local tankCol = if isTorch then Color3.fromRGB(255, 98, 28) else Color3.fromRGB(108, 228, 255)
+		local tankBodyCol = if isTorch then Color3.fromRGB(156, 46, 26) else Color3.fromRGB(48, 96, 128)
+		local tankOffsetX = corePart.Size.X * 0.68 + 0.08 * scaleMult
+		for _, side in ipairs({ -1, 1 }) do
+			local sideTag = if side < 0 then "L" else "R"
+			addExtra("SidePressurizedTank_" .. sideTag, Vector3.new(0.92 * scaleMult, 0.30 * scaleMult, 0.30 * scaleMult), CFrame.new(side * tankOffsetX, -0.04 * scaleMult, 0.04 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), tankBodyCol, Enum.Material.Metal, Enum.PartType.Cylinder, 0.20)
+			addExtra("TankGlowCore_" .. sideTag, Vector3.new(0.76 * scaleMult, 0.24 * scaleMult, 0.24 * scaleMult), CFrame.new(side * (tankOffsetX + side * 0.03 * scaleMult), -0.04 * scaleMult, 0.04 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), tankCol, Enum.Material.Neon, Enum.PartType.Cylinder)
+			for ribIdx = -1, 1 do
+				addExtra(
+					string.format("TankPressureRib_%s_%d", sideTag, ribIdx + 2),
+					Vector3.new(0.08 * scaleMult, 0.34 * scaleMult, 0.34 * scaleMult),
+					CFrame.new(side * tankOffsetX, -0.04 * scaleMult, (0.04 + ribIdx * 0.28) * scaleMult) * CFrame.Angles(0, math.rad(90), 0),
+					darkTitanium,
+					Enum.Material.Metal,
+					Enum.PartType.Cylinder
+				)
+			end
+		end
+		addExtra("BraidedManifoldBridge", Vector3.new(tankOffsetX * 2.05, 0.14 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.42, -0.08 * scaleMult), brushedSteel, Enum.Material.Metal, nil, 0.24)
+		for _, side in ipairs({ -1, 1 }) do
+			addExtra("ManifoldRiser_" .. tostring(side), Vector3.new(0.12 * scaleMult, corePart.Size.Y * 0.46, 0.16 * scaleMult), CFrame.new(side * tankOffsetX, corePart.Size.Y * 0.18, -0.08 * scaleMult), brushedSteel, Enum.Material.Metal)
+		end
+		addExtra("ManifoldGaugePod", Vector3.new(0.18 * scaleMult, 0.20 * scaleMult, 0.20 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.50, -0.08 * scaleMult) * CFrame.Angles(0, 0, math.rad(90)), tankCol, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("ShroudedNozzleCollar", Vector3.new(0.42 * scaleMult, 0.42 * scaleMult, 0.42 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.16 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("NozzleInjectorRing", Vector3.new(0.12 * scaleMult, 0.34 * scaleMult, 0.34 * scaleMult), CFrame.new(0, 0.08 * scaleMult, -(barrelHalfLen + 0.32 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), tankCol, Enum.Material.Neon, Enum.PartType.Cylinder)
+		muzzleExtraZ = 0.34 * scaleMult
+	elseif attachStyle == "MarksmanACOGBarrel" then
+		addExtra("PrecisionOpticScope", Vector3.new(0.72 * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.58, -0.05 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("ScopeObjectiveBell", Vector3.new(0.16 * scaleMult, 0.28 * scaleMult, 0.28 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.58, -0.42 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("ScopeObjectiveLens", Vector3.new(0.06 * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.58, -0.48 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("MarksmanMuzzleBrake", Vector3.new(0.24 * scaleMult, 0.22 * scaleMult, 0.34 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen + 0.14 * scaleMult)), brushedSteel, Enum.Material.Metal)
+		muzzleExtraZ = 0.26 * scaleMult
+	elseif attachStyle == "LongRangeGaussOptic" or attachStyle == "QuantumAcceleratorRails" then
+		-- Dual parallel magnetic accelerator rails + objective bell scope lenses + barrel compensator brake
+		local isGaussSniper = (attachStyle == "LongRangeGaussOptic")
+		local railLen = (if isGaussSniper then 1.38 else 1.26) * scaleMult
+		local railCenterZ = -(barrelHalfLen * 0.52 + 0.16 * scaleMult)
+		for _, side in ipairs({ -1, 1 }) do
+			local sideTag = if side < 0 then "L" else "R"
+			addExtra("MagneticAccelOuterRail_" .. sideTag, Vector3.new(0.12 * scaleMult, 0.16 * scaleMult, railLen), CFrame.new(side * (corePart.Size.X * 0.46), 0.14 * scaleMult, railCenterZ), darkTitanium, Enum.Material.Metal, nil, 0.22)
+			addExtra("MagneticAccelFluxCore_" .. sideTag, Vector3.new(0.07 * scaleMult, 0.09 * scaleMult, railLen * 0.94), CFrame.new(side * (corePart.Size.X * 0.34), 0.14 * scaleMult, railCenterZ), accentColor, Enum.Material.Neon)
+		end
+		for bridgeIdx = 1, 3 do
+			local bZ = railCenterZ + (bridgeIdx - 2) * (railLen * 0.32)
+			addExtra("AcceleratorBridgeClamp_" .. tostring(bridgeIdx), Vector3.new(corePart.Size.X * 1.04, 0.08 * scaleMult, 0.12 * scaleMult), CFrame.new(0, 0.24 * scaleMult, bZ), brushedSteel, Enum.Material.Metal)
+		end
+		local scopeLen = if isGaussSniper then 1.08 else 0.78
+		local scopeY = corePart.Size.Y * 0.60
+		addExtra("GaussOpticTube", Vector3.new(scopeLen * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult), CFrame.new(0, scopeY, -0.04 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("GaussFrontObjectiveBell", Vector3.new(0.22 * scaleMult, 0.32 * scaleMult, 0.32 * scaleMult), CFrame.new(0, scopeY, -(0.04 + scopeLen * 0.50) * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("GaussFrontObjectiveLens", Vector3.new(0.06 * scaleMult, 0.26 * scaleMult, 0.26 * scaleMult), CFrame.new(0, scopeY, -(0.04 + scopeLen * 0.58) * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("GaussRearEyepieceBell", Vector3.new(0.16 * scaleMult, 0.27 * scaleMult, 0.27 * scaleMult), CFrame.new(0, scopeY, (-0.04 + scopeLen * 0.50) * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("GaussRearEyepieceLens", Vector3.new(0.05 * scaleMult, 0.20 * scaleMult, 0.20 * scaleMult), CFrame.new(0, scopeY, (-0.04 + scopeLen * 0.56) * scaleMult) * CFrame.Angles(0, math.rad(90), 0), boltColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		for _, mZ in ipairs({ -0.24, 0.18 }) do
+			addExtra("GaussOpticRiser", Vector3.new(0.14 * scaleMult, 0.20 * scaleMult, 0.12 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.44, mZ * scaleMult), brushedSteel, Enum.Material.Metal)
+		end
+		local brakeZ = -(barrelHalfLen + 0.24 * scaleMult)
+		addExtra("BarrelCompensatorBrake", Vector3.new(0.36 * scaleMult, 0.26 * scaleMult, 0.42 * scaleMult), CFrame.new(0, 0.12 * scaleMult, brakeZ), darkTitanium, Enum.Material.Metal, nil, 0.22)
+		addExtra("CompensatorBaffleSlot", Vector3.new(0.40 * scaleMult, 0.10 * scaleMult, 0.22 * scaleMult), CFrame.new(0, 0.12 * scaleMult, brakeZ), accentColor, Enum.Material.Neon)
+		muzzleExtraZ = 0.42 * scaleMult
 	elseif attachStyle == "OverchargedPlasmaCoils" then
 		for _, side in ipairs({ -1, 1 }) do
-			addExtra("OverchargedPlasmaCoil", Vector3.new(0.16 * scaleMult, 0.26 * scaleMult, 0.88 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.62), 0.10 * scaleMult, -0.10 * scaleMult), accentColor, Enum.Material.Neon)
+			local sideTag = if side < 0 then "L" else "R"
+			addExtra("OverchargedPlasmaCoil_" .. sideTag, Vector3.new(0.18 * scaleMult, 0.28 * scaleMult, 0.96 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.62), 0.10 * scaleMult, -0.10 * scaleMult), accentColor, Enum.Material.Neon)
+			for ribIdx = -1, 1 do
+				addExtra(
+					string.format("PlasmaContainmentRib_%s_%d", sideTag, ribIdx + 2),
+					Vector3.new(0.24 * scaleMult, 0.34 * scaleMult, 0.10 * scaleMult),
+					CFrame.new(side * (corePart.Size.X * 0.62), 0.10 * scaleMult, (-0.10 + ribIdx * 0.30) * scaleMult),
+					darkTitanium,
+					Enum.Material.Metal
+				)
+			end
 		end
+		addExtra("PlasmaMuzzleTorus", Vector3.new(0.20 * scaleMult, 0.44 * scaleMult, 0.44 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen + 0.08 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		muzzleExtraZ = 0.16 * scaleMult
 	elseif attachStyle == "TriProngTeslaEmitter" then
-		for prong = -1, 1 do
-			addExtra("TeslaArcProng", Vector3.new(0.08 * scaleMult, 0.14 * scaleMult, 0.56 * scaleMult), CFrame.new(prong * 0.16 * scaleMult, 0.14 * scaleMult, -(barrelHalfLen + 0.18 * scaleMult)), accentColor, Enum.Material.Neon)
+		for prong = 1, 3 do
+			local ang = (prong - 1) * ((math.pi * 2) / 3) - math.pi * 0.5
+			local px = math.cos(ang) * 0.20 * scaleMult
+			local py = 0.12 * scaleMult + math.sin(ang) * 0.20 * scaleMult
+			addExtra("TeslaArcProng_" .. tostring(prong), Vector3.new(0.09 * scaleMult, 0.12 * scaleMult, 0.64 * scaleMult), CFrame.new(px, py, -(barrelHalfLen + 0.20 * scaleMult)), accentColor, Enum.Material.Neon)
 		end
+		for ringIdx = 1, 2 do
+			addExtra("TeslaInductionToroid_" .. tostring(ringIdx), Vector3.new(0.10 * scaleMult, 0.48 * scaleMult, 0.48 * scaleMult), CFrame.new(0, 0.12 * scaleMult, -(barrelHalfLen * (0.35 + ringIdx * 0.25))) * CFrame.Angles(0, math.rad(90), 0), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder, 0.24)
+		end
+		muzzleExtraZ = 0.44 * scaleMult
 	elseif attachStyle == "RotarySixBarrelGatling" then
-		addExtra("RotaryClampRing", Vector3.new(0.18 * scaleMult, 0.52 * scaleMult, 0.52 * scaleMult), CFrame.new(0, 0.04 * scaleMult, -(barrelHalfLen * 0.68)) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
-	elseif attachStyle == "QuadMissilePodRack" then
-		addExtra("LaserTargetDesignator", Vector3.new(0.20 * scaleMult, 0.20 * scaleMult, 0.48 * scaleMult), CFrame.new(corePart.Size.X * 0.58, 0.18 * scaleMult, -0.10 * scaleMult), accentColor, Enum.Material.Neon)
-	elseif attachStyle == "QuantumAcceleratorRails" then
-		for _, yOff in ipairs({ -0.18, 0.22 }) do
-			addExtra("QuantumMagneticRail", Vector3.new(0.18 * scaleMult, 0.10 * scaleMult, 1.15 * scaleMult), CFrame.new(0, yOff * scaleMult, -(barrelHalfLen * 0.45)), accentColor, Enum.Material.Neon)
+		-- 6 individual cylindrical barrels arranged in a ring + front muzzle clamp plate + side ammo drum
+		local clusterLen = 1.24 * scaleMult
+		local clusterCenterZ = -(barrelHalfLen * 0.62 + 0.28 * scaleMult)
+		local ringRadius = 0.17 * scaleMult
+		addExtra("RotaryCentralSpindle", Vector3.new(clusterLen, 0.14 * scaleMult, 0.14 * scaleMult), CFrame.new(0, 0.08 * scaleMult, clusterCenterZ) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		for bIdx = 1, 6 do
+			local ang = (bIdx - 1) * (math.pi / 3)
+			local bx = math.cos(ang) * ringRadius
+			local by = 0.08 * scaleMult + math.sin(ang) * ringRadius
+			addExtra(
+				"RotaryGatlingBarrel_" .. tostring(bIdx),
+				Vector3.new(clusterLen, 0.095 * scaleMult, 0.095 * scaleMult),
+				CFrame.new(bx, by, clusterCenterZ) * CFrame.Angles(0, math.rad(90), 0),
+				brushedSteel,
+				Enum.Material.Metal,
+				Enum.PartType.Cylinder,
+				0.24
+			)
 		end
+		local frontClampZ = clusterCenterZ - clusterLen * 0.44
+		local midClampZ = clusterCenterZ + clusterLen * 0.08
+		addExtra("RotaryFrontMuzzleClampPlate", Vector3.new(0.14 * scaleMult, 0.54 * scaleMult, 0.54 * scaleMult), CFrame.new(0, 0.08 * scaleMult, frontClampZ) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder, 0.22)
+		addExtra("RotaryFrontClampGlowRing", Vector3.new(0.08 * scaleMult, 0.56 * scaleMult, 0.56 * scaleMult), CFrame.new(0, 0.08 * scaleMult, frontClampZ + 0.05 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("RotaryMidCoolingClamp", Vector3.new(0.12 * scaleMult, 0.52 * scaleMult, 0.52 * scaleMult), CFrame.new(0, 0.08 * scaleMult, midClampZ) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		local drumX = corePart.Size.X * 0.68 + 0.16 * scaleMult
+		addExtra("RotarySideAmmoDrum", Vector3.new(0.56 * scaleMult, 0.58 * scaleMult, 0.58 * scaleMult), CFrame.new(drumX, -0.10 * scaleMult, 0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("RotaryAmmoDrumCoreWindow", Vector3.new(0.60 * scaleMult, 0.30 * scaleMult, 0.30 * scaleMult), CFrame.new(drumX, -0.10 * scaleMult, 0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("RotaryAmmoFeedChute", Vector3.new(drumX, 0.18 * scaleMult, 0.32 * scaleMult), CFrame.new(drumX * 0.5, -0.02 * scaleMult, 0.12 * scaleMult), brushedSteel, Enum.Material.Metal)
+		muzzleExtraZ = math.max(0.28 * scaleMult, -(clusterCenterZ - clusterLen * 0.5) - barrelHalfLen)
+	elseif attachStyle == "QuadMissilePodRack" then
+		-- 4 distinct cylindrical launcher tubes + red/gold warhead nose cones + side rangefinder optic
+		local podZ = -0.06 * scaleMult
+		local podY = corePart.Size.Y * 0.24
+		local tubeLen = 1.28 * scaleMult
+		addExtra("QuadPodArmoredCasing", Vector3.new(0.76 * scaleMult, 0.72 * scaleMult, tubeLen * 0.88), CFrame.new(0, podY, podZ), darkTitanium, Enum.Material.Metal)
+		local tubeIdx = 0
+		for _, rowY in ipairs({ -0.17, 0.17 }) do
+			for _, colX in ipairs({ -0.18, 0.18 }) do
+				tubeIdx += 1
+				local tubePos = Vector3.new(colX * scaleMult, podY + rowY * scaleMult, podZ)
+				addExtra(
+					"MissileLauncherTube_" .. tostring(tubeIdx),
+					Vector3.new(tubeLen, 0.28 * scaleMult, 0.28 * scaleMult),
+					CFrame.new(tubePos) * CFrame.Angles(0, math.rad(90), 0),
+					brushedSteel,
+					Enum.Material.Metal,
+					Enum.PartType.Cylinder,
+					0.20
+				)
+				local noseZ = podZ - tubeLen * 0.50
+				addExtra(
+					"WarheadGoldCollar_" .. tostring(tubeIdx),
+					Vector3.new(0.10 * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult),
+					CFrame.new(tubePos.X, tubePos.Y, noseZ + 0.04 * scaleMult) * CFrame.Angles(0, math.rad(90), 0),
+					warmGold,
+					Enum.Material.Metal,
+					Enum.PartType.Cylinder,
+					0.32
+				)
+				addExtra(
+					"WarheadNoseCone_" .. tostring(tubeIdx),
+					Vector3.new(0.20 * scaleMult, 0.20 * scaleMult, 0.26 * scaleMult),
+					CFrame.new(tubePos.X, tubePos.Y, noseZ - 0.05 * scaleMult),
+					warheadRed,
+					Enum.Material.Neon,
+					Enum.PartType.Ball
+				)
+			end
+		end
+		local opticX = 0.50 * scaleMult
+		addExtra("SideRangefinderOpticPod", Vector3.new(0.24 * scaleMult, 0.24 * scaleMult, 0.56 * scaleMult), CFrame.new(opticX, podY + 0.06 * scaleMult, podZ - 0.08 * scaleMult), darkTitanium, Enum.Material.Metal)
+		addExtra("SideRangefinderOpticLens", Vector3.new(0.08 * scaleMult, 0.16 * scaleMult, 0.16 * scaleMult), CFrame.new(opticX, podY + 0.06 * scaleMult, podZ - 0.36 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
 	elseif attachStyle == "SupernovaSiegeMortar" then
-		addExtra("SupernovaDrumCell", Vector3.new(0.46 * scaleMult, 0.54 * scaleMult, 0.54 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.34, 0.06 * scaleMult) * CFrame.Angles(0, 0, math.rad(90)), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("SupernovaDrumCell", Vector3.new(0.52 * scaleMult, 0.58 * scaleMult, 0.58 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.34, 0.06 * scaleMult) * CFrame.Angles(0, 0, math.rad(90)), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("SupernovaDrumCradle", Vector3.new(0.58 * scaleMult, 0.32 * scaleMult, 0.64 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.42, 0.06 * scaleMult), darkTitanium, Enum.Material.Metal)
+		for _, side in ipairs({ -1, 1 }) do
+			addExtra("SiegeRecoilPiston_" .. tostring(side), Vector3.new(0.92 * scaleMult, 0.14 * scaleMult, 0.14 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.58), 0.14 * scaleMult, -0.18 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder, 0.24)
+		end
+		addExtra("SiegeBlastBell", Vector3.new(0.32 * scaleMult, 0.46 * scaleMult, 0.46 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen + 0.12 * scaleMult)) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		muzzleExtraZ = 0.22 * scaleMult
 	elseif attachStyle == "VoidSingularityOrb" then
-		addExtra("VoidSingularitySphere", Vector3.new(0.42 * scaleMult, 0.42 * scaleMult, 0.42 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.32, -0.18 * scaleMult), Color3.fromRGB(168, 68, 255), Enum.Material.Neon, Enum.PartType.Ball)
+		-- Glowing dark-violet singularity sphere + 2 crossed tilted gyroscope containment rings
+		local orbPos = Vector3.new(0, corePart.Size.Y * 0.36, -0.18 * scaleMult)
+		addExtra("VoidEventHorizonCore", Vector3.new(0.30 * scaleMult, 0.30 * scaleMult, 0.30 * scaleMult), CFrame.new(orbPos), Color3.fromRGB(16, 8, 28), Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+		local outerOrb = addExtra("VoidSingularitySphere", Vector3.new(0.46 * scaleMult, 0.46 * scaleMult, 0.46 * scaleMult), CFrame.new(orbPos), Color3.fromRGB(142, 46, 255), Enum.Material.Neon, Enum.PartType.Ball)
+		outerOrb.Transparency = 0.22
+		for idx, tiltDeg in ipairs({ 38, -38 }) do
+			local ringCF = CFrame.new(orbPos) * CFrame.Angles(math.rad(tiltDeg), math.rad(idx * 32), math.rad(90))
+			addExtra("GyroContainmentRing_" .. tostring(idx), Vector3.new(0.06 * scaleMult, 0.72 * scaleMult, 0.72 * scaleMult), ringCF, darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder, 0.26)
+			local neonTrim = addExtra("GyroNeonArc_" .. tostring(idx), Vector3.new(0.04 * scaleMult, 0.75 * scaleMult, 0.75 * scaleMult), ringCF, Color3.fromRGB(192, 96, 255), Enum.Material.Neon, Enum.PartType.Cylinder)
+			neonTrim.Transparency = 0.35
+		end
+		for _, side in ipairs({ -1, 1 }) do
+			addExtra("GravimetricForkProng_" .. tostring(side), Vector3.new(0.10 * scaleMult, 0.16 * scaleMult, 0.96 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.56), 0.16 * scaleMult, -(barrelHalfLen * 0.48)), Color3.fromRGB(168, 68, 255), Enum.Material.Neon)
+		end
 	elseif attachStyle == "SolarGoldPrisms" then
 		for _, side in ipairs({ -1, 1 }) do
-			addExtra("SolarGoldPrismFin", Vector3.new(0.10 * scaleMult, 0.36 * scaleMult, 1.05 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.72), 0.16 * scaleMult, -0.15 * scaleMult) * CFrame.Angles(0, 0, math.rad(side * -24)), Color3.fromRGB(255, 208, 46), Enum.Material.Neon)
+			addExtra("SolarGoldPrismFin_" .. tostring(side), Vector3.new(0.10 * scaleMult, 0.38 * scaleMult, 1.12 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.74), 0.18 * scaleMult, -0.16 * scaleMult) * CFrame.Angles(0, 0, math.rad(side * -24)), warmGold, Enum.Material.Neon)
+			addExtra("SolarCollectorStrut_" .. tostring(side), Vector3.new(0.12 * scaleMult, 0.12 * scaleMult, 1.18 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.50), -0.06 * scaleMult, -0.18 * scaleMult), warmGold, Enum.Material.Metal, nil, 0.35)
 		end
+		addExtra("SolarSunCrystalCore", Vector3.new(0.30 * scaleMult, 0.30 * scaleMult, 0.56 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.48, -0.12 * scaleMult), Color3.fromRGB(255, 236, 128), Enum.Material.Neon, Enum.PartType.Ball)
 	elseif attachStyle == "OmegaApexCrown" then
 		for finIdx = 1, 4 do
 			local ang = (finIdx - 1) * (math.pi * 0.5) + math.pi * 0.25
-			addExtra("OmegaCrownFin", Vector3.new(0.09 * scaleMult, 0.28 * scaleMult, 0.92 * scaleMult), CFrame.new(math.cos(ang) * 0.34 * scaleMult, 0.10 * scaleMult + math.sin(ang) * 0.34 * scaleMult, -0.25 * scaleMult) * CFrame.Angles(0, 0, ang), accentColor, Enum.Material.Neon)
+			addExtra("OmegaCrownFin_" .. tostring(finIdx), Vector3.new(0.09 * scaleMult, 0.30 * scaleMult, 1.02 * scaleMult), CFrame.new(math.cos(ang) * 0.36 * scaleMult, 0.10 * scaleMult + math.sin(ang) * 0.36 * scaleMult, -0.26 * scaleMult) * CFrame.Angles(0, 0, ang), accentColor, Enum.Material.Neon)
 		end
+		addExtra("OmegaApexMuzzleHalo", Vector3.new(0.10 * scaleMult, 0.64 * scaleMult, 0.64 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen * 0.72)) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder, 0.28)
+		addExtra("OmegaReactorOrb", Vector3.new(0.36 * scaleMult, 0.36 * scaleMult, 0.36 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.42, -0.08 * scaleMult), boltColor, Enum.Material.Neon, Enum.PartType.Ball)
 	elseif attachStyle == "EMPCapacitorCarbine" then
 		for _, side in ipairs({ -1, 1 }) do
-			addExtra("EMPSideCapacitor", Vector3.new(0.56 * scaleMult, 0.16 * scaleMult, 0.16 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.60), 0.08 * scaleMult, -0.14 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+			addExtra("EMPSideCapacitor_" .. tostring(side), Vector3.new(0.64 * scaleMult, 0.18 * scaleMult, 0.18 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.62), 0.08 * scaleMult, -0.14 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+			addExtra("EMPCapacitorClamp_" .. tostring(side), Vector3.new(0.16 * scaleMult, 0.24 * scaleMult, 0.24 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.62), 0.08 * scaleMult, -0.14 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
 		end
+		addExtra("EMPArcBridge", Vector3.new(corePart.Size.X * 1.24, 0.10 * scaleMult, 0.18 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.44, -0.14 * scaleMult), brushedSteel, Enum.Material.Metal)
 	elseif attachStyle == "BioAcidCanisterRifle" then
-		addExtra("PressurizedBioCanister", Vector3.new(0.84 * scaleMult, 0.24 * scaleMult, 0.24 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.38, -0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(132, 255, 72), Enum.Material.Neon, Enum.PartType.Cylinder)
+		local bioGreen = Color3.fromRGB(132, 255, 72)
+		addExtra("PressurizedBioCanister", Vector3.new(0.88 * scaleMult, 0.26 * scaleMult, 0.26 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.40, -0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), bioGreen, Enum.Material.Neon, Enum.PartType.Cylinder)
+		for _, cZ in ipairs({ -0.36, 0.12 }) do
+			addExtra("BioCanisterStrap", Vector3.new(0.10 * scaleMult, 0.32 * scaleMult, 0.32 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.40, cZ * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		end
+		addExtra("BioInjectorFeedPipe", Vector3.new(0.10 * scaleMult, 0.32 * scaleMult, 0.10 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.18, -0.24 * scaleMult), brushedSteel, Enum.Material.Metal)
 	elseif attachStyle == "SerratedPlasmaDiscRotor" then
-		addExtra("PlasmaDiscRotorHalo", Vector3.new(0.08 * scaleMult, 0.72 * scaleMult, 0.72 * scaleMult), CFrame.new(0, 0.10 * scaleMult, -(barrelHalfLen * 0.62)) * CFrame.Angles(0, 0, math.rad(90)), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		local rotorZ = -(barrelHalfLen * 0.62)
+		addExtra("PlasmaDiscRotorHalo", Vector3.new(0.08 * scaleMult, 0.78 * scaleMult, 0.78 * scaleMult), CFrame.new(0, 0.10 * scaleMult, rotorZ) * CFrame.Angles(0, 0, math.rad(90)), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("PlasmaDiscHubCap", Vector3.new(0.14 * scaleMult, 0.32 * scaleMult, 0.32 * scaleMult), CFrame.new(0, 0.10 * scaleMult, rotorZ) * CFrame.Angles(0, 0, math.rad(90)), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		for _, side in ipairs({ -1, 1 }) do
+			addExtra("RotorLaunchFork_" .. tostring(side), Vector3.new(0.10 * scaleMult, 0.12 * scaleMult, 0.86 * scaleMult), CFrame.new(side * 0.42 * scaleMult, 0.10 * scaleMult, rotorZ + 0.12 * scaleMult), darkTitanium, Enum.Material.Metal)
+		end
 	elseif attachStyle == "ClusterDrumMortar" then
-		addExtra("ClusterRotaryDrum", Vector3.new(0.52 * scaleMult, 0.58 * scaleMult, 0.58 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.30, 0.08 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(48, 40, 32), Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("ClusterRotaryDrum", Vector3.new(0.56 * scaleMult, 0.62 * scaleMult, 0.62 * scaleMult), CFrame.new(0, -corePart.Size.Y * 0.28, 0.08 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(48, 42, 36), Enum.Material.Metal, Enum.PartType.Cylinder)
+		for cellIdx = 1, 6 do
+			local ang = (cellIdx - 1) * (math.pi / 3)
+			addExtra(
+				"ClusterDrumCell_" .. tostring(cellIdx),
+				Vector3.new(0.58 * scaleMult, 0.14 * scaleMult, 0.14 * scaleMult),
+				CFrame.new(math.cos(ang) * 0.20 * scaleMult, -corePart.Size.Y * 0.28 + math.sin(ang) * 0.20 * scaleMult, 0.08 * scaleMult) * CFrame.Angles(0, math.rad(90), 0),
+				accentColor,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder
+			)
+		end
+		addExtra("MortarQuadrantSight", Vector3.new(0.12 * scaleMult, 0.26 * scaleMult, 0.28 * scaleMult), CFrame.new(corePart.Size.X * 0.56, corePart.Size.Y * 0.34, -0.06 * scaleMult), accentColor, Enum.Material.Neon)
 	elseif attachStyle == "ThermalFusionLanceCore" then
 		for _, side in ipairs({ -1, 1 }) do
-			addExtra("ThermalFocusRail", Vector3.new(0.10 * scaleMult, 0.14 * scaleMult, 1.28 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.56), 0.12 * scaleMult, -(barrelHalfLen * 0.42)), accentColor, Enum.Material.Neon)
+			addExtra("ThermalFocusRail_" .. tostring(side), Vector3.new(0.10 * scaleMult, 0.14 * scaleMult, 1.32 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.56), 0.12 * scaleMult, -(barrelHalfLen * 0.44)), accentColor, Enum.Material.Neon)
+			addExtra("ThermalRadiatorFin_" .. tostring(side), Vector3.new(0.08 * scaleMult, 0.26 * scaleMult, 0.68 * scaleMult), CFrame.new(side * (corePart.Size.X * 0.64), -0.04 * scaleMult, 0.04 * scaleMult), darkTitanium, Enum.Material.Metal)
+		end
+		for ringIdx = 1, 3 do
+			addExtra("FusionFocusRing_" .. tostring(ringIdx), Vector3.new(0.08 * scaleMult, 0.38 * scaleMult, 0.38 * scaleMult), CFrame.new(0, 0.12 * scaleMult, -(barrelHalfLen * (0.25 + ringIdx * 0.24))) * CFrame.Angles(0, math.rad(90), 0), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder, 0.24)
 		end
 	elseif attachStyle == "OrbitalLaserDesignator" then
-		addExtra("OrbitalUplinkOptic", Vector3.new(0.72 * scaleMult, 0.24 * scaleMult, 0.24 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.56, -0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("OrbitalUplinkOptic", Vector3.new(0.78 * scaleMult, 0.26 * scaleMult, 0.26 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.58, -0.12 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), darkTitanium, Enum.Material.Metal, Enum.PartType.Cylinder)
+		addExtra("OrbitalTargetLens", Vector3.new(0.08 * scaleMult, 0.22 * scaleMult, 0.22 * scaleMult), CFrame.new(0, corePart.Size.Y * 0.58, -0.52 * scaleMult) * CFrame.Angles(0, math.rad(90), 0), accentColor, Enum.Material.Neon, Enum.PartType.Cylinder)
+		addExtra("SatelliteTelemetryPod", Vector3.new(0.24 * scaleMult, 0.20 * scaleMult, 0.42 * scaleMult), CFrame.new(-corePart.Size.X * 0.58, 0.14 * scaleMult, 0.08 * scaleMult), brushedSteel, Enum.Material.Metal)
+		addExtra("SatelliteUplinkAntenna", Vector3.new(0.06 * scaleMult, 0.58 * scaleMult, 0.06 * scaleMult), CFrame.new(-corePart.Size.X * 0.62, 0.44 * scaleMult, 0.20 * scaleMult) * CFrame.Angles(math.rad(-14), 0, 0), accentColor, Enum.Material.Neon)
 	end
 
 	-- Signature glowing energy core strip + front muzzle emitter tip tinted to accentColor
@@ -4235,7 +4478,7 @@ local function buildWeaponVisualBody(weaponCfg: WeaponDef, scaleMult: number): (
 	muzzleTip.TopSurface = Enum.SurfaceType.Smooth
 	muzzleTip.BottomSurface = Enum.SurfaceType.Smooth
 	configureNonPhysicalWeaponPart(muzzleTip)
-	muzzleTip.CFrame = corePart.CFrame * CFrame.new(0, 0.12 * scaleMult, -(barrelHalfLen + 0.10 * scaleMult))
+	muzzleTip.CFrame = corePart.CFrame * CFrame.new(0, 0.12 * scaleMult, -(barrelHalfLen + 0.10 * scaleMult + muzzleExtraZ))
 	table.insert(extraParts, muzzleTip)
 
 	return corePart, extraParts, barrelHalfLen
@@ -4378,18 +4621,24 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 	turretModel:SetAttribute("WeaponLevel", weaponCfg.Level)
 	turretModel:SetAttribute("MountOffsetY", mountOffsetY)
 
-	-- 1. Rotating turret mount pedestal welded to vehicle Chassis
+	-- 1. Sculpted dark-titanium recessed base ring bezel & turret bearing pedestal welded to vehicle Chassis
+	local darkTitanium = Color3.fromRGB(26, 32, 42)
+	local midTitanium = Color3.fromRGB(44, 52, 68)
+	local trimSteel = Color3.fromRGB(68, 78, 96)
+	local sensorCyan = Color3.fromRGB(72, 238, 255)
+	local baseOriginCF = chassis.CFrame * CFrame.new(0, mountOffsetY, 0.15)
+
 	local pedestal = Instance.new("Part")
 	pedestal.Name = "TurretMountPedestal"
 	pedestal.Shape = Enum.PartType.Cylinder
-	pedestal.Size = Vector3.new(0.34, 2.25, 2.25)
-	pedestal.Color = Color3.fromRGB(32, 38, 50)
+	pedestal.Size = Vector3.new(0.36, 2.24, 2.24)
+	pedestal.Color = darkTitanium
 	pedestal.Material = Enum.Material.Metal
-	pedestal.Reflectance = 0.14
+	pedestal.Reflectance = 0.16
 	pedestal.TopSurface = Enum.SurfaceType.Smooth
 	pedestal.BottomSurface = Enum.SurfaceType.Smooth
 	configureNonPhysicalWeaponPart(pedestal)
-	pedestal.CFrame = chassis.CFrame * CFrame.new(0, mountOffsetY, 0.15) * CFrame.Angles(0, 0, math.rad(90))
+	pedestal.CFrame = baseOriginCF * CFrame.Angles(0, 0, math.rad(90))
 	pedestal.Parent = turretModel
 
 	local pedestalWeld = Instance.new("WeldConstraint")
@@ -4398,29 +4647,87 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 	pedestalWeld.Part1 = pedestal
 	pedestalWeld.Parent = pedestal
 
-	local haloRing = Instance.new("Part")
-	haloRing.Name = "TurretEnergyHalo"
-	haloRing.Shape = Enum.PartType.Cylinder
-	haloRing.Size = Vector3.new(0.14, 2.50, 2.50)
-	haloRing.Color = boltColor
-	haloRing.Material = Enum.Material.Neon
-	haloRing.TopSurface = Enum.SurfaceType.Smooth
-	haloRing.BottomSurface = Enum.SurfaceType.Smooth
-	configureNonPhysicalWeaponPart(haloRing)
-	haloRing.CFrame = chassis.CFrame * CFrame.new(0, mountOffsetY + 0.10, 0.15) * CFrame.Angles(0, 0, math.rad(90))
-	haloRing.Parent = turretModel
+	local function addBaseBezelPart(
+		partName: string,
+		size: Vector3,
+		relCF: CFrame,
+		col: Color3,
+		mat: Enum.Material,
+		shape: Enum.PartType?,
+		refl: number?
+	): Part
+		local p = Instance.new("Part")
+		p.Name = partName
+		if shape then
+			p.Shape = shape
+		end
+		p.Size = size
+		p.Color = col
+		p.Material = mat
+		if refl then
+			p.Reflectance = refl
+		elseif mat == Enum.Material.Metal then
+			p.Reflectance = 0.16
+		end
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		configureNonPhysicalWeaponPart(p)
+		p.CFrame = baseOriginCF * relCF
+		p.Parent = turretModel
+		local wc = Instance.new("WeldConstraint")
+		wc.Name = partName .. "_Weld"
+		wc.Part0 = pedestal
+		wc.Part1 = p
+		wc.Parent = p
+		return p
+	end
 
-	local haloWeld = Instance.new("WeldConstraint")
-	haloWeld.Name = "HaloPedestalWeld"
-	haloWeld.Part0 = pedestal
-	haloWeld.Part1 = haloRing
-	haloWeld.Parent = haloRing
+	addBaseBezelPart(
+		"TurretBaseOuterBezel",
+		Vector3.new(0.18, 2.78, 2.78),
+		CFrame.new(0, -0.10, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		darkTitanium,
+		Enum.Material.Metal,
+		Enum.PartType.Cylinder,
+		0.18
+	)
+	addBaseBezelPart(
+		"TurretBaseRecessedRing",
+		Vector3.new(0.22, 2.48, 2.48),
+		CFrame.new(0, -0.03, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(16, 20, 28),
+		Enum.Material.Metal,
+		Enum.PartType.Cylinder,
+		0.08
+	)
+	for lugIdx = 1, 4 do
+		local lugYaw = (lugIdx - 1) * (math.pi * 0.5) + math.pi * 0.25
+		addBaseBezelPart(
+			"TurretBaseAnchorLug_" .. tostring(lugIdx),
+			Vector3.new(0.34, 0.24, 0.44),
+			CFrame.Angles(0, lugYaw, 0) * CFrame.new(0, -0.06, -1.26) * CFrame.Angles(math.rad(-14), 0, 0),
+			midTitanium,
+			Enum.Material.Metal,
+			nil,
+			0.20
+		)
+	end
 
-	-- 2. Swiveling turret yolk hub (Weld allows smooth 360-degree yaw & elevation pitch toward flying UFOs!)
+	local haloRing = addBaseBezelPart(
+		"TurretEnergyHalo",
+		Vector3.new(0.12, 2.38, 2.38),
+		CFrame.new(0, 0.11, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		boltColor,
+		Enum.Material.Neon,
+		Enum.PartType.Cylinder
+	)
+	local _ = haloRing
+
+	-- 2. Armored RWS Gimbal Swivel Hub (Weld allows smooth 360-degree yaw & elevation pitch toward flying UFOs!)
 	local swivelHub = Instance.new("Part")
 	swivelHub.Name = "TurretSwivelHub"
-	swivelHub.Size = Vector3.new(1.12, 0.68, 1.24)
-	swivelHub.Color = Color3.fromRGB(44, 52, 68)
+	swivelHub.Size = Vector3.new(1.18, 0.62, 1.32)
+	swivelHub.Color = midTitanium
 	swivelHub.Material = Enum.Material.Metal
 	swivelHub.Reflectance = 0.18
 	swivelHub.TopSurface = Enum.SurfaceType.Smooth
@@ -4436,6 +4743,135 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 	swivelWeld.Part1 = swivelHub
 	swivelWeld.C0 = hubOffset
 	swivelWeld.Parent = swivelHub
+
+	local function addGimbalPart(
+		partName: string,
+		size: Vector3,
+		relCF: CFrame,
+		col: Color3,
+		mat: Enum.Material,
+		shape: Enum.PartType?,
+		refl: number?
+	): Part
+		local p = Instance.new("Part")
+		p.Name = partName
+		if shape then
+			p.Shape = shape
+		end
+		p.Size = size
+		p.Color = col
+		p.Material = mat
+		if refl then
+			p.Reflectance = refl
+		elseif mat == Enum.Material.Metal then
+			p.Reflectance = 0.18
+		end
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		configureNonPhysicalWeaponPart(p)
+		p.CFrame = swivelHub.CFrame * relCF
+		p.Parent = turretModel
+		local wc = Instance.new("WeldConstraint")
+		wc.Name = partName .. "_Weld"
+		wc.Part0 = swivelHub
+		wc.Part1 = p
+		wc.Parent = p
+		return p
+	end
+
+	-- Left/Right sculpted dark-titanium RWS trunnion cheek armor plates & pivot axle caps
+	for _, side in ipairs({ -1, 1 }) do
+		local sideTag = if side < 0 then "L" else "R"
+		addGimbalPart(
+			"TurretTrunnionCheek_" .. sideTag,
+			Vector3.new(0.24, 0.94, 1.46),
+			CFrame.new(side * 0.66, 0.34, -0.06) * CFrame.Angles(0, 0, math.rad(side * 10)),
+			darkTitanium,
+			Enum.Material.Metal,
+			nil,
+			0.20
+		)
+		addGimbalPart(
+			"TurretCheekUpperSlope_" .. sideTag,
+			Vector3.new(0.20, 0.42, 1.18),
+			CFrame.new(side * 0.56, 0.80, -0.10) * CFrame.Angles(0, 0, math.rad(side * 28)),
+			midTitanium,
+			Enum.Material.Metal,
+			nil,
+			0.22
+		)
+		addGimbalPart(
+			"TurretTrunnionAxleCap_" .. sideTag,
+			Vector3.new(0.18, 0.52, 0.52),
+			CFrame.new(side * 0.78, 0.46, -0.10),
+			trimSteel,
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder,
+			0.26
+		)
+	end
+
+	-- Side armored ammo-cell feed box (left trunnion) + glowing power charge gauge & feed bridge
+	addGimbalPart(
+		"TurretArmoredAmmoBox",
+		Vector3.new(0.58, 0.68, 0.98),
+		CFrame.new(-1.04, 0.38, 0.04),
+		darkTitanium,
+		Enum.Material.Metal,
+		nil,
+		0.18
+	)
+	addGimbalPart(
+		"TurretAmmoFeedBridge",
+		Vector3.new(0.36, 0.24, 0.52),
+		CFrame.new(-0.62, 0.56, -0.04),
+		trimSteel,
+		Enum.Material.Metal,
+		nil,
+		0.22
+	)
+	addGimbalPart(
+		"TurretAmmoCellChargeStrip",
+		Vector3.new(0.08, 0.16, 0.70),
+		CFrame.new(-1.31, 0.42, 0.04),
+		boltColor,
+		Enum.Material.Neon
+	)
+
+	-- Rear/side electro-optical RWS sensor optic pod with armored sunshade & glowing cyan lens
+	addGimbalPart(
+		"TurretRearCounterweightShroud",
+		Vector3.new(1.06, 0.52, 0.48),
+		CFrame.new(0, 0.28, 0.72) * CFrame.Angles(math.rad(-14), 0, 0),
+		darkTitanium,
+		Enum.Material.Metal,
+		nil,
+		0.18
+	)
+	addGimbalPart(
+		"TurretSensorOpticStalk",
+		Vector3.new(0.22, 0.34, 0.26),
+		CFrame.new(0.88, 0.54, 0.28),
+		midTitanium,
+		Enum.Material.Metal
+	)
+	addGimbalPart(
+		"TurretSensorOpticPod",
+		Vector3.new(0.42, 0.38, 0.74),
+		CFrame.new(0.94, 0.78, 0.12),
+		darkTitanium,
+		Enum.Material.Metal,
+		nil,
+		0.22
+	)
+	addGimbalPart(
+		"TurretSensorOpticLens",
+		Vector3.new(0.10, 0.24, 0.24),
+		CFrame.new(0.94, 0.78, -0.24) * CFrame.Angles(0, math.rad(90), 0),
+		sensorCyan,
+		Enum.Material.Neon,
+		Enum.PartType.Cylinder
+	)
 
 	-- 3. Scaled 3D Sci-Fi Weapon Mesh mounted atop the swiveling hub
 	local corePart, extraParts, _barrelHalfLen = buildWeaponVisualBody(weaponCfg, 1.28)

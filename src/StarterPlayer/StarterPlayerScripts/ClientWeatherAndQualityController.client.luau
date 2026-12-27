@@ -321,7 +321,28 @@ local rateTransitionSeconds = 38.0
 local weatherBlendDuration = 38.0
 local weatherBlendElapsed = 38.0
 local hasInitializedWeatherState = false
+local wasIndoorWeatherSuppressed = false
 local swirlClock = 0.0
+
+local function isOutdoorWeatherSuppressed(): boolean
+	return localPlayer:GetAttribute("InCommandLobby") == true
+		or localPlayer:GetAttribute("InsideAlienSpaceship") == true
+end
+
+local function clearActivePrecipitationEmitters()
+	snowEmitter.Rate = 0
+	rainEmitter.Rate = 0
+	if snowEmitter.Enabled then
+		snowEmitter.Enabled = false
+	end
+	if rainEmitter.Enabled then
+		rainEmitter.Enabled = false
+	end
+	pcall(function()
+		snowEmitter:Clear()
+		rainEmitter:Clear()
+	end)
+end
 
 local function lerpNum(a: number, b: number, t: number): number
 	return a + (b - a) * t
@@ -359,6 +380,16 @@ local function applySnowFlakeLook(flakeScale: number, sleet: boolean)
 end
 
 local function refreshEmitterRates()
+	if isOutdoorWeatherSuppressed() then
+		wasIndoorWeatherSuppressed = true
+		clearActivePrecipitationEmitters()
+		return
+	end
+	if wasIndoorWeatherSuppressed then
+		wasIndoorWeatherSuppressed = false
+		hasInitializedWeatherState = false
+	end
+
 	local cfg = TIER_CONFIG[activeTier]
 	local particlesEnabled = localPlayer:GetAttribute("WeatherParticlesEnabled") ~= false
 	local scale = if particlesEnabled then cfg.particleScale else 0.0
@@ -491,14 +522,19 @@ end
 local function stepWeatherPhysicsHeartbeat(dt: number)
 	swirlClock += dt
 
+	if isOutdoorWeatherSuppressed() then
+		if not wasIndoorWeatherSuppressed or snowEmitter.Enabled or rainEmitter.Enabled then
+			wasIndoorWeatherSuppressed = true
+			clearActivePrecipitationEmitters()
+		end
+		return
+	end
+
 	local particlesEnabled = localPlayer:GetAttribute("WeatherParticlesEnabled") ~= false
 	local scale = if particlesEnabled then TIER_CONFIG[activeTier].particleScale else 0.0
 	if scale <= 0.0 then
 		if snowEmitter.Enabled or rainEmitter.Enabled then
-			snowEmitter.Rate = 0
-			rainEmitter.Rate = 0
-			snowEmitter.Enabled = false
-			rainEmitter.Enabled = false
+			clearActivePrecipitationEmitters()
 		end
 		return
 	end
@@ -681,7 +717,7 @@ task.spawn(function()
 		if not TIER_CONFIG[activeTier].breath then
 			continue
 		end
-		if localPlayer:GetAttribute("WeatherParticlesEnabled") == false then
+		if localPlayer:GetAttribute("WeatherParticlesEnabled") == false or isOutdoorWeatherSuppressed() then
 			continue
 		end
 		local char = localPlayer.Character
@@ -794,6 +830,8 @@ end)
 localPlayer:GetAttributeChangedSignal("WeatherParticlesEnabled"):Connect(refreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("WeatherMode"):Connect(refreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("WeatherName"):Connect(refreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(refreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(refreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("PostFXEnabled"):Connect(function()
 	applyPostFxForTier(activeTier)
 	refreshVignette()
@@ -973,7 +1011,7 @@ local function stepSnowCap(dt: number)
 
 	local isHeavySnow = (effectiveWeatherName == "HeavySnowCover" or effectiveWeatherName == "WinterSnow")
 	local isLightFlurry = (effectiveWeatherName == "SnowFlurry")
-	local accumulating = (isHeavySnow or isLightFlurry) and (chassis ~= nil) and (roofTopY ~= nil)
+	local accumulating = (not isOutdoorWeatherSuppressed()) and (isHeavySnow or isLightFlurry) and (chassis ~= nil) and (roofTopY ~= nil)
 	if accumulating then
 		local maxCap = if isHeavySnow then SNOW_CAP_FADE_SECONDS else (SNOW_CAP_FADE_SECONDS * 0.45)
 		local rate = if isHeavySnow then 1.6 else 0.7

@@ -304,6 +304,10 @@ local function spawnScaledMesh(
 		if type(clone.TextureID) == "string" and clone.TextureID ~= "" then
 			clone.Color = Color3.fromRGB(255, 255, 255)
 		end
+		local sa = clone:FindFirstChildOfClass("SurfaceAppearance")
+		if sa then
+			(sa :: any).Color = Color3.fromRGB(255, 255, 255)
+		end
 	end)
 	clone.Parent = parent
 	return clone
@@ -311,8 +315,26 @@ end
 
 local function tintClonedMesh(mesh: MeshPart, tintColor: Color3?, strength: number?, preserveTexture: boolean?)
 	-- Never create Instance.new("SurfaceAppearance") at runtime (unwritable runtime ColorMap strips MeshPart textures)!
+	local sa = mesh:FindFirstChildOfClass("SurfaceAppearance")
 	if tintColor == nil then
 		mesh.Color = Color3.fromRGB(255, 255, 255)
+		if sa then
+			pcall(function()
+				(sa :: any).Color = Color3.fromRGB(255, 255, 255)
+			end)
+		end
+		return
+	end
+	if sa then
+		local saAlpha = math.clamp(strength or 0.65, 0, 0.88)
+		if preserveTexture == true then
+			saAlpha = math.min(saAlpha, 0.24)
+		end
+		local saTint = Color3.new(1, 1, 1):Lerp(tintColor, saAlpha)
+		mesh.Color = saTint
+		pcall(function()
+			(sa :: any).Color = saTint
+		end)
 		return
 	end
 	local alpha = math.clamp(strength or 0.72, 0, 1)
@@ -1190,19 +1212,120 @@ local function spawnBillboard(pos: Vector3, yawDeg: number, slogan: string, acce
 	local m = Instance.new("Model")
 	m.Name = "Billboard"
 	local rot = CFrame.new(pos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+	local steelCol = Color3.fromRGB(62, 68, 78)
+	local trussCol = Color3.fromRGB(80, 88, 102)
+	local concreteCol = Color3.fromRGB(144, 150, 160)
 
-	local post = makePart(m, "SupportPost", Vector3.new(1.8, 14, 1.8), rot * CFrame.new(0, 7, 0), Color3.fromRGB(62, 68, 78), Enum.Material.Metal, true)
-	makePart(m, "Crossbeam", Vector3.new(12, 0.8, 2.0), rot * CFrame.new(0, 13.8, 0), Color3.fromRGB(84, 92, 104), Enum.Material.Metal, false)
-	local bezel = makePart(m, "BoardTitaniumFrame", Vector3.new(18.5, 8.5, 1.05), rot * CFrame.new(0, 18, 0), Color3.fromRGB(132, 140, 152), Enum.Material.Metal, false)
-	bezel.Reflectance = 0.14
+	-- Twin flanged steel support columns + concrete base footings (flush at Y = 0.0)
+	local post: Part? = nil
+	for _, sx in ipairs({ -5.4, 5.4 }) do
+		local sideTag = if sx < 0 then "L" else "R"
+		local footing = makePart(m, "ConcreteFooting" .. sideTag, Vector3.new(2.45, 0.90, 2.45), rot * CFrame.new(sx, 0.45, 0), concreteCol, Enum.Material.Concrete, false)
+		footing.CanCollide = false
+		local basePlate = makePart(m, "FlangePlate" .. sideTag, Vector3.new(2.00, 0.20, 2.00), rot * CFrame.new(sx, 0.98, 0), Color3.fromRGB(44, 48, 58), Enum.Material.Metal, false)
+		basePlate.CanCollide = false
+
+		local col = makePart(m, "SupportPost" .. sideTag, Vector3.new(1.35, 14.2, 1.35), rot * CFrame.new(sx, 7.10, 0), steelCol, Enum.Material.Metal, sx < 0)
+		if sx < 0 then
+			post = col
+		end
+		for _, fz in ipairs({ -0.66, 0.66 }) do
+			local flange = makePart(
+				m,
+				"ColumnFlange" .. sideTag .. (if fz < 0 then "F" else "B"),
+				Vector3.new(1.68, 13.1, 0.18),
+				rot * CFrame.new(sx, 7.62, fz),
+				trussCol,
+				Enum.Material.Metal,
+				false
+			)
+			flange.CanCollide = false
+		end
+	end
+
+	-- Structural crossbeams & diagonal rear truss braces
+	makePart(m, "Crossbeam", Vector3.new(15.6, 0.85, 1.85), rot * CFrame.new(0, 13.85, 0), trussCol, Enum.Material.Metal, false)
+	local upperBeam = makePart(m, "UpperRearGirder", Vector3.new(15.6, 0.65, 1.35), rot * CFrame.new(0, 21.1, 0.82), trussCol, Enum.Material.Metal, false)
+	upperBeam.CanCollide = false
+	for _, sx in ipairs({ -5.4, 5.4 }) do
+		local rearStrut = makePart(
+			m,
+			if sx < 0 then "RearColumnBraceL" else "RearColumnBraceR",
+			Vector3.new(0.42, 7.55, 0.42),
+			rot * CFrame.new(sx, 17.45, 0.78) * CFrame.Angles(math.rad(-8), 0, 0),
+			trussCol,
+			Enum.Material.Metal,
+			false
+		)
+		rearStrut.CanCollide = false
+	end
+	for dIdx, tiltDeg in ipairs({ 54, -54 }) do
+		local diag = makePart(
+			m,
+			"RearDiagonalTruss_" .. tostring(dIdx),
+			Vector3.new(0.32, 12.6, 0.32),
+			rot * CFrame.new(0, 17.5, 0.88) * CFrame.Angles(0, 0, math.rad(tiltDeg)),
+			trussCol,
+			Enum.Material.Metal,
+			false
+		)
+		diag.CanCollide = false
+	end
+
+	-- Horizontal steel catwalk grating under the board + safety handrail
+	local catwalk = makePart(m, "MaintenanceCatwalk", Vector3.new(18.8, 0.22, 2.35), rot * CFrame.new(0, 13.55, -1.35), Color3.fromRGB(102, 110, 124), Enum.Material.DiamondPlate, false)
+	catwalk.CanCollide = false
+	for bIdx, bx in ipairs({ -7.2, 0, 7.2 }) do
+		local brk = makePart(m, "CatwalkBracket_" .. tostring(bIdx), Vector3.new(0.32, 0.44, 2.40), rot * CFrame.new(bx, 13.28, -1.20), steelCol, Enum.Material.Metal, false)
+		brk.CanCollide = false
+	end
+	local railBar = makePart(m, "CatwalkHandrail", Vector3.new(18.8, 0.14, 0.14), rot * CFrame.new(0, 14.72, -2.45), trussCol, Enum.Material.Metal, false)
+	railBar.CanCollide = false
+	for uIdx, ux in ipairs({ -9.1, -3.1, 3.1, 9.1 }) do
+		local upright = makePart(m, "CatwalkRailUpright_" .. tostring(uIdx), Vector3.new(0.14, 1.15, 0.14), rot * CFrame.new(ux, 14.15, -2.45), trussCol, Enum.Material.Metal, false)
+		upright.CanCollide = false
+	end
+
+	-- Framed high-contrast billboard face + top/bottom accent trim
+	local bezel = makePart(m, "BoardTitaniumFrame", Vector3.new(18.8, 8.7, 1.05), rot * CFrame.new(0, 18.2, 0), Color3.fromRGB(132, 140, 152), Enum.Material.Metal, false)
+	bezel.Reflectance = 0.16
 	bezel.CanCollide = false
-	local board = makePart(m, "Board", Vector3.new(18, 8, 1.22), rot * CFrame.new(0, 18, 0), Color3.fromRGB(36, 44, 56), Enum.Material.Metal, false)
-	local trim = makePart(m, "NeonTrim", Vector3.new(18.6, 0.6, 1.4), rot * CFrame.new(0, 22.3, 0), accentColor, Enum.Material.SmoothPlastic, false)
+	local board = makePart(m, "Board", Vector3.new(18.0, 8.0, 1.24), rot * CFrame.new(0, 18.2, 0), Color3.fromRGB(32, 40, 52), Enum.Material.Metal, false)
+	local trim = makePart(m, "NeonTrim", Vector3.new(18.8, 0.56, 1.38), rot * CFrame.new(0, 22.45, 0), accentColor, Enum.Material.SmoothPlastic, false)
 	trim.CanCollide = false
 	addSurfaceSign(board, slogan, accentColor, Enum.NormalId.Front)
 	addSurfaceSign(board, slogan, accentColor, Enum.NormalId.Back)
 
-	weldChildrenToPrimary(m, post)
+	-- 3 overhead angled floodlight hoods illuminating the sign face
+	for fIdx, fx in ipairs({ -6.0, 0.0, 6.0 }) do
+		local boom = makePart(m, "FloodBoomArm_" .. tostring(fIdx), Vector3.new(0.24, 0.24, 2.85), rot * CFrame.new(fx, 22.85, -1.32), steelCol, Enum.Material.Metal, false)
+		boom.CanCollide = false
+		local hoodCF = rot * CFrame.new(fx, 22.70, -2.62) * CFrame.Angles(math.rad(-32), 0, 0)
+		local hood = makePart(m, "FloodlightHood_" .. tostring(fIdx), Vector3.new(1.56, 0.44, 1.02), hoodCF, Color3.fromRGB(38, 44, 54), Enum.Material.Metal, false)
+		hood.CanCollide = false
+		local lens = makePart(
+			m,
+			"FloodlightLens_" .. tostring(fIdx),
+			Vector3.new(1.32, 0.14, 0.76),
+			hoodCF * CFrame.new(0, -0.22, 0),
+			Color3.fromRGB(248, 240, 214),
+			Enum.Material.Neon,
+			false
+		)
+		lens.CanCollide = false
+		lens.CastShadow = false
+		if fIdx == 2 then
+			local spot = Instance.new("SpotLight")
+			spot.Color = Color3.fromRGB(248, 240, 214)
+			spot.Range = 18
+			spot.Brightness = 1.0
+			spot.Angle = 68
+			spot.Face = Enum.NormalId.Bottom
+			spot.Parent = lens
+		end
+	end
+
+	weldChildrenToPrimary(m, post :: BasePart)
 	m.Parent = PropsFolder
 	tagDestructible(m, "Billboard", 85, 50, 12, false)
 end
@@ -1212,26 +1335,92 @@ local function spawnJackpotCrate(pos: Vector3)
 	local m = Instance.new("Model")
 	m.Name = "JackpotCrate"
 
-	-- Golden Vault Heist Crate Stack (reinforced crimson & brushed-gold cargo crates with steel bands)
+	local darkSteel = Color3.fromRGB(38, 44, 56)
+	local strapGold = Color3.fromRGB(224, 178, 62)
+	local bullionGold = Color3.fromRGB(248, 198, 50)
+
+	-- Golden Vault Heist Crate Stack (reinforced crimson & brushed-gold cargo crates with corner steel brackets, padlock clasp & 3D stacked gold bullion!)
 	local core = makePart(m, "VaultCrateBase", Vector3.new(3.6, 2.8, 3.6), CFrame.new(pos + Vector3.new(0, 1.4, 0)), Color3.fromRGB(178, 34, 38), Enum.Material.Metal, true)
-	local bandX = makePart(m, "GoldStrapX", Vector3.new(3.75, 2.86, 0.52), CFrame.new(pos + Vector3.new(0, 1.4, 0)), Color3.fromRGB(224, 178, 62), Enum.Material.Metal, false)
+	local bandX = makePart(m, "GoldStrapX", Vector3.new(3.75, 2.86, 0.52), CFrame.new(pos + Vector3.new(0, 1.4, 0)), strapGold, Enum.Material.Metal, false)
 	bandX.Reflectance = 0.25
 	bandX.CanCollide = false
-	local bandZ = makePart(m, "GoldStrapZ", Vector3.new(0.52, 2.86, 3.75), CFrame.new(pos + Vector3.new(0, 1.4, 0)), Color3.fromRGB(224, 178, 62), Enum.Material.Metal, false)
+	local bandZ = makePart(m, "GoldStrapZ", Vector3.new(0.52, 2.86, 3.75), CFrame.new(pos + Vector3.new(0, 1.4, 0)), strapGold, Enum.Material.Metal, false)
 	bandZ.Reflectance = 0.25
 	bandZ.CanCollide = false
 
-	local topBoxCF = CFrame.new(pos + Vector3.new(-0.18, 3.75, 0.12)) * CFrame.Angles(0, math.rad(18), 0)
-	local topBox = makePart(m, "BullionCaseTop", Vector3.new(2.5, 1.9, 2.5), topBoxCF, Color3.fromRGB(218, 172, 54), Enum.Material.Metal, false)
+	-- Corner steel reinforcement brackets & armored top/bottom rims (bottom rim stays >= Y = 0.04 above ground)
+	for cIdx, corner in ipairs({
+		Vector3.new(-1.66, 1.44, -1.66),
+		Vector3.new(1.66, 1.44, -1.66),
+		Vector3.new(-1.66, 1.44, 1.66),
+		Vector3.new(1.66, 1.44, 1.66),
+	}) do
+		local brk = makePart(m, "CornerSteelBracket_" .. tostring(cIdx), Vector3.new(0.42, 2.80, 0.42), CFrame.new(pos + corner), darkSteel, Enum.Material.Metal, false)
+		brk.Reflectance = 0.18
+		brk.CanCollide = false
+	end
+	local topRim = makePart(m, "CrateTopSteelRim", Vector3.new(3.74, 0.28, 3.74), CFrame.new(pos + Vector3.new(0, 2.72, 0)), darkSteel, Enum.Material.Metal, false)
+	topRim.CanCollide = false
+	local botRim = makePart(m, "CrateLowerSteelRim", Vector3.new(3.74, 0.28, 3.74), CFrame.new(pos + Vector3.new(0, 0.20, 0)), darkSteel, Enum.Material.Metal, false)
+	botRim.CanCollide = false
+
+	-- Heavy front vault hasp & glowing golden padlock clasp
+	local hasp = makePart(m, "PadlockHaspPlate", Vector3.new(0.66, 0.88, 0.16), CFrame.new(pos + Vector3.new(0, 1.56, -1.84)), darkSteel, Enum.Material.Metal, false)
+	hasp.CanCollide = false
+	local shackle = makePart(
+		m,
+		"PadlockShackle",
+		Vector3.new(0.14, 0.44, 0.44),
+		CFrame.new(pos + Vector3.new(0, 1.72, -1.94)),
+		Color3.fromRGB(198, 206, 218),
+		Enum.Material.Metal,
+		false
+	)
+	shackle.Shape = Enum.PartType.Cylinder
+	shackle.Reflectance = 0.34
+	shackle.CanCollide = false
+	local padlock = makePart(
+		m,
+		"GlowingPadlockClasp",
+		Vector3.new(0.52, 0.56, 0.22),
+		CFrame.new(pos + Vector3.new(0, 1.38, -1.96)),
+		Color3.fromRGB(255, 206, 62),
+		Enum.Material.Neon,
+		false
+	)
+	padlock.CanCollide = false
+	padlock.CastShadow = false
+	local lockGlow = Instance.new("PointLight")
+	lockGlow.Color = Color3.fromRGB(255, 198, 56)
+	lockGlow.Range = 7
+	lockGlow.Brightness = 0.72
+	lockGlow.Parent = padlock
+
+	local topBoxCF = CFrame.new(pos + Vector3.new(-0.32, 3.75, 0.24)) * CFrame.Angles(0, math.rad(18), 0)
+	local topBox = makePart(m, "BullionCaseTop", Vector3.new(2.35, 1.85, 2.35), topBoxCF, Color3.fromRGB(218, 172, 54), Enum.Material.Metal, false)
 	topBox.Reflectance = 0.3
 	topBox.CanCollide = false
-	local topBand = makePart(m, "TopSteelStrap", Vector3.new(2.62, 1.96, 0.44), topBoxCF, Color3.fromRGB(40, 44, 54), Enum.Material.Metal, false)
+	local topBand = makePart(m, "TopSteelStrap", Vector3.new(2.48, 1.92, 0.42), topBoxCF, darkSteel, Enum.Material.Metal, false)
 	topBand.CanCollide = false
 
 	local sideBoxCF = CFrame.new(pos + Vector3.new(1.85, 0.95, -1.1)) * CFrame.Angles(0, math.rad(-14), 0)
 	local sideBox = makePart(m, "GoldIngotCrate", Vector3.new(2.0, 1.9, 2.0), sideBoxCF, Color3.fromRGB(204, 158, 52), Enum.Material.Metal, false)
 	sideBox.Reflectance = 0.25
 	sideBox.CanCollide = false
+
+	-- Gleaming 3D stacked gold bullion ingots atop the vault crates
+	local bullionSpecs = {
+		CFrame.new(pos + Vector3.new(1.12, 3.04, -0.92)) * CFrame.Angles(0, math.rad(-12), 0),
+		CFrame.new(pos + Vector3.new(1.16, 3.04, -0.22)) * CFrame.Angles(0, math.rad(-10), 0),
+		CFrame.new(pos + Vector3.new(1.14, 3.38, -0.57)) * CFrame.Angles(0, math.rad(-6), 0),
+		topBoxCF * CFrame.new(-0.36, 1.10, 0) * CFrame.Angles(0, math.rad(8), 0),
+		topBoxCF * CFrame.new(0.38, 1.10, 0) * CFrame.Angles(0, math.rad(-6), 0),
+	}
+	for bIdx, bCF in ipairs(bullionSpecs) do
+		local ingot = makePart(m, "GoldBullionIngot_" .. tostring(bIdx), Vector3.new(0.54, 0.34, 1.24), bCF, bullionGold, Enum.Material.Metal, false)
+		ingot.Reflectance = 0.46
+		ingot.CanCollide = false
+	end
 
 	weldChildrenToPrimary(m, core)
 	m:SetAttribute("IsJackpotCrate", true)
@@ -1343,7 +1532,7 @@ local function spawnExplosiveBarrel(pos: Vector3)
 	local m = Instance.new("Model")
 	m.Name = "ExplosiveBarrel"
 
-	-- Cylindrical ribbed 55-gallon fuel drum (vertical cylinder + top/bottom rolled steel chimes + hazard band)
+	-- Cylindrical ribbed 55-gallon fuel drum (vertical cylinder + top/bottom chimes + middle rolled steel ribs + top bung cap + yellow/red hazard diamond plaque)
 	local drum = makePart(m, "Drum", Vector3.new(3.9, 2.65, 2.65), CFrame.new(pos + Vector3.new(0, 1.95, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(214, 32, 30), Enum.Material.Metal, true)
 	drum.Shape = Enum.PartType.Cylinder
 	local chimeBot = makePart(m, "BottomChime", Vector3.new(0.24, 2.78, 2.78), CFrame.new(pos + Vector3.new(0, 0.22, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(48, 52, 60), Enum.Material.Metal, false)
@@ -1355,6 +1544,95 @@ local function spawnExplosiveBarrel(pos: Vector3)
 	local stripe = makePart(m, "HazardBand", Vector3.new(0.75, 2.74, 2.74), CFrame.new(pos + Vector3.new(0, 2.0, 0)) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(218, 172, 34), Enum.Material.SmoothPlastic, false)
 	stripe.Shape = Enum.PartType.Cylinder
 	stripe.CanCollide = false
+
+	-- Twin middle rolled steel drum ribs flanking the hazard band
+	for rIdx, ry in ipairs({ 1.38, 2.60 }) do
+		local rib = makePart(
+			m,
+			"MiddleRolledRib_" .. tostring(rIdx),
+			Vector3.new(0.16, 2.82, 2.82),
+			CFrame.new(pos + Vector3.new(0, ry, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(148, 22, 24),
+			Enum.Material.Metal,
+			false
+		)
+		rib.Shape = Enum.PartType.Cylinder
+		rib.Reflectance = 0.20
+		rib.CanCollide = false
+	end
+
+	-- Recessed top drum head + threaded brass top bung cap & steel breather plug
+	local topHead = makePart(
+		m,
+		"DrumTopLid",
+		Vector3.new(0.08, 2.54, 2.54),
+		CFrame.new(pos + Vector3.new(0, 3.84, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(136, 22, 24),
+		Enum.Material.Metal,
+		false
+	)
+	topHead.Shape = Enum.PartType.Cylinder
+	topHead.CanCollide = false
+	local bungCollar = makePart(
+		m,
+		"TopBungCollar",
+		Vector3.new(0.12, 0.44, 0.44),
+		CFrame.new(pos + Vector3.new(0.66, 3.90, 0.24)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(58, 64, 74),
+		Enum.Material.Metal,
+		false
+	)
+	bungCollar.Shape = Enum.PartType.Cylinder
+	bungCollar.CanCollide = false
+	local bungCap = makePart(
+		m,
+		"TopBungCap",
+		Vector3.new(0.20, 0.30, 0.30),
+		CFrame.new(pos + Vector3.new(0.66, 4.00, 0.24)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(224, 184, 68),
+		Enum.Material.Metal,
+		false
+	)
+	bungCap.Shape = Enum.PartType.Cylinder
+	bungCap.Reflectance = 0.30
+	bungCap.CanCollide = false
+	local ventPlug = makePart(
+		m,
+		"TopBreatherPlug",
+		Vector3.new(0.14, 0.22, 0.22),
+		CFrame.new(pos + Vector3.new(-0.66, 3.92, -0.22)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(182, 190, 204),
+		Enum.Material.Metal,
+		false
+	)
+	ventPlug.Shape = Enum.PartType.Cylinder
+	ventPlug.CanCollide = false
+
+	-- Yellow/red hazard diamond plaques on opposite sides of the barrel
+	for _, sz in ipairs({ -1, 1 }) do
+		local plaqueCF = CFrame.new(pos + Vector3.new(0, 2.00, sz * 1.36)) * CFrame.Angles(0, 0, math.rad(45))
+		local outerDiamond = makePart(
+			m,
+			if sz < 0 then "HazardDiamondOuterF" else "HazardDiamondOuterB",
+			Vector3.new(0.84, 0.84, 0.08),
+			plaqueCF,
+			Color3.fromRGB(248, 198, 36),
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		outerDiamond.CanCollide = false
+		local innerDiamond = makePart(
+			m,
+			if sz < 0 then "HazardDiamondCoreF" else "HazardDiamondCoreB",
+			Vector3.new(0.50, 0.50, 0.10),
+			plaqueCF * CFrame.new(0, 0, sz * 0.02),
+			Color3.fromRGB(224, 28, 32),
+			Enum.Material.Neon,
+			false
+		)
+		innerDiamond.CanCollide = false
+		innerDiamond.CastShadow = false
+	end
 
 	weldChildrenToPrimary(m, drum)
 	m.Parent = PropsFolder
@@ -1966,11 +2244,144 @@ local function spawnMegaCorpSurveillanceTower(pos: Vector3, yawDeg: number)
 	local m = Instance.new("Model")
 	m.Name = "MegaCorpSurveillanceTower"
 	local rot = CFrame.new(pos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+	local vexObsidian = Color3.fromRGB(30, 34, 46)
+	local vexSteel = Color3.fromRGB(58, 66, 82)
+	local vexCrimson = Color3.fromRGB(244, 46, 62)
 
-	local pylon = makePart(m, "TowerPylon", Vector3.new(2.6, 20, 2.6), rot * CFrame.new(0, 10, 0), Color3.fromRGB(38, 42, 54), Enum.Material.Metal, true)
-	local screen = makePart(m, "PropagandaScreen", Vector3.new(9.5, 5.5, 1.0), rot * CFrame.new(0, 14.5, 0), Color3.fromRGB(22, 26, 36), Enum.Material.Metal, false)
-	makePart(m, "ScannerBeacon", Vector3.new(3.2, 1.8, 3.2), rot * CFrame.new(0, 20.8, 0), Color3.fromRGB(186, 42, 54), Enum.Material.SmoothPlastic, false)
-	addSurfaceSign(screen, "MEGACORP WATCHES YOU\n[TIER 3 TARGET]", Color3.fromRGB(255, 75, 75), Enum.NormalId.Front)
+	-- Central structural pylon (PrimaryPart, flush at Y = 0.0) + layered dark-titanium foundation plinth
+	local pylon = makePart(m, "TowerPylon", Vector3.new(2.3, 21.0, 2.3), rot * CFrame.new(0, 10.5, 0), vexObsidian, Enum.Material.Metal, true)
+	local plinth = makePart(m, "SpireFoundationSlab", Vector3.new(3.6, 0.56, 3.6), rot * CFrame.new(0, 0.28, 0), Color3.fromRGB(22, 26, 36), Enum.Material.Metal, false)
+	plinth.CanCollide = false
+
+	-- Optional 3D Alien/Vex MeshPart assemblies when WODMeshTemplates is loaded
+	local shieldMesh = spawnScaledMesh(m, "Vex_ShieldPylon", "VexSpireCoreMesh", Vector3.new(4.1, 8.6, 4.1), rot * CFrame.new(0, 4.65, 0), false, false)
+	if shieldMesh then
+		tintClonedMesh(shieldMesh, Color3.fromRGB(62, 68, 92), 0.45)
+		shieldMesh.CastShadow = false
+	end
+	local turretMesh = spawnScaledMesh(m, "Vex_LaserTurret", "VexCrownTurretMesh", Vector3.new(4.3, 4.1, 4.3), rot * CFrame.new(0, 19.2, 0), false, false)
+	if turretMesh then
+		tintClonedMesh(turretMesh, Color3.fromRGB(74, 58, 92), 0.42)
+		turretMesh.CastShadow = false
+	end
+	local droneMesh = spawnScaledMesh(m, "Vex_SecurityDrone", "VexReconDroneMesh", Vector3.new(3.5, 2.2, 2.7), rot * CFrame.new(0, 10.55, -2.05), false, false)
+	if droneMesh then
+		droneMesh.CastShadow = false
+	end
+
+	-- 4 angled steel outrigger stabilizer struts + horizontal stabilizer anchor pads (strictly >= Y = 0.0)
+	for oIdx = 1, 4 do
+		local az = (oIdx - 1) * (math.pi * 0.5) + math.pi * 0.25
+		local dirCF = rot * CFrame.Angles(0, az, 0)
+		local pad = makePart(m, "StabilizerAnchorPad_" .. tostring(oIdx), Vector3.new(1.10, 0.34, 1.45), dirCF * CFrame.new(0, 0.17, -1.85), vexObsidian, Enum.Material.Metal, false)
+		pad.CanCollide = false
+		local strut = makePart(
+			m,
+			"StabilizerOutrigger_" .. tostring(oIdx),
+			Vector3.new(0.46, 5.40, 0.58),
+			dirCF * CFrame.new(0, 2.95, -1.42) * CFrame.Angles(math.rad(14), 0, 0),
+			vexSteel,
+			Enum.Material.Metal,
+			false
+		)
+		strut.Reflectance = 0.16
+		strut.CanCollide = false
+	end
+
+	-- Cross-braced lattice collar rings & diagonal steel truss members
+	for cIdx, cy in ipairs({ 6.0, 10.0, 17.6 }) do
+		local collar = makePart(m, "LatticeCollarRing_" .. tostring(cIdx), Vector3.new(3.4, 0.44, 3.4), rot * CFrame.new(0, cy, 0), vexSteel, Enum.Material.Metal, false)
+		collar.Reflectance = 0.16
+		collar.CanCollide = false
+	end
+	for fIdx = 1, 4 do
+		local faceCF = rot * CFrame.Angles(0, (fIdx - 1) * (math.pi * 0.5), 0)
+		local braceA = makePart(
+			m,
+			"LatticeCrossBraceA_" .. tostring(fIdx),
+			Vector3.new(0.20, 4.45, 0.20),
+			faceCF * CFrame.new(0, 8.0, -1.32) * CFrame.Angles(0, 0, math.rad(34)),
+			vexSteel,
+			Enum.Material.Metal,
+			false
+		)
+		braceA.CanCollide = false
+		local braceB = makePart(
+			m,
+			"LatticeCrossBraceB_" .. tostring(fIdx),
+			Vector3.new(0.20, 4.45, 0.20),
+			faceCF * CFrame.new(0, 8.0, -1.32) * CFrame.Angles(0, 0, math.rad(-34)),
+			vexSteel,
+			Enum.Material.Metal,
+			false
+		)
+		braceB.CanCollide = false
+	end
+
+	-- Dual angled high-contrast LED broadcast monitors
+	local mountYoke = makePart(m, "BroadcastMonitorYoke", Vector3.new(6.8, 0.52, 1.4), rot * CFrame.new(0, 14.5, -0.55), vexSteel, Enum.Material.Metal, false)
+	mountYoke.CanCollide = false
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "L" else "R"
+		local monCF = rot * CFrame.new(sx * 2.75, 14.55, -1.05) * CFrame.Angles(math.rad(8), math.rad(-sx * 22), 0)
+		local housing = makePart(m, "PropagandaMonitorHousing" .. sideTag, Vector3.new(5.4, 3.8, 0.66), monCF, Color3.fromRGB(18, 22, 32), Enum.Material.Metal, false)
+		housing.CanCollide = false
+		local screen = makePart(m, "PropagandaScreen" .. sideTag, Vector3.new(4.96, 3.32, 0.14), monCF * CFrame.new(0, -0.06, -0.34), Color3.fromRGB(28, 16, 26), Enum.Material.SmoothPlastic, false)
+		screen.CanCollide = false
+		local headerStrip = makePart(m, "MonitorAlertStrip" .. sideTag, Vector3.new(4.98, 0.34, 0.16), monCF * CFrame.new(0, 1.54, -0.35), vexCrimson, Enum.Material.Neon, false)
+		headerStrip.CanCollide = false
+		headerStrip.CastShadow = false
+		addSurfaceSign(screen, "MEGACORP WATCHES YOU\n[TIER 3 TARGET]", Color3.fromRGB(255, 84, 92), Enum.NormalId.Front)
+	end
+
+	-- Twin under-slung gimbal camera pods with glowing red scanner lenses
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "L" else "R"
+		local yoke = makePart(m, "GimbalCameraYoke" .. sideTag, Vector3.new(0.38, 1.15, 0.38), rot * CFrame.new(sx * 2.70, 12.10, -1.18), vexSteel, Enum.Material.Metal, false)
+		yoke.CanCollide = false
+		local podCF = rot * CFrame.new(sx * 2.70, 11.35, -1.36) * CFrame.Angles(math.rad(-20), math.rad(-sx * 16), 0)
+		local pod = makePart(m, "GimbalCameraPod" .. sideTag, Vector3.new(1.26, 1.12, 1.52), podCF, vexObsidian, Enum.Material.Metal, false)
+		makeEllipsoid(pod)
+		pod.CanCollide = false
+		local lens = makePart(
+			m,
+			"GimbalScannerLens" .. sideTag,
+			Vector3.new(0.20, 0.58, 0.58),
+			podCF * CFrame.new(0, -0.04, -0.72) * CFrame.Angles(0, math.rad(90), 0),
+			vexCrimson,
+			Enum.Material.Neon,
+			false
+		)
+		lens.Shape = Enum.PartType.Cylinder
+		lens.CanCollide = false
+		lens.CastShadow = false
+	end
+
+	-- Crowning warning strobe spire & dipole telemetry antennas
+	local crownMast = makePart(
+		m,
+		"CrownSpireMast",
+		Vector3.new(3.8, 0.44, 0.44),
+		rot * CFrame.new(0, 22.7, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		vexSteel,
+		Enum.Material.Metal,
+		false
+	)
+	crownMast.Shape = Enum.PartType.Cylinder
+	crownMast.CanCollide = false
+	local dipoleX = makePart(m, "CrownDipoleX", Vector3.new(4.2, 0.16, 0.16), rot * CFrame.new(0, 23.3, 0), vexSteel, Enum.Material.Metal, false)
+	dipoleX.CanCollide = false
+	local dipoleZ = makePart(m, "CrownDipoleZ", Vector3.new(0.16, 0.16, 4.2), rot * CFrame.new(0, 23.3, 0), vexSteel, Enum.Material.Metal, false)
+	dipoleZ.CanCollide = false
+	local beacon = makePart(m, "ScannerBeacon", Vector3.new(1.36, 1.36, 1.36), rot * CFrame.new(0, 24.8, 0), vexCrimson, Enum.Material.Neon, false)
+	beacon.Shape = Enum.PartType.Ball
+	beacon.CanCollide = false
+	beacon.CastShadow = false
+	local spireLight = Instance.new("PointLight")
+	spireLight.Color = vexCrimson
+	spireLight.Range = 14
+	spireLight.Brightness = 0.9
+	spireLight.Parent = beacon
 
 	weldChildrenToPrimary(m, pylon)
 	m.Parent = PropsFolder
@@ -2036,7 +2447,7 @@ local function spawnArmoredCashTruck(pos: Vector3, yawDeg: number)
 
 	if getMeshTemplate("CarBody_HeavyTruck") ~= nil then
 		local scaled = Vector3.new(7.15, 7.05, 13.80)
-		local chassis = makePart(m, "Chassis", Vector3.new(6.8, 6.4, 13.2), rot * CFrame.new(0, 3.25, 0), armorBody, Enum.Material.Metal, true)
+		local chassis = makePart(m, "Chassis", Vector3.new(6.8, 5.8, 13.2), rot * CFrame.new(0, 3.40, 0), armorBody, Enum.Material.Metal, true)
 		chassis.Transparency = 1
 		chassis.CastShadow = false
 		local truckMesh = spawnScaledMesh(m, "CarBody_HeavyTruck", "ArmoredTruckMesh", scaled, rot * CFrame.new(0, scaled.Y * 0.5, 0), false, false)
@@ -2044,16 +2455,147 @@ local function spawnArmoredCashTruck(pos: Vector3, yawDeg: number)
 			tintClonedMesh(truckMesh, Color3.fromRGB(68, 78, 96), 0.72)
 			truckMesh.CastShadow = false
 		end
+
+		-- 4x grounded 3D Wheel_OffroadTreadTire wheels seated flush at Y = 0.0
+		local wheelTpl = if getMeshTemplate("Wheel_OffroadTreadTire") ~= nil then "Wheel_OffroadTreadTire" else "Wheel_SportAlloy"
+		local wheelDia, wheelThick = 2.54, 1.10
+		local wheelX = scaled.X * 0.5 - wheelThick * 0.32
+		for zi, wz in ipairs({ -4.22, 3.95 }) do
+			for _, sx in ipairs({ -1, 1 }) do
+				local wMesh = spawnScaledMesh(
+					m,
+					wheelTpl,
+					"Wheel" .. (if zi == 1 then "F" else "R") .. (if sx < 0 then "L" else "R"),
+					Vector3.new(wheelDia, wheelDia, wheelThick),
+					rot * CFrame.new(sx * wheelX, wheelDia * 0.5, wz) * CFrame.Angles(0, math.rad(if sx < 0 then 90 else -90), 0),
+					false,
+					false
+				)
+				if wMesh then
+					wMesh.CastShadow = false
+				end
+			end
+		end
+
+		-- Heavy front gold/steel V-ram bull-bar (all parts Y >= 1.25 above ground)
+		local ramSpine = makePart(m, "FrontVRamSpine", Vector3.new(1.12, 1.44, 0.80), rot * CFrame.new(0, 1.98, -7.20), armorBody, Enum.Material.Metal, false)
+		ramSpine.Reflectance = 0.20
+		ramSpine.CanCollide = false
+		ramSpine.CastShadow = false
+		for _, sx in ipairs({ -1, 1 }) do
+			local wing = makePart(
+				m,
+				if sx < 0 then "FrontVRamWingL" else "FrontVRamWingR",
+				Vector3.new(3.25, 1.20, 0.46),
+				rot * CFrame.new(sx * 1.62, 1.92, -7.00) * CFrame.Angles(0, math.rad(sx * 18), 0),
+				goldLivery,
+				Enum.Material.DiamondPlate,
+				false
+			)
+			wing.Reflectance = 0.26
+			wing.CanCollide = false
+			wing.CastShadow = false
+			local upright = makePart(
+				m,
+				if sx < 0 then "FrontVRamUprightL" else "FrontVRamUprightR",
+				Vector3.new(0.28, 1.45, 0.36),
+				rot * CFrame.new(sx * 1.42, 2.08, -7.10),
+				armorTrim,
+				Enum.Material.Metal,
+				false
+			)
+			upright.Reflectance = 0.24
+			upright.CanCollide = false
+			upright.CastShadow = false
+		end
+		local ramTop = makePart(m, "FrontVRamCrossbar", Vector3.new(6.15, 0.24, 0.30), rot * CFrame.new(0, 2.74, -7.02), armorTrim, Enum.Material.Metal, false)
+		ramTop.Reflectance = 0.24
+		ramTop.CanCollide = false
+		ramTop.CastShadow = false
+
+		-- Livery band + rooftop armored turret hatch & twin security strobes
 		local liveryBand = makePart(m, "GoldArmorStripe", Vector3.new(7.24, 0.68, 8.2), rot * CFrame.new(0, 4.15, 2.0), goldLivery, Enum.Material.Metal, false)
 		liveryBand.Reflectance = 0.24
 		liveryBand.CanCollide = false
 		liveryBand.CastShadow = false
 		addSurfaceSign(liveryBand, "ARMORED CASH VAN [TIER 3]", Color3.fromRGB(24, 26, 34), Enum.NormalId.Left)
 		addSurfaceSign(liveryBand, "ARMORED CASH VAN [TIER 3]", Color3.fromRGB(24, 26, 34), Enum.NormalId.Right)
-		local beacon = makePart(m, "SecurityBeacon", Vector3.new(0.72, 0.42, 0.72), rot * CFrame.new(0, 7.22, -2.6) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(228, 166, 42), Enum.Material.SmoothPlastic, false)
-		beacon.Shape = Enum.PartType.Cylinder
-		beacon.CanCollide = false
-		beacon.CastShadow = false
+
+		local turretRing = makePart(
+			m,
+			"RoofTurretRing",
+			Vector3.new(0.32, 2.40, 2.40),
+			rot * CFrame.new(0, 7.16, 1.35) * CFrame.Angles(0, 0, math.rad(90)),
+			armorTrim,
+			Enum.Material.Metal,
+			false
+		)
+		turretRing.Shape = Enum.PartType.Cylinder
+		turretRing.CanCollide = false
+		turretRing.CastShadow = false
+		local turretHatch = makePart(m, "RoofTurretHatch", Vector3.new(1.85, 0.22, 1.85), rot * CFrame.new(0, 7.36, 1.35), armorBody, Enum.Material.DiamondPlate, false)
+		turretHatch.CanCollide = false
+		turretHatch.CastShadow = false
+		local turretShield = makePart(
+			m,
+			"RoofTurretShield",
+			Vector3.new(1.75, 0.60, 0.20),
+			rot * CFrame.new(0, 7.60, 0.42) * CFrame.Angles(math.rad(-20), 0, 0),
+			armorTrim,
+			Enum.Material.Metal,
+			false
+		)
+		turretShield.CanCollide = false
+		turretShield.CastShadow = false
+
+		for _, sx in ipairs({ -1.78, 1.78 }) do
+			local beacon = makePart(
+				m,
+				if sx < 0 then "SecurityBeaconL" else "SecurityBeaconR",
+				Vector3.new(0.42, 0.68, 0.68),
+				rot * CFrame.new(sx, 7.22, -2.55) * CFrame.Angles(0, 0, math.rad(90)),
+				if sx < 0 then Color3.fromRGB(244, 178, 42) else Color3.fromRGB(238, 86, 38),
+				Enum.Material.Neon,
+				false
+			)
+			beacon.Shape = Enum.PartType.Cylinder
+			beacon.CanCollide = false
+			beacon.CastShadow = false
+		end
+
+		-- Rear armored double-door panels & cam-lock bars
+		local rearSeam = makePart(m, "RearVaultSeam", Vector3.new(0.16, 3.85, 0.18), rot * CFrame.new(0, 4.35, 6.94), Color3.fromRGB(26, 30, 38), Enum.Material.Metal, false)
+		rearSeam.CanCollide = false
+		rearSeam.CastShadow = false
+		for _, sx in ipairs({ -1, 1 }) do
+			local rDoor = makePart(
+				m,
+				if sx < 0 then "RearArmoredDoorL" else "RearArmoredDoorR",
+				Vector3.new(2.72, 3.76, 0.16),
+				rot * CFrame.new(sx * 1.48, 4.35, 6.92),
+				armorBody,
+				Enum.Material.DiamondPlate,
+				false
+			)
+			rDoor.CanCollide = false
+			rDoor.CastShadow = false
+			local lockBar = makePart(
+				m,
+				if sx < 0 then "RearDoorLockBarL" else "RearDoorLockBarR",
+				Vector3.new(0.16, 3.48, 0.18),
+				rot * CFrame.new(sx * 0.64, 4.35, 7.02),
+				alloyHub,
+				Enum.Material.Metal,
+				false
+			)
+			lockBar.Reflectance = 0.32
+			lockBar.CanCollide = false
+			lockBar.CastShadow = false
+		end
+		local boltBar = makePart(m, "RearVaultCrossBolt", Vector3.new(2.15, 0.22, 0.20), rot * CFrame.new(0, 4.25, 7.06), goldLivery, Enum.Material.Metal, false)
+		boltBar.Reflectance = 0.26
+		boltBar.CanCollide = false
+		boltBar.CastShadow = false
 
 		weldChildrenToPrimary(m, chassis)
 		m.Parent = PropsFolder
@@ -4880,9 +5422,114 @@ local function spawnPhoneKiosk(pos: Vector3, yawDeg: number)
 	local m = Instance.new("Model")
 	m.Name = "LinkKiosk"
 	local rot = CFrame.new(pos) * CFrame.Angles(0, math.rad(yawDeg), 0)
-	local tower = makePart(m, "KioskTower", Vector3.new(1.2, 9.0, 3.0), rot * CFrame.new(0, 4.5, 0), Color3.fromRGB(40, 44, 52), Enum.Material.Metal, true)
-	local screen = makePart(m, "KioskScreen", Vector3.new(0.2, 5.0, 2.2), rot * CFrame.new(-0.7, 5.2, 0), Color3.fromRGB(48, 138, 178), Enum.Material.SmoothPlastic, false)
-	screen.CanCollide = false
+	local slateDark = Color3.fromRGB(28, 32, 40)
+	local towerCol = Color3.fromRGB(38, 44, 54)
+	local titaniumCol = Color3.fromRGB(168, 178, 194)
+	local screenCol = Color3.fromRGB(34, 128, 178)
+	local cyanGlow = Color3.fromRGB(64, 232, 255)
+
+	-- Core tower (PrimaryPart flush at Y = 0.0) + dark-slate pedestal plinth
+	local tower = makePart(m, "KioskTower", Vector3.new(1.06, 8.90, 2.76), rot * CFrame.new(0, 4.45, 0), towerCol, Enum.Material.Metal, true)
+	local plinth = makePart(m, "KioskSlatePlinth", Vector3.new(1.52, 0.68, 3.34), rot * CFrame.new(0, 0.34, 0), slateDark, Enum.Material.Slate, false)
+	plinth.CanCollide = false
+
+	-- Brushed-titanium side frame pilasters
+	for _, sz in ipairs({ -1.48, 1.48 }) do
+		local pilaster = makePart(
+			m,
+			if sz < 0 then "TitaniumPilasterL" else "TitaniumPilasterR",
+			Vector3.new(1.30, 8.32, 0.30),
+			rot * CFrame.new(0, 4.84, sz),
+			titaniumCol,
+			Enum.Material.Metal,
+			false
+		)
+		pilaster.Reflectance = 0.22
+		pilaster.CanCollide = false
+	end
+
+	-- Dual-sided illuminated glass info displays with header graphic bar & tactile console shelf
+	for _, sx in ipairs({ -1, 1 }) do
+		local faceTag = if sx < 0 then "Front" else "Back"
+		local display = makePart(
+			m,
+			"KioskScreen" .. faceTag,
+			Vector3.new(0.12, 4.65, 2.38),
+			rot * CFrame.new(sx * 0.58, 5.02, 0),
+			screenCol,
+			Enum.Material.Glass,
+			false
+		)
+		display.Transparency = 0.08
+		display.CanCollide = false
+		display:SetAttribute("IsWindowBay", false)
+		addSurfaceSign(display, "IRONHAVEN LINK\nTRANSIT & DEFENSE", Color3.fromRGB(228, 250, 255), if sx < 0 then Enum.NormalId.Left else Enum.NormalId.Right)
+
+		local headerBar = makePart(
+			m,
+			"KioskHeaderBar" .. faceTag,
+			Vector3.new(0.14, 0.52, 2.38),
+			rot * CFrame.new(sx * 0.60, 7.68, 0),
+			cyanGlow,
+			Enum.Material.Neon,
+			false
+		)
+		headerBar.CanCollide = false
+
+		local shelf = makePart(
+			m,
+			"KioskConsoleShelf" .. faceTag,
+			Vector3.new(0.24, 0.18, 1.88),
+			rot * CFrame.new(sx * 0.64, 2.46, 0),
+			titaniumCol,
+			Enum.Material.Metal,
+			false
+		)
+		shelf.Reflectance = 0.18
+		shelf.CanCollide = false
+	end
+
+	-- Overhead crown cap & twin sloped rain visor canopies
+	local crown = makePart(m, "KioskCrownCap", Vector3.new(1.48, 0.36, 3.40), rot * CFrame.new(0, 9.04, 0), towerCol, Enum.Material.Metal, false)
+	crown.CanCollide = false
+	for _, sx in ipairs({ -1, 1 }) do
+		local visor = makePart(
+			m,
+			if sx < 0 then "RainVisorCanopyF" else "RainVisorCanopyB",
+			Vector3.new(1.16, 0.16, 3.36),
+			rot * CFrame.new(sx * 1.10, 8.88, 0) * CFrame.Angles(0, 0, math.rad(-sx * 14)),
+			titaniumCol,
+			Enum.Material.Metal,
+			false
+		)
+		visor.Reflectance = 0.18
+		visor.CanCollide = false
+	end
+
+	-- Emergency cyan call beacon on the crown
+	local beaconCollar = makePart(
+		m,
+		"BeaconCollar",
+		Vector3.new(0.22, 0.66, 0.66),
+		rot * CFrame.new(0, 9.32, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		slateDark,
+		Enum.Material.Metal,
+		false
+	)
+	beaconCollar.Shape = Enum.PartType.Cylinder
+	beaconCollar.CanCollide = false
+	local beacon = makePart(
+		m,
+		"EmergencyCyanBeacon",
+		Vector3.new(0.44, 0.50, 0.50),
+		rot * CFrame.new(0, 9.64, 0) * CFrame.Angles(0, 0, math.rad(90)),
+		cyanGlow,
+		Enum.Material.Neon,
+		false
+	)
+	beacon.Shape = Enum.PartType.Cylinder
+	beacon.CanCollide = false
+
 	noShadow(m)
 	weldChildrenToPrimary(m, tower)
 	m.Parent = PropsFolder
@@ -9337,7 +9984,7 @@ local function spawnExpoServiceVan(pos: Vector3, yawDeg: number)
 
 	if getMeshTemplate("CarBody_Van") ~= nil then
 		local scaled = Vector3.new(6.05, 5.85, 11.80)
-		local body = makePart(m, "VanBody", Vector3.new(5.75, 5.35, 11.25), rot * CFrame.new(0, 2.72, 0), bodyCol, Enum.Material.Metal, true)
+		local body = makePart(m, "VanBody", Vector3.new(5.75, 4.85, 11.25), rot * CFrame.new(0, 2.95, 0), bodyCol, Enum.Material.Metal, true)
 		body.Transparency = 1
 		body.CastShadow = false
 		local vanMesh = spawnScaledMesh(m, "CarBody_Van", "ExpoVanMesh", scaled, rot * CFrame.new(0, scaled.Y * 0.5, 0), false, false)
@@ -9345,6 +9992,26 @@ local function spawnExpoServiceVan(pos: Vector3, yawDeg: number)
 			tintClonedMesh(vanMesh, Color3.fromRGB(186, 232, 255), 0.48)
 			vanMesh.CastShadow = false
 		end
+		if getMeshTemplate("Wheel_SportAlloy") ~= nil then
+			mountFourSportAlloyWheels(m, rot, scaled.X, -3.65, 3.65, 2.04, 0.88)
+		end
+		local techBelt = makePart(m, "CyanTechStripe", Vector3.new(6.12, 0.50, 9.2), rot * CFrame.new(0, 2.92, 0.70), accentCol, Enum.Material.SmoothPlastic, false)
+		techBelt.CanCollide = false
+		addSurfaceSign(techBelt, "LEO STUNT & TECH EXPO", Color3.fromRGB(16, 36, 72), Enum.NormalId.Left)
+		addSurfaceSign(techBelt, "LEO STUNT & TECH EXPO", Color3.fromRGB(16, 36, 72), Enum.NormalId.Right)
+		local roofRack = makePart(m, "RoofTechPod", Vector3.new(2.90, 0.40, 3.45), rot * CFrame.new(0, 6.02, 1.10), trimSlate, Enum.Material.Metal, false)
+		roofRack.CanCollide = false
+		local radarDome = makePart(
+			m,
+			"RoofTelemetryDome",
+			Vector3.new(0.32, 1.62, 1.62),
+			rot * CFrame.new(0, 6.36, 0.95) * CFrame.Angles(0, 0, math.rad(90)),
+			accentCol,
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		radarDome.Shape = Enum.PartType.Cylinder
+		radarDome.CanCollide = false
 		noShadow(m)
 		weldChildrenToPrimary(m, body)
 		m.Parent = PropsFolder
@@ -9917,7 +10584,7 @@ spawnParkedSchoolBusProp = function(pos: Vector3, yawDeg: number)
 
 	if getMeshTemplate("CarBody_CityBus") ~= nil then
 		local scaled = Vector3.new(6.80, 7.60, 16.40)
-		local body = makePart(m, "CoachBody", Vector3.new(6.45, 7.05, 15.80), rot * CFrame.new(0, 3.55, 0), coachNavy, Enum.Material.Metal, true)
+		local body = makePart(m, "CoachBody", Vector3.new(6.45, 6.40, 15.80), rot * CFrame.new(0, 3.75, 0), coachNavy, Enum.Material.Metal, true)
 		body.Transparency = 1
 		body.CastShadow = false
 		local coachMesh = spawnScaledMesh(m, "CarBody_CityBus", "VIPTourCoachMesh", scaled, rot * CFrame.new(0, scaled.Y * 0.5, 0), false, false)
@@ -9925,6 +10592,18 @@ spawnParkedSchoolBusProp = function(pos: Vector3, yawDeg: number)
 			tintClonedMesh(coachMesh, Color3.fromRGB(76, 102, 168), 0.55)
 			coachMesh.CastShadow = false
 		end
+		if getMeshTemplate("Wheel_SportAlloy") ~= nil then
+			mountFourSportAlloyWheels(m, rot, scaled.X, -5.05, 5.15, 2.38, 0.98)
+		end
+		local goldBelt = makePart(m, "GoldRacingStripe", Vector3.new(6.88, 0.56, 15.1), rot * CFrame.new(0, 3.16, 0.2), coachGold, Enum.Material.SmoothPlastic, false)
+		goldBelt.CanCollide = false
+		addSurfaceSign(goldBelt, "LEO VIP STUNT TOUR", coachNavy, Enum.NormalId.Left)
+		addSurfaceSign(goldBelt, "LEO VIP STUNT TOUR", coachNavy, Enum.NormalId.Right)
+		local roofAC = makePart(m, "VIPRoofSpoilerAC", Vector3.new(4.25, 0.52, 5.60), rot * CFrame.new(0, 7.82, 1.15), coachNavy, Enum.Material.Metal, false)
+		roofAC.CanCollide = false
+		local roofTrim = makePart(m, "VIPRoofGoldTrim", Vector3.new(4.32, 0.16, 5.66), rot * CFrame.new(0, 8.12, 1.15), coachGold, Enum.Material.Metal, false)
+		roofTrim.Reflectance = 0.24
+		roofTrim.CanCollide = false
 		noShadow(m)
 		weldChildrenToPrimary(m, body)
 		m.Parent = PropsFolder
@@ -12525,6 +13204,160 @@ local function buildColossalSkyAlienMothership()
 		0.12,
 		0
 	)
+
+	-- 1B. Sculpted 3D Recessed Abduction Intake Docking Bay, 4 Open Hydraulic Bay Claw Jaws & Swirling Violet-Emerald Portal Vortex
+	makeSkyPart(
+		m,
+		"MothershipAbductionAirlockRim",
+		Enum.PartType.Cylinder,
+		Vector3.new(2.4, 28.4, 28.4),
+		CFrame.new(0, 231.5, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(16, 22, 34),
+		Enum.Material.Metal,
+		0,
+		0.22
+	)
+	makeSkyPart(
+		m,
+		"MothershipAirlockSealHalo",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.85, 29.8, 29.8),
+		CFrame.new(0, 231.05, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(168, 72, 255),
+		Enum.Material.Neon,
+		0.16,
+		0
+	)
+	makeSkyPart(
+		m,
+		"MothershipAirlockThroatWell",
+		Enum.PartType.Cylinder,
+		Vector3.new(1.5, 23.4, 23.4),
+		CFrame.new(0, 231.22, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(8, 10, 18),
+		Enum.Material.SmoothPlastic,
+		0,
+		0
+	)
+	local portalVortex = makeSkyPart(
+		m,
+		"MothershipIntakePortalVortex",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.72, 21.8, 21.8),
+		CFrame.new(0, 230.8, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(142, 68, 255),
+		Enum.Material.Neon,
+		0.14,
+		0
+	)
+	local portalGlow = Instance.new("PointLight")
+	portalGlow.Name = "AbductionPortalGlow"
+	portalGlow.Color = Color3.fromRGB(98, 255, 184)
+	portalGlow.Range = 46
+	portalGlow.Brightness = 2.1
+	portalGlow.Shadows = false
+	portalGlow.Parent = portalVortex
+
+	makeSkyPart(
+		m,
+		"MothershipPortalEmeraldSwirl",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.56, 15.8, 15.8),
+		CFrame.new(0, 230.62, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(68, 255, 168),
+		Enum.Material.Neon,
+		0.12,
+		0
+	)
+	makeSkyPart(
+		m,
+		"MothershipPortalSingularityEye",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.44, 9.6, 9.6),
+		CFrame.new(0, 230.48, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(184, 255, 236),
+		Enum.Material.Neon,
+		0.06,
+		0
+	)
+	for sIdx = 1, 4 do
+		local spiralAngle = (sIdx - 1) * (math.pi * 0.25)
+		makeSkyPart(
+			m,
+			"MothershipPortalVortexBlade_" .. tostring(sIdx),
+			Enum.PartType.Block,
+			Vector3.new(19.6, 0.28, 1.45),
+			CFrame.new(0, 230.56, -290) * CFrame.Angles(0, spiralAngle, 0),
+			if sIdx % 2 == 1 then Color3.fromRGB(78, 255, 178) else Color3.fromRGB(178, 86, 255),
+			Enum.Material.Neon,
+			0.22,
+			0
+		)
+	end
+
+	-- 4 Open Hydraulic Bay Claw Doors angled downward around (0, 229.5, -290) framing the abduction beam intake
+	for dIdx = 1, 4 do
+		local clawYaw = (dIdx - 1) * (math.pi * 0.5) + math.pi * 0.25
+		local bayDirCF = CFrame.new(0, 229.5, -290) * CFrame.Angles(0, clawYaw, 0)
+		makeSkyPart(
+			m,
+			"MothershipAirlockHinge_" .. tostring(dIdx),
+			Enum.PartType.Block,
+			Vector3.new(8.2, 1.8, 3.2),
+			bayDirCF * CFrame.new(0, 1.35, -13.6),
+			Color3.fromRGB(28, 36, 50),
+			Enum.Material.Metal,
+			0,
+			0.18
+		)
+		local clawCF = bayDirCF * CFrame.new(0, -1.35, -15.2) * CFrame.Angles(math.rad(-56), 0, 0)
+		makeSkyPart(
+			m,
+			"MothershipAirlockClawDoor_" .. tostring(dIdx),
+			Enum.PartType.Block,
+			Vector3.new(7.4, 1.15, 9.2),
+			clawCF,
+			Color3.fromRGB(20, 26, 40),
+			Enum.Material.Metal,
+			0,
+			0.20
+		)
+		makeSkyPart(
+			m,
+			"MothershipAirlockClawTip_" .. tostring(dIdx),
+			Enum.PartType.Block,
+			Vector3.new(5.4, 0.88, 4.2),
+			clawCF * CFrame.new(0, 0.55, -5.8) * CFrame.Angles(math.rad(28), 0, 0),
+			Color3.fromRGB(26, 34, 48),
+			Enum.Material.Metal,
+			0,
+			0.22
+		)
+		makeSkyPart(
+			m,
+			"MothershipAirlockClawBeacon_" .. tostring(dIdx),
+			Enum.PartType.Block,
+			Vector3.new(4.8, 0.36, 0.52),
+			clawCF * CFrame.new(0, 0.72, -4.4),
+			if dIdx % 2 == 1 then Color3.fromRGB(78, 255, 174) else Color3.fromRGB(172, 82, 255),
+			Enum.Material.Neon,
+			0.08,
+			0
+		)
+		for _, px in ipairs({ -2.4, 2.4 }) do
+			makeSkyPart(
+				m,
+				"MothershipAirlockPiston_" .. tostring(dIdx) .. (if px < 0 then "L" else "R"),
+				Enum.PartType.Cylinder,
+				Vector3.new(5.8, 0.62, 0.62),
+				bayDirCF * CFrame.new(px, -0.10, -15.8) * CFrame.Angles(math.rad(-32), math.rad(90), 0),
+				Color3.fromRGB(148, 162, 184),
+				Enum.Material.Metal,
+				0,
+				0.32
+			)
+		end
+	end
 
 	-- 2. Articulated MothershipOuterRingHub at (0, 243, -290) with 8 Armored Dark-Titanium Thruster Nacelles + Plasma Ports at R = 68
 	local hubCF = CFrame.new(0, 243, -290)

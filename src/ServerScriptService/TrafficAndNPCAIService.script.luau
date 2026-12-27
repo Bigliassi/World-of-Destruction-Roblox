@@ -613,6 +613,8 @@ local function buildTrafficVehicleByType(
 		local shouldTint = false
 		local meshColor = color
 		local useSeparateAlloyWheels = false
+		local wheelTemplateName = "Wheel_SportAlloy"
+		local customWheelSize: Vector3? = nil
 
 		if vehicleType == "YellowTaxi" then
 			templateName = "CarBody_YellowTaxi"
@@ -636,10 +638,13 @@ local function buildTrafficVehicleByType(
 				templateName = "CarBody_Van"
 				meshSize = Vector3.new(5.8, 5.6, 10.6)
 				meshBottomAboveRoad = 0
-				useSeparateAlloyWheels = false
+				useSeparateAlloyWheels = true
 			else
 				templateName = "CarBody_HeavyTruck"
 				meshSize = Vector3.new(6.4, 6.4, 12.8)
+				useSeparateAlloyWheels = true
+				wheelTemplateName = "Wheel_OffroadTreadTire"
+				customWheelSize = Vector3.new(2.38, 2.38, 1.02)
 			end
 			shouldTint = true
 			meshColor = DELIVERY_VAN_COLORS[((idx - 1) % #DELIVERY_VAN_COLORS) + 1]
@@ -648,11 +653,17 @@ local function buildTrafficVehicleByType(
 			meshSize = Vector3.new(6.8, 6.8, 13.6)
 			shouldTint = true
 			meshColor = Color3.fromRGB(168, 38, 46) -- Rich burgundy freight finish
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_OffroadTreadTire"
+			customWheelSize = Vector3.new(2.48, 2.48, 1.06)
 		elseif vehicleType == "FuelTanker" then
 			templateName = "CarBody_HeavyTruck"
-			meshSize = Vector3.new(6.8, 6.8, 13.6)
+			meshSize = Vector3.new(6.2, 5.65, 13.6)
 			shouldTint = true
-			meshColor = Color3.fromRGB(198, 206, 218) -- Brushed industrial silver finish
+			meshColor = Color3.fromRGB(178, 42, 38) -- Industrial crimson tanker cab
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_OffroadTreadTire"
+			customWheelSize = Vector3.new(2.48, 2.48, 1.06)
 		elseif vehicleType == "CityTransitBus" then
 			templateName = "CarBody_CityBus"
 			meshSize = Vector3.new(7.4, 7.8, 17.5)
@@ -661,6 +672,9 @@ local function buildTrafficVehicleByType(
 			meshSize = Vector3.new(7.4, 7.8, 17.5)
 			shouldTint = true
 			meshColor = Color3.fromRGB(235, 178, 38) -- Warm school-bus golden amber shuttle coach
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_SportAlloy"
+			customWheelSize = Vector3.new(2.44, 2.44, 1.02)
 		end
 
 		local srcMesh = getMeshTemplate(templateName)
@@ -685,55 +699,85 @@ local function buildTrafficVehicleByType(
 			local bodyShell = srcMesh:Clone()
 			bodyShell.Name = "VehicleBodyMesh"
 			bodyShell.Size = meshSize
-			bodyShell.Color = meshColor
+			bodyShell.Color = if shouldTint then meshColor else Color3.fromRGB(255, 255, 255)
 			local existingSA = bodyShell:FindFirstChildOfClass("SurfaceAppearance")
 			if shouldTint then
 				bodyShell.Material = Enum.Material.SmoothPlastic
 				bodyShell.Reflectance = 0.08
-				pcall(function()
-					local texId = bodyShell.TextureID
-					local sa = existingSA
-					local softTint = Color3.new(1, 1, 1):Lerp(meshColor, 0.80)
-					if sa then
-						(sa :: any).Color = softTint
-						table.insert(cachedSurfaceAppearances, sa)
-					elseif type(texId) == "string" and texId ~= "" then
-						local newSA = Instance.new("SurfaceAppearance")
-						newSA.ColorMap = texId
-						;(newSA :: any).Color = softTint
-						newSA.Parent = bodyShell
-						table.insert(cachedSurfaceAppearances, newSA)
-					end
-				end)
+				local softTint = Color3.new(1, 1, 1):Lerp(meshColor, 0.80)
+				if existingSA then
+					pcall(function()
+						(existingSA :: any).Color = softTint
+					end)
+					table.insert(cachedSurfaceAppearances, existingSA)
+				end
 			elseif existingSA then
+				pcall(function()
+					(existingSA :: any).Color = Color3.fromRGB(255, 255, 255)
+				end)
 				table.insert(cachedSurfaceAppearances, existingSA)
 			end
 			bodyShell.CanCollide = false
+			bodyShell.Massless = true
 			bodyShell.CastShadow = true
 			setTrafficGroup(bodyShell)
 			bodyShell.Parent = m
-			local bodyCenterY = -TRAFFIC_WHEEL_CLEARANCE + meshBottomAboveRoad + meshSize.Y * 0.5
+			local roadY = -TRAFFIC_WHEEL_CLEARANCE
+			local bodyCenterY = roadY + meshBottomAboveRoad + meshSize.Y * 0.5
 			weldToPrimary(meshChassis, bodyShell, CFrame.new(0, bodyCenterY, 0))
 
+			local function addMeshTrim(
+				className: string,
+				partName: string,
+				size: Vector3,
+				offsetCF: CFrame,
+				col: Color3,
+				mat: Enum.Material,
+				trans: number?,
+				shape: Enum.PartType?,
+				refl: number?
+			): BasePart
+				local p = addWeldedCarPart(m, meshChassis, className, partName, size, offsetCF, col, mat, trans, shape)
+				p.CanCollide = false
+				p.Massless = true
+				p.CastShadow = false
+				if refl then
+					p.Reflectance = refl
+				end
+				return p
+			end
+
 			if useSeparateAlloyWheels then
-				local wheelSrc = getMeshTemplate("Wheel_SportAlloy")
+				local wheelSrc = getMeshTemplate(wheelTemplateName) or getMeshTemplate("Wheel_SportAlloy")
 				if wheelSrc ~= nil then
-					local wheelSize = Vector3.new(2.20, 2.20, 0.92)
-					local wheelCenterY = -TRAFFIC_WHEEL_CLEARANCE + wheelSize.Y * 0.5
-					local wheelX = meshSize.X * 0.5 - 0.34
-					local wheelZ = meshSize.Z * 0.30
-					local vanWheelSpecs = {
-						{ Name = "WheelFL", X = -wheelX, Z = -wheelZ, Yaw = math.rad(90) },
-						{ Name = "WheelFR", X = wheelX, Z = -wheelZ, Yaw = math.rad(-90) },
-						{ Name = "WheelRL", X = -wheelX, Z = wheelZ, Yaw = math.rad(90) },
-						{ Name = "WheelRR", X = wheelX, Z = wheelZ, Yaw = math.rad(-90) },
+					local wheelSize = customWheelSize or Vector3.new(2.20, 2.20, 0.92)
+					local wheelCenterY = roadY + wheelSize.Y * 0.5
+					local wheelX = if vehicleType == "FuelTanker"
+						then 3.12
+						else (meshSize.X * 0.5 - 0.34)
+					local wheelZF = -meshSize.Z * 0.30
+					local wheelZR = meshSize.Z * 0.30
+					local wheelSpecs = {
+						{ Name = "WheelFL", X = -wheelX, Z = wheelZF, Yaw = math.rad(90) },
+						{ Name = "WheelFR", X = wheelX, Z = wheelZF, Yaw = math.rad(-90) },
+						{ Name = "WheelRL", X = -wheelX, Z = wheelZR, Yaw = math.rad(90) },
+						{ Name = "WheelRR", X = wheelX, Z = wheelZR, Yaw = math.rad(-90) },
 					}
-					for _, ws in ipairs(vanWheelSpecs) do
+					for _, ws in ipairs(wheelSpecs) do
 						local wMesh = wheelSrc:Clone()
 						wMesh.Name = ws.Name
 						wMesh.Size = wheelSize
+						wMesh.Color = Color3.fromRGB(255, 255, 255)
 						wMesh.CanCollide = false
+						wMesh.Massless = true
 						wMesh.CastShadow = false
+						local wSA = wMesh:FindFirstChildOfClass("SurfaceAppearance")
+						if wSA then
+							pcall(function()
+								(wSA :: any).Color = Color3.fromRGB(255, 255, 255)
+							end)
+							table.insert(cachedSurfaceAppearances, wSA)
+						end
 						setTrafficGroup(wMesh)
 						wMesh.Parent = m
 						weldToPrimary(meshChassis, wMesh, CFrame.new(ws.X, wheelCenterY, ws.Z) * CFrame.Angles(0, ws.Yaw, 0))
@@ -743,25 +787,21 @@ local function buildTrafficVehicleByType(
 
 			-- Invisible forward headlamp anchor so VehicleClientController attaches ClientDuskBeam cleanly
 			local lampName = if vehicleType == "CityTransitBus" then "BusHeadlightL" else "HeadlightL"
-			local headlamp = addWeldedCarPart(
-				m,
-				meshChassis,
+			local headlamp = addMeshTrim(
 				"Part",
 				lampName,
 				Vector3.new(0.5, 0.3, 0.2),
-				CFrame.new(-meshSize.X * 0.28, -TRAFFIC_WHEEL_CLEARANCE + 1.45, -meshSize.Z * 0.5 + 0.08),
+				CFrame.new(-meshSize.X * 0.28, roadY + 1.45, -meshSize.Z * 0.5 + 0.08),
 				Color3.fromRGB(246, 238, 214),
 				Enum.Material.SmoothPlastic,
 				1
 			)
-			headlamp.CastShadow = false
+			local _ = headlamp
 
 			if vehicleType == "Ambulance" then
 				-- Subtle emergency red/white roof glow nested along the rescue lightbar
-				local roofGlowY = -TRAFFIC_WHEEL_CLEARANCE + meshSize.Y - 0.08
-				local sirenRed = addWeldedCarPart(
-					m,
-					meshChassis,
+				local roofGlowY = roadY + meshSize.Y - 0.08
+				local sirenRed = addMeshTrim(
 					"Part",
 					"SirenLightBarRed",
 					Vector3.new(1.10, 0.16, 0.36),
@@ -770,7 +810,6 @@ local function buildTrafficVehicleByType(
 					Enum.Material.Neon,
 					0.24
 				)
-				sirenRed.CastShadow = false
 				local emergencyGlow = Instance.new("PointLight")
 				emergencyGlow.Name = "RescueRoofGlow"
 				emergencyGlow.Color = Color3.fromRGB(235, 58, 58)
@@ -779,9 +818,7 @@ local function buildTrafficVehicleByType(
 				emergencyGlow.Shadows = false
 				emergencyGlow.Parent = sirenRed
 
-				local sirenWhite = addWeldedCarPart(
-					m,
-					meshChassis,
+				addMeshTrim(
 					"Part",
 					"SirenLightBarWhite",
 					Vector3.new(1.10, 0.16, 0.36),
@@ -790,21 +827,331 @@ local function buildTrafficVehicleByType(
 					Enum.Material.Neon,
 					0.24
 				)
-				sirenWhite.CastShadow = false
+			elseif vehicleType == "FuelTanker" then
+				-- Pressurized Fuel Tank Trailer Drum superstructure mounted cleanly on the rear bed frame
+				local tankZ = 2.58
+				local tankLen = 8.46
+				local tankDia = 6.12
+				local tankY = roadY + 4.22
+				local darkSteel = Color3.fromRGB(42, 48, 58)
+				local brushedSilver = Color3.fromRGB(206, 214, 226)
+				local bandSilver = Color3.fromRGB(154, 164, 178)
+				local hazmatRed = Color3.fromRGB(198, 34, 36)
+
+				addMeshTrim("Part", "FuelTankCradleBed", Vector3.new(6.58, 0.68, 8.36), CFrame.new(0, roadY + 1.98, tankZ), darkSteel, Enum.Material.Metal, 0, nil, 0.08)
+				for sIdx, sz in ipairs({ -0.68, 5.84 }) do
+					addMeshTrim("Part", "FuelTankSaddle_" .. tostring(sIdx), Vector3.new(6.52, 1.32, 0.68), CFrame.new(0, roadY + 2.56, sz), darkSteel, Enum.Material.Metal, 0, nil, 0.10)
+				end
+
+				local tankDrum = addMeshTrim(
+					"Part",
+					"PressurizedFuelTankDrum",
+					Vector3.new(tankLen, tankDia, tankDia),
+					CFrame.new(0, tankY, tankZ) * CFrame.Angles(0, math.rad(90), 0),
+					brushedSilver,
+					Enum.Material.Metal,
+					0,
+					Enum.PartType.Cylinder,
+					0.34
+				)
+				local _ = tankDrum
+				for rIdx, rz in ipairs({ -1.52, tankZ, 6.68 }) do
+					addMeshTrim(
+						"Part",
+						"FuelTankHoopRing_" .. tostring(rIdx),
+						Vector3.new(0.32, tankDia + 0.14, tankDia + 0.14),
+						CFrame.new(0, tankY, rz) * CFrame.Angles(0, math.rad(90), 0),
+						if rIdx == 2 then darkSteel else bandSilver,
+						Enum.Material.Metal,
+						0,
+						Enum.PartType.Cylinder,
+						0.24
+					)
+				end
+
+				-- Upper safety catwalk strip + 3 top inspection dome valves
+				addMeshTrim(
+					"Part",
+					"TankUpperCatwalk",
+					Vector3.new(1.68, 0.14, 7.90),
+					CFrame.new(0, tankY + tankDia * 0.5 + 0.06, tankZ),
+					Color3.fromRGB(78, 86, 100),
+					Enum.Material.DiamondPlate,
+					0,
+					nil,
+					0.12
+				)
+				for _, sx in ipairs({ -0.88, 0.88 }) do
+					addMeshTrim(
+						"Part",
+						if sx < 0 then "TankCatwalkRailL" else "TankCatwalkRailR",
+						Vector3.new(0.10, 0.24, 7.82),
+						CFrame.new(sx, tankY + tankDia * 0.5 + 0.18, tankZ),
+						darkSteel,
+						Enum.Material.Metal
+					)
+				end
+				for vIdx, vz in ipairs({ 0.22, tankZ, 4.94 }) do
+					addMeshTrim(
+						"Part",
+						"TankInspectionDome_" .. tostring(vIdx),
+						Vector3.new(0.32, 1.06, 1.06),
+						CFrame.new(0, tankY + tankDia * 0.5 + 0.20, vz) * CFrame.Angles(0, 0, math.rad(90)),
+						bandSilver,
+						Enum.Material.Metal,
+						0,
+						Enum.PartType.Cylinder,
+						0.26
+					)
+					addMeshTrim(
+						"Part",
+						"TankDomeReliefValve_" .. tostring(vIdx),
+						Vector3.new(0.24, 0.44, 0.44),
+						CFrame.new(0, tankY + tankDia * 0.5 + 0.42, vz) * CFrame.Angles(0, 0, math.rad(90)),
+						hazmatRed,
+						Enum.Material.Metal,
+						0,
+						Enum.PartType.Cylinder,
+						0.18
+					)
+				end
+
+				-- Rear discharge manifold box, dual valve couplings & underride bumper
+				addMeshTrim("Part", "RearDischargeManifold", Vector3.new(2.85, 1.42, 0.76), CFrame.new(0, roadY + 2.45, 6.94), darkSteel, Enum.Material.Metal, 0, nil, 0.12)
+				for _, vx in ipairs({ -0.76, 0.76 }) do
+					addMeshTrim(
+						"Part",
+						if vx < 0 then "ManifoldValveL" else "ManifoldValveR",
+						Vector3.new(0.34, 0.46, 0.46),
+						CFrame.new(vx, roadY + 2.45, 7.36) * CFrame.Angles(0, math.rad(90), 0),
+						Color3.fromRGB(214, 174, 66),
+						Enum.Material.Metal,
+						0,
+						Enum.PartType.Cylinder,
+						0.28
+					)
+				end
+				addMeshTrim("Part", "RearUnderrideGuard", Vector3.new(5.95, 0.30, 0.32), CFrame.new(0, roadY + 1.32, 7.04), darkSteel, Enum.Material.Metal)
+
+				-- Crimson hazmat warning placards on flanks and rear bulkhead
+				for _, sx in ipairs({ -1, 1 }) do
+					local placard = addMeshTrim(
+						"Part",
+						if sx < 0 then "HazmatPlacardL" else "HazmatPlacardR",
+						Vector3.new(0.12, 1.12, 4.10),
+						CFrame.new(sx * (tankDia * 0.5 + 0.05), tankY, tankZ),
+						hazmatRed,
+						Enum.Material.SmoothPlastic
+					)
+					addSurfaceLabel(placard, "FLAMMABLE 1203", Color3.fromRGB(252, 238, 186), if sx < 0 then Enum.NormalId.Left else Enum.NormalId.Right, {
+						maxTextSize = 22,
+						minTextSize = 8,
+						padX = 0.06,
+						padY = 0.14,
+						strokeTransparency = 0.75,
+					})
+				end
+				local rearPlacard = addMeshTrim(
+					"Part",
+					"HazmatPlacardRear",
+					Vector3.new(2.25, 0.94, 0.12),
+					CFrame.new(0, tankY + 0.10, 6.86),
+					hazmatRed,
+					Enum.Material.SmoothPlastic
+				)
+				addSurfaceLabel(rearPlacard, "HAZMAT FUEL", Color3.fromRGB(252, 238, 186), Enum.NormalId.Back, {
+					maxTextSize = 20,
+					minTextSize = 8,
+					padX = 0.08,
+					padY = 0.16,
+					strokeTransparency = 0.75,
+				})
+			elseif vehicleType == "HolidayTruck" then
+				-- Commercial Freight Box Truck: ribbed cargo box cap/trim rails, aero wind deflector, chrome bull-bar & rear roll-up door latch frame
+				local boxZ = 2.42
+				local boxLen = 8.66
+				local alumTrim = Color3.fromRGB(210, 218, 228)
+				local goldBelt = Color3.fromRGB(214, 174, 68)
+				local darkFrame = Color3.fromRGB(40, 46, 56)
+
+				-- Aerodynamic cab-roof wind deflector fairing
+				addMeshTrim(
+					"WedgePart",
+					"CabWindDeflector",
+					Vector3.new(5.55, 1.32, 2.45),
+					CFrame.new(0, roadY + 6.18, -3.12),
+					meshColor,
+					Enum.Material.Metal,
+					0,
+					nil,
+					0.16
+				)
+
+				-- Sculpted 3D ribbed cargo freight box cap, cant-rails, vertical ribs & livery belt rails
+				addMeshTrim("Part", "FreightBoxRoofCap", Vector3.new(6.62, 0.22, boxLen), CFrame.new(0, roadY + 6.90, boxZ), alumTrim, Enum.Material.Metal, 0, nil, 0.22)
+				for _, sx in ipairs({ -1, 1 }) do
+					local sideTag = if sx < 0 then "L" else "R"
+					addMeshTrim("Part", "FreightCantRail" .. sideTag, Vector3.new(0.20, 0.28, boxLen + 0.08), CFrame.new(sx * 3.36, roadY + 6.78, boxZ), alumTrim, Enum.Material.Metal, 0, nil, 0.24)
+					local belt = addMeshTrim("Part", "FreightBeltRail" .. sideTag, Vector3.new(0.14, 0.62, boxLen - 0.12), CFrame.new(sx * 3.43, roadY + 3.82, boxZ), goldBelt, Enum.Material.Metal, 0, nil, 0.22)
+					addSurfaceLabel(belt, "IRONHAVEN FREIGHT", Color3.fromRGB(32, 22, 24), if sx < 0 then Enum.NormalId.Left else Enum.NormalId.Right, {
+						maxTextSize = 20,
+						minTextSize = 8,
+						padX = 0.05,
+						padY = 0.12,
+						strokeTransparency = 0.88,
+					})
+					for rIdx = 1, 5 do
+						local rz = -0.95 + (rIdx - 1) * 1.68
+						addMeshTrim("Part", "FreightSideRib_" .. sideTag .. tostring(rIdx), Vector3.new(0.12, 3.80, 0.20), CFrame.new(sx * 3.41, roadY + 4.82, rz), alumTrim, Enum.Material.Metal, 0, nil, 0.18)
+					end
+				end
+
+				-- Front chrome grille bull-bar
+				addMeshTrim("Part", "FrontBullBarLower", Vector3.new(6.05, 0.26, 0.32), CFrame.new(0, roadY + 1.48, -6.94), alumTrim, Enum.Material.Metal, 0, nil, 0.42)
+				addMeshTrim("Part", "FrontBullBarUpper", Vector3.new(5.65, 0.22, 0.28), CFrame.new(0, roadY + 2.24, -6.92), alumTrim, Enum.Material.Metal, 0, nil, 0.42)
+				for _, sx in ipairs({ -1.62, 1.62 }) do
+					addMeshTrim("Part", if sx < 0 then "FrontBullUprightL" else "FrontBullUprightR", Vector3.new(0.26, 1.32, 0.34), CFrame.new(sx, roadY + 1.84, -6.94), alumTrim, Enum.Material.Metal, 0, nil, 0.42)
+				end
+
+				-- Rear roll-up freight door latch frame
+				addMeshTrim("Part", "RearDoorHeader", Vector3.new(6.28, 0.30, 0.22), CFrame.new(0, roadY + 6.58, 6.84), darkFrame, Enum.Material.Metal)
+				for _, sx in ipairs({ -3.00, 3.00 }) do
+					addMeshTrim("Part", if sx < 0 then "RearDoorJambL" else "RearDoorJambR", Vector3.new(0.28, 4.10, 0.22), CFrame.new(sx, roadY + 4.50, 6.84), darkFrame, Enum.Material.Metal)
+				end
+				addMeshTrim("Part", "RearRollUpShutter", Vector3.new(5.72, 3.82, 0.12), CFrame.new(0, roadY + 4.52, 6.82), Color3.fromRGB(196, 204, 214), Enum.Material.DiamondPlate, 0, nil, 0.14)
+				addMeshTrim("Part", "RearDoorLatchBar", Vector3.new(0.16, 2.95, 0.16), CFrame.new(0, roadY + 4.45, 6.90), darkFrame, Enum.Material.Metal, 0, nil, 0.24)
+				addMeshTrim("Part", "RearDoorLatchHandle", Vector3.new(0.86, 0.18, 0.20), CFrame.new(0.32, roadY + 3.36, 6.94), goldBelt, Enum.Material.Metal, 0, nil, 0.28)
+			elseif vehicleType == "DeliveryVan" then
+				-- Rooftop compact courier refrigeration/AC unit + crisp courier side livery belt stripe
+				local acWhite = Color3.fromRGB(236, 240, 246)
+				local courierOrange = Color3.fromRGB(232, 134, 38)
+				local courierNavy = Color3.fromRGB(30, 52, 88)
+
+				addMeshTrim("Part", "CourierRoofACPod", Vector3.new(3.10, 0.58, 2.50), CFrame.new(0, roadY + meshSize.Y + 0.25, -0.45), acWhite, Enum.Material.SmoothPlastic)
+				addMeshTrim("WedgePart", "CourierRoofACNose", Vector3.new(3.04, 0.54, 0.85), CFrame.new(0, roadY + meshSize.Y + 0.23, -2.12), acWhite, Enum.Material.SmoothPlastic)
+				for _, fx in ipairs({ -0.80, 0.80 }) do
+					addMeshTrim(
+						"Part",
+						if fx < 0 then "CourierACFanL" else "CourierACFanR",
+						Vector3.new(0.10, 0.94, 0.94),
+						CFrame.new(fx, roadY + meshSize.Y + 0.56, -0.45) * CFrame.Angles(0, 0, math.rad(90)),
+						Color3.fromRGB(38, 44, 54),
+						Enum.Material.DiamondPlate,
+						0,
+						Enum.PartType.Cylinder
+					)
+				end
+
+				local flankX = meshSize.X * 0.5 + 0.03
+				for _, sx in ipairs({ -1, 1 }) do
+					local tag = if sx < 0 then "L" else "R"
+					local stripe = addMeshTrim(
+						"Part",
+						"CourierBeltStripe" .. tag,
+						Vector3.new(0.08, 0.52, meshSize.Z * 0.72),
+						CFrame.new(sx * flankX, roadY + 3.06, 0.85),
+						courierOrange,
+						Enum.Material.SmoothPlastic
+					)
+					addMeshTrim(
+						"Part",
+						"CourierSubStripe" .. tag,
+						Vector3.new(0.08, 0.16, meshSize.Z * 0.72),
+						CFrame.new(sx * flankX, roadY + 2.70, 0.85),
+						courierNavy,
+						Enum.Material.SmoothPlastic
+					)
+					addSurfaceLabel(stripe, "IRONHAVEN PARCEL", Color3.fromRGB(248, 250, 252), if sx < 0 then Enum.NormalId.Left else Enum.NormalId.Right, {
+						maxTextSize = 20,
+						minTextSize = 8,
+						padX = 0.06,
+						padY = 0.12,
+						strokeTransparency = 0.78,
+					})
+				end
+			elseif vehicleType == "SchoolBus" then
+				-- Differentiate cleanly from municipal CityTransitBus: black steel safety rub-rails, overhead amber/red flasher visors, STOP paddle & white roof escape hatch
+				local rubBlack = Color3.fromRGB(24, 26, 32)
+				local flankX = meshSize.X * 0.5 + 0.03
+				local halfBusZ = meshSize.Z * 0.5
+
+				for _, sx in ipairs({ -1, 1 }) do
+					local tag = if sx < 0 then "L" else "R"
+					addMeshTrim("Part", "SchoolRubRailUpper" .. tag, Vector3.new(0.12, 0.24, 15.8), CFrame.new(sx * flankX, roadY + 3.74, 0.25), rubBlack, Enum.Material.Metal)
+					addMeshTrim("Part", "SchoolRubRailLower" .. tag, Vector3.new(0.12, 0.24, 15.8), CFrame.new(sx * flankX, roadY + 2.46, 0.25), rubBlack, Enum.Material.Metal)
+					local beltPlaque = addMeshTrim(
+						"Part",
+						"SchoolBeltPlaque" .. tag,
+						Vector3.new(0.08, 0.84, 11.6),
+						CFrame.new(sx * (flankX - 0.01), roadY + 3.10, 0.35),
+						Color3.fromRGB(238, 180, 38),
+						Enum.Material.SmoothPlastic
+					)
+					addSurfaceLabel(beltPlaque, "IRONHAVEN SCHOOL SHUTTLE", rubBlack, if sx < 0 then Enum.NormalId.Left else Enum.NormalId.Right, {
+						maxTextSize = 22,
+						minTextSize = 8,
+						padX = 0.06,
+						padY = 0.14,
+						strokeTransparency = 0.92,
+					})
+				end
+
+				-- Front & rear overhead amber & red warning flasher hood visors
+				for _, sz in ipairs({ -1, 1 }) do
+					local endTag = if sz < 0 then "Front" else "Rear"
+					local zBase = sz * (halfBusZ + 0.04)
+					addMeshTrim("Part", "SchoolFlasherVisor" .. endTag, Vector3.new(6.20, 0.54, 0.34), CFrame.new(0, roadY + 7.42, zBase), rubBlack, Enum.Material.Metal)
+					for _, lx in ipairs({ -2.35, 2.35 }) do
+						addMeshTrim(
+							"Part",
+							"SchoolFlasherRed_" .. endTag .. (if lx < 0 then "L" else "R"),
+							Vector3.new(0.56, 0.34, 0.14),
+							CFrame.new(lx, roadY + 7.38, zBase + sz * 0.14),
+							Color3.fromRGB(232, 38, 42),
+							Enum.Material.Neon
+						)
+					end
+					for _, ax in ipairs({ -1.36, 1.36 }) do
+						addMeshTrim(
+							"Part",
+							"SchoolFlasherAmber_" .. endTag .. (if ax < 0 then "L" else "R"),
+							Vector3.new(0.56, 0.34, 0.14),
+							CFrame.new(ax, roadY + 7.38, zBase + sz * 0.14),
+							Color3.fromRGB(252, 184, 34),
+							Enum.Material.Neon
+						)
+					end
+				end
+
+				-- Driver-side red STOP safety paddle sign
+				addMeshTrim("Part", "SchoolStopHinge", Vector3.new(0.22, 0.42, 0.24), CFrame.new(-flankX - 0.06, roadY + 3.92, -5.25), rubBlack, Enum.Material.Metal)
+				addMeshTrim("Part", "SchoolStopBorder", Vector3.new(0.08, 1.22, 1.22), CFrame.new(-flankX - 0.15, roadY + 3.92, -5.12), Color3.fromRGB(246, 248, 252), Enum.Material.SmoothPlastic)
+				local stopPaddle = addMeshTrim("Part", "SchoolStopPaddle", Vector3.new(0.10, 1.10, 1.10), CFrame.new(-flankX - 0.16, roadY + 3.92, -5.12), Color3.fromRGB(208, 30, 34), Enum.Material.SmoothPlastic)
+				for _, face in ipairs({ Enum.NormalId.Left, Enum.NormalId.Right }) do
+					addSurfaceLabel(stopPaddle, "STOP", Color3.fromRGB(248, 248, 252), face, {
+						maxTextSize = 20,
+						minTextSize = 8,
+						padX = 0.10,
+						padY = 0.18,
+						strokeTransparency = 0.72,
+					})
+				end
+
+				-- White rooftop emergency escape hatch
+				addMeshTrim("Part", "SchoolRoofHatchGasket", Vector3.new(2.50, 0.12, 2.50), CFrame.new(0, roadY + meshSize.Y + 0.04, 0.40), rubBlack, Enum.Material.Metal)
+				addMeshTrim("Part", "SchoolRoofEscapeHatch", Vector3.new(2.34, 0.20, 2.34), CFrame.new(0, roadY + meshSize.Y + 0.14, 0.40), Color3.fromRGB(242, 245, 250), Enum.Material.SmoothPlastic)
+				addMeshTrim("Part", "SchoolRoofHatchLatch", Vector3.new(0.96, 0.10, 0.20), CFrame.new(0, roadY + meshSize.Y + 0.26, 0.40), Color3.fromRGB(208, 34, 38), Enum.Material.Metal)
 			elseif vehicleType == "CityTransitBus" then
 				-- Curb-side boarding portal for setBusDoors (invisible while cruising, emerald glow when open at stops)
-				local busDoor = addWeldedCarPart(
-					m,
-					meshChassis,
+				local busDoor = addMeshTrim(
 					"Part",
 					"BusDoorR",
 					Vector3.new(0.06, 3.2, 1.85),
-					CFrame.new(meshSize.X * 0.5 + 0.02, -TRAFFIC_WHEEL_CLEARANCE + 2.35, -5.2),
+					CFrame.new(meshSize.X * 0.5 + 0.02, roadY + 2.35, -5.2),
 					Color3.fromRGB(28, 34, 46),
 					Enum.Material.Glass,
 					1
 				)
-				busDoor.CastShadow = false
 				busDoor:SetAttribute("MeshDoor", true)
 				table.insert(cachedDoorParts, busDoor)
 			end

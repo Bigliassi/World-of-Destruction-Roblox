@@ -119,6 +119,48 @@ local AwardAlienCoresBindable: BindableEvent = (function(): BindableEvent
 	return ev
 end)()
 
+local AddCashBindable: BindableEvent = (function(): BindableEvent
+	local existing = ServerStorage:FindFirstChild("AddCashEvent")
+	if existing and existing:IsA("BindableEvent") then
+		return existing
+	end
+	if existing then
+		existing:Destroy()
+	end
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "AddCashEvent"
+	ev.Parent = ServerStorage
+	return ev
+end)()
+
+local AbductPlayerIntoSpaceshipBindable: BindableEvent = (function(): BindableEvent
+	local existing = ServerStorage:FindFirstChild("AbductPlayerIntoSpaceshipBindable")
+	if existing and existing:IsA("BindableEvent") then
+		return existing
+	end
+	if existing then
+		existing:Destroy()
+	end
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "AbductPlayerIntoSpaceshipBindable"
+	ev.Parent = ServerStorage
+	return ev
+end)()
+
+local PlayerShotWhileAbductedBindable: BindableEvent = (function(): BindableEvent
+	local existing = ServerStorage:FindFirstChild("PlayerShotWhileAbductedBindable")
+	if existing and existing:IsA("BindableEvent") then
+		return existing
+	end
+	if existing then
+		existing:Destroy()
+	end
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "PlayerShotWhileAbductedBindable"
+	ev.Parent = ServerStorage
+	return ev
+end)()
+
 local RepEvents = ReplicatedStorage:FindFirstChild("Remotes")
 if not RepEvents then
 	RepEvents = Instance.new("Folder")
@@ -3440,6 +3482,33 @@ local activePatrolProjectiles: { ActivePatrolProjectile } = {}
 local slotByPatrolModel: { [Model]: ActivePatrolSlot } = setmetatable({}, { __mode = "k" }) :: any
 local playerCharacterSpawnedAt: { [Player]: number } = setmetatable({}, { __mode = "k" }) :: any
 local abortUFOAbductionForModel: (botModel: Model) -> () = function(_botModel: Model) end
+local abductPlayerIntoAlienSpaceship: (plr: Player, originStreetPos: Vector3?, sourceKind: string?) -> () = function(
+	_plr: Player,
+	_originStreetPos: Vector3?,
+	_sourceKind: string?
+) end
+local isPlayerSpaceshipOrPostEscapeImmune: (plr: Player) -> boolean = function(_plr: Player): boolean
+	return false
+end
+local tryHandleSpaceshipInteriorWeaponShot: (
+	player: Player,
+	weaponId: string,
+	origin: Vector3,
+	aimDir: Vector3,
+	maxRange: number,
+	aimHint: Vector3?,
+	optionalTargetModel: any
+) -> boolean = function(
+	_player: Player,
+	_weaponId: string,
+	_origin: Vector3,
+	_aimDir: Vector3,
+	_maxRange: number,
+	_aimHint: Vector3?,
+	_optionalTargetModel: any
+): boolean
+	return false
+end
 local enemyPatrolsFolder: Folder? = nil
 local patrolBotsReady = false
 local patrolScriptBootClock = os.clock()
@@ -3509,7 +3578,11 @@ local function isPlayerProtectedOrDead(player: Player?): boolean
 	if not player or not player.Parent then
 		return true
 	end
-	if player:GetAttribute("InCutscene") == true or player:GetAttribute("StoryStageActive") == true then
+	if player:GetAttribute("InCutscene") == true
+		or player:GetAttribute("StoryStageActive") == true
+		or player:GetAttribute("InCommandLobby") == true
+		or player:GetAttribute("InsideAlienSpaceship") == true
+	then
 		return true
 	end
 	local char = player.Character
@@ -7423,20 +7496,28 @@ end
 --------------------------------------------------------------------------------
 local UFO_ABDUCTION_TRIGGER_RADIUS = 9.2
 local UFO_ABDUCTION_LOCKON_DURATION = 0.18
-local UFO_ABDUCTION_LIFT_DURATION = 1.65
+local UFO_ABDUCTION_LIFT_DURATION = 1.95
 local UFO_ABDUCTION_COOLDOWN_SECONDS = 10.0
 local UFO_BEAM_POWERDOWN_SECONDS = 2.4
-local UFO_ABDUCTION_APEX_DAMAGE = 20.0
 
 local MASSIVE_MOTHERSHIP_BEAM_RADIUS = 14.5
-local MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET = 34.0
-local MASSIVE_MOTHERSHIP_LIFT_DURATION = 2.30
+local MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET = 195.0
+local MASSIVE_MOTHERSHIP_LIFT_DURATION = 2.45
 local BOSS_DROP_MOTHERSHIP_BEAM_RADIUS = 12.0
-local BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET = 24.0
-local BOSS_DROP_MOTHERSHIP_LIFT_DURATION = 1.95
+local BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET = 135.0
+local BOSS_DROP_MOTHERSHIP_LIFT_DURATION = 2.35
 local MASSIVE_BEAM_DWELL_REQUIRED = 0.16
 local MASSIVE_BEAM_COOLDOWN_SECONDS = 10.0
-local MASSIVE_BEAM_APEX_DAMAGE = 20.0
+
+local function getSpaceshipServerTimeNow(): number
+	local ok, serverNow = pcall(function()
+		return Workspace:GetServerTimeNow()
+	end)
+	if ok and type(serverNow) == "number" and serverNow > 0 then
+		return serverNow
+	end
+	return os.clock()
+end
 
 type ActiveUFOAbductionRecord = {
 	Player: Player,
@@ -7450,8 +7531,12 @@ type ActiveUFOAbductionRecord = {
 	RingsFolder: Folder?,
 	Rings: { BasePart },
 	HumSound: Sound?,
+	OriginStreetPos: Vector3,
 	StartY: number,
 	StartedAt: number,
+	ElapsedSec: number,
+	ShotsFired: number,
+	BreakFreeRequested: boolean,
 	CharRemovingConn: RBXScriptConnection?,
 }
 
@@ -7696,10 +7781,10 @@ local function abortSlotUFOAbduction(slot: ActivePatrolSlot, notifyBroken: boole
 			lastAbductedAt[tgt] = math.max(lastAbductedAt[tgt] or -100, os.clock() - (UFO_ABDUCTION_COOLDOWN_SECONDS - 3.0))
 			if notifyBroken and tgt.Parent then
 				NotificationRemote:FireClient(tgt, {
-					Title = "TRACTOR BEAM SHATTERED!",
+					Title = "TRACTOR BEAM BROKEN!",
 					Message = "UFO BEAM BROKEN! SAFE DROP!",
 					Text = "UFO BEAM BROKEN! SAFE DROP!",
-					Category = "Info",
+					Category = "Success",
 					Color = Color3.fromRGB(92, 245, 168),
 					Duration = 2.2,
 				})
@@ -7837,54 +7922,6 @@ local function spawnUFOApexPlasmaZapFX(bayPos: Vector3)
 	playSmashSound(orb, "rbxasset://sounds/switch.wav", 1.42, 0.30, 0.04)
 end
 
-local function applyUFOAbductionApexZapDamage(targetPlayer: Player, bayWorldPos: Vector3, rawDmg: number)
-	if not targetPlayer.Parent then
-		return
-	end
-	local char = targetPlayer.Character
-	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
-	if not char or not hum or hum.Health <= 0 then
-		return
-	end
-	if char:FindFirstChildOfClass("ForceField") ~= nil then
-		return
-	end
-
-	local totalReduction = getPlayerArmorDamageReduction(targetPlayer)
-	local remainingDmg = math.max(1.0, rawDmg * (1.0 - totalReduction))
-
-	local curShield = tonumber(targetPlayer:GetAttribute("PlayerShield"))
-	local usedFallbackAttr = false
-	if curShield == nil then
-		curShield = tonumber(targetPlayer:GetAttribute("DefenderShield")) or tonumber(targetPlayer:GetAttribute("Shield"))
-		usedFallbackAttr = true
-	end
-	if curShield ~= nil and curShield > 0 then
-		local absorbed = math.min(curShield, remainingDmg)
-		local nextShield = math.max(0, math.floor((curShield - absorbed) * 10 + 0.5) / 10)
-		targetPlayer:SetAttribute("PlayerShield", nextShield)
-		if usedFallbackAttr or targetPlayer:GetAttribute("DefenderShield") ~= nil then
-			targetPlayer:SetAttribute("DefenderShield", nextShield)
-		end
-		if targetPlayer:GetAttribute("Shield") ~= nil then
-			targetPlayer:SetAttribute("Shield", nextShield)
-		end
-		targetPlayer:SetAttribute("LastShieldAbsorbAmount", absorbed)
-		targetPlayer:SetAttribute("LastShieldAbsorbAt", Workspace:GetServerTimeNow())
-		remainingDmg = math.max(0, remainingDmg - absorbed)
-	end
-
-	-- Fair, exciting apex zap: NEVER lowers player below 15 HP!
-	if remainingDmg > 0.25 and hum.Health > 15 then
-		local applied = math.min(remainingDmg, hum.Health - 15)
-		if applied > 0.25 then
-			hum:TakeDamage(applied)
-		end
-	end
-	targetPlayer:SetAttribute("LastHitFromWorldPos", bayWorldPos)
-	targetPlayer:SetAttribute("LastHitClock", Workspace:GetServerTimeNow())
-end
-
 local function isCharacterInsideAnyVehicleModel(char: Model, hum: Humanoid): boolean
 	if hum.Sit == true or hum.SeatPart ~= nil then
 		return true
@@ -7913,6 +7950,7 @@ local function isPlayerEligibleForUFOBeam(
 		return false, nil, nil, nil
 	end
 	if player:GetAttribute("InCommandLobby") == true
+		or player:GetAttribute("InsideAlienSpaceship") == true
 		or player:GetAttribute("HomeMenuActive") == true
 		or player:GetAttribute("InsideSafeShelter") == true
 		or player:GetAttribute("InSafeShelter") == true
@@ -7920,6 +7958,9 @@ local function isPlayerEligibleForUFOBeam(
 		or player:GetAttribute("StoryCutscenePlaying") == true
 		or player:GetAttribute("StoryStageActive") == true
 	then
+		return false, nil, nil, nil
+	end
+	if isPlayerSpaceshipOrPostEscapeImmune(player) then
 		return false, nil, nil, nil
 	end
 
@@ -7935,7 +7976,7 @@ local function isPlayerEligibleForUFOBeam(
 	if not hum or hum.Health <= 0 or not hrp then
 		return false, nil, nil, nil
 	end
-	if hrp.Position.Y >= 180.0 then
+	if not allowCurrentlyAbductedByCaller and hrp.Position.Y >= 180.0 then
 		return false, nil, nil, nil
 	end
 
@@ -7984,7 +8025,8 @@ local function isPlayerEligibleForUFOBeam(
 	if (dx * dx + dz * dz) > (maxHorizRadius * maxHorizRadius) then
 		return false, nil, nil, nil
 	end
-	if pPos.Y > (ufoY + 2.5) or pPos.Y < (groundY - 5.0) then
+	local maxAllowedY = if allowCurrentlyAbductedByCaller then math.max(ufoY + 35.0, 295.0) else (ufoY + 2.5)
+	if pPos.Y > maxAllowedY or pPos.Y < (groundY - 5.0) then
 		return false, nil, nil, nil
 	end
 
@@ -8009,14 +8051,20 @@ local function beginPlayerUFOLevitation(
 	slot.AbductionStartedAt = now
 	slot.AbductionAnchorPos = Vector3.new(ufoPos.X, lockedHoverY, ufoPos.Z)
 
+	local originStreetPos = Vector3.new(
+		hrp.Position.X,
+		math.max(slot.GroundY + 3.0, hrp.Position.Y),
+		hrp.Position.Z
+	)
+
 	player:SetAttribute("BeingAbductedByUFO", true)
 	hum.PlatformStand = false
 	hrp.AssemblyLinearVelocity = Vector3.new(0, 2.5, 0)
 
 	NotificationRemote:FireClient(player, {
 		Title = "UFO TRACTOR BEAM!",
-		Message = "TRACTOR BEAM! SHOOT THE UFO!",
-		Text = "TRACTOR BEAM! SHOOT THE UFO!",
+		Message = "TRACTOR BEAM! SHOOT UP TO BREAK FREE!",
+		Text = "TRACTOR BEAM! SHOOT UP TO BREAK FREE!",
 		Category = "Danger",
 		Color = Color3.fromRGB(96, 232, 255),
 		Duration = 2.6,
@@ -8032,8 +8080,8 @@ local function beginPlayerUFOLevitation(
 	lv.Attachment0 = att
 	lv.RelativeTo = Enum.ActuatorRelativeTo.World
 	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-	lv.MaxForce = 95000
-	lv.VectorVelocity = Vector3.new(0, 7.5, 0)
+	lv.MaxForce = 135000
+	lv.VectorVelocity = Vector3.new(0, 8.5, 0)
 	lv.Parent = hrp
 	Debris:AddItem(lv, UFO_ABDUCTION_LIFT_DURATION + 1.0)
 
@@ -8081,6 +8129,7 @@ local function beginPlayerUFOLevitation(
 		rPart.CanQuery = false
 		rPart.CanTouch = false
 		rPart.CastShadow = false
+		rPart:SetAttribute("IsUFOBeamFX", true)
 		rPart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 1.5 + (rIdx - 1) * 1.4, hrp.Position.Z)
 			* CFrame.Angles(0, 0, math.rad(90))
 		rPart.Parent = ringsFolder
@@ -8099,8 +8148,12 @@ local function beginPlayerUFOLevitation(
 		RingsFolder = ringsFolder,
 		Rings = rings,
 		HumSound = humSound,
+		OriginStreetPos = originStreetPos,
 		StartY = math.max(slot.GroundY + 2.8, hrp.Position.Y),
 		StartedAt = now,
+		ElapsedSec = 0,
+		ShotsFired = 0,
+		BreakFreeRequested = false,
 		CharRemovingConn = nil,
 	}
 	rec.CharRemovingConn = player.CharacterRemoving:Connect(function(remChar: Model)
@@ -8122,14 +8175,14 @@ local function stepSaucerTractorBeamAndAbduction(
 	slot: ActivePatrolSlot,
 	m: Model,
 	p: BasePart,
-	_dt: number,
+	dt: number,
 	now: number
 ): string
 	local ufoPos = p.Position
 	local beamX = ufoPos.X
 	local beamZ = ufoPos.Z
 
-	-- 1. Cooldown power-down recovery after completing an apex ejection
+	-- 1. Cooldown power-down recovery after completing an abduction or break-free
 	if slot.AbductionState == "Cooldown" then
 		if now >= slot.BeamPowerDownUntil then
 			slot.AbductionState = "None"
@@ -8140,7 +8193,7 @@ local function stepSaucerTractorBeamAndAbduction(
 		end
 	end
 
-	-- 2. Active Levitation Phase (~1.65s straight UP inside the beam to targetY = ufoPos.Y - 3.2)
+	-- 2. Active Levitation Phase (~1.95s straight UP all the way into UFO's glowing underbelly hatch targetY = ufoPos.Y - 1.4!)
 	if slot.AbductionState == "Abducting" then
 		local tgt = slot.AbductionTarget
 		local rec = if tgt then activeUFOAbductions[tgt] else nil
@@ -8150,45 +8203,96 @@ local function stepSaucerTractorBeamAndAbduction(
 			return "None"
 		end
 
+		-- Mid-ascent shoot-to-break-free counterplay (2 shots before 75% of ascent!)
+		if rec.BreakFreeRequested then
+			local curPos = if rec.HRP and rec.HRP.Parent then rec.HRP.Position else Vector3.new(ufoPos.X, slot.GroundY + 6.0, ufoPos.Z)
+			local burstHost = makeFxCarrier(curPos + Vector3.new(0, 1.4, 0), 0.65)
+			flashLight(burstHost, Color3.fromRGB(92, 255, 172), 2.8, 16, 0.24)
+			burstEmitter(burstHost, {
+				name = "RoamingUFOBeamEscapeSparks",
+				color = ColorSequence.new(Color3.fromRGB(96, 255, 184), Color3.fromRGB(168, 238, 255)),
+				size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.34),
+					NumberSequenceKeypoint.new(1, 0.03),
+				}),
+				lifetime = NumberRange.new(0.20, 0.44),
+				speed = NumberRange.new(14, 28),
+				lightEmission = 1,
+				lightInfluence = 0,
+				acceleration = Vector3.new(0, -28, 0),
+			}, 18)
+			playSmashSound(burstHost, "rbxasset://sounds/electronicpingshort.wav", 1.52, 0.28, 0)
+
+			if tgt.Parent then
+				NotificationRemote:FireClient(tgt, {
+					Title = "TRACTOR BEAM BROKEN!",
+					Message = "TRACTOR BEAM BROKEN! SAFE DROP!",
+					Text = "TRACTOR BEAM BROKEN! SAFE DROP!",
+					Category = "Success",
+					Color = Color3.fromRGB(92, 255, 172),
+					Duration = 2.4,
+				})
+			end
+			lastAbductedAt[tgt] = now
+			slot.AbductionState = "Cooldown"
+			slot.AbductionTarget = nil
+			slot.BeamPowerDownUntil = now + UFO_BEAM_POWERDOWN_SECONDS
+			local radial = Vector3.new(curPos.X - slot.HomeIntersectionPos.X, 0, curPos.Z - slot.HomeIntersectionPos.Z)
+			local ejectHoriz = if radial.Magnitude > 0.25
+				then radial.Unit
+				else Vector3.new(math.cos(slot.CurrentYaw), 0, -math.sin(slot.CurrentYaw))
+			if isPositionInsideSafeShelter(ufoPos.X + ejectHoriz.X * 12, ufoPos.Z + ejectHoriz.Z * 12, 2.0) then
+				ejectHoriz = -ejectHoriz
+			end
+			cleanupPlayerUFOAbduction(tgt, ejectHoriz)
+			syncSaucerTractorBeamVisuals(slot, m, p, now, true)
+			return "Cooldown"
+		end
+
 		-- Re-validate counterplay / abort conditions (UFO destroyed, player entered car/lobby/shelter/died)
 		local stillValid, _, liveHum, liveHrp = isPlayerEligibleForUFOBeam(
 			tgt,
 			slot.AbductionAnchorPos.X,
 			slot.AbductionAnchorPos.Z,
-			ufoPos.Y,
+			ufoPos.Y + 12.0,
 			slot.GroundY,
-			11.5,
+			12.5,
 			true,
 			now
 		)
 		if not stillValid or not liveHum or not liveHrp or m:GetAttribute("Destroyed") == true or m:GetAttribute("AlienRagdolled") == true then
-			abortSlotUFOAbduction(slot, false)
+			abortSlotUFOAbduction(slot, (m:GetAttribute("Destroyed") == true or m:GetAttribute("AlienRagdolled") == true))
 			syncSaucerTractorBeamVisuals(slot, m, p, now, true)
 			return "None"
 		end
 
 		liveHum.PlatformStand = false
-		local elapsed = now - slot.AbductionStartedAt
+		rec.ElapsedSec += dt
+		local elapsed = math.max(rec.ElapsedSec, now - slot.AbductionStartedAt)
 		local progress = math.clamp(elapsed / UFO_ABDUCTION_LIFT_DURATION, 0, 1)
-		local targetApexY = math.max(slot.GroundY + 10.6, ufoPos.Y - 3.2)
-		local smoothU = progress * progress * (3.0 - 2.0 * progress)
-		local desiredY = rec.StartY + (targetApexY - rec.StartY) * smoothU
+		local targetApexY = math.max(slot.GroundY + 12.6, ufoPos.Y - 1.4)
+		local accelU = 0.28 * progress + 0.72 * (progress * progress)
+		local desiredY = rec.StartY + (targetApexY - rec.StartY) * accelU
 
 		local lv = rec.LinearVel
+		local curHrpPos = liveHrp.Position
+		if (desiredY - curHrpPos.Y) > 8.5 then
+			liveHrp.CFrame = CFrame.new(Vector3.new(ufoPos.X, desiredY, ufoPos.Z)) * liveHrp.CFrame.Rotation
+			curHrpPos = liveHrp.Position
+		end
 		if lv and lv.Parent then
-			local curHrpPos = liveHrp.Position
-			local vx = math.clamp((ufoPos.X - curHrpPos.X) * 6.0, -14.0, 14.0)
-			local vz = math.clamp((ufoPos.Z - curHrpPos.Z) * 6.0, -14.0, 14.0)
-			local baseClimbRate = (targetApexY - rec.StartY) / UFO_ABDUCTION_LIFT_DURATION
-			local vy = math.clamp((desiredY - curHrpPos.Y) * 6.5 + baseClimbRate * 0.85, -4.0, 15.5)
+			local vx = math.clamp((ufoPos.X - curHrpPos.X) * 6.5, -16.0, 16.0)
+			local vz = math.clamp((ufoPos.Z - curHrpPos.Z) * 6.5, -16.0, 16.0)
+			local feedClimb = ((0.28 + 1.44 * progress) * (targetApexY - rec.StartY)) / UFO_ABDUCTION_LIFT_DURATION
+			local vy = math.clamp((desiredY - curHrpPos.Y) * 7.5 + feedClimb, 4.0, 34.0)
 			lv.VectorVelocity = Vector3.new(vx, vy, vz)
 		end
 
 		-- Animate the 3 rising neon tractor-beam energy rings swirling upward around the levitating player
 		for rIdx, ringPart in ipairs(rec.Rings) do
 			if ringPart and ringPart.Parent then
-				local ringPhase = (elapsed * 1.85 + (rIdx - 1) / 3.0) % 1.0
-				local ringY = slot.GroundY + 0.5 + ringPhase * math.max(4.0, (ufoPos.Y - 2.4) - slot.GroundY)
+				local ringPhase = (elapsed * 1.95 + (rIdx - 1) / 3.0) % 1.0
+				local ringY = slot.GroundY + 0.5 + ringPhase * math.max(4.0, (ufoPos.Y - 1.4) - slot.GroundY)
 				local pulseDiam = 4.0 + math.sin(ringPhase * math.pi) * 1.6
 				ringPart.Size = Vector3.new(0.14, pulseDiam, pulseDiam)
 				ringPart.Transparency = 0.14 + (1.0 - math.sin(ringPhase * math.pi)) * 0.46
@@ -8198,34 +8302,26 @@ local function stepSaucerTractorBeamAndAbduction(
 
 		syncSaucerTractorBeamVisuals(slot, m, p, now, false)
 
-		-- Apex Zap & Ejection Drop upon reaching under-belly bay (~1.65s)!
-		if elapsed >= UFO_ABDUCTION_LIFT_DURATION or liveHrp.Position.Y >= (targetApexY - 0.35) then
-			local bayWorldPos = Vector3.new(ufoPos.X, ufoPos.Y - 2.2, ufoPos.Z)
+		-- Full Abduction into Alien Spaceship upon reaching UFO's glowing underbelly hatch!
+		if elapsed >= UFO_ABDUCTION_LIFT_DURATION or liveHrp.Position.Y >= (ufoPos.Y - 2.2) or liveHrp.Position.Y >= (targetApexY - 0.45) then
+			local savedOriginPos = rec.OriginStreetPos
+			local bayWorldPos = Vector3.new(ufoPos.X, ufoPos.Y - 1.5, ufoPos.Z)
 			spawnUFOApexPlasmaZapFX(bayWorldPos)
-			applyUFOAbductionApexZapDamage(tgt, bayWorldPos, UFO_ABDUCTION_APEX_DAMAGE)
-
-			-- Outward horizontal pop vector (away from UFO / perpendicular to street avenue, keeping clear of SafeShelters)
-			local radial = Vector3.new(liveHrp.Position.X - slot.HomeIntersectionPos.X, 0, liveHrp.Position.Z - slot.HomeIntersectionPos.Z)
-			local ejectHoriz = if radial.Magnitude > 0.25
-				then radial.Unit
-				else Vector3.new(math.cos(slot.CurrentYaw), 0, -math.sin(slot.CurrentYaw))
-			if isPositionInsideSafeShelter(ufoPos.X + ejectHoriz.X * 12, ufoPos.Z + ejectHoriz.Z * 12, 2.0) then
-				ejectHoriz = -ejectHoriz
-			end
 
 			lastAbductedAt[tgt] = now
 			slot.AbductionState = "Cooldown"
 			slot.AbductionTarget = nil
 			slot.BeamPowerDownUntil = now + UFO_BEAM_POWERDOWN_SECONDS
-			cleanupPlayerUFOAbduction(tgt, ejectHoriz)
+			cleanupPlayerUFOAbduction(tgt, nil)
 			syncSaucerTractorBeamVisuals(slot, m, p, now, true)
+			abductPlayerIntoAlienSpaceship(tgt, savedOriginPos, "ScoutSaucer")
 			return "Cooldown"
 		end
 
 		return "Abducting"
 	end
 
-	-- 3. Lock-On Telegraph Phase (~0.45s dwell under beam; player escapes if they run/dash out or enter a car!)
+	-- 3. Lock-On Telegraph Phase (~0.18s dwell under beam; player escapes if they run/dash out or enter a car!)
 	if slot.AbductionState == "LockOn" then
 		local tgt = slot.AbductionTarget
 		if not tgt then
@@ -8244,7 +8340,6 @@ local function stepSaucerTractorBeamAndAbduction(
 			now
 		)
 		if not stillUnder or not lockChar or not lockHum or not lockHrp then
-			-- Player dashed/ran out or jumped into a vehicle within 0.45s -> escaped!
 			slot.AbductionState = "None"
 			slot.AbductionTarget = nil
 			syncSaucerTractorBeamVisuals(slot, m, p, now, true)
@@ -8260,7 +8355,7 @@ local function stepSaucerTractorBeamAndAbduction(
 		return "LockOn"
 	end
 
-	-- 4. Normal Scanning State: check if any eligible ON-FOOT player steps right under the light beam (<= 7.2 studs XZ)
+	-- 4. Normal Scanning State: check if any eligible ON-FOOT player steps right under the light beam
 	if not slot.ReturningHome then
 		local bestCand: Player? = nil
 		local bestCandHrp: BasePart? = nil
@@ -8308,6 +8403,7 @@ end
 --------------------------------------------------------------------------------
 type MassiveBeamSourceSpec = {
 	Id: string,
+	IsSkyMothership: boolean,
 	SourceInst: Instance,
 	BeamX: number,
 	BeamZ: number,
@@ -8321,6 +8417,7 @@ type MassiveBeamSourceSpec = {
 type ActiveMassiveUFOAbductionRecord = {
 	Player: Player,
 	BeamId: string,
+	IsSkyMothership: boolean,
 	SourceInst: Instance,
 	BeamX: number,
 	BeamZ: number,
@@ -8328,6 +8425,7 @@ type ActiveMassiveUFOAbductionRecord = {
 	CaptureRadius: number,
 	LiftApexOffset: number,
 	LiftDuration: number,
+	OriginStreetPos: Vector3,
 	HRP: BasePart,
 	Humanoid: Humanoid,
 	Attachment: Attachment?,
@@ -8338,6 +8436,7 @@ type ActiveMassiveUFOAbductionRecord = {
 	HumSound: Sound?,
 	StartY: number,
 	StartedAt: number,
+	ElapsedSec: number,
 	ShotsFired: number,
 	BreakFreeRequested: boolean,
 	CharRemovingConn: RBXScriptConnection?,
@@ -8497,7 +8596,7 @@ local function refreshActiveMassiveUFOBeams(now: number)
 	nextMassiveBeamScanAt = now + 0.15
 	table.clear(cachedMassiveBeams)
 
-	-- 1) Workspace.LeoCityAlienMothership (Grand Central Avenue massive vertical tractor beam)
+	-- 1) Workspace.LeoCityAlienMothership (Grand Central Avenue massive vertical tractor beam at (0, 245, -290))
 	local skyMothership = Workspace:FindFirstChild("LeoCityAlienMothership")
 	if skyMothership and skyMothership:IsA("Model") then
 		local beamPart = (skyMothership:FindFirstChild("MothershipTractorBeamSheath")
@@ -8510,16 +8609,18 @@ local function refreshActiveMassiveUFOBeams(now: number)
 			cachedSkyMothershipXZKey = xzKey
 		end
 		local gy = cachedSkyMothershipGroundY :: number
+		local skyApexOffset = math.max(MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET, 224.0 - gy)
 		ensureSkyMothershipStreetTargetRing(skyMothership, beamX, beamZ, gy)
 		table.insert(cachedMassiveBeams, {
 			Id = "LeoCitySkyMothership",
+			IsSkyMothership = true,
 			SourceInst = beamPart or skyMothership,
 			BeamX = beamX,
 			BeamZ = beamZ,
 			GroundY = gy,
-			BeamTopY = 235.0,
+			BeamTopY = gy + skyApexOffset + 20.0,
 			CaptureRadius = MASSIVE_MOTHERSHIP_BEAM_RADIUS,
-			LiftApexOffset = MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET,
+			LiftApexOffset = skyApexOffset,
 			LiftDuration = MASSIVE_MOTHERSHIP_LIFT_DURATION,
 		})
 	end
@@ -8548,11 +8649,12 @@ local function refreshActiveMassiveUFOBeams(now: number)
 		local gy = if gyAttr ~= nil then gyAttr else samplePatrolRoadY(bx, bz)
 		table.insert(cachedMassiveBeams, {
 			Id = string.format("BossDropBeam_%d_%d", math.round(bx), math.round(bz)),
+			IsSkyMothership = false,
 			SourceInst = inst,
 			BeamX = bx,
 			BeamZ = bz,
 			GroundY = gy,
-			BeamTopY = gy + 125.0,
+			BeamTopY = gy + BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET + 20.0,
 			CaptureRadius = BOSS_DROP_MOTHERSHIP_BEAM_RADIUS,
 			LiftApexOffset = BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET,
 			LiftDuration = BOSS_DROP_MOTHERSHIP_LIFT_DURATION,
@@ -8585,13 +8687,37 @@ local function computeSafeMassiveBeamEjectDir(beamX: number, beamZ: number, hrpP
 end
 
 local function onPlayerWeaponShotWhileAbducted(player: Player)
-	local rec = activeMassiveUFOAbductions[player]
-	if rec then
-		rec.ShotsFired += 1
-		if rec.ShotsFired >= 2 then
-			rec.BreakFreeRequested = true
+	local now = os.clock()
+	local massiveRec = activeMassiveUFOAbductions[player]
+	if massiveRec then
+		local elapsed = math.max(massiveRec.ElapsedSec, now - massiveRec.StartedAt)
+		local progress = math.clamp(elapsed / math.max(0.1, massiveRec.LiftDuration), 0, 1)
+		-- 3 shots before 75% of ascent shatters the Massive Mothership tractor beam early!
+		if progress < 0.75 then
+			massiveRec.ShotsFired += 1
+			if massiveRec.ShotsFired >= 3 then
+				massiveRec.BreakFreeRequested = true
+			end
 		end
 		return
+	end
+
+	local roamRec = activeUFOAbductions[player]
+	if roamRec then
+		local elapsed = math.max(roamRec.ElapsedSec, now - roamRec.StartedAt)
+		local progress = math.clamp(elapsed / UFO_ABDUCTION_LIFT_DURATION, 0, 1)
+		-- 2 shots before 75% of ascent shatters a Roaming UFO tractor beam early!
+		if progress < 0.75 then
+			roamRec.ShotsFired += 1
+			if roamRec.ShotsFired >= 2 then
+				roamRec.BreakFreeRequested = true
+			end
+		end
+		return
+	end
+
+	if player:GetAttribute("BeingAbductedByUFO") == true then
+		PlayerShotWhileAbductedBindable:Fire(player)
 	end
 end
 
@@ -8606,15 +8732,21 @@ local function beginMassiveMothershipPlayerAbduction(
 	cleanupPlayerUFOAbduction(player, nil)
 	cleanupMassivePlayerAbduction(player, nil, nil, nil)
 
+	local originStreetPos = Vector3.new(
+		hrp.Position.X,
+		math.max(beam.GroundY + 3.0, hrp.Position.Y),
+		hrp.Position.Z
+	)
+
 	player:SetAttribute("BeingAbductedByUFO", true)
 	player:SetAttribute("AbductedByMassiveUFO", true)
 	hum.PlatformStand = false
-	hrp.AssemblyLinearVelocity = Vector3.new(0, 3.2, 0)
+	hrp.AssemblyLinearVelocity = Vector3.new(0, 18.0, 0)
 
 	NotificationRemote:FireClient(player, {
 		Title = "MOTHERSHIP TRACTOR BEAM!",
-		Message = "TRACTOR BEAM! SHOOT UP TO ESCAPE!",
-		Text = "TRACTOR BEAM! SHOOT UP TO ESCAPE!",
+		Message = "PULLING TO MOTHERSHIP! SHOOT UP 3X TO BREAK FREE!",
+		Text = "PULLING TO MOTHERSHIP! SHOOT UP 3X TO BREAK FREE!",
 		Category = "Danger",
 		Color = Color3.fromRGB(96, 255, 184),
 		Duration = 2.6,
@@ -8624,17 +8756,17 @@ local function beginMassiveMothershipPlayerAbduction(
 	local att = Instance.new("Attachment")
 	att.Name = "WODMassiveUFOAttachment"
 	att.Parent = hrp
-	Debris:AddItem(att, dur + 1.2)
+	Debris:AddItem(att, dur + 1.4)
 
 	local lv = Instance.new("LinearVelocity")
 	lv.Name = "WODMassiveUFOLinearVel"
 	lv.Attachment0 = att
 	lv.RelativeTo = Enum.ActuatorRelativeTo.World
 	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
-	lv.MaxForce = 115000
-	lv.VectorVelocity = Vector3.new(0, 11.5, 0)
+	lv.MaxForce = 260000
+	lv.VectorVelocity = Vector3.new(0, 22.0, 0)
 	lv.Parent = hrp
-	Debris:AddItem(lv, dur + 1.1)
+	Debris:AddItem(lv, dur + 1.3)
 
 	local av = Instance.new("AngularVelocity")
 	av.Name = "WODMassiveUFOAngularVel"
@@ -8643,7 +8775,7 @@ local function beginMassiveMothershipPlayerAbduction(
 	av.AngularVelocity = Vector3.new(0, 1.85, 0)
 	av.MaxTorque = 18000
 	av.Parent = hrp
-	Debris:AddItem(av, dur + 1.1)
+	Debris:AddItem(av, dur + 1.3)
 
 	local humSound = Instance.new("Sound")
 	humSound.Name = "WODMassiveUFOTractorHum"
@@ -8656,12 +8788,12 @@ local function beginMassiveMothershipPlayerAbduction(
 	humSound.RollOffMaxDistance = 95
 	humSound.Parent = hrp
 	humSound:Play()
-	Debris:AddItem(humSound, dur + 1.1)
+	Debris:AddItem(humSound, dur + 1.3)
 
 	local ringsFolder = Instance.new("Folder")
 	ringsFolder.Name = "WODMassiveUFOEnergyRings"
 	ringsFolder.Parent = Workspace
-	Debris:AddItem(ringsFolder, dur + 1.0)
+	Debris:AddItem(ringsFolder, dur + 1.2)
 
 	local rings: { BasePart } = {}
 	for rIdx = 1, 3 do
@@ -8690,6 +8822,7 @@ local function beginMassiveMothershipPlayerAbduction(
 	local rec: ActiveMassiveUFOAbductionRecord = {
 		Player = player,
 		BeamId = beam.Id,
+		IsSkyMothership = beam.IsSkyMothership,
 		SourceInst = beam.SourceInst,
 		BeamX = beam.BeamX,
 		BeamZ = beam.BeamZ,
@@ -8697,6 +8830,7 @@ local function beginMassiveMothershipPlayerAbduction(
 		CaptureRadius = beam.CaptureRadius,
 		LiftApexOffset = beam.LiftApexOffset,
 		LiftDuration = dur,
+		OriginStreetPos = originStreetPos,
 		HRP = hrp,
 		Humanoid = hum,
 		Attachment = att,
@@ -8707,6 +8841,7 @@ local function beginMassiveMothershipPlayerAbduction(
 		HumSound = humSound,
 		StartY = math.max(beam.GroundY + 2.8, hrp.Position.Y),
 		StartedAt = now,
+		ElapsedSec = 0,
 		ShotsFired = 0,
 		BreakFreeRequested = false,
 		CharRemovingConn = nil,
@@ -8722,7 +8857,7 @@ end
 local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 	refreshActiveMassiveUFOBeams(now)
 
-	-- 1. Step active Massive Mothership levitations
+	-- 1. Step active Massive Mothership levitations ALL THE WAY UP into the Mothership belly airlock!
 	for plr, rec in pairs(activeMassiveUFOAbductions) do
 		local sourceActive = rec.SourceInst ~= nil
 			and rec.SourceInst:IsDescendantOf(Workspace)
@@ -8772,9 +8907,9 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 			plr,
 			rec.BeamX,
 			rec.BeamZ,
-			rec.GroundY + rec.LiftApexOffset + 20.0,
+			rec.GroundY + rec.LiftApexOffset + 80.0,
 			rec.GroundY,
-			rec.CaptureRadius + 7.5,
+			rec.CaptureRadius + 9.5,
 			true,
 			now
 		)
@@ -8784,27 +8919,36 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 		end
 
 		liveHum.PlatformStand = false
-		local elapsed = now - rec.StartedAt
+		rec.ElapsedSec += dt
+		local elapsed = math.max(rec.ElapsedSec, now - rec.StartedAt)
 		local progress = math.clamp(elapsed / rec.LiftDuration, 0, 1)
-		local targetApexY = rec.GroundY + rec.LiftApexOffset
-		local smoothU = progress * progress * (3.0 - 2.0 * progress)
-		local desiredY = rec.StartY + (targetApexY - rec.StartY) * smoothU
+		local targetApexY = if rec.IsSkyMothership
+			then math.max(rec.GroundY + 195.0, 224.0)
+			else (rec.GroundY + 135.0)
+		-- Smooth quadratic/cubic acceleration from ~22 studs/s at street level up to 115+ studs/s into the Mothership belly!
+		local accelU = 0.24 * progress + 0.56 * (progress * progress) + 0.20 * (progress * progress * progress)
+		local desiredY = rec.StartY + (targetApexY - rec.StartY) * accelU
 		local curPos = liveHrp.Position
+
+		if (desiredY - curPos.Y) > 12.0 then
+			liveHrp.CFrame = CFrame.new(Vector3.new(rec.BeamX, desiredY, rec.BeamZ)) * liveHrp.CFrame.Rotation
+			curPos = liveHrp.Position
+		end
 
 		local lv = rec.LinearVel
 		if lv and lv.Parent then
-			local vx = math.clamp((rec.BeamX - curPos.X) * 6.5, -18.0, 18.0)
-			local vz = math.clamp((rec.BeamZ - curPos.Z) * 6.5, -18.0, 18.0)
-			local baseClimbRate = (targetApexY - rec.StartY) / rec.LiftDuration
-			local vy = math.clamp((desiredY - curPos.Y) * 6.8 + baseClimbRate * 0.90, -4.0, 24.0)
+			local vx = math.clamp((rec.BeamX - curPos.X) * 7.2, -24.0, 24.0)
+			local vz = math.clamp((rec.BeamZ - curPos.Z) * 7.2, -24.0, 24.0)
+			local instSpeed = 22.0 + (115.0 - 22.0) * (progress * progress * (3.0 - 2.0 * progress))
+			local vy = math.clamp(instSpeed + (desiredY - curPos.Y) * 7.5, 22.0, 165.0)
 			lv.VectorVelocity = Vector3.new(vx, vy, vz)
 		end
 
-		-- Animate 3 rising glowing neon containment rings swirling around the levitating character
+		-- Animate 3 rising glowing neon containment rings swirling around the ascending character
 		for rIdx, ringPart in ipairs(rec.Rings) do
 			if ringPart and ringPart.Parent then
-				local ringPhase = (elapsed * 1.95 + (rIdx - 1) / 3.0) % 1.0
-				local ringY = curPos.Y - 2.4 + ringPhase * 5.2
+				local ringPhase = (elapsed * 2.15 + (rIdx - 1) / 3.0) % 1.0
+				local ringY = curPos.Y - 2.4 + ringPhase * 5.8
 				local pulseDiam = 5.0 + math.sin(ringPhase * math.pi) * 2.2
 				local tiltX = math.sin(now * 7.5 + rIdx * 2.0) * math.rad(7)
 				local tiltZ = math.cos(now * 7.5 + rIdx * 2.0) * math.rad(7)
@@ -8815,15 +8959,15 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 			end
 		end
 
-		if elapsed >= rec.LiftDuration or curPos.Y >= (targetApexY - 0.35) then
-			local apexPos = Vector3.new(rec.BeamX, curPos.Y + 1.4, rec.BeamZ)
+		if elapsed >= rec.LiftDuration or curPos.Y >= (targetApexY - 2.0) then
+			local savedOriginPos = rec.OriginStreetPos
+			local apexPos = Vector3.new(rec.BeamX, targetApexY, rec.BeamZ)
 			spawnUFOApexPlasmaZapFX(apexPos)
-			applyUFOAbductionApexZapDamage(plr, apexPos, MASSIVE_BEAM_APEX_DAMAGE)
 
 			lastMassiveAbductedAt[plr] = now
 			lastAbductedAt[plr] = now
-			local ejectDir = computeSafeMassiveBeamEjectDir(rec.BeamX, rec.BeamZ, curPos, plr)
-			cleanupMassivePlayerAbduction(plr, ejectDir, 22.0, 6.0)
+			cleanupMassivePlayerAbduction(plr, nil, nil, nil)
+			abductPlayerIntoAlienSpaceship(plr, savedOriginPos, "MassiveMothership")
 		end
 	end
 
@@ -8836,7 +8980,11 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 		if activeMassiveUFOAbductions[plr] ~= nil or activeUFOAbductions[plr] ~= nil then
 			continue
 		end
-		if plr:GetAttribute("BeingAbductedByUFO") == true then
+		if plr:GetAttribute("BeingAbductedByUFO") == true or plr:GetAttribute("InsideAlienSpaceship") == true then
+			massiveBeamDwellByPlayer[plr] = nil
+			continue
+		end
+		if isPlayerSpaceshipOrPostEscapeImmune(plr) then
 			massiveBeamDwellByPlayer[plr] = nil
 			continue
 		end
@@ -8858,7 +9006,7 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 				plr,
 				beam.BeamX,
 				beam.BeamZ,
-				beam.GroundY + beam.LiftApexOffset + 10.0,
+				beam.GroundY + beam.LiftApexOffset + 80.0,
 				beam.GroundY,
 				beam.CaptureRadius,
 				false,
@@ -8901,6 +9049,2088 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 			end
 		end
 	end
+end
+
+--------------------------------------------------------------------------------
+-- SEALED 3D ALIEN SPACESHIP INTERIOR (`Workspace.AlienMothershipInterior`) &
+-- INTERACTIVE HOLDING-CELL BREAKOUT + SPECIMEN CORRIDOR + ESCAPE POD DROP!
+--------------------------------------------------------------------------------
+do
+	local SPACESHIP_ORIGIN = Vector3.new(0, 460, -290)
+	local SPACESHIP_FLOOR_Y = 460.0
+	local SPACESHIP_CELL_X = { -27.0, -9.0, 9.0, 27.0 }
+	local SPACESHIP_LAUNCH_PAD_POS = Vector3.new(0, 460.15, -338.0)
+	local SPACESHIP_CORRIDOR_SAFE_SNAP = Vector3.new(0, 463.5, -280.0)
+	local SPACESHIP_POST_ESCAPE_IMMUNITY_SEC = 16.0
+	local SPACESHIP_DROP_DURATION_SEC = 1.35
+
+	type SpaceshipCellRig = {
+		SlotIndex: number,
+		CenterX: number,
+		CellModel: Model,
+		BarrierPart: BasePart,
+		LaserBars: { BasePart },
+		CorePart: BasePart,
+		CorePrompt: ProximityPrompt,
+		CoreBillboard: BillboardGui,
+		OverloadPad: BasePart,
+		IsUnlocked: boolean,
+	}
+
+	type SpaceshipSentryDroneRig = {
+		DroneIndex: number,
+		Model: Model,
+		RootPart: BasePart,
+		OpticEye: BasePart,
+		BaseZ: number,
+		PatrolPhase: number,
+		PatrolDir: number,
+		HP: number,
+		MaxHP: number,
+		Alive: boolean,
+		RespawnRemaining: number,
+	}
+
+	type SpaceshipTechCrateRig = {
+		CrateIndex: number,
+		Model: Model,
+		CenterPos: Vector3,
+		GlowTrim: BasePart,
+	}
+
+	type SpaceshipEscapeSession = {
+		Player: Player,
+		CellIndex: number,
+		OriginStreetPos: Vector3,
+		SourceKind: string,
+		Stage: string, -- "CELL" | "CORRIDOR" | "DROPPING"
+		OverloadPadDwell: number,
+		ClaimedCrates: { [number]: boolean },
+		DropElapsed: number,
+		DropDuration: number,
+		DropStartPos: Vector3,
+		DropTargetPos: Vector3,
+		DropCapsule: Model?,
+		CharRemovingConn: RBXScriptConnection?,
+		DiedConn: RBXScriptConnection?,
+		LobbyConn: RBXScriptConnection?,
+	}
+
+	local spaceshipInteriorModel: Model? = nil
+	local spaceshipCells: { SpaceshipCellRig } = {}
+	local spaceshipDrones: { SpaceshipSentryDroneRig } = {}
+	local spaceshipCrates: { SpaceshipTechCrateRig } = {}
+	local spaceshipFloorArrows: { { Parts: { BasePart }, Index: number } } = {}
+	local spaceshipHoloSpinner: Model? = nil
+	local spaceshipHoloClock = 0
+	local nextHoldingCellRoundRobin = 0
+
+	local activeSpaceshipSessions: { [Player]: SpaceshipEscapeSession } = setmetatable({}, { __mode = "k" }) :: any
+	local lastSpaceshipWeaponShotAt: { [number]: number } = {}
+
+	isPlayerSpaceshipOrPostEscapeImmune = function(plr: Player): boolean
+		if plr:GetAttribute("InsideAlienSpaceship") == true or activeSpaceshipSessions[plr] ~= nil then
+			return true
+		end
+		local immuneUntil = tonumber(plr:GetAttribute("UFOAbductionImmuneUntil")) or 0
+		if immuneUntil > 0 and getSpaceshipServerTimeNow() < immuneUntil then
+			return true
+		end
+		return false
+	end
+
+	local function awardSpaceshipCashAndCores(
+		player: Player,
+		cashAmount: number,
+		coreAmount: number,
+		reason: string,
+		worldPos: Vector3?
+	)
+		if not player or not player.Parent then
+			return
+		end
+		if cashAmount > 0 then
+			local prevCash = tonumber(player:GetAttribute("Cash")) or 0
+			AddCashBindable:Fire(player, cashAmount, reason)
+			local serverEvFolder = ServerStorage:FindFirstChild("ServerEvents")
+			local altAddCash = if serverEvFolder then serverEvFolder:FindFirstChild("AddCash") else nil
+			if altAddCash and altAddCash:IsA("BindableEvent") then
+				altAddCash:Fire(player, cashAmount, reason)
+			end
+			if (tonumber(player:GetAttribute("Cash")) or 0) < (prevCash + cashAmount) then
+				player:SetAttribute("Cash", prevCash + cashAmount)
+			end
+			if worldPos and SpawnCoinBurstFXRemote then
+				local coinCount = math.clamp(math.floor(3 + math.sqrt(cashAmount) * 0.34), 5, 14)
+				SpawnCoinBurstFXRemote:FireClient(player, worldPos, coinCount, cashAmount, true)
+			end
+		end
+		if coreAmount > 0 then
+			local prevCores = tonumber(player:GetAttribute("AlienCores")) or 0
+			AwardAlienCoresBindable:Fire(player, coreAmount, reason)
+			if (tonumber(player:GetAttribute("AlienCores")) or 0) < (prevCores + coreAmount) then
+				player:SetAttribute("AlienCores", prevCores + coreAmount)
+			end
+		end
+	end
+
+	local function cleanupPlayerSpaceshipSession(player: Player, resetAttributes: boolean)
+		local sess = activeSpaceshipSessions[player]
+		activeSpaceshipSessions[player] = nil
+		if sess then
+			if sess.CharRemovingConn then
+				pcall(function()
+					sess.CharRemovingConn:Disconnect()
+				end)
+				sess.CharRemovingConn = nil
+			end
+			if sess.DiedConn then
+				pcall(function()
+					sess.DiedConn:Disconnect()
+				end)
+				sess.DiedConn = nil
+			end
+			if sess.LobbyConn then
+				pcall(function()
+					sess.LobbyConn:Disconnect()
+				end)
+				sess.LobbyConn = nil
+			end
+			if sess.DropCapsule and sess.DropCapsule.Parent then
+				pcall(function()
+					sess.DropCapsule:Destroy()
+				end)
+			end
+			sess.DropCapsule = nil
+		end
+		if resetAttributes and player.Parent then
+			pcall(function()
+				player:SetAttribute("InsideAlienSpaceship", false)
+				player:SetAttribute("SpaceshipEscapeStage", "")
+				player:SetAttribute("SpaceshipCellIndex", 0)
+			end)
+		end
+	end
+
+	Players.PlayerRemoving:Connect(function(plr: Player)
+		cleanupPlayerSpaceshipSession(plr, false)
+		lastSpaceshipWeaponShotAt[plr.UserId] = nil
+	end)
+
+	local function makeShipPart(
+		parent: Instance,
+		name: string,
+		size: Vector3,
+		cf: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		canCollide: boolean,
+		transparency: number?
+	): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.CFrame = cf
+		p.Color = color
+		p.Material = material
+		p.Transparency = transparency or 0
+		p.Anchored = true
+		p.CanCollide = canCollide
+		p.CanQuery = canCollide
+		p.CanTouch = false
+		p.CastShadow = false
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		p:SetAttribute("IsUFOBeamFX", true)
+		p.Parent = parent
+		return p
+	end
+
+	local function setDroneVisualVisible(drone: SpaceshipSentryDroneRig, visible: boolean)
+		for _, desc in ipairs(drone.Model:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				if visible then
+					local origTrans = tonumber(desc:GetAttribute("OrigTransparency")) or 0
+					desc.Transparency = origTrans
+					desc.CanQuery = true
+				else
+					desc.Transparency = 1
+					desc.CanQuery = false
+				end
+			elseif desc:IsA("PointLight") or desc:IsA("BillboardGui") then
+				desc.Enabled = visible
+			end
+		end
+	end
+
+	local function resetSpaceshipHoldingCell(slotIdx: number)
+		local cell = spaceshipCells[slotIdx]
+		if not cell then
+			return
+		end
+		cell.IsUnlocked = false
+		if cell.BarrierPart and cell.BarrierPart.Parent then
+			cell.BarrierPart.CanCollide = true
+		end
+		for _, bar in ipairs(cell.LaserBars) do
+			if bar and bar.Parent then
+				bar.CanCollide = true
+				bar.Transparency = 0.22
+			end
+		end
+		if cell.CorePart and cell.CorePart.Parent then
+			cell.CorePart.Transparency = 0.04
+			cell.CorePart.CanQuery = true
+		end
+		if cell.CorePrompt and cell.CorePrompt.Parent then
+			cell.CorePrompt.Enabled = true
+		end
+		if cell.CoreBillboard and cell.CoreBillboard.Parent then
+			cell.CoreBillboard.Enabled = true
+		end
+		if cell.OverloadPad and cell.OverloadPad.Parent then
+			cell.OverloadPad.Color = Color3.fromRGB(255, 58, 76)
+		end
+	end
+
+	local function unlockSpaceshipCellForPlayer(triggerPlayer: Player?, slotIdx: number)
+		local cell = spaceshipCells[slotIdx]
+		if not cell then
+			return
+		end
+		local wasLocked = not cell.IsUnlocked
+		cell.IsUnlocked = true
+
+		if cell.BarrierPart and cell.BarrierPart.Parent then
+			cell.BarrierPart.CanCollide = false
+		end
+		for _, bar in ipairs(cell.LaserBars) do
+			if bar and bar.Parent then
+				bar.CanCollide = false
+				bar.Transparency = 1.0
+			end
+		end
+		local corePos = if cell.CorePart and cell.CorePart.Parent
+			then cell.CorePart.Position
+			else Vector3.new(cell.CenterX + 5.0, 464.0, -242.6)
+		if cell.CorePart and cell.CorePart.Parent then
+			cell.CorePart.Transparency = 1.0
+			cell.CorePart.CanQuery = false
+		end
+		if cell.CorePrompt and cell.CorePrompt.Parent then
+			cell.CorePrompt.Enabled = false
+		end
+		if cell.CoreBillboard and cell.CoreBillboard.Parent then
+			cell.CoreBillboard.Enabled = false
+		end
+		if cell.OverloadPad and cell.OverloadPad.Parent then
+			cell.OverloadPad.Color = Color3.fromRGB(64, 248, 154)
+		end
+
+		if wasLocked then
+			local fxHost = makeFxCarrier(corePos, 0.75)
+			flashLight(fxHost, Color3.fromRGB(255, 96, 118), 3.6, 20, 0.28)
+			burstEmitter(fxHost, {
+				name = "SpaceshipCellCoreShatterSparks",
+				color = ColorSequence.new(Color3.fromRGB(255, 115, 92), Color3.fromRGB(82, 255, 178)),
+				size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.42),
+					NumberSequenceKeypoint.new(1, 0.03),
+				}),
+				lifetime = NumberRange.new(0.24, 0.52),
+				speed = NumberRange.new(16, 34),
+				lightEmission = 1,
+				lightInfluence = 0,
+				acceleration = Vector3.new(0, -26, 0),
+			}, 26)
+			playSmashSound(fxHost, "rbxasset://sounds/electronicpingshort.wav", 1.48, 0.34, 0)
+			playSmashSound(fxHost, "rbxasset://sounds/switch.wav", 0.85, 0.32, 0.04)
+		end
+
+		for plr, sess in pairs(activeSpaceshipSessions) do
+			if (sess.CellIndex == slotIdx or plr == triggerPlayer) and sess.Stage == "CELL" then
+				sess.Stage = "CORRIDOR"
+				if plr.Parent then
+					plr:SetAttribute("SpaceshipEscapeStage", "CORRIDOR")
+					NotificationRemote:FireClient(plr, {
+						Title = "CELL BREACHED!",
+						Message = "CELL BREACHED! FOLLOW GREEN ARROWS TO ESCAPE POD!",
+						Text = "CELL BREACHED! FOLLOW GREEN ARROWS TO ESCAPE POD!",
+						Category = "Info",
+						Color = Color3.fromRGB(72, 255, 168),
+						Duration = 3.6,
+					})
+				end
+			end
+		end
+	end
+
+	local function claimSpaceshipTechCrateForPlayer(player: Player, crateIdx: number)
+		local sess = activeSpaceshipSessions[player]
+		local crate = spaceshipCrates[crateIdx]
+		if not sess or not crate or sess.ClaimedCrates[crateIdx] then
+			return
+		end
+		sess.ClaimedCrates[crateIdx] = true
+
+		local fxHost = makeFxCarrier(crate.CenterPos + Vector3.new(0, 1.4, 0), 0.75)
+		flashLight(fxHost, Color3.fromRGB(92, 255, 186), 3.2, 18, 0.28)
+		burstEmitter(fxHost, {
+			name = "SpaceshipCrateLootBurst",
+			color = ColorSequence.new(Color3.fromRGB(255, 224, 82), Color3.fromRGB(82, 255, 188)),
+			size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.38),
+				NumberSequenceKeypoint.new(1, 0.04),
+			}),
+			lifetime = NumberRange.new(0.24, 0.55),
+			speed = NumberRange.new(14, 28),
+			lightEmission = 1,
+			lightInfluence = 0,
+			acceleration = Vector3.new(0, -24, 0),
+		}, 22)
+		playSmashSound(fxHost, "rbxasset://sounds/electronicpingshort.wav", 1.72, 0.30, 0)
+
+		awardSpaceshipCashAndCores(player, 450, 3, "SpaceshipContrabandTechCrate", crate.CenterPos + Vector3.new(0, 1.6, 0))
+		if player.Parent then
+			NotificationRemote:FireClient(player, {
+				Title = "ALIEN TECH CRATE LOOTED!",
+				Message = "+$450 CASH & +3 ALIEN CORES!",
+				Text = "+$450 CASH & +3 ALIEN CORES!",
+				Category = "Success",
+				Color = Color3.fromRGB(255, 218, 72),
+				Duration = 2.8,
+			})
+		end
+	end
+
+	local function damageSpaceshipSentryDrone(attacker: Player, drone: SpaceshipSentryDroneRig)
+		if not drone.Alive then
+			return
+		end
+		drone.HP = math.max(0, drone.HP - 1)
+		local dPos = drone.RootPart.Position
+
+		if drone.HP > 0 then
+			local sparkHost = makeFxCarrier(dPos, 0.45)
+			flashLight(sparkHost, Color3.fromRGB(255, 196, 84), 2.4, 14, 0.16)
+			playSmashSound(sparkHost, "rbxasset://sounds/metal.ogg", 1.35, 0.28, 0)
+			local bb = drone.Model:FindFirstChild("DroneHPBillboard")
+			if bb and bb:IsA("BillboardGui") then
+				local fill = bb:FindFirstChild("Fill", true)
+				if fill and fill:IsA("Frame") then
+					fill.Size = UDim2.fromScale(math.clamp(drone.HP / drone.MaxHP, 0, 1), 1)
+				end
+			end
+			return
+		end
+
+		-- 2nd shot destroys the security drone!
+		drone.Alive = false
+		drone.RespawnRemaining = 14.0
+		setDroneVisualVisible(drone, false)
+
+		local popHost = makeFxCarrier(dPos, 0.85)
+		flashLight(popHost, Color3.fromRGB(110, 242, 255), 3.8, 22, 0.30)
+		burstEmitter(popHost, {
+			name = "SpaceshipDroneExplosionSparks",
+			color = ColorSequence.new(Color3.fromRGB(255, 196, 78), Color3.fromRGB(98, 238, 255)),
+			size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.44),
+				NumberSequenceKeypoint.new(1, 0.03),
+			}),
+			lifetime = NumberRange.new(0.25, 0.56),
+			speed = NumberRange.new(18, 36),
+			lightEmission = 1,
+			lightInfluence = 0,
+			acceleration = Vector3.new(0, -30, 0),
+		}, 28)
+		playSmashSound(popHost, "rbxasset://sounds/metal.ogg", 0.78, 0.36, 0)
+		playSmashSound(popHost, "rbxasset://sounds/electronicpingshort.wav", 1.55, 0.30, 0.05)
+
+		awardSpaceshipCashAndCores(attacker, 350, 2, "SpaceshipSentryDroneDestroyed", dPos)
+		if attacker.Parent then
+			NotificationRemote:FireClient(attacker, {
+				Title = "SENTRY DRONE DESTROYED!",
+				Message = "+$350 CASH & +2 ALIEN CORES!",
+				Text = "+$350 CASH & +2 ALIEN CORES!",
+				Category = "Success",
+				Color = Color3.fromRGB(92, 242, 255),
+				Duration = 2.5,
+			})
+		end
+	end
+
+	local function isDropCandidateClearOfActiveBeams(x: number, z: number): boolean
+		-- Keep >= 22 studs clear of Grand Central Mothership beam (0, -290) and all active massive/roaming UFO beams!
+		local dxM = x - 0.0
+		local dzM = z - (-290.0)
+		if (dxM * dxM + dzM * dzM) < (24.0 * 24.0) then
+			return false
+		end
+		for _, beam in ipairs(cachedMassiveBeams) do
+			local minR = beam.CaptureRadius + 9.0
+			local dx = x - beam.BeamX
+			local dz = z - beam.BeamZ
+			if (dx * dx + dz * dz) < (minR * minR) then
+				return false
+			end
+		end
+		for _, slot in ipairs(activePatrolSlots) do
+			if slot.Kind == "ScoutSaucer" and slot.Primary and slot.Primary.Parent then
+				local sPos = slot.Primary.Position
+				local dx = x - sPos.X
+				local dz = z - sPos.Z
+				if (dx * dx + dz * dz) < (16.0 * 16.0) then
+					return false
+				end
+			end
+		end
+		return true
+	end
+
+	local function computeSafeSpaceshipDropStreetPos(originStreetPos: Vector3, player: Player): Vector3
+		local baseX = math.clamp(originStreetPos.X, -1220.0, 1220.0)
+		local baseZ = math.clamp(originStreetPos.Z, -1220.0, 1220.0)
+
+		-- Push at least 18..26 studs away from (0, -290) so player never drops right back into the Mothership beam!
+		local awayFromMothership = Vector3.new(baseX - 0.0, 0, baseZ - (-290.0))
+		local baseAngle = if awayFromMothership.Magnitude > 0.5
+			then math.atan2(awayFromMothership.Z, awayFromMothership.X)
+			else (((player.UserId % 8) * (math.pi * 0.25)) + 0.35)
+
+		local radii = { 18.0, 26.0, 34.0, 44.0 }
+		for _, rad in ipairs(radii) do
+			for step = 0, 7 do
+				local ang = baseAngle + step * (math.pi * 0.25)
+				local candX = math.clamp(baseX + math.cos(ang) * rad, -1220.0, 1220.0)
+				local candZ = math.clamp(baseZ + math.sin(ang) * rad, -1220.0, 1220.0)
+				if isDropCandidateClearOfActiveBeams(candX, candZ) then
+					local gy = samplePatrolRoadY(candX, candZ)
+					if isPatrolSpotClearOfBuildings(candX, candZ, gy) then
+						return Vector3.new(candX, gy + 3.2, candZ)
+					end
+				end
+			end
+		end
+
+		local fallbackX = 28.0
+		local fallbackZ = -256.0
+		local fallbackGY = samplePatrolRoadY(fallbackX, fallbackZ)
+		return Vector3.new(fallbackX, fallbackGY + 3.2, fallbackZ)
+	end
+
+	local function buildEscapePodDropCapsule(startWorldPos: Vector3): Model
+		local capsule = Instance.new("Model")
+		capsule.Name = "WODEscapePodDropCapsule"
+
+		local shell = Instance.new("Part")
+		shell.Name = "DropCapsuleShieldShell"
+		shell.Shape = Enum.PartType.Ball
+		shell.Size = Vector3.new(7.4, 8.8, 7.4)
+		shell.CFrame = CFrame.new(startWorldPos)
+		shell.Color = Color3.fromRGB(72, 238, 255)
+		shell.Material = Enum.Material.ForceField
+		shell.Transparency = 0.28
+		shell.Anchored = true
+		shell.CanCollide = false
+		shell.CanQuery = false
+		shell.CanTouch = false
+		shell.CastShadow = false
+		shell:SetAttribute("IsUFOBeamFX", true)
+		shell.Parent = capsule
+		capsule.PrimaryPart = shell
+
+		local baseRing = Instance.new("Part")
+		baseRing.Name = "DropCapsuleThrusterRing"
+		baseRing.Shape = Enum.PartType.Cylinder
+		baseRing.Size = Vector3.new(0.45, 6.2, 6.2)
+		baseRing.CFrame = CFrame.new(startWorldPos - Vector3.new(0, 3.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		baseRing.Color = Color3.fromRGB(68, 255, 178)
+		baseRing.Material = Enum.Material.Neon
+		baseRing.Transparency = 0.10
+		baseRing.Anchored = true
+		baseRing.CanCollide = false
+		baseRing.CanQuery = false
+		baseRing.CanTouch = false
+		baseRing.CastShadow = false
+		baseRing:SetAttribute("IsUFOBeamFX", true)
+		baseRing.Parent = capsule
+
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(84, 246, 255)
+		pl.Brightness = 2.8
+		pl.Range = 24
+		pl.Shadows = false
+		pl.Parent = shell
+
+		capsule.Parent = Workspace
+		Debris:AddItem(capsule, 3.2)
+		return capsule
+	end
+
+	local function completePlayerEscapePodTouchdown(player: Player, sess: SpaceshipEscapeSession)
+		local safeDropPos = sess.DropTargetPos
+		if sess.DropCapsule and sess.DropCapsule.Parent then
+			sess.DropCapsule:Destroy()
+		end
+		sess.DropCapsule = nil
+
+		local char = player.Character
+		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+
+		if char and hrp and hrp.Parent then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			char:PivotTo(CFrame.lookAt(safeDropPos, safeDropPos + Vector3.new(0, 0, 1)))
+		end
+		if hum and hum.Parent and hum.Health > 0 then
+			hum.PlatformStand = false
+			hum.Health = hum.MaxHealth
+		end
+
+		-- Restore full PlayerShield & DefenderShield!
+		local maxShield = math.max(
+			100,
+			tonumber(player:GetAttribute("MaxPlayerShield"))
+				or tonumber(player:GetAttribute("MaxDefenderShield"))
+				or tonumber(player:GetAttribute("ExoShieldMax"))
+				or 100
+		)
+		player:SetAttribute("PlayerShield", maxShield)
+		player:SetAttribute("DefenderShield", maxShield)
+		if player:GetAttribute("Shield") ~= nil then
+			player:SetAttribute("Shield", maxShield)
+		end
+
+		-- Spawn heroic cyan-gold shockwave ring on the street!
+		local ringOrigin = Vector3.new(safeDropPos.X, safeDropPos.Y - 2.4, safeDropPos.Z)
+		local cyanRing = Instance.new("Part")
+		cyanRing.Name = "EscapePodTouchdownShockwaveCyan"
+		cyanRing.Shape = Enum.PartType.Cylinder
+		cyanRing.Size = Vector3.new(0.42, 4.0, 4.0)
+		cyanRing.CFrame = CFrame.new(ringOrigin + Vector3.new(0, 0.35, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		cyanRing.Color = Color3.fromRGB(72, 245, 255)
+		cyanRing.Material = Enum.Material.Neon
+		cyanRing.Transparency = 0.12
+		cyanRing.Anchored = true
+		cyanRing.CanCollide = false
+		cyanRing.CanQuery = false
+		cyanRing.CanTouch = false
+		cyanRing.CastShadow = false
+		cyanRing:SetAttribute("IsUFOBeamFX", true)
+		cyanRing.Parent = Workspace
+		playAndCleanupTween(cyanRing, TweenInfo.new(0.52, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.18, 34.0, 34.0),
+			Transparency = 1.0,
+		})
+		Debris:AddItem(cyanRing, 0.60)
+
+		local goldRing = Instance.new("Part")
+		goldRing.Name = "EscapePodTouchdownShockwaveGold"
+		goldRing.Shape = Enum.PartType.Cylinder
+		goldRing.Size = Vector3.new(0.32, 3.0, 3.0)
+		goldRing.CFrame = CFrame.new(ringOrigin + Vector3.new(0, 0.55, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		goldRing.Color = Color3.fromRGB(255, 214, 68)
+		goldRing.Material = Enum.Material.Neon
+		goldRing.Transparency = 0.14
+		goldRing.Anchored = true
+		goldRing.CanCollide = false
+		goldRing.CanQuery = false
+		goldRing.CanTouch = false
+		goldRing.CastShadow = false
+		goldRing:SetAttribute("IsUFOBeamFX", true)
+		goldRing.Parent = Workspace
+		playAndCleanupTween(goldRing, TweenInfo.new(0.46, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.16, 24.0, 24.0),
+			Transparency = 1.0,
+		})
+		Debris:AddItem(goldRing, 0.55)
+
+		local tdHost = makeFxCarrier(safeDropPos, 0.9)
+		flashLight(tdHost, Color3.fromRGB(92, 248, 255), 3.6, 26, 0.35)
+		playSmashSound(tdHost, "rbxasset://sounds/electronicpingshort.wav", 1.32, 0.34, 0)
+		playSmashSound(tdHost, "rbxasset://sounds/electronicpingshort.wav", 1.68, 0.30, 0.10)
+
+		-- Grant 16.0s post-escape UFO tractor-beam immunity across DestructionService & MissionService!
+		local nowClock = os.clock()
+		lastMassiveAbductedAt[player] = nowClock + 6.0
+		lastAbductedAt[player] = nowClock + 6.0
+		player:SetAttribute("UFOAbductionImmuneUntil", getSpaceshipServerTimeNow() + SPACESHIP_POST_ESCAPE_IMMUNITY_SEC)
+
+		cleanupPlayerSpaceshipSession(player, true)
+
+		awardSpaceshipCashAndCores(player, 750, 5, "EscapedAlienMothership", safeDropPos + Vector3.new(0, 1.5, 0))
+		if player.Parent then
+			NotificationRemote:FireClient(player, {
+				Title = "ESCAPED THE MOTHERSHIP!",
+				Message = "HEROIC ESCAPE! +$750 & +5 ALIEN CORES!",
+				Text = "HEROIC ESCAPE! +$750 & +5 ALIEN CORES!",
+				Category = "Success",
+				Color = Color3.fromRGB(84, 255, 174),
+				Duration = 4.5,
+			})
+		end
+	end
+
+	local function launchPlayerEscapePodBackToCity(player: Player)
+		if not player or not player.Parent then
+			return
+		end
+		if player:GetAttribute("InsideAlienSpaceship") ~= true then
+			return
+		end
+		if player:GetAttribute("SpaceshipEscapeStage") == "DROPPING" then
+			return
+		end
+
+		local sess = activeSpaceshipSessions[player]
+		if not sess then
+			sess = {
+				Player = player,
+				CellIndex = tonumber(player:GetAttribute("SpaceshipCellIndex")) or 1,
+				OriginStreetPos = Vector3.new(24.0, 3.2, -258.0),
+				SourceKind = "MassiveMothership",
+				Stage = "CORRIDOR",
+				OverloadPadDwell = 0,
+				ClaimedCrates = {},
+				DropElapsed = 0,
+				DropDuration = SPACESHIP_DROP_DURATION_SEC,
+				DropStartPos = Vector3.zero,
+				DropTargetPos = Vector3.zero,
+				DropCapsule = nil,
+				CharRemovingConn = nil,
+				DiedConn = nil,
+				LobbyConn = nil,
+			}
+			activeSpaceshipSessions[player] = sess
+		end
+
+		local safeDropPos = computeSafeSpaceshipDropStreetPos(sess.OriginStreetPos, player)
+		local dropStartPos = Vector3.new(safeDropPos.X, safeDropPos.Y + 95.0, safeDropPos.Z)
+
+		sess.Stage = "DROPPING"
+		sess.DropElapsed = 0
+		sess.DropDuration = SPACESHIP_DROP_DURATION_SEC
+		sess.DropStartPos = dropStartPos
+		sess.DropTargetPos = safeDropPos
+		player:SetAttribute("SpaceshipEscapeStage", "DROPPING")
+
+		local launchFX = makeFxCarrier(SPACESHIP_LAUNCH_PAD_POS + Vector3.new(0, 2.5, 0), 0.7)
+		flashLight(launchFX, Color3.fromRGB(72, 255, 196), 3.6, 22, 0.25)
+		playSmashSound(launchFX, "rbxasset://sounds/electronicpingshort.wav", 1.45, 0.34, 0)
+
+		local capsule = buildEscapePodDropCapsule(dropStartPos)
+		sess.DropCapsule = capsule
+
+		local char = player.Character
+		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if char and hrp and hrp.Parent then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			char:PivotTo(CFrame.lookAt(dropStartPos, dropStartPos + Vector3.new(0, 0, 1)))
+		else
+			completePlayerEscapePodTouchdown(player, sess)
+		end
+	end
+
+	local function ensureAlienMothershipInterior(): Model
+		if spaceshipInteriorModel and spaceshipInteriorModel.Parent == Workspace then
+			return spaceshipInteriorModel
+		end
+		local existing = Workspace:FindFirstChild("AlienMothershipInterior")
+		if existing then
+			existing:Destroy()
+		end
+
+		table.clear(spaceshipCells)
+		table.clear(spaceshipDrones)
+		table.clear(spaceshipCrates)
+		table.clear(spaceshipFloorArrows)
+
+		local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
+		local ribsTemplate = if meshTemplates then meshTemplates:FindFirstChild("Alien_BiomechanicalTorsoRibs") else nil
+		local eggPodTemplate = if meshTemplates then meshTemplates:FindFirstChild("Alien_EggPod") else nil
+		local navArrowTemplate = if meshTemplates then meshTemplates:FindFirstChild("Prop_NavigationArrow") else nil
+		local droneTemplate = if meshTemplates then meshTemplates:FindFirstChild("Vex_SecurityDrone") else nil
+
+		local ship = Instance.new("Model")
+		ship.Name = "AlienMothershipInterior"
+		ship:SetAttribute("IsUFOBeamFX", true)
+
+		local colObsidian = Color3.fromRGB(20, 24, 34)
+		local colHullDark = Color3.fromRGB(28, 34, 48)
+		local colTitanium = Color3.fromRGB(54, 64, 84)
+		local colNeonViolet = Color3.fromRGB(174, 84, 255)
+		local colNeonEmerald = Color3.fromRGB(58, 252, 162)
+		local colNeonCyan = Color3.fromRGB(76, 228, 255)
+
+		-- 1. 100% Void-Proof Seamless Backup Sub-Floor + Thick Armored Deck Plates + Panoramic Glass Belly Viewports!
+		local safetyDeck = makeShipPart(
+			ship,
+			"SpaceshipVoidProofSafetyDeck",
+			Vector3.new(90, 1.0, 138),
+			CFrame.new(0, SPACESHIP_FLOOR_Y - 2.5, -290),
+			colObsidian,
+			Enum.Material.Metal,
+			true,
+			1.0
+		)
+		ship.PrimaryPart = safetyDeck
+
+		-- Surrounding 3-stud thick armored dark-obsidian deck plates (top flush at Y = 460.0)
+		makeShipPart(ship, "ArmoredDeckSouthCells", Vector3.new(88, 3.0, 30), CFrame.new(0, 458.5, -237), colObsidian, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "ArmoredDeckNorthPodBay", Vector3.new(88, 3.0, 32), CFrame.new(0, 458.5, -342), colObsidian, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "ArmoredDeckWestCorridor", Vector3.new(35, 3.0, 74), CFrame.new(-26.5, 458.5, -289), colObsidian, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "ArmoredDeckEastCorridor", Vector3.new(35, 3.0, 74), CFrame.new(26.5, 458.5, -289), colObsidian, Enum.Material.Metal, true, 0)
+
+		-- Central Armored Panoramic Glass Belly Viewports (X in [-9, +9], Z in [-326, -252]) looking 460 studs straight down at Leo's City!
+		local viewportFolder = Instance.new("Folder")
+		viewportFolder.Name = "PanoramicBellyViewports"
+		viewportFolder.Parent = ship
+		for vIdx = 1, 4 do
+			local vz = -261.25 - (vIdx - 1) * 18.5
+			makeShipPart(
+				viewportFolder,
+				"BellyViewportGlass_" .. tostring(vIdx),
+				Vector3.new(18.0, 2.8, 17.6),
+				CFrame.new(0, 458.6, vz),
+				colNeonCyan,
+				Enum.Material.Glass,
+				true,
+				0.55
+			)
+			makeShipPart(
+				viewportFolder,
+				"BellyViewportCrossBeam_" .. tostring(vIdx),
+				Vector3.new(18.6, 0.24, 1.0),
+				CFrame.new(0, 459.92, vz + 9.1),
+				colTitanium,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+		end
+		makeShipPart(viewportFolder, "BellyViewportTrimWest", Vector3.new(0.45, 0.16, 74.0), CFrame.new(-9.0, 460.04, -289), colNeonCyan, Enum.Material.Neon, false, 0.15)
+		makeShipPart(viewportFolder, "BellyViewportTrimEast", Vector3.new(0.45, 0.16, 74.0), CFrame.new(9.0, 460.04, -289), colNeonCyan, Enum.Material.Neon, false, 0.15)
+
+		-- Enclosed Thick Outer Hull Walls, Angled Hull Bulkheads & Ceiling (Width=84, Length=132, Height=24)
+		makeShipPart(ship, "WestOuterHullWall", Vector3.new(4.0, 26.0, 136.0), CFrame.new(-44.0, 472.0, -290.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "EastOuterHullWall", Vector3.new(4.0, 26.0, 136.0), CFrame.new(44.0, 472.0, -290.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "SouthOuterHullWall", Vector3.new(88.0, 26.0, 4.0), CFrame.new(0, 472.0, -222.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "NorthOuterHullWall", Vector3.new(88.0, 26.0, 4.0), CFrame.new(0, 472.0, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "SpaceshipArmoredCeiling", Vector3.new(88.0, 3.0, 136.0), CFrame.new(0, 485.5, -290.0), colObsidian, Enum.Material.Metal, true, 0)
+
+		-- Angled chamfered dreadnought hull plates & longitudinal plasma conduits
+		for _, sideSign in ipairs({ -1, 1 }) do
+			makeShipPart(
+				ship,
+				if sideSign < 0 then "WestUpperHullChamfer" else "EastUpperHullChamfer",
+				Vector3.new(7.5, 2.0, 132.0),
+				CFrame.new(sideSign * 39.2, 481.5, -290.0) * CFrame.Angles(0, 0, sideSign * math.rad(28)),
+				colTitanium,
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			makeShipPart(
+				ship,
+				if sideSign < 0 then "WestPlasmaConduit" else "EastPlasmaConduit",
+				Vector3.new(0.45, 0.45, 128.0),
+				CFrame.new(sideSign * 41.2, 469.5, -290.0),
+				colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.10
+			)
+			makeShipPart(
+				ship,
+				if sideSign < 0 then "WestEmeraldConduit" else "EastEmeraldConduit",
+				Vector3.new(0.35, 0.35, 128.0),
+				CFrame.new(sideSign * 35.8, 483.6, -290.0),
+				colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.12
+			)
+		end
+
+		-- 8 Sculpted Biomechanical Rib Arches + Bright Overhead Ship Lighting
+		local ribsFolder = Instance.new("Folder")
+		ribsFolder.Name = "BiomechanicalRibArches"
+		ribsFolder.Parent = ship
+		for archIdx = 1, 8 do
+			local az = -236.0 - (archIdx - 1) * 15.2
+			local archModel = Instance.new("Model")
+			archModel.Name = "BioRibArch_" .. tostring(archIdx)
+			archModel.Parent = ribsFolder
+
+			for _, sideSign in ipairs({ -1, 1 }) do
+				makeShipPart(
+					archModel,
+					"ObsidianRibPillar",
+					Vector3.new(2.2, 18.5, 2.4),
+					CFrame.new(sideSign * 39.6, 469.2, az) * CFrame.Angles(0, 0, -sideSign * math.rad(7)),
+					colObsidian,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+				makeShipPart(
+					archModel,
+					"ObsidianRibHaunch",
+					Vector3.new(13.0, 2.0, 2.2),
+					CFrame.new(sideSign * 33.0, 480.2, az) * CFrame.Angles(0, 0, sideSign * math.rad(22)),
+					colTitanium,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+				if ribsTemplate and ribsTemplate:IsA("BasePart") then
+					local ribClone = ribsTemplate:Clone()
+					ribClone.Name = "Alien_BiomechanicalTorsoRibs"
+					ribClone.Size = Vector3.new(4.2, 6.4, 3.2)
+					ribClone.Color = Color3.fromRGB(48, 56, 74)
+					ribClone.Material = Enum.Material.Metal
+					ribClone.Anchored = true
+					ribClone.CanCollide = false
+					ribClone.CanQuery = false
+					ribClone.CanTouch = false
+					ribClone.CastShadow = false
+					ribClone:SetAttribute("IsUFOBeamFX", true)
+					ribClone.CFrame = CFrame.new(sideSign * 38.4, 470.5, az)
+						* CFrame.Angles(0, if sideSign < 0 then math.rad(90) else math.rad(-90), 0)
+					ribClone.Parent = archModel
+				end
+			end
+
+			local crownStrip = makeShipPart(
+				archModel,
+				"CeilingLightCrown",
+				Vector3.new(28.0, 0.45, 1.4),
+				CFrame.new(0, 483.7, az),
+				if (archIdx % 2) == 1 then colNeonCyan else colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.08
+			)
+			if (archIdx % 2) == 1 or archIdx == 8 then
+				local shipLight = Instance.new("PointLight")
+				shipLight.Name = "SpaceshipOverheadLight"
+				shipLight.Color = Color3.fromRGB(198, 240, 255)
+				shipLight.Brightness = 1.95
+				shipLight.Range = 52
+				shipLight.Shadows = false
+				shipLight.Parent = crownStrip
+			end
+		end
+
+		-- =====================================================================
+		-- ZONE 1 (SOUTH END, Z = -244 TO -230): 4 BIO-LASER HOLDING CELLS
+		-- =====================================================================
+		local cellsFolder = Instance.new("Folder")
+		cellsFolder.Name = "BioLaserHoldingCells"
+		cellsFolder.Parent = ship
+
+		-- Outer side seals & header bulkhead so cells only exit through front laser doorways at Z = -244
+		makeShipPart(cellsFolder, "CellWingSealWest", Vector3.new(6.5, 24.0, 22.0), CFrame.new(-39.2, 472.0, -233.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(cellsFolder, "CellWingSealEast", Vector3.new(6.5, 24.0, 22.0), CFrame.new(39.2, 472.0, -233.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(cellsFolder, "CellFrontHeaderBeam", Vector3.new(76.0, 11.5, 2.2), CFrame.new(0, 478.2, -244.0), colHullDark, Enum.Material.Metal, true, 0)
+
+		for divIdx, divX in ipairs({ -36.0, -18.0, 0.0, 18.0, 36.0 }) do
+			makeShipPart(
+				cellsFolder,
+				"CellDividerBulkhead_" .. tostring(divIdx),
+				Vector3.new(1.8, 24.0, 22.0),
+				CFrame.new(divX, 472.0, -233.0),
+				colHullDark,
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			makeShipPart(
+				cellsFolder,
+				"CellDoorFramePost_" .. tostring(divIdx),
+				Vector3.new(2.1, 13.0, 2.4),
+				CFrame.new(divX, 466.5, -244.0),
+				colTitanium,
+				Enum.Material.Metal,
+				true,
+				0
+			)
+		end
+
+		for slotIdx, cellX in ipairs(SPACESHIP_CELL_X) do
+			local cellModel = Instance.new("Model")
+			cellModel.Name = "HoldingCell_" .. tostring(slotIdx)
+			cellModel.Parent = cellsFolder
+
+			-- Invisible full-doorway collision barrier (CanQuery=false so weapon shots always pass cleanly!)
+			local barrier = makeShipPart(
+				cellModel,
+				"CellLaserBarrier",
+				Vector3.new(16.2, 12.5, 0.85),
+				CFrame.new(cellX, 466.25, -244.0),
+				Color3.fromRGB(255, 62, 108),
+				Enum.Material.ForceField,
+				true,
+				1.0
+			)
+			barrier.CanQuery = false
+
+			local laserBars: { BasePart } = {}
+			for bIdx = 1, 5 do
+				local bx = cellX - 6.0 + (bIdx - 1) * 3.0
+				local bar = Instance.new("Part")
+				bar.Name = "LaserBar_" .. tostring(bIdx)
+				bar.Shape = Enum.PartType.Cylinder
+				bar.Size = Vector3.new(12.2, 0.42, 0.42)
+				bar.CFrame = CFrame.new(bx, 466.1, -244.0) * CFrame.Angles(0, 0, math.rad(90))
+				bar.Color = Color3.fromRGB(255, 58, 114)
+				bar.Material = Enum.Material.Neon
+				bar.Transparency = 0.22
+				bar.Anchored = true
+				bar.CanCollide = true
+				bar.CanQuery = false
+				bar.CanTouch = false
+				bar.CastShadow = false
+				bar:SetAttribute("IsUFOBeamFX", true)
+				bar.Parent = cellModel
+				table.insert(laserBars, bar)
+			end
+
+			-- Cracked Cell Power Core (`CellPowerCore_<slot>`) inside cell doorway frame
+			local corePos = Vector3.new(cellX + 5.0, 464.0, -242.5)
+			makeShipPart(
+				cellModel,
+				"CellCoreMountBracket",
+				Vector3.new(2.8, 3.6, 1.2),
+				CFrame.new(corePos + Vector3.new(0.4, 0, -0.7)),
+				colTitanium,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+
+			local corePart = Instance.new("Part")
+			corePart.Name = "CellPowerCore_" .. tostring(slotIdx)
+			corePart.Shape = Enum.PartType.Ball
+			corePart.Size = Vector3.new(2.6, 2.6, 2.6)
+			corePart.Position = corePos
+			corePart.Color = Color3.fromRGB(255, 52, 68)
+			corePart.Material = Enum.Material.Neon
+			corePart.Transparency = 0.04
+			corePart.Anchored = true
+			corePart.CanCollide = false
+			corePart.CanQuery = true
+			corePart.CanTouch = false
+			corePart.CastShadow = false
+			corePart:SetAttribute("IsUFOBeamFX", true)
+			corePart:SetAttribute("SpaceshipCellSlot", slotIdx)
+			corePart.Parent = cellModel
+
+			local coreLight = Instance.new("PointLight")
+			coreLight.Color = Color3.fromRGB(255, 68, 86)
+			coreLight.Brightness = 2.2
+			coreLight.Range = 14
+			coreLight.Shadows = false
+			coreLight.Parent = corePart
+
+			local coreBB = Instance.new("BillboardGui")
+			coreBB.Name = "CellCoreHintBadge"
+			coreBB.Adornee = corePart
+			coreBB.Size = UDim2.fromScale(6.2, 1.45)
+			coreBB.StudsOffset = Vector3.new(0, 2.3, 0)
+			coreBB.AlwaysOnTop = true
+			coreBB.MaxDistance = 42
+			coreBB.LightInfluence = 0
+			coreBB.Parent = corePart
+
+			local bbFrame = Instance.new("Frame")
+			bbFrame.Size = UDim2.fromScale(1, 1)
+			bbFrame.BackgroundColor3 = Color3.fromRGB(36, 12, 20)
+			bbFrame.BackgroundTransparency = 0.12
+			bbFrame.BorderSizePixel = 0
+			bbFrame.Parent = coreBB
+			Instance.new("UICorner", bbFrame).CornerRadius = UDim.new(0.28, 0)
+			local bbStroke = Instance.new("UIStroke")
+			bbStroke.Color = Color3.fromRGB(255, 78, 96)
+			bbStroke.Thickness = 2.0
+			bbStroke.Parent = bbFrame
+
+			local bbLbl = Instance.new("TextLabel")
+			bbLbl.Size = UDim2.new(1, -8, 1, -4)
+			bbLbl.Position = UDim2.fromOffset(4, 2)
+			bbLbl.BackgroundTransparency = 1
+			bbLbl.Font = Enum.Font.GothamBlack
+			bbLbl.Text = "SHOOT / TAP CORE!"
+			bbLbl.TextColor3 = Color3.fromRGB(255, 240, 242)
+			bbLbl.TextScaled = true
+			bbLbl.Parent = bbFrame
+
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.Name = "CellCoreOverloadPrompt"
+			prompt.ActionText = "SMASH CORE"
+			prompt.ObjectText = "CELL POWER CORE"
+			prompt.HoldDuration = 0
+			prompt.MaxActivationDistance = 14
+			prompt.RequiresLineOfSight = false
+			prompt.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
+			prompt.Parent = corePart
+			local capturedSlot = slotIdx
+			prompt.Triggered:Connect(function(trigPlr: Player)
+				if trigPlr and trigPlr.Parent then
+					unlockSpaceshipCellForPlayer(trigPlr, capturedSlot)
+				end
+			end)
+
+			-- Kid-Proof Glowing Red Emergency Overload Pad right in front of the cell laser bars
+			local overloadPad = makeShipPart(
+				cellModel,
+				"CellEmergencyOverloadPad",
+				Vector3.new(6.2, 0.24, 4.4),
+				CFrame.new(cellX, 460.12, -241.3),
+				Color3.fromRGB(255, 58, 76),
+				Enum.Material.Neon,
+				false,
+				0.14
+			)
+
+			table.insert(spaceshipCells, {
+				SlotIndex = slotIdx,
+				CenterX = cellX,
+				CellModel = cellModel,
+				BarrierPart = barrier,
+				LaserBars = laserBars,
+				CorePart = corePart,
+				CorePrompt = prompt,
+				CoreBillboard = coreBB,
+				OverloadPad = overloadPad,
+				IsUnlocked = false,
+			})
+		end
+
+		-- =====================================================================
+		-- ZONE 2 (MIDDLE BAY, Z = -255 TO -325): SPECIMEN LAB, HOLO-TABLE,
+		-- 6 GREEN FLOOR ARROWS, 2 SECURITY DRONES & 2 TECH CRATES
+		-- =====================================================================
+		local labFolder = Instance.new("Folder")
+		labFolder.Name = "AlienSpecimenLabZone"
+		labFolder.Parent = ship
+
+		-- 4 Sculpted Alien Specimen Stasis Tubes (`Alien_EggPod` inside translucent glass cylinders + glowing bio-rings)
+		local tubeCoords = {
+			Vector3.new(-30.0, 460.0, -268.0),
+			Vector3.new(30.0, 460.0, -268.0),
+			Vector3.new(-30.0, 460.0, -308.0),
+			Vector3.new(30.0, 460.0, -308.0),
+		}
+		for tIdx, tBase in ipairs(tubeCoords) do
+			local tubeModel = Instance.new("Model")
+			tubeModel.Name = "SpecimenStasisTube_" .. tostring(tIdx)
+			tubeModel.Parent = labFolder
+
+			local baseCyl = makeShipPart(
+				tubeModel,
+				"StasisPedestalBase",
+				Vector3.new(1.4, 6.6, 6.6),
+				CFrame.new(tBase + Vector3.new(0, 0.7, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colTitanium,
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			baseCyl.Shape = Enum.PartType.Cylinder
+
+			local capCyl = makeShipPart(
+				tubeModel,
+				"StasisPedestalCap",
+				Vector3.new(1.2, 6.6, 6.6),
+				CFrame.new(tBase + Vector3.new(0, 11.4, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colTitanium,
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			capCyl.Shape = Enum.PartType.Cylinder
+
+			local glassCyl = makeShipPart(
+				tubeModel,
+				"StasisGlassCylinder",
+				Vector3.new(9.6, 5.6, 5.6),
+				CFrame.new(tBase + Vector3.new(0, 6.1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(72, 242, 188),
+				Enum.Material.Glass,
+				true,
+				0.58
+			)
+			glassCyl.Shape = Enum.PartType.Cylinder
+
+			for rIdx = 1, 2 do
+				local bioRing = makeShipPart(
+					tubeModel,
+					"StasisBioRing_" .. tostring(rIdx),
+					Vector3.new(0.28, 6.1, 6.1),
+					CFrame.new(tBase + Vector3.new(0, 2.2 + (rIdx - 1) * 7.6, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+					colNeonEmerald,
+					Enum.Material.Neon,
+					false,
+					0.10
+				)
+				bioRing.Shape = Enum.PartType.Cylinder
+			end
+
+			if eggPodTemplate and eggPodTemplate:IsA("BasePart") then
+				local podClone = eggPodTemplate:Clone()
+				podClone.Name = "Alien_EggPod"
+				podClone.Size = Vector3.new(3.0, 4.2, 3.0)
+				podClone.Anchored = true
+				podClone.CanCollide = false
+				podClone.CanQuery = false
+				podClone.CanTouch = false
+				podClone.CastShadow = false
+				podClone:SetAttribute("IsUFOBeamFX", true)
+				podClone.CFrame = CFrame.new(tBase + Vector3.new(0, 5.6, 0)) * CFrame.Angles(0, tIdx * 0.9, 0)
+				podClone.Parent = tubeModel
+			else
+				local fallbackEgg = makeShipPart(
+					tubeModel,
+					"Alien_EggPod",
+					Vector3.new(2.8, 4.0, 2.8),
+					CFrame.new(tBase + Vector3.new(0, 5.6, 0)),
+					Color3.fromRGB(84, 245, 138),
+					Enum.Material.Neon,
+					false,
+					0.18
+				)
+				fallbackEgg.Shape = Enum.PartType.Ball
+			end
+		end
+
+		-- Central Alien Holographic Star-Table of Leo's City at (0, 460, -290)
+		local holoTable = Instance.new("Model")
+		holoTable.Name = "AlienHoloStarTable"
+		holoTable.Parent = labFolder
+
+		local tablePed = makeShipPart(
+			holoTable,
+			"HoloTablePedestal",
+			Vector3.new(2.4, 8.6, 8.6),
+			CFrame.new(0, 461.2, -290.0) * CFrame.Angles(0, 0, math.rad(90)),
+			colObsidian,
+			Enum.Material.Metal,
+			true,
+			0
+		)
+		tablePed.Shape = Enum.PartType.Cylinder
+
+		local tableRim = makeShipPart(
+			holoTable,
+			"HoloProjectorRing",
+			Vector3.new(0.32, 9.2, 9.2),
+			CFrame.new(0, 462.5, -290.0) * CFrame.Angles(0, 0, math.rad(90)),
+			colNeonCyan,
+			Enum.Material.Neon,
+			false,
+			0.12
+		)
+		tableRim.Shape = Enum.PartType.Cylinder
+
+		local holoSpinner = Instance.new("Model")
+		holoSpinner.Name = "LeoCityHologramProjection"
+		holoSpinner.Parent = holoTable
+		local holoCore = makeShipPart(
+			holoSpinner,
+			"HoloCityGridDisc",
+			Vector3.new(0.18, 6.8, 6.8),
+			CFrame.new(0, 463.2, -290.0) * CFrame.Angles(0, 0, math.rad(90)),
+			colNeonCyan,
+			Enum.Material.ForceField,
+			false,
+			0.38
+		)
+		holoCore.Shape = Enum.PartType.Cylinder
+		holoSpinner.PrimaryPart = holoCore
+
+		local holoTowers = {
+			{ Off = Vector3.new(-1.6, 1.1, -1.2), H = 2.2 },
+			{ Off = Vector3.new(1.5, 1.4, -0.9), H = 2.8 },
+			{ Off = Vector3.new(-0.9, 0.9, 1.5), H = 1.8 },
+			{ Off = Vector3.new(1.3, 1.2, 1.4), H = 2.4 },
+			{ Off = Vector3.new(0.0, 1.7, 0.0), H = 3.4 },
+		}
+		for hIdx, ht in ipairs(holoTowers) do
+			makeShipPart(
+				holoSpinner,
+				"HoloSkyscraper_" .. tostring(hIdx),
+				Vector3.new(0.75, ht.H, 0.75),
+				CFrame.new(Vector3.new(0, 463.2, -290.0) + ht.Off),
+				if hIdx == 5 then colNeonEmerald else colNeonCyan,
+				Enum.Material.ForceField,
+				false,
+				0.30
+			)
+		end
+		local miniSaucer = makeShipPart(
+			holoSpinner,
+			"HoloMiniMothership",
+			Vector3.new(0.45, 2.8, 2.8),
+			CFrame.new(0, 466.2, -290.0) * CFrame.Angles(0, 0, math.rad(90)),
+			colNeonViolet,
+			Enum.Material.Neon,
+			false,
+			0.22
+		)
+		miniSaucer.Shape = Enum.PartType.Cylinder
+		spaceshipHoloSpinner = holoSpinner
+
+		-- 6 Large Pulsing Emerald-Green 3D Floor Chevron Arrows pointing straight North (-Z) to Escape Pods!
+		local arrowsFolder = Instance.new("Folder")
+		arrowsFolder.Name = "EscapePodFloorArrows"
+		arrowsFolder.Parent = labFolder
+		local arrowZs = { -251.0, -263.5, -276.0, -302.5, -314.0, -325.5 }
+		for aIdx, az in ipairs(arrowZs) do
+			local arrowModel = Instance.new("Model")
+			arrowModel.Name = "SpaceshipFloorArrow_" .. tostring(aIdx)
+			arrowModel.Parent = arrowsFolder
+			local arrowParts: { BasePart } = {}
+
+			local leftWing = makeShipPart(
+				arrowModel,
+				"ChevronWingL",
+				Vector3.new(0.95, 0.22, 4.6),
+				CFrame.new(-1.55, 460.14, az) * CFrame.Angles(0, math.rad(-36), 0),
+				colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.10
+			)
+			local rightWing = makeShipPart(
+				arrowModel,
+				"ChevronWingR",
+				Vector3.new(0.95, 0.22, 4.6),
+				CFrame.new(1.55, 460.14, az) * CFrame.Angles(0, math.rad(36), 0),
+				colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.10
+			)
+			table.insert(arrowParts, leftWing)
+			table.insert(arrowParts, rightWing)
+
+			if navArrowTemplate and navArrowTemplate:IsA("BasePart") then
+				local navClone = navArrowTemplate:Clone()
+				for _, ch in ipairs(navClone:GetChildren()) do
+					if ch:IsA("Decal") or ch:IsA("Texture") or ch:IsA("SurfaceAppearance") then
+						ch:Destroy()
+					end
+				end
+				if navClone:IsA("MeshPart") then
+					navClone.TextureID = ""
+				end
+				navClone.Name = "Prop_NavigationArrow"
+				navClone.Size = Vector3.new(3.6, 0.45, 3.4)
+				navClone.Color = colNeonEmerald
+				navClone.Material = Enum.Material.Neon
+				navClone.Anchored = true
+				navClone.CanCollide = false
+				navClone.CanQuery = false
+				navClone.CanTouch = false
+				navClone.CastShadow = false
+				navClone:SetAttribute("IsUFOBeamFX", true)
+				navClone.CFrame = CFrame.lookAt(Vector3.new(0, 460.26, az - 0.5), Vector3.new(0, 460.26, az - 10.0))
+				navClone.Parent = arrowModel
+				table.insert(arrowParts, navClone)
+			end
+
+			table.insert(spaceshipFloorArrows, {
+				Parts = arrowParts,
+				Index = aIdx,
+			})
+		end
+
+		-- 2 Shootable Hovering Alien Ship Security Drones (`SpaceshipSentryDrone_1..2`) at Z = -275 & Z = -305
+		local dronesFolder = Instance.new("Folder")
+		dronesFolder.Name = "SpaceshipSentryDrones"
+		dronesFolder.Parent = labFolder
+		for dIdx, dz in ipairs({ -275.0, -305.0 }) do
+			local dModel = Instance.new("Model")
+			dModel.Name = "SpaceshipSentryDrone_" .. tostring(dIdx)
+			dModel:SetAttribute("IsUFOBeamFX", true)
+			dModel.Parent = dronesFolder
+
+			local startX = if dIdx == 1 then -16.0 else 16.0
+			local startPos = Vector3.new(startX, 465.2, dz)
+			local rootPart: BasePart
+			if droneTemplate and droneTemplate:IsA("BasePart") then
+				local cloned = droneTemplate:Clone()
+				cloned.Name = "Vex_SecurityDrone"
+				cloned.Size = Vector3.new(4.6, 2.4, 4.6)
+				cloned.Anchored = true
+				cloned.CanCollide = false
+				cloned.CanQuery = true
+				cloned.CanTouch = false
+				cloned.CastShadow = false
+				cloned:SetAttribute("IsUFOBeamFX", true)
+				cloned:SetAttribute("OrigTransparency", cloned.Transparency)
+				cloned.CFrame = CFrame.new(startPos)
+				cloned.Parent = dModel
+				rootPart = cloned
+			else
+				local hull = makeShipPart(
+					dModel,
+					"Vex_SecurityDrone",
+					Vector3.new(1.6, 4.6, 4.6),
+					CFrame.new(startPos) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(40, 48, 66),
+					Enum.Material.Metal,
+					false,
+					0
+				)
+				hull.Shape = Enum.PartType.Cylinder
+				hull.CanQuery = true
+				hull:SetAttribute("OrigTransparency", 0)
+				rootPart = hull
+			end
+			dModel.PrimaryPart = rootPart
+
+			local opticEye = makeShipPart(
+				dModel,
+				"DroneOpticEye",
+				Vector3.new(1.15, 1.15, 1.15),
+				CFrame.new(startPos + Vector3.new(0, -0.1, 2.1)),
+				Color3.fromRGB(255, 42, 62),
+				Enum.Material.Neon,
+				false,
+				0
+			)
+			opticEye.Shape = Enum.PartType.Ball
+			opticEye.CanQuery = true
+			opticEye:SetAttribute("OrigTransparency", 0)
+
+			local eyeLight = Instance.new("PointLight")
+			eyeLight.Color = Color3.fromRGB(255, 52, 68)
+			eyeLight.Brightness = 1.8
+			eyeLight.Range = 14
+			eyeLight.Shadows = false
+			eyeLight.Parent = opticEye
+
+			local hpBB = Instance.new("BillboardGui")
+			hpBB.Name = "DroneHPBillboard"
+			hpBB.Adornee = rootPart
+			hpBB.Size = UDim2.fromScale(4.0, 0.55)
+			hpBB.StudsOffset = Vector3.new(0, 2.4, 0)
+			hpBB.AlwaysOnTop = false
+			hpBB.MaxDistance = 65
+			hpBB.LightInfluence = 0
+			hpBB.Parent = dModel
+
+			local track = Instance.new("Frame")
+			track.Size = UDim2.fromScale(1, 1)
+			track.BackgroundColor3 = Color3.fromRGB(24, 16, 22)
+			track.BackgroundTransparency = 0.15
+			track.BorderSizePixel = 0
+			track.Parent = hpBB
+			Instance.new("UICorner", track).CornerRadius = UDim.new(0.5, 0)
+
+			local fill = Instance.new("Frame")
+			fill.Name = "Fill"
+			fill.Size = UDim2.fromScale(1, 1)
+			fill.BackgroundColor3 = Color3.fromRGB(255, 68, 86)
+			fill.BorderSizePixel = 0
+			fill.Parent = track
+			Instance.new("UICorner", fill).CornerRadius = UDim.new(0.5, 0)
+
+			table.insert(spaceshipDrones, {
+				DroneIndex = dIdx,
+				Model = dModel,
+				RootPart = rootPart,
+				OpticEye = opticEye,
+				BaseZ = dz,
+				PatrolPhase = (dIdx - 1) * math.pi,
+				PatrolDir = if dIdx == 1 then 1 else -1,
+				HP = 2,
+				MaxHP = 2,
+				Alive = true,
+				RespawnRemaining = 0,
+			})
+		end
+
+		-- 2 Collectible / Shootable Alien Contraband Tech Crates (`SpaceshipTechCrate_1..2`)
+		local cratesFolder = Instance.new("Folder")
+		cratesFolder.Name = "SpaceshipTechCrates"
+		cratesFolder.Parent = labFolder
+		local cratePositions = {
+			Vector3.new(-14.0, 461.6, -290.0),
+			Vector3.new(14.0, 461.6, -290.0),
+		}
+		for cIdx, cPos in ipairs(cratePositions) do
+			local cModel = Instance.new("Model")
+			cModel.Name = "SpaceshipTechCrate_" .. tostring(cIdx)
+			cModel:SetAttribute("IsUFOBeamFX", true)
+			cModel.Parent = cratesFolder
+
+			local body = makeShipPart(
+				cModel,
+				"ContrabandCrateBody",
+				Vector3.new(3.6, 3.0, 3.6),
+				CFrame.new(cPos),
+				Color3.fromRGB(42, 34, 64),
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			cModel.PrimaryPart = body
+
+			local glowTrim = makeShipPart(
+				cModel,
+				"ContrabandCrateGlowTrim",
+				Vector3.new(3.82, 0.42, 3.82),
+				CFrame.new(cPos + Vector3.new(0, 0.35, 0)),
+				Color3.fromRGB(255, 214, 68),
+				Enum.Material.Neon,
+				false,
+				0.08
+			)
+
+			local crateBB = Instance.new("BillboardGui")
+			crateBB.Name = "TechCrateLootBadge"
+			crateBB.Adornee = body
+			crateBB.Size = UDim2.fromScale(5.2, 1.2)
+			crateBB.StudsOffset = Vector3.new(0, 2.7, 0)
+			crateBB.AlwaysOnTop = false
+			crateBB.MaxDistance = 55
+			crateBB.LightInfluence = 0
+			crateBB.Parent = body
+
+			local cLbl = Instance.new("TextLabel")
+			cLbl.Size = UDim2.fromScale(1, 1)
+			cLbl.BackgroundTransparency = 1
+			cLbl.Font = Enum.Font.GothamBlack
+			cLbl.Text = "ALIEN LOOT +$450"
+			cLbl.TextColor3 = Color3.fromRGB(255, 226, 82)
+			cLbl.TextStrokeColor3 = Color3.fromRGB(16, 18, 28)
+			cLbl.TextStrokeTransparency = 0.15
+			cLbl.TextScaled = true
+			cLbl.Parent = crateBB
+
+			table.insert(spaceshipCrates, {
+				CrateIndex = cIdx,
+				Model = cModel,
+				CenterPos = cPos,
+				GlowTrim = glowTrim,
+			})
+		end
+
+		-- =====================================================================
+		-- ZONE 3 (NORTH ESCAPE AIRLOCK BAY, Z = -342): 3 SCULPTED 3D ESCAPE PODS
+		-- & 16x12 INSTANT WALK-IN SKY-DROP LAUNCH PAD AT (0, 460.15, -338)
+		-- =====================================================================
+		local podBayFolder = Instance.new("Folder")
+		podBayFolder.Name = "EscapePodAirlockBay"
+		podBayFolder.Parent = ship
+
+		for pIdx, podX in ipairs({ -18.0, 0.0, 18.0 }) do
+			local podModel = Instance.new("Model")
+			podModel.Name = "EscapePod_" .. tostring(pIdx)
+			podModel.Parent = podBayFolder
+			local podBase = Vector3.new(podX, 460.0, -348.5)
+
+			-- Cylindrical metallic escape pod hull
+			local podHull = makeShipPart(
+				podModel,
+				"EscapePodCylindricalHull",
+				Vector3.new(8.6, 6.4, 6.4),
+				CFrame.new(podBase + Vector3.new(0, 5.2, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(218, 230, 244),
+				Enum.Material.Metal,
+				true,
+				0
+			)
+			podHull.Shape = Enum.PartType.Cylinder
+
+			-- Domed cyan glass canopy
+			local canopy = makeShipPart(
+				podModel,
+				"EscapePodGlassCanopy",
+				Vector3.new(5.2, 5.6, 3.8),
+				CFrame.new(podBase + Vector3.new(0, 5.8, 2.2)),
+				colNeonCyan,
+				Enum.Material.Glass,
+				false,
+				0.32
+			)
+			canopy.Shape = Enum.PartType.Ball
+
+			-- Thruster nozzle & glowing plasma core
+			local nozzle = makeShipPart(
+				podModel,
+				"EscapePodThrusterNozzle",
+				Vector3.new(1.4, 4.6, 4.6),
+				CFrame.new(podBase + Vector3.new(0, 0.8, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colTitanium,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+			nozzle.Shape = Enum.PartType.Cylinder
+
+			local thrusterGlow = makeShipPart(
+				podModel,
+				"EscapePodThrusterCore",
+				Vector3.new(0.45, 3.6, 3.6),
+				CFrame.new(podBase + Vector3.new(0, 0.35, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonCyan,
+				Enum.Material.Neon,
+				false,
+				0.08
+			)
+			thrusterGlow.Shape = Enum.PartType.Cylinder
+
+			-- Hydraulic launch clamps on left & right
+			for _, cSign in ipairs({ -1, 1 }) do
+				makeShipPart(
+					podModel,
+					if cSign < 0 then "HydraulicLaunchClampL" else "HydraulicLaunchClampR",
+					Vector3.new(1.2, 6.8, 1.8),
+					CFrame.new(podBase + Vector3.new(cSign * 3.8, 3.4, 0)) * CFrame.Angles(0, 0, -cSign * math.rad(12)),
+					colObsidian,
+					Enum.Material.Metal,
+					true,
+					0
+				)
+			end
+		end
+
+		-- Wide 16 x 12 Glowing Emerald-Cyan `EscapePodLaunchPad` at (0, 460.15, -338)
+		makeShipPart(
+			podBayFolder,
+			"EscapePodLaunchApron",
+			Vector3.new(17.6, 0.20, 13.6),
+			CFrame.new(0, 460.08, -338.0),
+			colTitanium,
+			Enum.Material.Metal,
+			false,
+			0
+		)
+
+		local launchPad = makeShipPart(
+			podBayFolder,
+			"EscapePodLaunchPad",
+			Vector3.new(16.0, 0.30, 12.0),
+			CFrame.new(SPACESHIP_LAUNCH_PAD_POS),
+			Color3.fromRGB(58, 252, 188),
+			Enum.Material.Neon,
+			false,
+			0.10
+		)
+
+		local beaconCol = makeShipPart(
+			podBayFolder,
+			"EscapePodVerticalLightBeacon",
+			Vector3.new(22.0, 10.5, 10.5),
+			CFrame.new(0, 471.2, -338.0) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(72, 252, 204),
+			Enum.Material.ForceField,
+			false,
+			0.62
+		)
+		beaconCol.Shape = Enum.PartType.Cylinder
+
+		local launchLight = Instance.new("PointLight")
+		launchLight.Color = Color3.fromRGB(72, 255, 198)
+		launchLight.Brightness = 2.8
+		launchLight.Range = 32
+		launchLight.Shadows = false
+		launchLight.Parent = launchPad
+
+		-- Overhead High-Contrast 3D Sign: "ESCAPE POD - STEP IN TO DROP TO CITY"
+		local signBoard = makeShipPart(
+			podBayFolder,
+			"EscapePodOverheadSignBoard",
+			Vector3.new(24.0, 3.8, 0.8),
+			CFrame.new(0, 473.6, -338.0),
+			Color3.fromRGB(14, 24, 28),
+			Enum.Material.Metal,
+			false,
+			0
+		)
+
+		local sGui = Instance.new("SurfaceGui")
+		sGui.Name = "EscapePodOverheadSignGui"
+		sGui.Face = Enum.NormalId.Back
+		sGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sGui.PixelsPerStud = 36
+		sGui.LightInfluence = 0
+		sGui.Parent = signBoard
+
+		local signBg = Instance.new("Frame")
+		signBg.Size = UDim2.fromScale(1, 1)
+		signBg.BackgroundColor3 = Color3.fromRGB(12, 28, 30)
+		signBg.BorderSizePixel = 0
+		signBg.Parent = sGui
+		local signStroke = Instance.new("UIStroke")
+		signStroke.Color = colNeonEmerald
+		signStroke.Thickness = 6
+		signStroke.Parent = signBg
+
+		local signLbl = Instance.new("TextLabel")
+		signLbl.Size = UDim2.new(1, -24, 1, -12)
+		signLbl.Position = UDim2.fromOffset(12, 6)
+		signLbl.BackgroundTransparency = 1
+		signLbl.Font = Enum.Font.GothamBlack
+		signLbl.Text = "ESCAPE POD - STEP IN TO DROP TO CITY"
+		signLbl.TextColor3 = Color3.fromRGB(96, 255, 192)
+		signLbl.TextScaled = true
+		signLbl.Parent = signBg
+
+		local signBB = Instance.new("BillboardGui")
+		signBB.Name = "EscapePodBeaconBillboard"
+		signBB.Adornee = signBoard
+		signBB.Size = UDim2.fromScale(18.0, 3.0)
+		signBB.StudsOffset = Vector3.new(0, 0.2, 0)
+		signBB.AlwaysOnTop = false
+		signBB.MaxDistance = 135
+		signBB.LightInfluence = 0
+		signBB.Parent = signBoard
+
+		local bbSignLbl = Instance.new("TextLabel")
+		bbSignLbl.Size = UDim2.fromScale(1, 1)
+		bbSignLbl.BackgroundTransparency = 1
+		bbSignLbl.Font = Enum.Font.GothamBlack
+		bbSignLbl.Text = "ESCAPE POD - STEP IN TO DROP TO CITY"
+		bbSignLbl.TextColor3 = Color3.fromRGB(96, 255, 192)
+		bbSignLbl.TextStrokeColor3 = Color3.fromRGB(12, 18, 26)
+		bbSignLbl.TextStrokeTransparency = 0.1
+		bbSignLbl.TextScaled = true
+		bbSignLbl.Parent = signBB
+
+		local launchPrompt = Instance.new("ProximityPrompt")
+		launchPrompt.Name = "EscapePodLaunchPrompt"
+		launchPrompt.ActionText = "LAUNCH ESCAPE POD"
+		launchPrompt.ObjectText = "ESCAPE POD AIRLOCK"
+		launchPrompt.HoldDuration = 0
+		launchPrompt.MaxActivationDistance = 16
+		launchPrompt.RequiresLineOfSight = false
+		launchPrompt.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
+		launchPrompt.Parent = launchPad
+		launchPrompt.Triggered:Connect(function(trigPlr: Player)
+			if trigPlr and trigPlr.Parent then
+				launchPlayerEscapePodBackToCity(trigPlr)
+			end
+		end)
+
+		ship:SetAttribute("OriginPosition", SPACESHIP_ORIGIN)
+		ship.Parent = Workspace
+		spaceshipInteriorModel = ship
+		return ship
+	end
+
+	-- Build deterministically at server startup so Workspace.AlienMothershipInterior is always ready!
+	ensureAlienMothershipInterior()
+
+	abductPlayerIntoAlienSpaceship = function(plr: Player, originStreetPos: Vector3?, sourceKind: string?)
+		if typeof(plr) ~= "Instance" or not plr:IsA("Player") or not plr.Parent then
+			return
+		end
+		if plr:GetAttribute("InCommandLobby") == true then
+			return
+		end
+		local char = plr.Character
+		local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if not char or not hum or hum.Health <= 0 or not hrp then
+			return
+		end
+
+		ensureAlienMothershipInterior()
+		cleanupPlayerUFOAbduction(plr, nil)
+		cleanupMassivePlayerAbduction(plr, nil, nil, nil)
+		cleanupPlayerSpaceshipSession(plr, false)
+
+		-- Pick an available holding cell 1..4
+		local occupied: { [number]: boolean } = {}
+		for otherPlr, otherSess in pairs(activeSpaceshipSessions) do
+			if otherPlr ~= plr and otherSess.Stage == "CELL" then
+				occupied[otherSess.CellIndex] = true
+			end
+		end
+		local chosenSlot = 1
+		local foundFree = false
+		for tryIdx = 1, 4 do
+			local cand = ((nextHoldingCellRoundRobin + tryIdx - 1) % 4) + 1
+			if not occupied[cand] then
+				chosenSlot = cand
+				foundFree = true
+				break
+			end
+		end
+		if not foundFree then
+			chosenSlot = (nextHoldingCellRoundRobin % 4) + 1
+		end
+		nextHoldingCellRoundRobin = chosenSlot
+
+		resetSpaceshipHoldingCell(chosenSlot)
+
+		local safeOrigin = if typeof(originStreetPos) == "Vector3"
+				and originStreetPos.X == originStreetPos.X
+				and math.abs(originStreetPos.X) < 5000
+			then Vector3.new(originStreetPos.X, math.clamp(originStreetPos.Y, 0.5, 45.0), originStreetPos.Z)
+			else Vector3.new(24.0, 3.2, -258.0)
+
+		local sess: SpaceshipEscapeSession = {
+			Player = plr,
+			CellIndex = chosenSlot,
+			OriginStreetPos = safeOrigin,
+			SourceKind = tostring(sourceKind or "ScoutSaucer"),
+			Stage = "CELL",
+			OverloadPadDwell = 0,
+			ClaimedCrates = {},
+			DropElapsed = 0,
+			DropDuration = SPACESHIP_DROP_DURATION_SEC,
+			DropStartPos = Vector3.zero,
+			DropTargetPos = Vector3.zero,
+			DropCapsule = nil,
+			CharRemovingConn = nil,
+			DiedConn = nil,
+			LobbyConn = nil,
+		}
+
+		sess.CharRemovingConn = plr.CharacterRemoving:Connect(function(remChar: Model)
+			if remChar == char then
+				cleanupPlayerSpaceshipSession(plr, true)
+			end
+		end)
+		sess.DiedConn = hum.Died:Connect(function()
+			cleanupPlayerSpaceshipSession(plr, true)
+		end)
+		sess.LobbyConn = plr:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
+			if plr:GetAttribute("InCommandLobby") == true then
+				cleanupPlayerSpaceshipSession(plr, true)
+			end
+		end)
+		activeSpaceshipSessions[plr] = sess
+
+		plr:SetAttribute("BeingAbductedByUFO", false)
+		plr:SetAttribute("AbductedByMassiveUFO", false)
+		plr:SetAttribute("InsideAlienSpaceship", true)
+		plr:SetAttribute("SpaceshipEscapeStage", "CELL")
+		plr:SetAttribute("SpaceshipCellIndex", chosenSlot)
+
+		local cellX = SPACESHIP_CELL_X[chosenSlot] or -27.0
+		local cellSpawnPos = Vector3.new(cellX, 463.2, -234.5)
+
+		hum.Sit = false
+		hum.PlatformStand = false
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		char:PivotTo(CFrame.lookAt(cellSpawnPos, Vector3.new(cellX, 463.2, -290.0)))
+
+		local arrivalFX = makeFxCarrier(cellSpawnPos, 0.7)
+		flashLight(arrivalFX, Color3.fromRGB(168, 108, 255), 3.2, 18, 0.25)
+		playSmashSound(arrivalFX, "rbxasset://sounds/electronicpingshort.wav", 1.15, 0.30, 0)
+
+		NotificationRemote:FireClient(plr, {
+			Title = "ABDUCTED INTO ALIEN MOTHERSHIP!",
+			Message = "SHOOT OR TAP THE RED CELL CORE TO ESCAPE!",
+			Text = "SHOOT OR TAP THE RED CELL CORE TO ESCAPE!",
+			Category = "Danger",
+			Color = Color3.fromRGB(255, 78, 112),
+			Duration = 4.0,
+		})
+	end
+
+	-- Cross-script BindableEvent bridge (works identically in Roblox Studio AND headless Luau tests!)
+	AbductPlayerIntoSpaceshipBindable.Event:Connect(function(plrArg: any, originPosArg: any, sourceKindArg: any)
+		if typeof(plrArg) == "Instance" and plrArg:IsA("Player") then
+			local originVec: Vector3? = if typeof(originPosArg) == "Vector3" then originPosArg else nil
+			local srcStr: string? = if type(sourceKindArg) == "string" then sourceKindArg else nil
+			abductPlayerIntoAlienSpaceship(plrArg, originVec, srcStr)
+		end
+	end)
+	pcall(function()
+		(_G :: any).WODAbductPlayerIntoSpaceship = abductPlayerIntoAlienSpaceship
+	end)
+	pcall(function()
+		(shared :: any).WODAbductPlayerIntoSpaceship = abductPlayerIntoAlienSpaceship
+	end)
+
+	local function segmentDistanceToPoint(pt: Vector3, segA: Vector3, segB: Vector3): number
+		local ab = segB - segA
+		local lenSq = ab:Dot(ab)
+		if lenSq <= 0.0001 then
+			return (pt - segA).Magnitude
+		end
+		local t = math.clamp((pt - segA):Dot(ab) / lenSq, 0, 1)
+		return (pt - (segA + ab * t)).Magnitude
+	end
+
+	tryHandleSpaceshipInteriorWeaponShot = function(
+		player: Player,
+		weaponId: string,
+		origin: Vector3,
+		aimDir: Vector3,
+		maxRange: number,
+		aimHint: Vector3?,
+		optionalTargetModel: any
+	): boolean
+		if player:GetAttribute("InsideAlienSpaceship") ~= true then
+			return false
+		end
+		local now = os.clock()
+		local prevShot = lastSpaceshipWeaponShotAt[player.UserId] or 0
+		if (now - prevShot) < 0.045 then
+			return true
+		end
+		lastSpaceshipWeaponShotAt[player.UserId] = now
+
+		local segEnd = origin + aimDir * math.max(45.0, maxRange)
+		local sess = activeSpaceshipSessions[player]
+		local mySlot = if sess then sess.CellIndex else (tonumber(player:GetAttribute("SpaceshipCellIndex")) or 0)
+
+		-- 1) Check Cracked Cell Power Cores (`CellPowerCore_<slot>`) -> 1-shot instant shatter within 5.5 studs!
+		for pass = 1, 2 do
+			for _, cell in ipairs(spaceshipCells) do
+				local checkThisPass = if pass == 1 then (cell.SlotIndex == mySlot) else (cell.SlotIndex ~= mySlot)
+				if checkThisPass and not cell.IsUnlocked and cell.CorePart and cell.CorePart.Parent then
+					local corePos = cell.CorePart.Position
+					local hitCore = false
+					if typeof(optionalTargetModel) == "Instance"
+						and (optionalTargetModel == cell.CorePart or optionalTargetModel:IsDescendantOf(cell.CellModel))
+					then
+						hitCore = true
+					elseif aimHint and (aimHint - corePos).Magnitude <= 5.5 then
+						hitCore = true
+					elseif segmentDistanceToPoint(corePos, origin, segEnd) <= 5.5 then
+						hitCore = true
+					elseif cell.SlotIndex == mySlot and (corePos - origin).Magnitude <= 22.0 then
+						local toCore = (corePos - origin)
+						if toCore.Magnitude > 0.1 and aimDir:Dot(toCore.Unit) >= 0.78 then
+							hitCore = true
+						end
+					end
+
+					if hitCore then
+						unlockSpaceshipCellForPlayer(player, cell.SlotIndex)
+						WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, corePos, true, 120, true)
+						return true
+					end
+				end
+			end
+		end
+
+		-- 2) Check Hovering Alien Ship Security Drones (`SpaceshipSentryDrone_1..2`) -> 2 shots destroys -> +$350 & +2 AlienCores!
+		local bestDrone: SpaceshipSentryDroneRig? = nil
+		local bestDroneDist = math.huge
+		for _, drone in ipairs(spaceshipDrones) do
+			if drone.Alive and drone.RootPart and drone.RootPart.Parent then
+				local dPos = drone.RootPart.Position
+				local hitDrone = false
+				if typeof(optionalTargetModel) == "Instance"
+					and (optionalTargetModel == drone.Model or optionalTargetModel:IsDescendantOf(drone.Model))
+				then
+					hitDrone = true
+				elseif aimHint and (aimHint - dPos).Magnitude <= 5.5 then
+					hitDrone = true
+				elseif segmentDistanceToPoint(dPos, origin, segEnd) <= 5.5 then
+					hitDrone = true
+				end
+				if hitDrone then
+					local d = (dPos - origin).Magnitude
+					if d < bestDroneDist then
+						bestDroneDist = d
+						bestDrone = drone
+					end
+				end
+			end
+		end
+		if bestDrone then
+			local hitPos = bestDrone.RootPart.Position
+			damageSpaceshipSentryDrone(player, bestDrone)
+			WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, hitPos, true, 65, true)
+			return true
+		end
+
+		-- 3) Check Alien Contraband Tech Crates (`SpaceshipTechCrate_1..2`) -> shooting pops +$450 & +3 AlienCores!
+		if sess then
+			for _, crate in ipairs(spaceshipCrates) do
+				if not sess.ClaimedCrates[crate.CrateIndex] then
+					local cPos = crate.CenterPos
+					local hitCrate = false
+					if typeof(optionalTargetModel) == "Instance"
+						and (optionalTargetModel == crate.Model or optionalTargetModel:IsDescendantOf(crate.Model))
+					then
+						hitCrate = true
+					elseif aimHint and (aimHint - cPos).Magnitude <= 5.2 then
+						hitCrate = true
+					elseif segmentDistanceToPoint(cPos, origin, segEnd) <= 5.2 then
+						hitCrate = true
+					end
+					if hitCrate then
+						claimSpaceshipTechCrateForPlayer(player, crate.CrateIndex)
+						WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, cPos, true, 90, false)
+						return true
+					end
+				end
+			end
+		end
+
+		local fallbackEnd = if aimHint then aimHint else (origin + aimDir * math.min(maxRange, 95.0))
+		WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, fallbackEnd, false, 0, false)
+		return true
+	end
+
+	local function stepAlienSpaceshipInteriorHeartbeat(dt: number, _now: number)
+		spaceshipHoloClock += dt
+
+		-- Animate central Leo's City hologram, pulsing green floor arrows, and patrolling sentry drones
+		local anyPlayerInside = (next(activeSpaceshipSessions) ~= nil)
+		if not anyPlayerInside then
+			for _, p in ipairs(Players:GetPlayers()) do
+				if p:GetAttribute("InsideAlienSpaceship") == true then
+					anyPlayerInside = true
+					break
+				end
+			end
+		end
+
+		for _, drone in ipairs(spaceshipDrones) do
+			if not drone.Alive then
+				drone.RespawnRemaining -= dt
+				if drone.RespawnRemaining <= 0 then
+					drone.Alive = true
+					drone.HP = drone.MaxHP
+					local bb = drone.Model:FindFirstChild("DroneHPBillboard")
+					if bb and bb:IsA("BillboardGui") then
+						local fill = bb:FindFirstChild("Fill", true)
+						if fill and fill:IsA("Frame") then
+							fill.Size = UDim2.fromScale(1, 1)
+						end
+					end
+					setDroneVisualVisible(drone, true)
+				end
+			elseif anyPlayerInside and drone.RootPart and drone.RootPart.Parent then
+				drone.PatrolPhase += dt * 1.15
+				local px = math.sin(drone.PatrolPhase) * 26.0
+				local py = 465.2 + math.sin(drone.PatrolPhase * 2.4) * 0.55
+				local velX = math.cos(drone.PatrolPhase)
+				local faceTarget = Vector3.new(px + (if velX >= 0 then 4.0 else -4.0), py, drone.BaseZ + 2.2)
+				local dPos = Vector3.new(px, py, drone.BaseZ)
+				drone.RootPart.CFrame = CFrame.lookAt(dPos, faceTarget)
+				if drone.OpticEye and drone.OpticEye.Parent then
+					local fwd = (faceTarget - dPos).Unit
+					drone.OpticEye.CFrame = CFrame.new(dPos + fwd * 2.25)
+				end
+			end
+		end
+
+		if anyPlayerInside then
+			if spaceshipHoloSpinner and spaceshipHoloSpinner.PrimaryPart then
+				spaceshipHoloSpinner:PivotTo(
+					CFrame.new(0, 463.2, -290.0)
+						* CFrame.Angles(0, spaceshipHoloClock * 0.65, math.rad(90))
+				)
+			end
+			for _, arrow in ipairs(spaceshipFloorArrows) do
+				local wave = 0.5 + 0.5 * math.sin(spaceshipHoloClock * 5.2 - arrow.Index * 0.85)
+				local tr = 0.04 + (1.0 - wave) * 0.36
+				for _, part in ipairs(arrow.Parts) do
+					if part.Parent then
+						part.Transparency = tr
+					end
+				end
+			end
+		end
+
+		-- Step active abducted players inside Workspace.AlienMothershipInterior & dropping escape pods!
+		for plr, sess in pairs(activeSpaceshipSessions) do
+			if not plr.Parent or plr:GetAttribute("InCommandLobby") == true then
+				cleanupPlayerSpaceshipSession(plr, true)
+				continue
+			end
+			local char = plr.Character
+			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+			if not char or not hum or hum.Health <= 0 or not hrp then
+				cleanupPlayerSpaceshipSession(plr, true)
+				continue
+			end
+
+			if sess.Stage == "DROPPING" then
+				sess.DropElapsed += dt
+				local alpha = math.clamp(sess.DropElapsed / math.max(0.2, sess.DropDuration), 0, 1)
+				local smoothA = alpha * alpha * (3.0 - 2.0 * alpha)
+				local curDropPos = sess.DropStartPos:Lerp(sess.DropTargetPos, smoothA)
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				char:PivotTo(CFrame.lookAt(curDropPos, curDropPos + Vector3.new(0, 0, 1)))
+				if sess.DropCapsule and sess.DropCapsule.PrimaryPart then
+					sess.DropCapsule:PivotTo(CFrame.new(curDropPos))
+				end
+				if alpha >= 1.0 then
+					completePlayerEscapePodTouchdown(plr, sess)
+				end
+				continue
+			end
+
+			local pPos = hrp.Position
+			-- Void-proof safety snap if player ever dips below Y = 448 or outside hull bounds while inside spaceship!
+			if pPos.Y < 448.0 or math.abs(pPos.X) > 48.0 or pPos.Z < -364.0 or pPos.Z > -218.0 then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+				if sess.Stage == "CELL" then
+					local cx = SPACESHIP_CELL_X[sess.CellIndex] or -27.0
+					char:PivotTo(CFrame.lookAt(Vector3.new(cx, 463.2, -234.5), Vector3.new(cx, 463.2, -290.0)))
+				else
+					char:PivotTo(CFrame.lookAt(SPACESHIP_CORRIDOR_SAFE_SNAP, SPACESHIP_CORRIDOR_SAFE_SNAP + Vector3.new(0, 0, -10)))
+				end
+				pPos = hrp.Position
+			end
+
+			-- Kid-Proof Method #3: Stepping onto glowing red CellEmergencyOverloadPad (distXZ <= 3.2 for 0.35s) breaks cell open!
+			if sess.Stage == "CELL" then
+				local cell = spaceshipCells[sess.CellIndex]
+				if cell and not cell.IsUnlocked then
+					local padPos = cell.OverloadPad.Position
+					local dx = pPos.X - padPos.X
+					local dz = pPos.Z - padPos.Z
+					local distXZ = math.sqrt(dx * dx + dz * dz)
+					if distXZ <= 3.2 then
+						sess.OverloadPadDwell += dt
+						if sess.OverloadPadDwell >= 0.35 then
+							unlockSpaceshipCellForPlayer(plr, sess.CellIndex)
+						end
+					else
+						sess.OverloadPadDwell = math.max(0, sess.OverloadPadDwell - dt * 1.5)
+					end
+				else
+					sess.Stage = "CORRIDOR"
+					plr:SetAttribute("SpaceshipEscapeStage", "CORRIDOR")
+				end
+			end
+
+			-- Collectible Alien Contraband Tech Crates (walk within 4.5 studs!)
+			for _, crate in ipairs(spaceshipCrates) do
+				if not sess.ClaimedCrates[crate.CrateIndex] then
+					if (pPos - crate.CenterPos).Magnitude <= 4.5 then
+						claimSpaceshipTechCrateForPlayer(plr, crate.CrateIndex)
+					end
+				end
+			end
+
+			-- Instant Walk-In Escape Pod Launch Pad at (0, 460.15, -338) within |dx| <= 8.5, |dz| <= 6.5!
+			if math.abs(pPos.X - SPACESHIP_LAUNCH_PAD_POS.X) <= 8.5
+				and math.abs(pPos.Z - SPACESHIP_LAUNCH_PAD_POS.Z) <= 6.5
+				and math.abs(pPos.Y - (SPACESHIP_LAUNCH_PAD_POS.Y + 3.0)) <= 7.5
+			then
+				launchPlayerEscapePodBackToCity(plr)
+			end
+		end
+	end
+
+	RunService.Heartbeat:Connect(function(rawDt: number)
+		stepAlienSpaceshipInteriorHeartbeat(math.min(rawDt, 0.1), os.clock())
+	end)
 end
 
 RunService.Heartbeat:Connect(function(rawDt: number)
@@ -10262,7 +12492,9 @@ end)
 		local baseInterval = tonumber(weaponCfg.FireInterval) or 0.24
 		local minInterval = math.max(0.028, ((baseInterval * reloadMult) / fireRateMult) * 0.80)
 		local prevAt = lastDestructionWeaponFireAt[player.UserId] or 0
-		if (now - prevAt) < minInterval then
+		local prevAt = lastDestructionWeaponFireAt[player.UserId] or 0
+		local isInsideSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+		if not isInsideSpaceship and (now - prevAt) < minInterval then
 			return
 		end
 		lastDestructionWeaponFireAt[player.UserId] = now
@@ -10289,6 +12521,18 @@ end)
 			end
 		end
 		aimDir = if aimDir.Magnitude > 0.05 then aimDir.Unit else Vector3.new(0, 0, -1)
+
+		if isInsideSpaceship and tryHandleSpaceshipInteriorWeaponShot(
+			player,
+			weaponId,
+			origin,
+			aimDir,
+			maxRange,
+			aimHint,
+			optionalTargetModel
+		) then
+			return
+		end
 
 		local filterList: { Instance } = {}
 		if char then

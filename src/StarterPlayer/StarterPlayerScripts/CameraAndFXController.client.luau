@@ -1064,16 +1064,30 @@ Workspace:GetAttributeChangedSignal("MonsterStompTremorClock"):Connect(function(
 end)
 
 local WEAPON_RECOIL_KICK_STUDS: { [string]: number } = {
-	StarterBlaster = 0.05,
+	StarterBlaster = 0.045,
+	DualShockPistols = 0.05,
 	PulseRifle = 0.05,
-	LaserMinigun = 0.045,
+	ScatterShotgun = 0.20,
+	EMPStunCarbine = 0.055,
+	BurstMarksmanAR = 0.075,
 	CryoBeam = 0.055,
+	AcidBioRifle = 0.08,
+	CryoFreezeCannon = 0.16,
+	HeavyPlasmaCannon = 0.21,
+	PlasmaDiscThrower = 0.14,
+	NapalmFlamer = 0.075,
 	TeslaCaster = 0.11,
-	ScatterShotgun = 0.22,
-	HeavyPlasmaCannon = 0.22,
-	QuantumRailgun = 0.22,
-	NovaLauncher = 0.24,
-	OmegaDisruptor = 0.22,
+	ClusterMortarLauncher = 0.20,
+	LaserMinigun = 0.042,
+	RocketPodLauncher = 0.22,
+	QuantumRailgun = 0.21,
+	ThermalBeamLance = 0.13,
+	SniperGaussRifle = 0.22,
+	NovaLauncher = 0.23,
+	VoidSingularityRifle = 0.19,
+	SolarAnnihilator = 0.21,
+	OmegaDisruptor = 0.21,
+	OrbitalStrikeDesignator = 0.16,
 }
 
 local function addDirectionalCameraKick(
@@ -1861,6 +1875,7 @@ local function applyShooterLookDelta(deltaX: number, deltaY: number)
 	local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
 	local isAds = (player:GetAttribute("IsAimingDownSights") == true)
 	local adsScale = if isAds then 0.72 else 1.0
+	local maxUpPitch = if player:GetAttribute("BeingAbductedByUFO") == true then math.rad(87) else math.rad(82)
 	shooterYaw -= deltaX * 0.0042 * sens * adsScale
 	if shooterYaw > math.pi or shooterYaw < -math.pi then
 		shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
@@ -1868,7 +1883,7 @@ local function applyShooterLookDelta(deltaX: number, deltaY: number)
 	shooterPitch = math.clamp(
 		shooterPitch - deltaY * 0.0036 * sens * adsScale,
 		math.rad(-82),
-		math.rad(82)
+		maxUpPitch
 	)
 	hasShooterAngles = true
 	;(shared :: any).WODLocalShooterYaw = shooterYaw
@@ -2118,6 +2133,38 @@ local hasSmoothOtsCam = false
 local scriptOwnsCameraType = false
 local shooterAutoRotateHum: Humanoid? = nil
 
+-- UFO Tractor-Beam Ascent & Sealed Alien Spaceship Interior Camera State
+local INDOOR_SPACESHIP_MAX_ZOOM = 14.0
+local currentTractorBeamFovSwell = 0.0
+local currentEscapeDropFovSwell = 0.0
+local savedUserMaxZoomDistance = if player.CameraMaxZoomDistance > (INDOOR_SPACESHIP_MAX_ZOOM + 0.5)
+	then player.CameraMaxZoomDistance
+	else 128.0
+local spaceshipZoomClampActive = false
+local lastPublishedEffectiveFps: boolean? = nil
+
+local function syncIndoorSpaceshipZoomBounds(insideSpaceshipNow: boolean)
+	if insideSpaceshipNow then
+		if not spaceshipZoomClampActive then
+			if player.CameraMaxZoomDistance > (INDOOR_SPACESHIP_MAX_ZOOM + 0.5) then
+				savedUserMaxZoomDistance = player.CameraMaxZoomDistance
+			end
+			spaceshipZoomClampActive = true
+		end
+		if player.CameraMaxZoomDistance > INDOOR_SPACESHIP_MAX_ZOOM then
+			player.CameraMaxZoomDistance = INDOOR_SPACESHIP_MAX_ZOOM
+		end
+	elseif spaceshipZoomClampActive then
+		spaceshipZoomClampActive = false
+		player.CameraMaxZoomDistance = savedUserMaxZoomDistance
+	end
+end
+
+syncIndoorSpaceshipZoomBounds(player:GetAttribute("InsideAlienSpaceship") == true)
+player:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(function()
+	syncIndoorSpaceshipZoomBounds(player:GetAttribute("InsideAlienSpaceship") == true)
+end)
+
 -- Cached LocalPlayer.Character BaseParts for instant First-Person LocalTransparencyModifier = 1 / 0
 local trackedCharModel: Model? = nil
 local trackedCharParts: { BasePart } = {}
@@ -2219,6 +2266,10 @@ local function castThirdPersonCameraWallPullback(pivotPos: Vector3, desiredPos: 
 	if char then
 		table.insert(filterList, char)
 	end
+	local curCam = Workspace.CurrentCamera
+	if curCam then
+		table.insert(filterList, curCam)
+	end
 	for _, folderName in ipairs({ "WODClientDebris", "WODWeaponVFX", "WODClientMagnetCoins", "WoDDebris", "WODFloatingPopups" }) do
 		local f = Workspace:FindFirstChild(folderName)
 		if f then
@@ -2314,7 +2365,7 @@ local function resolveSeatedVehicleRoot(char: Model?, humanoid: Humanoid?, fallb
 	return fallbackRoot, nil
 end
 
--- Single-pass Anti-Occlusion: NEVER fades the player's own `vehicleModel`!
+-- Single-pass Anti-Occlusion: NEVER fades the player's own `vehicleModel` or 1st-person viewmodel!
 local function runCameraAntiOcclusionPass(camPos: Vector3, vehicleRoot: BasePart?, vehicleModel: Model?, char: Model?)
 	local filter: { Instance } = {}
 	if vehicleModel then
@@ -2323,11 +2374,18 @@ local function runCameraAntiOcclusionPass(camPos: Vector3, vehicleRoot: BasePart
 	if char then
 		table.insert(filter, char)
 	end
+	local curCam = Workspace.CurrentCamera
+	if curCam then
+		table.insert(filter, curCam)
+	end
 	cameraOverlapParams.FilterDescendantsInstances = filter
 
 	local newOccluded: { [BasePart]: boolean } = {}
 	local function markPartOccluded(part: BasePart)
 		if isGroundOrRoadPart(part) then
+			return
+		end
+		if curCam and part:IsDescendantOf(curCam) then
 			return
 		end
 		if vehicleModel and part:IsDescendantOf(vehicleModel) then
@@ -2403,6 +2461,14 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 
 	local camMode = tostring(player:GetAttribute("WODCameraMode") or "Chase")
 	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
+	local beingAbductedByUFO = (player:GetAttribute("BeingAbductedByUFO") == true)
+	local insideAlienSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+	local escapeStage = tostring(player:GetAttribute("SpaceshipEscapeStage") or "")
+	local isEscapePodDropping = (escapeStage == "DROPPING")
+
+	-- Gently clamp CameraMaxZoomDistance to 14 studs inside the 24-stud-tall Alien Spaceship & restore immediately on exit
+	syncIndoorSpaceshipZoomBounds(insideAlienSpaceship)
+
 	local onFootCamMode = if (inCommandLobby and not isSeatedInVehicle)
 		then "ThirdPerson"
 		else normalizeOnFootCamMode(player:GetAttribute("OnFootCameraMode"))
@@ -2432,6 +2498,23 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	local evadeLerpRate = if targetEvadeBoost > currentEvadeFovBoost then 24.0 else 11.5
 	currentEvadeFovBoost += (targetEvadeBoost - currentEvadeFovBoost) * math.min(1, dt * evadeLerpRate)
 
+	-- Smooth, non-nauseating +6 deg tractor-beam FOV swell while ascending into the UFO / Alien Mothership airlock
+	local targetTractorSwell = if beingAbductedByUFO then 6.0 else 0.0
+	local tractorSwellRate = if beingAbductedByUFO then 3.2 else 5.8
+	currentTractorBeamFovSwell += (targetTractorSwell - currentTractorBeamFovSwell) * (1 - math.exp(-tractorSwellRate * dt))
+	if math.abs(currentTractorBeamFovSwell) < 0.01 then
+		currentTractorBeamFovSwell = 0.0
+	end
+
+	-- Smooth +4 deg escape-pod atmospheric drop swell during SpaceshipEscapeStage == "DROPPING"
+	local targetDropSwell = if isEscapePodDropping then 4.0 else 0.0
+	local dropSwellRate = if isEscapePodDropping then 3.6 else 6.0
+	currentEscapeDropFovSwell += (targetDropSwell - currentEscapeDropFovSwell) * (1 - math.exp(-dropSwellRate * dt))
+	if math.abs(currentEscapeDropFovSwell) < 0.01 then
+		currentEscapeDropFovSwell = 0.0
+	end
+	local ascentAndDropFovSwell = currentTractorBeamFovSwell + currentEscapeDropFovSwell
+
 	local targetFov = 75
 	if punchActive then
 		targetFov = KILL_PUNCH_FOV
@@ -2439,20 +2522,20 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		targetFov = 76
 	elseif isSeatedInVehicle then
 		if camMode == "Hood" then
-			targetFov = 72 + math.clamp((speedMph / 130) * 5, 0, 5) + (if isBoosting then 8 else 0)
+			targetFov = 72 + math.clamp((speedMph / 130) * 5, 0, 5) + (if isBoosting then 8 else 0) + ascentAndDropFovSwell
 		elseif camMode == "Wide" then
-			targetFov = 78 + math.clamp((speedMph / 130) * 10, 0, 10) + (if isBoosting then 10 else 0)
+			targetFov = 78 + math.clamp((speedMph / 130) * 10, 0, 10) + (if isBoosting then 10 else 0) + ascentAndDropFovSwell
 		else
-			targetFov = 70 + math.clamp((speedMph / 130) * 12, 0, 12) + (if isBoosting then 12 else 0)
+			targetFov = 70 + math.clamp((speedMph / 130) * 12, 0, 12) + (if isBoosting then 12 else 0) + ascentAndDropFovSwell
 		end
 	else
-		-- On foot: smooth FOV blend (75 base -> 79.5 while IsOnFootSprinting -> 56 in ADS; +3.5 brief burst during IsEvadeDodging)
+		-- On foot: smooth FOV blend (75 base -> 79.5 while IsOnFootSprinting -> 56 in ADS; +6 deg UFO tractor-beam ascent swell)
 		if isAdsOnFoot then
-			targetFov = 56 + currentEvadeFovBoost
+			targetFov = 56 + currentEvadeFovBoost + ascentAndDropFovSwell * 0.75
 		elseif onFootSprinting then
-			targetFov = 79.5 + currentEvadeFovBoost
+			targetFov = 79.5 + currentEvadeFovBoost + ascentAndDropFovSwell
 		else
-			targetFov = 75 + currentEvadeFovBoost
+			targetFov = 75 + currentEvadeFovBoost + ascentAndDropFovSwell
 		end
 	end
 
@@ -2573,6 +2656,7 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 						else
 							local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
 							local adsScale = if isAdsOnFoot then 0.72 else 1.0
+							local maxUpPitch = if beingAbductedByUFO then math.rad(87) else math.rad(82)
 							shooterYaw -= st.Position.X * dt * 2.85 * sens * adsScale
 							if shooterYaw > math.pi or shooterYaw < -math.pi then
 								shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
@@ -2580,7 +2664,7 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 							shooterPitch = math.clamp(
 								shooterPitch + st.Position.Y * dt * 2.15 * sens * adsScale,
 								math.rad(-82),
-								math.rad(82)
+								maxUpPitch
 							)
 							hasShooterAngles = true
 						end
@@ -2599,6 +2683,11 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	end
 
 	local onFootReady = (not isSeatedInVehicle) and (not inHomeMenu) and (root ~= nil) and (humanoid ~= nil)
+	local effectiveFpsNow = onFootReady and (onFootCamMode == "FirstPerson") and (not introCamActive)
+	if lastPublishedEffectiveFps ~= effectiveFpsNow then
+		lastPublishedEffectiveFps = effectiveFpsNow
+		player:SetAttribute("EffectiveFirstPersonActive", effectiveFpsNow)
+	end
 	local wantScriptable = inHomeMenu or (isSeatedInVehicle and vehicleRoot ~= nil) or onFootReady
 	if wantScriptable then
 		if cam.CameraType ~= Enum.CameraType.Scriptable then
@@ -2765,7 +2854,10 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 			end
 
 			smoothOnFootZoom += (onFootThirdPersonZoom - smoothOnFootZoom) * (1 - math.exp(-16.0 * dt))
-			local zoomNow = if isAdsOnFoot then math.min(smoothOnFootZoom, 1.0) else smoothOnFootZoom
+			-- Gently cap 3rd-person OTS distance <= 14 studs inside the 24-stud-tall Alien Spaceship without altering saved zoom!
+			local indoorMaxZoomScale = if insideAlienSpaceship then (INDOOR_SPACESHIP_MAX_ZOOM / 7.2) else MAX_ONFOOT_ZOOM
+			local clampedZoom = math.min(smoothOnFootZoom, indoorMaxZoomScale)
+			local zoomNow = if isAdsOnFoot then math.min(clampedZoom, 1.0) else clampedZoom
 			local shoulderScaleX = math.clamp(0.65 + 0.35 * zoomNow, 0.52, 1.28)
 			local shoulderX = (if isAdsOnFoot then 1.75 else 2.1) * shoulderScaleX
 			local shoulderY = (if isAdsOnFoot then 1.55 else 1.5) + math.max(0.0, zoomNow - 1.0) * 0.48
@@ -2774,8 +2866,9 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 			local desiredOtsPos = (CFrame.new(pivotPos) * shooterRot * CFrame.new(shoulderX, 0, shoulderZ)).Position
 			local pulledOtsPos = castThirdPersonCameraWallPullback(pivotPos, desiredOtsPos, char)
 			local offsetFromPivot = pulledOtsPos - pivotPos
-			local targetDist = offsetFromPivot.Magnitude
-			local dirFromPivot = if targetDist > 0.05 then (offsetFromPivot / targetDist) else -shooterRot.LookVector
+			local rawDist = offsetFromPivot.Magnitude
+			local targetDist = if insideAlienSpaceship then math.min(rawDist, INDOOR_SPACESHIP_MAX_ZOOM) else rawDist
+			local dirFromPivot = if rawDist > 0.05 then (offsetFromPivot / rawDist) else -shooterRot.LookVector
 
 			if not hasSmoothOtsCam or math.abs(smoothOtsDist - targetDist) > 25 then
 				smoothOtsDist = targetDist

@@ -63,7 +63,7 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
 if player:GetAttribute("ActiveModal") == nil then
-	player:SetAttribute("ActiveModal", if player:GetAttribute("HomeMenuActive") ~= false then "HomeMenu" else "")
+	player:SetAttribute("ActiveModal", if player:GetAttribute("HomeMenuActive") == true then "HomeMenu" else "")
 end
 if player:GetAttribute("OnFootCameraMode") == nil then
 	player:SetAttribute("OnFootCameraMode", "FirstPerson")
@@ -196,6 +196,10 @@ local SILVER_SHIELD = Color3.fromRGB(203, 213, 225) -- #CBD5E1 Boss deflector sh
 local DARK_INK = Color3.fromRGB(11, 14, 20) -- #0B0E14 Dark text on gold CTA
 local CROSSHAIR_WHITE = Color3.fromRGB(255, 255, 255) -- #FFFFFF
 local CROSSHAIR_STROKE = Color3.fromRGB(5, 7, 11) -- #05070B
+local ESCAPE_PURPLE = Color3.fromRGB(168, 85, 247) -- #A855F7 Alien Mothership Purple
+local ESCAPE_LAVENDER = Color3.fromRGB(233, 213, 255) -- #E9D5FF High-contrast lavender-white
+local ESCAPE_EMERALD = Color3.fromRGB(16, 185, 129) -- #10B981 Escape Emerald
+local ESCAPE_EMERALD_BRIGHT = Color3.fromRGB(52, 211, 153) -- #34D399 Glowing Emerald guidance
 
 local function addCorner(parent: Instance, radius: number): UICorner
 	local c = Instance.new("UICorner")
@@ -662,6 +666,69 @@ local function openSpeedShopDirectTab(tabName: string)
 	end)
 end
 
+local predictedBoothId: number = 0
+local predictedEnteredAt: number = 0.0
+local predictedConfiguredMax: number = 0
+local clientLeaveBoothGraceUntil: number = 0.0
+local refreshHUDStatsRef: (() -> ())? = nil
+
+local function getEffectiveSquadBoothId(): number
+	if os.clock() < clientLeaveBoothGraceUntil then
+		return 0
+	end
+	local serverBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+	if serverBoothId >= 1 then
+		return serverBoothId
+	end
+	return predictedBoothId
+end
+
+local lastEnterBoothFiredAt = 0.0
+local lastEnterBoothFiredId = 0
+local function fireEnterSquadBoothImmediate(boothId: number)
+	local now = os.clock()
+	if boothId == lastEnterBoothFiredId and (now - lastEnterBoothFiredAt) < 0.12 then
+		return
+	end
+	lastEnterBoothFiredAt = now
+	lastEnterBoothFiredId = boothId
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
+	if deployEv and deployEv:IsA("RemoteEvent") then
+		deployEv:FireServer("EnterBooth", boothId)
+	else
+		task.spawn(function()
+			local remFolder = ReplicatedStorage:WaitForChild("Remotes", 4)
+			local ev = remFolder and remFolder:FindFirstChild("SquadDeployNow")
+			if ev and ev:IsA("RemoteEvent") then
+				ev:FireServer("EnterBooth", boothId)
+			end
+		end)
+	end
+end
+
+local lastTouchShopPadFiredAt = 0.0
+local function fireTouchShopPadImmediate(modalTarget: string)
+	local now = os.clock()
+	if (now - lastTouchShopPadFiredAt) < 0.15 then
+		return
+	end
+	lastTouchShopPadFiredAt = now
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
+	if deployEv and deployEv:IsA("RemoteEvent") then
+		deployEv:FireServer("TouchShopPad", modalTarget, true)
+	else
+		task.spawn(function()
+			local remFolder = ReplicatedStorage:WaitForChild("Remotes", 4)
+			local ev = remFolder and remFolder:FindFirstChild("SquadDeployNow")
+			if ev and ev:IsA("RemoteEvent") then
+				ev:FireServer("TouchShopPad", modalTarget, true)
+			end
+		end)
+	end
+end
+
 local lastSquadDeployFiredAt = 0.0
 local function sendSquadBoothServerEvent(debounceSec: number, chimePitch: number, ...: any)
 	local now = os.clock()
@@ -670,18 +737,30 @@ local function sendSquadBoothServerEvent(debounceSec: number, chimePitch: number
 	end
 	lastSquadDeployFiredAt = now
 	playUiChime(chimePitch, 0.32)
-	local args = { ... }
-	task.spawn(function()
-		local remotes = ReplicatedStorage:FindFirstChild("Remotes") or ReplicatedStorage:WaitForChild("Remotes", 4)
-		local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
-		if deployEv and deployEv:IsA("RemoteEvent") then
-			deployEv:FireServer(table.unpack(args))
-		end
-	end)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
+	if deployEv and deployEv:IsA("RemoteEvent") then
+		deployEv:FireServer(...)
+	else
+		local args = { ... }
+		task.spawn(function()
+			local remFolder = ReplicatedStorage:WaitForChild("Remotes", 4)
+			local ev = remFolder and remFolder:FindFirstChild("SquadDeployNow")
+			if ev and ev:IsA("RemoteEvent") then
+				ev:FireServer(table.unpack(args))
+			end
+		end)
+	end
 end
 
 local function fireConfigureSquadBooth(boothId: number, chosenMax: number)
 	local clamped = math.clamp(math.floor(chosenMax), 1, 4)
+	if predictedBoothId >= 1 then
+		predictedConfiguredMax = clamped
+		if refreshHUDStatsRef then
+			refreshHUDStatsRef()
+		end
+	end
 	sendSquadBoothServerEvent(0.18, 1.30, "ConfigureBooth", math.max(1, math.floor(boothId)), clamped)
 end
 
@@ -690,14 +769,26 @@ local function fireStartSquadBoothNow(boothId: number)
 end
 
 local function fireLeaveSquadBooth(boothId: number)
-	sendSquadBoothServerEvent(0.22, 0.94, "LeaveBooth", math.max(1, math.floor(boothId)))
+	local targetId = math.max(1, math.floor(boothId))
+	predictedBoothId = 0
+	predictedConfiguredMax = 0
+	clientLeaveBoothGraceUntil = os.clock() + 1.05
+	if refreshHUDStatsRef then
+		refreshHUDStatsRef()
+	end
+	sendSquadBoothServerEvent(0.22, 0.94, "LeaveBooth", targetId)
 end
 
 local function fireSquadDeployNow()
-	local boothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+	local boothId = getEffectiveSquadBoothId()
 	if boothId >= 1 then
-		local bState = tostring(player:GetAttribute("SquadBoothState") or "")
-		local isLeader = (player:GetAttribute("SquadBoothIsLeader") == true)
+		local serverBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+		local bState = if serverBoothId >= 1
+			then tostring(player:GetAttribute("SquadBoothState") or "")
+			else (if predictedConfiguredMax >= 1 then "Countdown" else "Configuring")
+		local isLeader = if serverBoothId >= 1
+			then (player:GetAttribute("SquadBoothIsLeader") == true)
+			else true
 		if bState == "Countdown" and isLeader then
 			fireStartSquadBoothNow(boothId)
 		end
@@ -794,6 +885,9 @@ end
 
 local function toggleCarOrFootAction()
 	local wasSeated = isCharacterSeatedInVehicle()
+	if not wasSeated and player:GetAttribute("InsideAlienSpaceship") == true then
+		return
+	end
 	player:SetAttribute("TriggerToggleVehicleFoot", os.clock())
 
 	task.delay(0.08, function()
@@ -889,7 +983,7 @@ end
 
 local quickUnlockBusy = false
 local function tryQuickUnlockNextVehicle()
-	if quickUnlockBusy then
+	if quickUnlockBusy or player:GetAttribute("InsideAlienSpaceship") == true then
 		return
 	end
 	local spec = getNextGoalSpec()
@@ -1452,6 +1546,27 @@ local waveUi = (function()
 	)
 	statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
 
+	-- Second-line Escape Guidance Subtitle (visible ONLY while `InsideAlienSpaceship == true`)
+	local escapeObjectiveLabel = makeLabel(
+		"EscapeObjectiveLabel",
+		"STEP 1: SHOOT OR TAP THE RED CELL CORE!",
+		UDim2.new(1, -20, 0, 19),
+		UDim2.fromOffset(10, 29),
+		Enum.Font.GothamBlack,
+		13,
+		ESCAPE_EMERALD_BRIGHT,
+		Enum.TextXAlignment.Left,
+		bar
+	)
+	escapeObjectiveLabel.Visible = false
+	escapeObjectiveLabel.TextScaled = true
+	do
+		local escTc = Instance.new("UITextSizeConstraint")
+		escTc.MinTextSize = 10
+		escTc.MaxTextSize = 13
+		escTc.Parent = escapeObjectiveLabel
+	end
+
 	-- Bold White Remaining Count on Right (`16px` GothamBlack #F8FAFC)
 	local counterLabel = makeLabel(
 		"AlienCounterLabel",
@@ -1905,6 +2020,7 @@ local waveUi = (function()
 		waveBadge = waveBadge,
 		waveBadgeLabel = waveBadgeLabel,
 		statusLabel = statusLabel,
+		escapeObjectiveLabel = escapeObjectiveLabel,
 		progressFill = progressFill,
 		counterLabel = counterLabel,
 		bossCard = bossCard,
@@ -2136,7 +2252,7 @@ local squadBoothUi = (function()
 
 		local targetMax = item.count
 		cBtn.Activated:Connect(function()
-			local bId = math.max(1, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 1) or 1))
+			local bId = math.max(1, getEffectiveSquadBoothId())
 			fireConfigureSquadBooth(bId, targetMax)
 		end)
 
@@ -2178,7 +2294,7 @@ local squadBoothUi = (function()
 		setLeaveModalHover(false)
 	end)
 	leaveModalBtn.Activated:Connect(function()
-		local bId = math.max(1, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 1) or 1))
+		local bId = math.max(1, getEffectiveSquadBoothId())
 		fireLeaveSquadBooth(bId)
 	end)
 
@@ -2351,7 +2467,7 @@ local squadBoothUi = (function()
 		setStartNowHover(false)
 	end)
 	startNowBtn.Activated:Connect(function()
-		local bId = math.max(1, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 1) or 1))
+		local bId = math.max(1, getEffectiveSquadBoothId())
 		fireStartSquadBoothNow(bId)
 	end)
 
@@ -2389,7 +2505,7 @@ local squadBoothUi = (function()
 		setLeaveCardHover(false)
 	end)
 	leaveCardBtn.Activated:Connect(function()
-		local bId = math.max(1, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 1) or 1))
+		local bId = math.max(1, getEffectiveSquadBoothId())
 		fireLeaveSquadBooth(bId)
 	end)
 
@@ -3651,9 +3767,15 @@ end
 local function isLiveAlienAncestor(inst: Instance?): boolean
 	local cur = inst
 	while cur and cur ~= Workspace do
-		if cachedAlienUnits[cur] or cur:GetAttribute("IsAlienMonster") == true then
+		if
+			cachedAlienUnits[cur]
+			or cur:GetAttribute("IsAlienMonster") == true
+			or cur:GetAttribute("IsSpaceshipTarget") == true
+			or cur:GetAttribute("IsCellCore") == true
+			or string.find(cur.Name, "CellCore", 1, true) ~= nil
+		then
 			if cur:GetAttribute("Destroyed") ~= true then
-				local hp = cur:GetAttribute("AlienHP")
+				local hp = cur:GetAttribute("AlienHP") or cur:GetAttribute("CoreHP") or cur:GetAttribute("CellCoreHP")
 				if type(hp) ~= "number" or hp > 0 then
 					return true
 				end
@@ -3789,8 +3911,13 @@ local function layoutHudSafeArea()
 	crosshairUi.host.Position = UDim2.new(0.5, 0, 0.5, -layoutCoords.halfTopInsetScaled)
 	damageFeedbackUi.arcLayer.Position = UDim2.new(0.5, 0, 0.5, -layoutCoords.halfTopInsetScaled)
 
-	-- Top-Center Combat WaveThreatBar (`376x46`) & RaidBossHeaderCard (`376x58` at Y = 58)
-	waveUi.bar.Size = UDim2.fromOffset(WAVE_BAR_W, WAVE_BAR_H)
+	-- Top-Center Combat WaveThreatBar (`376x46` normal, `436x58` Alien Mothership Escape) & RaidBossHeaderCard (`376x58` at Y = 58)
+	local insideSpaceshipLayout = (player:GetAttribute("InsideAlienSpaceship") == true)
+	local activeWaveBarW = if insideSpaceshipLayout
+		then math.clamp(math.floor(logicalW - 44), 360, 444)
+		else WAVE_BAR_W
+	local activeWaveBarH = if insideSpaceshipLayout then 58 else WAVE_BAR_H
+	waveUi.bar.Size = UDim2.fromOffset(activeWaveBarW, activeWaveBarH)
 	waveUi.bar.Position = UDim2.new(0.5, 0, 0, 8)
 	waveUi.bossCard.Size = UDim2.fromOffset(BOSS_BAR_W, BOSS_BAR_H)
 	waveUi.bossCard.Position = UDim2.new(0.5, 0, 0, 58)
@@ -3894,6 +4021,8 @@ local tracker = {
 	trailingBossShieldRatio = 1.0,
 	prevMissionNum = 1,
 	prevMissionStep = 1,
+	prevInsideSpaceship = false,
+	prevSpaceshipStage = "",
 	missionTrackerArmed = false,
 	hudBootClock = os.clock(),
 	canAffordNextCar = false,
@@ -4038,21 +4167,24 @@ local function refreshHUDStats()
 	loadoutDriveUi.viewModeChipStroke.Color = if isThird then ACCENT_GOLD else BORDER_SLATE
 
 	local inCommandLobbyNow = (player:GetAttribute("InCommandLobby") == true)
+	local insideSpaceshipNow = (not inCommandLobbyNow) and (player:GetAttribute("InsideAlienSpaceship") == true)
+	local spaceshipStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
 	local seatedNow = isCharacterSeatedInVehicle()
 
 	-- 2B. Bottom-Center Floating Dock (`QuickGearBar`)
+	-- Hide vehicle-summon / vehicle-garage buttons while `InsideAlienSpaceship == true`, keeping weapons active!
 	quickGearUi.weaponsBtn.Visible = true
-	quickGearUi.vehiclesBtn.Visible = true
+	quickGearUi.vehiclesBtn.Visible = not insideSpaceshipNow
 	quickGearUi.armorBtn.Visible = inCommandLobbyNow
 	quickGearUi.vipBtn.Visible = inCommandLobbyNow
-	quickGearUi.carToggleBtn.Visible = not inCommandLobbyNow
-	quickGearUi.mapBtn.Visible = not inCommandLobbyNow
+	quickGearUi.carToggleBtn.Visible = (not inCommandLobbyNow) and (not insideSpaceshipNow)
+	quickGearUi.mapBtn.Visible = (not inCommandLobbyNow) and (not insideSpaceshipNow)
 	quickGearUi.lobbyBtn.Visible = not inCommandLobbyNow
 
 	quickGearUi.carToggleMainLbl.Text = if seatedNow then "EXIT" else "DRIVE"
 	quickGearUi.carToggleStroke.Color = ACCENT_GOLD
 
-	-- 3. Top-Center `WaveThreatBar` (`376x46px`) + `RaidBossHeaderCard` (`376x58px`)
+	-- 3. Top-Center `WaveThreatBar` (`376x46px` combat / `444x58px` Mothership Escape) + `RaidBossHeaderCard` (`376x58px`)
 	local mNum, mTotal, mStep, mProg, mGoal, colorMode = readMissionState()
 	tracker.activeStepNumber = mStep
 
@@ -4071,7 +4203,7 @@ local function refreshHUDStats()
 		end
 	end
 	if tracker.missionTrackerArmed and (mStep ~= tracker.prevMissionStep or mNum ~= tracker.prevMissionNum) then
-		if not isAnyModalOrMenuOpen() and not inCommandLobbyNow then
+		if not isAnyModalOrMenuOpen() and not inCommandLobbyNow and not insideSpaceshipNow then
 			playUiChime(if mStep == 3 or mNum > tracker.prevMissionNum then 1.24 else 1.08, 0.26)
 		end
 	elseif (os.clock() - tracker.hudBootClock) > 1.2 then
@@ -4080,11 +4212,98 @@ local function refreshHUDStats()
 	tracker.prevMissionNum = mNum
 	tracker.prevMissionStep = mStep
 
-	local waveIdx = math.clamp(mNum, 1, math.max(1, mTotal))
-	waveUi.waveBadgeLabel.Text = string.format("WAVE %d", waveIdx)
+	if insideSpaceshipNow ~= tracker.prevInsideSpaceship or (insideSpaceshipNow and spaceshipStage ~= tracker.prevSpaceshipStage) then
+		if insideSpaceshipNow and not isAnyModalOrMenuOpen() then
+			playUiChime(if spaceshipStage == "DROPPING" then 1.38 elseif spaceshipStage == "CORRIDOR" then 1.26 else 1.12, 0.28)
+		end
+		tracker.prevInsideSpaceship = insideSpaceshipNow
+		tracker.prevSpaceshipStage = spaceshipStage
+	end
 
+	local waveIdx = math.clamp(mNum, 1, math.max(1, mTotal))
 	local insideShelter = (player:GetAttribute("InsideSafeShelter") == true)
-	local isBossStep = (colorMode == "BOSS" or mStep == 2)
+	local isBossStep = (not insideSpaceshipNow) and (colorMode == "BOSS" or mStep == 2)
+
+	if insideSpaceshipNow then
+		local cam = Workspace.CurrentCamera
+		local scale = math.max(0.66, uiScale.Scale)
+		local logicalW = if cam and cam.ViewportSize.X > 0 then (cam.ViewportSize.X / scale) else 1280
+		local escW = math.clamp(math.floor(logicalW - 44), 360, 444)
+		waveUi.bar.Size = UDim2.fromOffset(escW, 58)
+		waveUi.barStroke.Thickness = 1.6
+		waveUi.barStroke.Transparency = 0.06
+		waveUi.bossCard.Visible = false
+
+		waveUi.waveBadge.Size = UDim2.fromOffset(80, 21)
+		waveUi.waveBadge.Position = UDim2.fromOffset(8, 6)
+		waveUi.statusLabel.Position = UDim2.fromOffset(94, 5)
+		waveUi.statusLabel.Font = Enum.Font.GothamBlack
+		waveUi.statusLabel.TextScaled = true
+		waveUi.counterLabel.Size = UDim2.fromOffset(52, 22)
+		waveUi.counterLabel.Position = UDim2.new(1, -10, 0, 5)
+		waveUi.escapeObjectiveLabel.Visible = true
+
+		if spaceshipStage == "CELL" then
+			waveUi.waveBadge.BackgroundColor3 = ESCAPE_PURPLE
+			waveUi.waveBadgeLabel.Text = "ABDUCTED"
+			waveUi.waveBadgeLabel.TextColor3 = TEXT_PRIMARY
+			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
+			waveUi.statusLabel.Text = "ABDUCTED! ALIEN MOTHERSHIP"
+			waveUi.statusLabel.TextColor3 = ESCAPE_LAVENDER
+			waveUi.escapeObjectiveLabel.Text = "STEP 1: SHOOT OR TAP THE RED CELL CORE!"
+			waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.counterLabel.Text = "1 / 2"
+			waveUi.counterLabel.TextColor3 = ESCAPE_PURPLE
+			waveUi.progressFill.BackgroundColor3 = ESCAPE_PURPLE
+			waveUi.progressFill.Size = UDim2.fromScale(0.5, 1)
+			waveUi.barStroke.Color = ESCAPE_PURPLE
+		elseif spaceshipStage == "DROPPING" then
+			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.waveBadgeLabel.Text = "DROP POD"
+			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+			waveUi.statusLabel.Size = UDim2.new(1, -104, 0, 22)
+			waveUi.statusLabel.Text = "ESCAPE POD LAUNCHED!"
+			waveUi.statusLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.escapeObjectiveLabel.Text = "DROPPING BACK TO LEO'S CITY!"
+			waveUi.escapeObjectiveLabel.TextColor3 = TEXT_PRIMARY
+			waveUi.counterLabel.Text = ""
+			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.progressFill.Size = UDim2.fromScale(1.0, 1)
+			waveUi.barStroke.Color = ESCAPE_EMERALD_BRIGHT
+		else
+			-- "CORRIDOR" or default stage
+			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD
+			waveUi.waveBadgeLabel.Text = "ESCAPE"
+			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
+			waveUi.statusLabel.Text = "ESCAPE THE MOTHERSHIP!"
+			waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
+			waveUi.escapeObjectiveLabel.Text = "STEP 2: FOLLOW GREEN ARROWS TO ESCAPE POD!"
+			waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.counterLabel.Text = "2 / 2"
+			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD
+			waveUi.progressFill.Size = UDim2.fromScale(0.88, 1)
+			waveUi.barStroke.Color = ESCAPE_EMERALD
+		end
+	else
+		waveUi.bar.Size = UDim2.fromOffset(WAVE_BAR_W, WAVE_BAR_H)
+		waveUi.barStroke.Thickness = 1.0
+		waveUi.barStroke.Transparency = 0.22
+		waveUi.waveBadge.Size = UDim2.fromOffset(74, 28)
+		waveUi.waveBadge.Position = UDim2.fromOffset(8, 6)
+		waveUi.waveBadge.BackgroundColor3 = ACCENT_GOLD
+		waveUi.waveBadgeLabel.Text = string.format("WAVE %d", waveIdx)
+		waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+		waveUi.statusLabel.Size = UDim2.new(1, -172, 0, 28)
+		waveUi.statusLabel.Position = UDim2.fromOffset(92, 6)
+		waveUi.statusLabel.Font = Enum.Font.GothamBold
+		waveUi.statusLabel.TextScaled = false
+		waveUi.counterLabel.Size = UDim2.fromOffset(72, 28)
+		waveUi.counterLabel.Position = UDim2.new(1, -10, 0, 6)
+		waveUi.counterLabel.TextColor3 = TEXT_PRIMARY
+		waveUi.escapeObjectiveLabel.Visible = false
 
 	if isBossStep then
 		waveUi.statusLabel.Text = "RAID BOSS"
@@ -4184,24 +4403,74 @@ local function refreshHUDStats()
 		waveUi.progressFill.Size = UDim2.fromScale(math.max(0.04, progRatio), 1)
 		waveUi.counterLabel.Text = string.format("%d / %d", mProg, mGoal)
 	end
+	end
 
 	-- 3B. Lobby Mode vs Combat Mode Visibility + Squad Booth Party Modal & Live Countdown Card
 	local modalOpen = isAnyModalOrMenuOpen()
 	do
-		local squadBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
-		local rawState = tostring(player:GetAttribute("SquadBoothState") or "")
-		local isLeader = (player:GetAttribute("SquadBoothIsLeader") == true)
-		local rawCountdown = math.floor(tonumber(player:GetAttribute("SquadBoothCountdown")) or -1)
-		local rawMaxPlayers = math.floor(tonumber(player:GetAttribute("SquadBoothMaxPlayers")) or 0)
+		local nowClk = os.clock()
+		local inLeaveGrace = (nowClk < clientLeaveBoothGraceUntil)
+		local serverBoothId = if inLeaveGrace
+			then 0
+			else math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+		local effectiveBoothId = if inLeaveGrace
+			then 0
+			elseif serverBoothId >= 1 then serverBoothId
+			else predictedBoothId
+
+		local rawState: string
+		local isLeader: boolean
+		local rawCountdown: number
+		local rawMaxPlayers: number
 		local legacyMax = math.max(
 			1,
 			math.floor(tonumber(player:GetAttribute("SquadBoothMax") or Workspace:GetAttribute("SquadBoothMax")) or 4)
 		)
-		local boothCountAttr = player:GetAttribute("SquadBoothCurrentPlayers")
-			or player:GetAttribute("SquadBoothCount")
-			or (if squadBoothId >= 1 then Workspace:GetAttribute("SquadBooth" .. tostring(squadBoothId) .. "Count") else nil)
-		local curPlayers = math.max(1, math.floor(tonumber(boothCountAttr) or 1))
+		local curPlayers: number
 
+		if serverBoothId >= 1 then
+			rawState = tostring(player:GetAttribute("SquadBoothState") or "")
+			isLeader = (player:GetAttribute("SquadBoothIsLeader") == true)
+			rawCountdown = math.floor(tonumber(player:GetAttribute("SquadBoothCountdown")) or -1)
+			rawMaxPlayers = math.floor(tonumber(player:GetAttribute("SquadBoothMaxPlayers")) or 0)
+			local boothCountAttr = player:GetAttribute("SquadBoothCurrentPlayers")
+				or player:GetAttribute("SquadBoothCount")
+				or Workspace:GetAttribute("SquadBooth" .. tostring(serverBoothId) .. "Count")
+			curPlayers = math.max(1, math.floor(tonumber(boothCountAttr) or 1))
+		elseif effectiveBoothId >= 1 then
+			local wsPrefix = "SquadBooth" .. tostring(effectiveBoothId)
+			local wsCount = math.max(0, math.floor(tonumber(Workspace:GetAttribute(wsPrefix .. "Count")) or 0))
+			local wsState = tostring(Workspace:GetAttribute(wsPrefix .. "State") or "")
+			local wsMax = math.max(0, math.floor(tonumber(Workspace:GetAttribute(wsPrefix .. "Max")) or 0))
+			local wsCd = math.floor(tonumber(Workspace:GetAttribute(wsPrefix .. "Countdown")) or -1)
+			if wsCount == 0 then
+				isLeader = true
+				if predictedConfiguredMax >= 1 then
+					rawState = "Countdown"
+					rawMaxPlayers = predictedConfiguredMax
+					rawCountdown = if predictedConfiguredMax == 1 then 5 else 15
+				else
+					rawState = "Configuring"
+					rawMaxPlayers = 0
+					rawCountdown = -1
+				end
+				curPlayers = 1
+			else
+				isLeader = false
+				rawState = if wsState == "Configuring" or wsState == "Countdown" then wsState else "Countdown"
+				rawMaxPlayers = if wsMax >= 1 then wsMax else 4
+				rawCountdown = if wsCd > 0 then wsCd else 10
+				curPlayers = math.clamp(wsCount + 1, 1, 4)
+			end
+		else
+			rawState = ""
+			isLeader = false
+			rawCountdown = -1
+			rawMaxPlayers = 0
+			curPlayers = 1
+		end
+
+		local squadBoothId = effectiveBoothId
 		local boothState = rawState
 		if squadBoothId >= 1 and boothState == "" then
 			boothState = if rawCountdown > 0 then "Countdown" else "Configuring"
@@ -4346,6 +4615,188 @@ local function refreshHUDStats()
 	damageFeedbackUi.arcLayer.Visible = showCombatCenter
 	gui.Enabled = not modalOpen
 end
+refreshHUDStatsRef = refreshHUDStats
+
+-- Zero-Latency (0ms) Client-Predicted Sky Command Lobby Booth & Shop Pad Sensor Loop
+do
+	local FALLBACK_SQUAD_BOOTH_CENTERS: { Vector3 } = {
+		Vector3.new(-32.0, 320.4, 380.5),
+		Vector3.new(0.0, 320.4, 380.5),
+		Vector3.new(32.0, 320.4, 380.5),
+	}
+	local SKY_SHOP_PAD_SPECS: { { ModalTarget: string, X: number, Y: number, Z: number } } = {
+		{ ModalTarget = "Weapons", X = -47.5, Y = 320.4, Z = 412.0 },
+		{ ModalTarget = "Upgrades", X = -47.5, Y = 320.4, Z = 454.0 },
+		{ ModalTarget = "Vehicles", X = 47.5, Y = 320.4, Z = 412.0 },
+		{ ModalTarget = "VIP", X = 47.5, Y = 320.4, Z = 454.0 },
+	}
+
+	local clientLatchedShopPad: string? = nil
+	local wasInLeaveGrace = false
+
+	local function resolveSquadBoothCenter(bIdx: number): Vector3
+		local lobbyBase = Workspace:FindFirstChild("CommandLobbyBase")
+		if lobbyBase then
+			local boothModel = lobbyBase:FindFirstChild("SquadDeployBooth_" .. tostring(bIdx))
+			if boothModel then
+				local centerAttr = boothModel:GetAttribute("BoothCenter")
+				if typeof(centerAttr) == "Vector3" then
+					return centerAttr
+				end
+				if boothModel:IsA("Model") and boothModel.PrimaryPart then
+					local primPos = boothModel.PrimaryPart.Position
+					local floorY = tonumber(lobbyBase:GetAttribute("FloorTopY")) or 320.4
+					return Vector3.new(primPos.X, floorY, primPos.Z)
+				end
+			end
+		end
+		return FALLBACK_SQUAD_BOOTH_CENTERS[bIdx] or FALLBACK_SQUAD_BOOTH_CENTERS[1]
+	end
+
+	local function isPosInsidePredictedBooth(pos: Vector3, center: Vector3): boolean
+		local dz = pos.Z - center.Z
+		return math.abs(pos.X - center.X) <= 7.15
+			and dz >= -5.15
+			and dz <= 6.35
+			and math.abs(pos.Y - center.Y) <= 8.8
+	end
+
+	RunService.Heartbeat:Connect(function()
+		local now = os.clock()
+		local inLeaveGrace = (now < clientLeaveBoothGraceUntil)
+		if wasInLeaveGrace and not inLeaveGrace then
+			wasInLeaveGrace = false
+			refreshHUDStats()
+		elseif inLeaveGrace then
+			wasInLeaveGrace = true
+		end
+
+		if player:GetAttribute("InCommandLobby") ~= true then
+			clientLatchedShopPad = nil
+			if predictedBoothId ~= 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+				refreshHUDStats()
+			end
+			return
+		end
+
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not (hum and hum.Health > 0 and hrp) then
+			clientLatchedShopPad = nil
+			if predictedBoothId ~= 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+				refreshHUDStats()
+			end
+			return
+		end
+
+		local pos = hrp.Position
+
+		-- 1) Instant Walk-Up Sky Lobby Shop Booth Pad Prediction (5.25 trigger, 6.60 release hysteresis)
+		if not hum.Sit and hum.SeatPart == nil then
+			if clientLatchedShopPad ~= nil then
+				local stillNear = false
+				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+					if pad.ModalTarget == clientLatchedShopPad and math.abs(pos.Y - pad.Y) <= 8.5 then
+						local dx = pos.X - pad.X
+						local dz = pos.Z - pad.Z
+						if math.sqrt(dx * dx + dz * dz) <= 6.60 then
+							stillNear = true
+							break
+						end
+					end
+				end
+				if not stillNear then
+					clientLatchedShopPad = nil
+				end
+			end
+
+			if clientLatchedShopPad == nil and not isAnyModalOrMenuOpen() then
+				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+					local dx = pos.X - pad.X
+					local dz = pos.Z - pad.Z
+					if math.sqrt(dx * dx + dz * dz) <= 5.25 and math.abs(pos.Y - pad.Y) <= 7.8 then
+						clientLatchedShopPad = pad.ModalTarget
+						if predictedBoothId ~= 0 then
+							predictedBoothId = 0
+							predictedConfiguredMax = 0
+						end
+						openSpeedShopDirectTab(pad.ModalTarget)
+						fireTouchShopPadImmediate(pad.ModalTarget)
+						break
+					end
+				end
+			end
+		end
+
+		-- 2) Instant 0ms Squad Deploy Booth Prediction
+		if inLeaveGrace then
+			if predictedBoothId ~= 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+				refreshHUDStats()
+			end
+			return
+		end
+
+		local serverBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+		if serverBoothId >= 1 then
+			if predictedBoothId ~= 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+			end
+			return
+		end
+
+		if clientLatchedShopPad ~= nil or isAnyModalOrMenuOpen() then
+			if predictedBoothId ~= 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+				refreshHUDStats()
+			end
+			return
+		end
+
+		local matchedBoothIdx = 0
+		for bIdx = 1, 3 do
+			if isPosInsidePredictedBooth(pos, resolveSquadBoothCenter(bIdx)) then
+				matchedBoothIdx = bIdx
+				break
+			end
+		end
+
+		if matchedBoothIdx >= 1 then
+			if predictedBoothId ~= matchedBoothIdx then
+				local wsPrefix = "SquadBooth" .. tostring(matchedBoothIdx)
+				local wsCount = math.max(0, math.floor(tonumber(Workspace:GetAttribute(wsPrefix .. "Count")) or 0))
+				local wsState = tostring(Workspace:GetAttribute(wsPrefix .. "State") or "")
+				local wsMax = math.max(0, math.floor(tonumber(Workspace:GetAttribute(wsPrefix .. "Max")) or 0))
+				local isAlreadyFull = (wsState == "Countdown" and wsMax >= 1 and wsCount >= wsMax) or (wsCount >= 4)
+
+				fireEnterSquadBoothImmediate(matchedBoothIdx)
+				if not isAlreadyFull then
+					predictedBoothId = matchedBoothIdx
+					predictedEnteredAt = now
+					predictedConfiguredMax = 0
+					playUiChime(1.24, 0.28)
+					refreshHUDStats()
+				end
+			elseif (now - predictedEnteredAt) > 1.5 and serverBoothId == 0 then
+				predictedBoothId = 0
+				predictedConfiguredMax = 0
+				refreshHUDStats()
+			end
+		elseif predictedBoothId ~= 0 then
+			predictedBoothId = 0
+			predictedConfiguredMax = 0
+			refreshHUDStats()
+		end
+	end)
+end
 
 player.AttributeChanged:Connect(function(attrName: string)
 	if attrName == "UIModalOpen" then
@@ -4361,6 +4812,12 @@ Workspace:GetAttributeChangedSignal("AliensRemaining"):Connect(refreshHUDStats)
 Workspace:GetAttributeChangedSignal("SquadBooth1Count"):Connect(refreshHUDStats)
 Workspace:GetAttributeChangedSignal("SquadBooth2Count"):Connect(refreshHUDStats)
 Workspace:GetAttributeChangedSignal("SquadBooth3Count"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth1State"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth2State"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth3State"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth1Max"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth2Max"):Connect(refreshHUDStats)
+Workspace:GetAttributeChangedSignal("SquadBooth3Max"):Connect(refreshHUDStats)
 Workspace:GetAttributeChangedSignal("SquadBoothMax"):Connect(refreshHUDStats)
 
 -- Remote Listeners (Zero Floating Center Banner Spam!)
@@ -4512,10 +4969,22 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		return
 	end
 
-	local activeBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+	local activeBoothId = getEffectiveSquadBoothId()
 	if player:GetAttribute("InCommandLobby") == true and activeBoothId >= 1 and not isAnyModalOrMenuOpen() then
-		local bState = tostring(player:GetAttribute("SquadBoothState") or "")
-		local isLeader = (player:GetAttribute("SquadBoothIsLeader") == true)
+		local serverBoothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+		local bState: string
+		local isLeader: boolean
+		if serverBoothId >= 1 then
+			bState = tostring(player:GetAttribute("SquadBoothState") or "")
+			isLeader = (player:GetAttribute("SquadBoothIsLeader") == true)
+		else
+			local wsCount = math.max(
+				0,
+				math.floor(tonumber(Workspace:GetAttribute("SquadBooth" .. tostring(activeBoothId) .. "Count")) or 0)
+			)
+			isLeader = (wsCount == 0)
+			bState = if isLeader and predictedConfiguredMax == 0 then "Configuring" else "Countdown"
+		end
 
 		if squadBoothUi.partyModal.Visible and bState == "Configuring" and isLeader then
 			if input.KeyCode == Enum.KeyCode.One then
@@ -4597,7 +5066,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			tryQuickUnlockNextVehicle()
 		end
 	elseif input.KeyCode == Enum.KeyCode.R then
-		if not isAnyModalOrMenuOpen() then
+		if not isAnyModalOrMenuOpen() and player:GetAttribute("InsideAlienSpaceship") ~= true then
 			triggerQuickAction("Flip")
 		end
 	elseif input.KeyCode == Enum.KeyCode.G then
@@ -4869,7 +5338,12 @@ RunService.RenderStepped:Connect(function(dt: number)
 			waveUi.bossShieldTrail.Size = UDim2.fromScale(tracker.trailingBossShieldRatio, 1)
 		end
 	end
-	if tracker.currentCityIntegrity <= 30 then
+	if player:GetAttribute("InsideAlienSpaceship") == true then
+		local escStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
+		local baseStroke = if escStage == "CELL" then ESCAPE_PURPLE else ESCAPE_EMERALD
+		local escPulse = (math.sin(animClock * 4.5) + 1.0) * 0.5
+		waveUi.barStroke.Color = baseStroke:Lerp(ESCAPE_EMERALD_BRIGHT, escPulse * 0.65)
+	elseif tracker.currentCityIntegrity <= 30 then
 		local critPulse = (math.sin(animClock * 6.0) + 1) * 0.5
 		waveUi.barStroke.Color = BORDER_SUBTLE:Lerp(ACCENT_THREAT, critPulse * 0.70)
 	else

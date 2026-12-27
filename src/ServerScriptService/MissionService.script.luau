@@ -103,6 +103,7 @@ local RecordRoamingAlienKillBindable, DestructionOccurredBindable, PlayerEntered
 local MissionBossHeistAlarmBindable, EnsureMission1GoldenChestBindable
 local Mission1ChestOpenedBindable, Mission1Step3CompletedBindable, TutorialSkippedBindable
 local AddCashBindable, AwardXPBindable, UpdatePlayerDataBindable, AlienWeaponDamageBindable
+local AbductPlayerIntoSpaceshipBindable, PlayerShotWhileAbductedBindable
 
 do
 	local function ensureRemoteEvent(parent: Instance, name: string): RemoteEvent
@@ -165,6 +166,8 @@ do
 	AwardXPBindable = ensureBindableEvent(ServerStorage, "AwardXPEvent")
 	UpdatePlayerDataBindable = ensureBindableEvent(ServerStorage, "UpdatePlayerDataEvent")
 	AlienWeaponDamageBindable = ensureBindableEvent(ServerStorage, "AlienWeaponDamageBindable")
+	AbductPlayerIntoSpaceshipBindable = ensureBindableEvent(ServerStorage, "AbductPlayerIntoSpaceshipBindable")
+	PlayerShotWhileAbductedBindable = ensureBindableEvent(ServerStorage, "PlayerShotWhileAbductedBindable")
 end
 
 local GameConfig: any = (function()
@@ -1597,6 +1600,12 @@ local function getPlayerLivePosition(player: Player): Vector3?
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if player:GetAttribute("InsideAlienSpaceship") == true then
+		if hrp and hrp:IsA("BasePart") then
+			return hrp.Position
+		end
+		return Vector3.new(0, 463.2, -290.0)
+	end
 	if hrp and hrp:IsA("BasePart") and hrp.Position.Y > 180 then
 		return HQ_FRONTLINE_FALLBACK_POS
 	end
@@ -1673,7 +1682,7 @@ do
 		if (os.clock() - (lastRespawnAt[player] or 0)) < 4.5 then
 			return true
 		end
-		if player:GetAttribute("InCommandLobby") == true then
+		if player:GetAttribute("InCommandLobby") == true or player:GetAttribute("InsideAlienSpaceship") == true then
 			return true
 		end
 		if player:GetAttribute("InSafeShelter") == true or player:GetAttribute("InsideSafeShelter") == true then
@@ -6575,8 +6584,17 @@ local function chipPlayerCityIntegrity(ownerUserId: number, amount: number)
 	if not state or not plr or not plr.Parent then
 		return
 	end
+	if plr:GetAttribute("InsideAlienSpaceship") == true then
+		return
+	end
 	if state.step ~= 1 and state.step ~= 2 then
 		return
+	end
+	for uid, st in pairs(playerStates) do
+		local mate = Players:GetPlayerByUserId(uid)
+		if mate and mate.Parent == Players and st.missionNumber == state.missionNumber and mate:GetAttribute("InsideAlienSpaceship") == true then
+			return
+		end
 	end
 	local now = os.clock()
 	if (now - state.lastBuildingChipAt) < 2.2 then
@@ -10447,10 +10465,13 @@ end)
 		humanoid: Humanoid,
 		saucerEntry: ActiveAlienEntity,
 		startedAt: number,
+		elapsedSec: number,
 		duration: number,
 		startPos: Vector3,
+		originStreetPos: Vector3,
 		damageDealtToUFO: number,
 		shotsLandedOnUFO: number,
+		lastShotCountedAt: number,
 		breakFreeThreshold: number,
 		tractorAtt: Attachment,
 		tractorAlign: AlignPosition,
@@ -10462,9 +10483,8 @@ end)
 
 	local UFO_ABDUCTION_BEAM_RADIUS_XZ = 9.2
 	local UFO_ABDUCTION_DWELL_REQUIRED_SEC = 0.18
-	local UFO_ABDUCTION_DURATION_SEC = 1.65
+	local UFO_ABDUCTION_DURATION_SEC = 1.95
 	local UFO_ABDUCTION_COOLDOWN_SEC = 10.0
-	local UFO_ABDUCTION_NONLETHAL_ZAP_DMG = 20
 
 	local activeUFOAbductions: { [number]: ActiveWaveUFOAbduction } = {}
 	local ufoBeamDwellByUser: { [number]: { saucer: ActiveAlienEntity?, dwell: number } } = {}
@@ -10476,10 +10496,15 @@ end)
 			return false, nil, nil
 		end
 		if player:GetAttribute("InCommandLobby") == true
+			or player:GetAttribute("InsideAlienSpaceship") == true
 			or player:GetAttribute("HomeMenuActive") == true
 			or player:GetAttribute("StoryCutscenePlaying") == true
 			or player:GetAttribute("InCutscene") == true
 		then
+			return false, nil, nil
+		end
+		local immuneUntil = tonumber(player:GetAttribute("UFOAbductionImmuneUntil")) or 0
+		if immuneUntil > 0 and getSyncedAttrClock(os.clock()) < immuneUntil then
 			return false, nil, nil
 		end
 		-- STRICT ON-FOOT CHECK: Driving a vehicle NEVER triggers UFO abduction!
@@ -10523,34 +10548,33 @@ end)
 		return true, hum, hrp
 	end
 
-	local function applyNonLethalUFOTractorZap(player: Player, hum: Humanoid, saucerPos: Vector3)
-		if not player or not player.Parent or hum.Health <= 0 then
-			return
-		end
-		local now = os.clock()
-		lastPlayerCombatHitAt[player.UserId] = now
-		player:SetAttribute("LastHitFromWorldPos", saucerPos)
-		player:SetAttribute("LastHitClock", getSyncedAttrClock(now))
-
-		local remaining = UFO_ABDUCTION_NONLETHAL_ZAP_DMG
-		local maxShield = syncPlayerExoShieldCapacity(player)
-		local rawShield = player:GetAttribute("DefenderShield") or player:GetAttribute("PlayerShield")
-		local curShield = if type(rawShield) == "number" then math.clamp(rawShield, 0, maxShield) else maxShield
-		if curShield > 0 then
-			local absorbed = math.min(curShield, remaining)
-			curShield = math.clamp(curShield - absorbed, 0, maxShield)
-			remaining -= absorbed
-			player:SetAttribute("DefenderShield", curShield)
-			player:SetAttribute("PlayerShield", curShield)
-		end
-
-		-- Strictly non-lethal: always leaves player with >= 15 HP!
-		if remaining > 0 and hum.Health > 15 then
-			hum.Health = math.max(15, hum.Health - remaining)
-		end
+	local function spawnSaucerBellyTeleporterFlashFX(bellyPos: Vector3)
+		spawnSaucerHitSparksFX(bellyPos, Color3.fromRGB(98, 238, 255))
+		spawnSaucerHitSparksFX(bellyPos, TRACTOR_BEAM_PURPLE)
+		local orb = Instance.new("Part")
+		orb.Name = "WaveUFOBellyTeleportFlash"
+		orb.Shape = Enum.PartType.Ball
+		orb.Size = Vector3.new(2.0, 2.0, 2.0)
+		orb.Position = bellyPos
+		orb.Color = Color3.fromRGB(118, 238, 255)
+		orb.Material = Enum.Material.Neon
+		orb.Transparency = 0.06
+		orb.Anchored = true
+		orb.CanCollide = false
+		orb.CanQuery = false
+		orb.CanTouch = false
+		orb.CastShadow = false
+		orb:SetAttribute("IsUFOBeamFX", true)
+		orb.Parent = Workspace
+		local tween = TweenService:Create(orb, TweenInfo.new(0.30, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+			Size = Vector3.new(8.2, 8.2, 8.2),
+			Transparency = 1.0,
+		})
+		tween:Play()
+		Debris:AddItem(orb, 0.36)
 	end
 
-	releasePlayerWaveUFOAbduction = function(userId: number, applyZap: boolean, _reason: string?)
+	releasePlayerWaveUFOAbduction = function(userId: number, applyAbductionTransfer: boolean, _reason: string?)
 		local ab = activeUFOAbductions[userId]
 		ufoBeamDwellByUser[userId] = nil
 		if not ab then
@@ -10588,17 +10612,18 @@ end)
 				then ab.saucerEntry.root.Position
 				else (ab.startPos + Vector3.new(0, 14, 0))
 
-			if applyZap and ab.humanoid and ab.humanoid.Parent and ab.humanoid.Health > 0 then
-				spawnSaucerHitSparksFX(
-					if ab.hrp and ab.hrp.Parent then (ab.hrp.Position + Vector3.new(0, 1.5, 0)) else saucerPos,
-					TRACTOR_BEAM_PURPLE
-				)
-				applyNonLethalUFOTractorZap(plr, ab.humanoid, saucerPos)
-				if ab.hrp and ab.hrp.Parent then
-					local ejectAngle = (userId % 7) * 0.9 + now
-					local ejectDir = Vector3.new(math.cos(ejectAngle), 0, math.sin(ejectAngle))
-					local ejectSpeed = math.max(16.0, 11.0 * math.max(1.0, ab.saucerEntry.scale or 1.0))
-					ab.hrp.AssemblyLinearVelocity = ejectDir * ejectSpeed + Vector3.new(0, 5.0, 0)
+			if applyAbductionTransfer and ab.humanoid and ab.humanoid.Parent and ab.humanoid.Health > 0 then
+				local bellyPos = Vector3.new(saucerPos.X, saucerPos.Y - 1.5, saucerPos.Z)
+				spawnSaucerBellyTeleporterFlashFX(bellyPos)
+				local srcKind = if ab.saucerEntry and ab.saucerEntry.isBoss then "BossScoutSaucer" else "ScoutSaucer"
+				AbductPlayerIntoSpaceshipBindable:Fire(plr, ab.originStreetPos, srcKind)
+				if plr:GetAttribute("InsideAlienSpaceship") ~= true then
+					pcall(function()
+						local sharedFn = (shared :: any).WODAbductPlayerIntoSpaceship or (_G :: any).WODAbductPlayerIntoSpaceship
+						if type(sharedFn) == "function" then
+							sharedFn(plr, ab.originStreetPos, srcKind)
+						end
+					end)
 				end
 			elseif ab.hrp and ab.hrp.Parent then
 				spawnSaucerHitSparksFX(ab.hrp.Position + Vector3.new(0, 2.2, 0), Color3.fromRGB(72, 245, 210))
@@ -10637,15 +10662,49 @@ end)
 		end
 		local ab = activeUFOAbductions[attacker.UserId]
 		if ab and ab.saucerEntry == entry then
-			ab.damageDealtToUFO += dealtDamage
-			ab.shotsLandedOnUFO += 1
-			if ab.shotsLandedOnUFO >= 2 or ab.damageDealtToUFO >= ab.breakFreeThreshold or entry.hp <= 0 or entry.dead then
+			if entry.hp <= 0 or entry.dead then
 				if releasePlayerWaveUFOAbduction then
 					releasePlayerWaveUFOAbduction(attacker.UserId, false, "ShotUFO")
+				end
+				return
+			end
+			local now = os.clock()
+			local elapsed = math.max(ab.elapsedSec, now - ab.startedAt)
+			local progress = math.clamp(elapsed / math.max(0.1, ab.duration), 0, 1)
+			if progress < 0.75 then
+				ab.damageDealtToUFO += dealtDamage
+				if (now - ab.lastShotCountedAt) >= 0.06 then
+					ab.lastShotCountedAt = now
+					ab.shotsLandedOnUFO += 1
+				end
+				if ab.shotsLandedOnUFO >= 2 or ab.damageDealtToUFO >= ab.breakFreeThreshold then
+					if releasePlayerWaveUFOAbduction then
+						releasePlayerWaveUFOAbduction(attacker.UserId, false, "ShotUFO")
+					end
 				end
 			end
 		end
 	end
+
+	PlayerShotWhileAbductedBindable.Event:Connect(function(plrArg: any)
+		if typeof(plrArg) ~= "Instance" or not plrArg:IsA("Player") then
+			return
+		end
+		local ab = activeUFOAbductions[plrArg.UserId]
+		if not ab then
+			return
+		end
+		local now = os.clock()
+		local elapsed = math.max(ab.elapsedSec, now - ab.startedAt)
+		local progress = math.clamp(elapsed / math.max(0.1, ab.duration), 0, 1)
+		if progress < 0.75 and (now - ab.lastShotCountedAt) >= 0.06 then
+			ab.lastShotCountedAt = now
+			ab.shotsLandedOnUFO += 1
+			if ab.shotsLandedOnUFO >= 2 and releasePlayerWaveUFOAbduction then
+				releasePlayerWaveUFOAbduction(plrArg.UserId, false, "ShotUFO")
+			end
+		end
+	end)
 
 	local function beginWaveUFOAbduction(
 		player: Player,
@@ -10671,6 +10730,11 @@ end)
 		end
 
 		local startPos = hrp.Position
+		local originStreetPos = Vector3.new(
+			startPos.X,
+			math.max(saucerEntry.cachedGroundY + 3.0, startPos.Y),
+			startPos.Z
+		)
 		local saucerPos = saucerEntry.root.Position
 		local visualScale = math.clamp(saucerEntry.scale or 1.0, 1.0, 2.2)
 
@@ -10682,18 +10746,18 @@ end)
 		tractorAlign.Name = "WaveUFOTractorAlign"
 		tractorAlign.Mode = Enum.PositionAlignmentMode.OneAttachment
 		tractorAlign.Attachment0 = tractorAtt
-		tractorAlign.MaxForce = 240000
-		tractorAlign.MaxVelocity = 26
-		tractorAlign.Responsiveness = 16
-		tractorAlign.Position = startPos + Vector3.new(0, 1.4, 0)
+		tractorAlign.MaxForce = 260000
+		tractorAlign.MaxVelocity = 44
+		tractorAlign.Responsiveness = 22
+		tractorAlign.Position = startPos + Vector3.new(0, 1.6, 0)
 		tractorAlign.Parent = hrp
-		Debris:AddItem(tractorAlign, UFO_ABDUCTION_DURATION_SEC + 0.85)
-		Debris:AddItem(tractorAtt, UFO_ABDUCTION_DURATION_SEC + 0.85)
+		Debris:AddItem(tractorAlign, UFO_ABDUCTION_DURATION_SEC + 0.95)
+		Debris:AddItem(tractorAtt, UFO_ABDUCTION_DURATION_SEC + 0.95)
 
 		local fxFolder = Instance.new("Folder")
 		fxFolder.Name = "WODWaveUFOTractorBeam_" .. tostring(uid)
 		fxFolder.Parent = Workspace
-		Debris:AddItem(fxFolder, UFO_ABDUCTION_DURATION_SEC + 0.90)
+		Debris:AddItem(fxFolder, UFO_ABDUCTION_DURATION_SEC + 1.0)
 
 		local beamLen = math.max(6.0, saucerPos.Y - saucerEntry.cachedGroundY)
 		local colDiam = 7.8 * visualScale
@@ -10753,10 +10817,13 @@ end)
 			humanoid = hum,
 			saucerEntry = saucerEntry,
 			startedAt = now,
+			elapsedSec = 0,
 			duration = UFO_ABDUCTION_DURATION_SEC,
 			startPos = startPos,
+			originStreetPos = originStreetPos,
 			damageDealtToUFO = 0,
 			shotsLandedOnUFO = 0,
+			lastShotCountedAt = -10,
 			breakFreeThreshold = breakFreeThresh,
 			tractorAtt = tractorAtt,
 			tractorAlign = tractorAlign,
@@ -10768,7 +10835,7 @@ end)
 	end
 
 	stepWaveUFOTractorAbductionsHeartbeat = function(dt: number, now: number)
-		local toRelease: { { uid: number, zap: boolean, reason: string } } = {}
+		local toRelease: { { uid: number, transfer: boolean, reason: string } } = {}
 		for uid, ab in pairs(activeUFOAbductions) do
 			local plr = ab.player
 			local saucer = ab.saucerEntry
@@ -10783,59 +10850,67 @@ end)
 				and ab.humanoid.Health > 0
 				and ab.hrp.Parent ~= nil
 				and plr:GetAttribute("InCommandLobby") ~= true
+				and plr:GetAttribute("InsideAlienSpaceship") ~= true
 				and ab.humanoid.Sit == false
 				and ab.humanoid.SeatPart == nil
 				and plr:GetAttribute("InVehicle") ~= true
 
 			if not saucerAlive or not plrAlive then
-				table.insert(toRelease, { uid = uid, zap = false, reason = "Interrupted" })
+				local reason = if not saucerAlive then "ShotUFO" else "Interrupted"
+				table.insert(toRelease, { uid = uid, transfer = false, reason = reason })
 			else
-				local elapsed = now - ab.startedAt
-				if elapsed >= ab.duration then
-					table.insert(toRelease, { uid = uid, zap = true, reason = "CompletedZap" })
-				else
-					local alpha = math.clamp(elapsed / ab.duration, 0, 1)
-					local sPos = saucer.root.Position
-					local gy = saucer.cachedGroundY
-					local visualScale = math.clamp(saucer.scale or 1.0, 1.0, 2.2)
-					local topTargetY = math.min(gy + 28.0, math.max(gy + 7.5, sPos.Y - 3.6 * saucer.scale))
-					local curLiftY = ab.startPos.Y + (topTargetY - ab.startPos.Y) * (1 - math.pow(1 - alpha, 1.65))
-					local targetLiftPos = Vector3.new(
-						ab.startPos.X + (sPos.X - ab.startPos.X) * math.min(1, alpha * 1.4),
-						curLiftY,
-						ab.startPos.Z + (sPos.Z - ab.startPos.Z) * math.min(1, alpha * 1.4)
-					)
-					if ab.tractorAlign and ab.tractorAlign.Parent then
-						ab.tractorAlign.Position = targetLiftPos
-					end
+				ab.elapsedSec += dt
+				local elapsed = math.max(ab.elapsedSec, now - ab.startedAt)
+				local sPos = saucer.root.Position
+				local gy = saucer.cachedGroundY
+				local visualScale = math.clamp(saucer.scale or 1.0, 1.0, 2.2)
+				local topTargetY = math.max(gy + 11.5, sPos.Y - 1.4)
 
-					local beamLen = math.max(5.0, sPos.Y - gy)
-					local colDiam = 7.6 * visualScale
-					if ab.beamColumn and ab.beamColumn.Parent then
-						ab.beamColumn.Size = Vector3.new(beamLen, colDiam, colDiam)
-						ab.beamColumn.CFrame = CFrame.new(sPos.X, sPos.Y - beamLen * 0.5, sPos.Z)
-							* CFrame.Angles(0, 0, math.rad(90))
-					end
+				local alpha = math.clamp(elapsed / ab.duration, 0, 1)
+				local accelAlpha = 0.26 * alpha + 0.74 * (alpha * alpha)
+				local curLiftY = ab.startPos.Y + (topTargetY - ab.startPos.Y) * accelAlpha
+				local targetLiftPos = Vector3.new(
+					ab.startPos.X + (sPos.X - ab.startPos.X) * math.min(1, alpha * 1.45),
+					curLiftY,
+					ab.startPos.Z + (sPos.Z - ab.startPos.Z) * math.min(1, alpha * 1.45)
+				)
+				if ab.tractorAlign and ab.tractorAlign.Parent then
+					ab.tractorAlign.Position = targetLiftPos
+				end
+				if (targetLiftPos.Y - ab.hrp.Position.Y) > 8.5 then
+					ab.hrp.CFrame = CFrame.new(targetLiftPos) * ab.hrp.CFrame.Rotation
+				end
 
-					for rIdx, ring in ipairs(ab.rings) do
-						if ring.Parent then
-							local rPhase = (elapsed * 1.75 + (rIdx - 1) / 3.0) % 1.0
-							local rY = gy + 0.8 + rPhase * math.max(3.0, (topTargetY + 2.0) - gy)
-							local rDiam = (7.4 - rPhase * 2.2) * visualScale
-							local tiltX = math.sin(now * 8.0 + rIdx * 2.1) * math.rad(8)
-							local tiltZ = math.cos(now * 8.0 + rIdx * 2.1) * math.rad(8)
-							ring.Size = Vector3.new(0.20, rDiam, rDiam)
-							ring.CFrame = CFrame.new(sPos.X, rY, sPos.Z)
-								* CFrame.Angles(tiltX, 0, math.rad(90) + tiltZ)
-						end
+				local beamLen = math.max(5.0, sPos.Y - gy)
+				local colDiam = 7.6 * visualScale
+				if ab.beamColumn and ab.beamColumn.Parent then
+					ab.beamColumn.Size = Vector3.new(beamLen, colDiam, colDiam)
+					ab.beamColumn.CFrame = CFrame.new(sPos.X, sPos.Y - beamLen * 0.5, sPos.Z)
+						* CFrame.Angles(0, 0, math.rad(90))
+				end
+
+				for rIdx, ring in ipairs(ab.rings) do
+					if ring.Parent then
+						local rPhase = (elapsed * 1.95 + (rIdx - 1) / 3.0) % 1.0
+						local rY = gy + 0.8 + rPhase * math.max(3.0, (topTargetY + 1.0) - gy)
+						local rDiam = (7.4 - rPhase * 2.2) * visualScale
+						local tiltX = math.sin(now * 8.0 + rIdx * 2.1) * math.rad(8)
+						local tiltZ = math.cos(now * 8.0 + rIdx * 2.1) * math.rad(8)
+						ring.Size = Vector3.new(0.20, rDiam, rDiam)
+						ring.CFrame = CFrame.new(sPos.X, rY, sPos.Z)
+							* CFrame.Angles(tiltX, 0, math.rad(90) + tiltZ)
 					end
+				end
+
+				if elapsed >= ab.duration or ab.hrp.Position.Y >= (sPos.Y - 2.2) then
+					table.insert(toRelease, { uid = uid, transfer = true, reason = "AbductedIntoSpaceship" })
 				end
 			end
 		end
 
 		for _, item in ipairs(toRelease) do
 			if releasePlayerWaveUFOAbduction then
-				releasePlayerWaveUFOAbduction(item.uid, item.zap, item.reason)
+				releasePlayerWaveUFOAbduction(item.uid, item.transfer, item.reason)
 			end
 		end
 
@@ -12668,7 +12743,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 		if not removeBolt and not b.targetsBuilding then
 			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr.Parent == Players then
+				if plr.Parent == Players and plr:GetAttribute("InsideAlienSpaceship") ~= true and not isPlayerDeadOrInSafeZone(plr) then
 					local pPos = getPlayerLivePosition(plr)
 					if pPos and (pPos - b.pos).Magnitude <= 5.8 then
 						if plr:GetAttribute("IsEvadeDodging") ~= true then
@@ -12737,7 +12812,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Parent == Players and not sw.hitUserIds[plr.UserId] and plr:GetAttribute("IsEvadeDodging") ~= true then
+			if plr.Parent == Players
+				and not sw.hitUserIds[plr.UserId]
+				and plr:GetAttribute("InsideAlienSpaceship") ~= true
+				and plr:GetAttribute("IsEvadeDodging") ~= true
+			then
 				local char = plr.Character
 				local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 				local seatedVeh: Model? = nil

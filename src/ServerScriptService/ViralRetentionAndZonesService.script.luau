@@ -1227,6 +1227,8 @@ type SquadMatchmakingBoothRuntime = {
 	SignVisuals: { SquadSignVisualPair },
 	ReadyCircles: { SquadReadyCircleVisual },
 	PerimeterStrips: { BasePart },
+	ApproachChevrons: { { BasePart } },
+	PortalEnergyField: BasePart?,
 	JoinRing: BasePart,
 	DeployPrompt: ProximityPrompt,
 	Occupants: { Player },
@@ -1246,10 +1248,12 @@ local activeSquadBooths: { SquadMatchmakingBoothRuntime } = {}
 local playerActiveShopPad: { [number]: string } = {}
 local fullBoothNotifyUntil: { [number]: number } = {}
 local leaveBoothGraceUntil: { [number]: number } = {}
+local clientEnteredBoothHoldUntil: { [number]: number } = {}
 local returnLobbyCooldownUntil: { [number]: number } = {}
 local nextSquadIdCounter = 0
 local deploySquadBoothRef: ((boothIndex: number) -> ())? = nil
 local removePlayerFromAllSquadBoothsRef: ((player: Player) -> ())? = nil
+local triggerImmediateBoothEvalRef: (() -> ())? = nil
 
 local SHELTER_CYAN = Color3.fromRGB(96, 138, 176)
 local SHELTER_SLATE = Color3.fromRGB(34, 42, 54)
@@ -2206,6 +2210,29 @@ local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder
 			end
 		end
 
+		local groundShopSensor = makeAnchoredPart(
+			boothModel,
+			"ShopBoothSensorZone",
+			Vector3.new(7.5, 10.6, 10.6),
+			CFrame.new(padPos + Vector3.new(0, 3.8, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			accent,
+			Enum.Material.SmoothPlastic
+		)
+		groundShopSensor.Shape = Enum.PartType.Cylinder
+		groundShopSensor.Transparency = 1
+		groundShopSensor.CanCollide = false
+		groundShopSensor.CanQuery = false
+		groundShopSensor.CanTouch = true
+		groundShopSensor.CastShadow = false
+		groundShopSensor.Touched:Connect(function(hit: BasePart)
+			local hitModel = hit:FindFirstAncestorOfClass("Model")
+			if hitModel and Players:GetPlayerFromCharacter(hitModel) then
+				if triggerImmediateBoothEvalRef then
+					triggerImmediateBoothEvalRef()
+				end
+			end
+		end)
+
 		table.insert(activeShopBoothPads, {
 			Id = boothModel.Name,
 			ModalTarget = modalTarget,
@@ -2271,7 +2298,25 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 	end
 
 	if booth.JoinRing and booth.JoinRing.Parent then
+		booth.JoinRing.Material = Enum.Material.Neon
 		booth.JoinRing.Color = if isOccupied then activeAccent else SQUAD_EMERALD
+		booth.JoinRing.Transparency = if isOccupied then 0.06 else 0.24
+	end
+
+	if booth.PortalEnergyField and booth.PortalEnergyField.Parent then
+		booth.PortalEnergyField.Color = if isOccupied then Color3.fromRGB(34, 218, 158) else SQUAD_EMERALD
+		booth.PortalEnergyField.Transparency = if isOccupied then 0.68 else 0.84
+	end
+
+	for stepIdx, chevParts in ipairs(booth.ApproachChevrons) do
+		local baseTrans = if isOccupied then 0.06 else (0.14 + (stepIdx - 1) * 0.07)
+		local chevCol = if isOccupied then activeAccent else SQUAD_EMERALD
+		for _, cp in ipairs(chevParts) do
+			if cp and cp.Parent then
+				cp.Color = chevCol
+				cp.Transparency = baseTrans
+			end
+		end
 	end
 
 	for slotIdx, circle in ipairs(booth.ReadyCircles) do
@@ -2302,9 +2347,25 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 		booth.DeployPrompt.ActionText = "START NOW"
 	end
 
-	local wsCountAttr = "SquadBooth" .. tostring(booth.BoothIndex) .. "Count"
+	local prefix = "SquadBooth" .. tostring(booth.BoothIndex)
+	local wsCountAttr = prefix .. "Count"
 	if Workspace:GetAttribute(wsCountAttr) ~= count then
 		Workspace:SetAttribute(wsCountAttr, count)
+	end
+	local wsStateAttr = prefix .. "State"
+	if Workspace:GetAttribute(wsStateAttr) ~= bState then
+		Workspace:SetAttribute(wsStateAttr, bState)
+	end
+	local wsMaxAttr = prefix .. "Max"
+	if Workspace:GetAttribute(wsMaxAttr) ~= capSlots then
+		Workspace:SetAttribute(wsMaxAttr, capSlots)
+	end
+	local cdAttrVal = if bState == "Countdown"
+		then math.max(1, math.ceil(math.max(0, booth.CountdownRemaining)))
+		else -1
+	local wsCdAttr = prefix .. "Countdown"
+	if Workspace:GetAttribute(wsCdAttr) ~= cdAttrVal then
+		Workspace:SetAttribute(wsCdAttr, cdAttrVal)
 	end
 end
 
@@ -3230,6 +3291,28 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			Remotes.OpenSpeedShop:FireClient(player, modalTarget)
 		end)
 
+		local shopSensor = makeSkyBoothPart(
+			boothModel,
+			"ShopBoothSensorZone",
+			Vector3.new(7.5, 10.6, 10.6),
+			CFrame.new(padPos + Vector3.new(0, 3.8, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			COL_FASCIA_AMBER,
+			Enum.Material.SmoothPlastic
+		)
+		shopSensor.Shape = Enum.PartType.Cylinder
+		shopSensor.Transparency = 1
+		shopSensor.CanCollide = false
+		shopSensor.CanQuery = false
+		shopSensor.CanTouch = true
+		shopSensor.Touched:Connect(function(hit: BasePart)
+			local hitModel = hit:FindFirstAncestorOfClass("Model")
+			if hitModel and Players:GetPlayerFromCharacter(hitModel) then
+				if triggerImmediateBoothEvalRef then
+					triggerImmediateBoothEvalRef()
+				end
+			end
+		end)
+
 		local padRec: ShopBoothPadRecord = {
 			Id = boothModel.Name,
 			ModalTarget = modalTarget,
@@ -3286,6 +3369,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		boothModel.Name = spec.Name
 		boothModel:SetAttribute("SquadBoothIndex", spec.Index)
 		boothModel:SetAttribute("SquadTitle", spec.Title)
+		boothModel:SetAttribute("BoothCenter", Vector3.new(spec.X, groundY, spec.Z))
 		boothModel.Parent = lobbyModel
 
 		local thresholdMat = makeSquadPart(
@@ -3339,10 +3423,10 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			Vector3.new(0.08, 8.2, 8.2),
 			baseCF * CFrame.new(0, 0.048, 0) * CFrame.Angles(0, 0, math.rad(90)),
 			spec.Accent,
-			Enum.Material.SmoothPlastic
+			Enum.Material.Neon
 		)
 		joinRing.Shape = Enum.PartType.Cylinder
-		joinRing.Transparency = 0.55
+		joinRing.Transparency = 0.24
 
 		local joinRingInner = makeSquadPart(
 			boothModel,
@@ -3353,6 +3437,39 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			Enum.Material.Slate
 		)
 		joinRingInner.Shape = Enum.PartType.Cylinder
+
+		-- 3 Glowing Animated/Stepped Approach Floor Chevrons on the +Z Concourse Floor (Z + 8.4 -> Z + 6.9 -> Z + 5.4)
+		local approachChevrons: { { BasePart } } = {}
+		for stepIdx, zOff in ipairs({ 8.4, 6.9, 5.4 }) do
+			local stepParts: { BasePart } = {}
+			for _, sideSign in ipairs({ -1, 1 }) do
+				local wingTag = if sideSign < 0 then "L" else "R"
+				local wingCF = baseCF
+					* CFrame.new(sideSign * 1.36, 0.036, zOff)
+					* CFrame.Angles(0, math.rad(-sideSign * 26), 0)
+				local chevPlate = makeSquadPart(
+					boothModel,
+					string.format("SquadApproachChevronBase_%d_%s", stepIdx, wingTag),
+					Vector3.new(3.16, 0.034, 0.46),
+					wingCF,
+					darkObsidian,
+					Enum.Material.Metal
+				)
+				chevPlate.Reflectance = 0.08
+
+				local chevGlow = makeSquadPart(
+					boothModel,
+					string.format("SquadApproachChevron_%d_%s", stepIdx, wingTag),
+					Vector3.new(2.96, 0.048, 0.28),
+					wingCF * CFrame.new(0, 0.012, 0),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+				chevGlow.Transparency = 0.14 + (stepIdx - 1) * 0.07
+				table.insert(stepParts, chevGlow)
+			end
+			table.insert(approachChevrons, stepParts)
+		end
 
 		-- 4 Recessed Circular Floor Pads (1..4) inside the spacious 13.5 x 9.5 Drop-Bay Gate
 		local circleOffsets = {
@@ -3493,6 +3610,41 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		)
 		holoRoof.Transparency = 0.80
 
+		-- Sleek translucent vertical energy-field boarding curtain across the front +Z boarding portal arch
+		local portalEnergyField = makeSquadPart(
+			boothModel,
+			"SquadPortalEnergyField",
+			Vector3.new(frameWidth - 1.56, pillarHeight - 0.72, 0.07),
+			baseCF * CFrame.new(0, (pillarHeight - 0.72) * 0.5 + 0.08, halfZ),
+			spec.Accent,
+			Enum.Material.Neon
+		)
+		portalEnergyField.Transparency = 0.84
+		portalEnergyField.CanCollide = false
+
+		-- Invisible hardware .Touched sensor zone covering the chamber + front step-in threshold
+		local squadSensorZone = makeAnchoredPart(
+			boothModel,
+			"SquadBoothSensorZone",
+			Vector3.new(14.4, 8.5, 11.6),
+			baseCF * CFrame.new(0, 4.3, 0.62),
+			spec.Accent,
+			Enum.Material.SmoothPlastic
+		)
+		squadSensorZone.Transparency = 1
+		squadSensorZone.CanCollide = false
+		squadSensorZone.CanQuery = false
+		squadSensorZone.CanTouch = true
+		squadSensorZone.CastShadow = false
+		squadSensorZone.Touched:Connect(function(hit: BasePart)
+			local hitModel = hit:FindFirstAncestorOfClass("Model")
+			if hitModel and Players:GetPlayerFromCharacter(hitModel) then
+				if triggerImmediateBoothEvalRef then
+					triggerImmediateBoothEvalRef()
+				end
+			end
+		end)
+
 		local portalLight = Instance.new("PointLight")
 		portalLight.Name = "SquadPortalGlow"
 		portalLight.Color = Color3.fromRGB(244, 242, 236)
@@ -3627,6 +3779,8 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			SignVisuals = signVisuals,
 			ReadyCircles = readyCircles,
 			PerimeterStrips = perimeterStrips,
+			ApproachChevrons = approachChevrons,
+			PortalEnergyField = portalEnergyField,
 			JoinRing = joinRing,
 			DeployPrompt = deployPrompt,
 			Occupants = {},
@@ -5304,12 +5458,30 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 	for _, sqBooth in ipairs(activeSquadBooths) do
-		local sqAlpha = if #sqBooth.Occupants > 0
-			then (0.14 + (math.sin(boothWeaponClock * 5.0) * 0.5 + 0.5) * 0.14)
+		local isOcc = (#sqBooth.Occupants > 0) and (sqBooth.State ~= "Idle")
+		local sqAlpha = if isOcc
+			then (0.12 + (math.sin(boothWeaponClock * 5.0) * 0.5 + 0.5) * 0.14)
 			else 0.34
 		for _, strip in ipairs(sqBooth.PerimeterStrips) do
 			if strip and strip.Parent then
 				strip.Transparency = sqAlpha
+			end
+		end
+		-- Stepped inward chase pulse across the 3 approach floor chevrons (8.4 -> 6.9 -> 5.4)
+		local chasePhase = (boothWeaponClock * (if isOcc then 4.8 else 2.8)) % 3.0
+		for stepIdx, chevParts in ipairs(sqBooth.ApproachChevrons) do
+			local dist = math.abs(chasePhase - (stepIdx - 0.5))
+			if dist > 1.5 then
+				dist = 3.0 - dist
+			end
+			local waveGlow = math.clamp(1.0 - dist, 0.0, 1.0)
+			local chevTrans = if isOcc
+				then (0.04 + (1.0 - waveGlow) * 0.14)
+				else (0.10 + (1.0 - waveGlow) * 0.32)
+			for _, cp in ipairs(chevParts) do
+				if cp and cp.Parent then
+					cp.Transparency = chevTrans
+				end
 			end
 		end
 	end
@@ -5591,7 +5763,7 @@ local function teleportPlayerOutsideSquadBooth(
 
 	local targetPos: Vector3
 	if not keepCurrentFacing then
-		local dist = math.max(8.6, outDistance)
+		local dist = math.max(8.4, outDistance)
 		targetPos = Vector3.new(
 			math.clamp(booth.Center.X, -72.0, 72.0),
 			booth.GroundY + 3.15,
@@ -5602,7 +5774,7 @@ local function teleportPlayerOutsideSquadBooth(
 		local dx = hrp.Position.X - booth.Center.X
 		local dz = hrp.Position.Z - booth.Center.Z
 		if math.abs(dx) > math.abs(dz) * 1.35 then
-			local outX = booth.Center.X + (if dx >= 0 then 8.0 else -8.0)
+			local outX = booth.Center.X + (if dx >= 0 then 8.6 else -8.6)
 			targetPos = Vector3.new(
 				math.clamp(outX, -72.0, 72.0),
 				booth.GroundY + 3.15,
@@ -5612,7 +5784,7 @@ local function teleportPlayerOutsideSquadBooth(
 			targetPos = Vector3.new(
 				math.clamp(hrp.Position.X, -72.0, 72.0),
 				booth.GroundY + 3.15,
-				math.clamp(booth.Center.Z + math.max(7.4, outDistance), 372.0, 496.0)
+				math.clamp(booth.Center.Z + math.max(8.4, outDistance), 372.0, 496.0)
 			)
 		end
 		local rotOnly = hrp.CFrame - hrp.CFrame.Position
@@ -5842,10 +6014,15 @@ local function deploySquadMembers(members: { Player }, boothIndex: number)
 		if plr and plr.Parent == Players then
 			playerActiveShopPad[plr.UserId] = nil
 			leaveBoothGraceUntil[plr.UserId] = nil
+			clientEnteredBoothHoldUntil[plr.UserId] = nil
 			pcall(function()
 				Remotes.OpenSpeedShop:FireClient(plr, false)
 			end)
 
+			if plr:GetAttribute("InsideAlienSpaceship") == true then
+				plr:SetAttribute("InsideAlienSpaceship", false)
+				plr:SetAttribute("SpaceshipEscapeStage", "")
+			end
 			plr:SetAttribute("InCommandLobby", false)
 			resetPlayerSquadBoothAttributes(plr)
 			plr:SetAttribute("ActiveSquadId", squadId)
@@ -5897,9 +6074,94 @@ end
 deploySquadBoothRef = deploySquadBooth
 
 local function isPositionInsideSquadBooth(pos: Vector3, booth: SquadMatchmakingBoothRuntime): boolean
-	return math.abs(pos.X - booth.Center.X) <= 6.2
-		and math.abs(pos.Z - booth.Center.Z) <= 4.5
-		and math.abs(pos.Y - booth.GroundY) <= 8.0
+	local dz = pos.Z - booth.Center.Z
+	return math.abs(pos.X - booth.Center.X) <= 7.25
+		and dz >= -5.25
+		and dz <= 6.50
+		and math.abs(pos.Y - booth.GroundY) <= 9.0
+end
+
+local function isPositionWithinSquadBoothClientTolerance(pos: Vector3, booth: SquadMatchmakingBoothRuntime): boolean
+	local dz = pos.Z - booth.Center.Z
+	return math.abs(pos.X - booth.Center.X) <= 10.5
+		and dz >= -7.5
+		and dz <= 9.8
+		and math.abs(pos.Y - booth.GroundY) <= 12.0
+end
+
+local function tryEnrollPlayerInSquadBooth(
+	player: Player,
+	booth: SquadMatchmakingBoothRuntime,
+	allowClientTolerance: boolean
+): boolean
+	if player:GetAttribute("InCommandLobby") ~= true then
+		return false
+	end
+	local now = os.clock()
+	if now < (leaveBoothGraceUntil[player.UserId] or 0) then
+		return false
+	end
+	if playerActiveShopPad[player.UserId] ~= nil then
+		return false
+	end
+	for _, existingBooth in ipairs(activeSquadBooths) do
+		for _, occ in ipairs(existingBooth.Occupants) do
+			if occ == player then
+				return existingBooth == booth
+			end
+		end
+	end
+
+	local char = player.Character
+	local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	if not (hum and hum.Health > 0 and hrp and hrp:IsA("BasePart")) then
+		return false
+	end
+	local inRange = isPositionInsideSquadBooth(hrp.Position, booth)
+		or (allowClientTolerance and isPositionWithinSquadBoothClientTolerance(hrp.Position, booth))
+	if not inRange then
+		return false
+	end
+
+	local cap = if booth.State == "Countdown" and booth.MaxPlayers > 0
+		then math.clamp(booth.MaxPlayers, 1, 4)
+		elseif booth.State == "Configuring" and booth.MaxPlayers == 1 then 1
+		else 4
+	if #booth.Occupants < cap then
+		local wasEmpty = (#booth.Occupants == 0) or (booth.State == "Idle")
+		table.insert(booth.Occupants, player)
+		if allowClientTolerance then
+			clientEnteredBoothHoldUntil[player.UserId] = now + 0.65
+		end
+		if wasEmpty then
+			booth.HostUserId = player.UserId
+			booth.State = "Configuring"
+			booth.MaxPlayers = 0
+			booth.ConfiguringElapsed = 0
+			booth.CountdownRemaining = -1
+		elseif booth.State == "Countdown" and #booth.Occupants >= cap then
+			booth.CountdownRemaining = math.min(booth.CountdownRemaining, 4.0)
+		end
+		syncBoothOccupantAttributes(booth)
+		refreshSquadBoothVisuals(booth)
+		return true
+	else
+		teleportPlayerOutsideSquadBooth(player, booth, 8.4, true)
+		booth.FullFlashUntil = now + 2.4
+		refreshSquadBoothVisuals(booth)
+		if now >= (fullBoothNotifyUntil[player.UserId] or 0) then
+			fullBoothNotifyUntil[player.UserId] = now + 2.2
+			local fullCount = #booth.Occupants
+			NotificationRemote:FireClient(player, {
+				Title = string.format("POD FULL (%d/%d)", fullCount, cap),
+				Message = string.format("POD FULL (%d/%d) - STEP INTO ANOTHER SQUAD POD!", fullCount, cap),
+				Category = "Squad",
+				Duration = 2.2,
+			})
+		end
+		return false
+	end
 end
 
 local function findPlayerActiveSquadBooth(player: Player): (number?, SquadMatchmakingBoothRuntime?)
@@ -5915,20 +6177,7 @@ local function findPlayerActiveSquadBooth(player: Player): (number?, SquadMatchm
 	if hrp and hrp:IsA("BasePart") and os.clock() >= (leaveBoothGraceUntil[player.UserId] or 0) then
 		for bIdx, booth in ipairs(activeSquadBooths) do
 			if isPositionInsideSquadBooth(hrp.Position, booth) then
-				local cap = if booth.State == "Countdown" and booth.MaxPlayers > 0
-					then math.clamp(booth.MaxPlayers, 1, 4)
-					else 4
-				if #booth.Occupants < cap then
-					if #booth.Occupants == 0 or booth.State == "Idle" then
-						booth.HostUserId = player.UserId
-						booth.State = "Configuring"
-						booth.MaxPlayers = 0
-						booth.ConfiguringElapsed = 0
-						booth.CountdownRemaining = -1
-					end
-					table.insert(booth.Occupants, player)
-					syncBoothOccupantAttributes(booth)
-					refreshSquadBoothVisuals(booth)
+				if tryEnrollPlayerInSquadBooth(player, booth, false) then
 					return bIdx, booth
 				end
 			end
@@ -5942,19 +6191,71 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 		return
 	end
 
-	-- A) Structured Squad Booth Party Actions ("ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow", "InstantSoloDeploy")
+	-- A) Structured Squad Booth Party Actions ("EnterBooth", "TouchShopPad", "ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow", "InstantSoloDeploy")
 	if type(actionOrBoothId) == "string" then
 		local action = actionOrBoothId
 
-		if action == "ConfigureBooth" then
+		if action == "EnterBooth" then
+			if #activeSquadBooths == 0 then
+				return
+			end
+			local boothIdx = math.clamp(math.floor(tonumber(arg2) or 1), 1, #activeSquadBooths)
+			local targetBooth = activeSquadBooths[boothIdx]
+			if targetBooth then
+				tryEnrollPlayerInSquadBooth(player, targetBooth, true)
+			end
+			return
+		elseif action == "TouchShopPad" then
+			if #activeShopBoothPads == 0 then
+				return
+			end
+			local char = player.Character
+			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if not (hum and hum.Health > 0 and not hum.Sit and hum.SeatPart == nil and hrp and hrp:IsA("BasePart")) then
+				return
+			end
+			local pos = hrp.Position
+			local inLobby = (player:GetAttribute("InCommandLobby") == true)
+			local requestedTarget = if type(arg2) == "string" then arg2 else ""
+			local alreadyOpenedLocally = (arg3 == true)
+
+			for _, pad in ipairs(activeShopBoothPads) do
+				if pad.GroundY > 200 and not inLobby then
+					continue
+				end
+				if requestedTarget ~= "" and pad.ModalTarget ~= requestedTarget and pad.Id ~= requestedTarget then
+					continue
+				end
+				local dx = pos.X - pad.PadCenter.X
+				local dz = pos.Z - pad.PadCenter.Z
+				local distXZ = math.sqrt(dx * dx + dz * dz)
+				if distXZ <= 8.2 and math.abs(pos.Y - pad.GroundY) <= 11.0 then
+					clientEnteredBoothHoldUntil[player.UserId] = nil
+					removePlayerFromAllSquadBooths(player)
+					playerActiveShopPad[player.UserId] = pad.ModalTarget
+					if not alreadyOpenedLocally then
+						Remotes.OpenSpeedShop:FireClient(player, pad.ModalTarget)
+					end
+					break
+				end
+			end
+			return
+		elseif action == "ConfigureBooth" then
 			local bIdx, booth = findPlayerActiveSquadBooth(player)
 			if not booth then
-				local reqId = math.floor(tonumber(arg2) or 0)
+				local reqId = if arg3 ~= nil then math.floor(tonumber(arg2) or 0) else 0
 				if reqId >= 1 and activeSquadBooths[reqId] then
-					for _, occ in ipairs(activeSquadBooths[reqId].Occupants) do
-						if occ == player then
-							bIdx = reqId
-							booth = activeSquadBooths[reqId]
+					local targetBooth = activeSquadBooths[reqId]
+					if tryEnrollPlayerInSquadBooth(player, targetBooth, true) then
+						bIdx = reqId
+						booth = targetBooth
+					end
+				else
+					for candIdx, candBooth in ipairs(activeSquadBooths) do
+						if tryEnrollPlayerInSquadBooth(player, candBooth, true) then
+							bIdx = candIdx
+							booth = candBooth
 							break
 						end
 					end
@@ -5971,7 +6272,8 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			end
 			return
 		elseif action == "LeaveBooth" then
-			leaveBoothGraceUntil[player.UserId] = os.clock() + 0.90
+			leaveBoothGraceUntil[player.UserId] = os.clock() + 1.05
+			clientEnteredBoothHoldUntil[player.UserId] = nil
 			local targetBooth: SquadMatchmakingBoothRuntime? = nil
 			for _, booth in ipairs(activeSquadBooths) do
 				for _, occ in ipairs(booth.Occupants) do
@@ -5992,7 +6294,7 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			end
 			removePlayerFromAllSquadBooths(player)
 			if targetBooth then
-				teleportPlayerOutsideSquadBooth(player, targetBooth, 9.0, false)
+				teleportPlayerOutsideSquadBooth(player, targetBooth, 8.4, false)
 			end
 			return
 		elseif action == "InstantSoloDeploy" then
@@ -6082,10 +6384,17 @@ ReturnToCommandLobbyRemote.OnServerEvent:Connect(function(player: Player)
 	end
 	returnLobbyCooldownUntil[player.UserId] = now + 0.55
 
+	local wasInsideSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+	if wasInsideSpaceship then
+		player:SetAttribute("InsideAlienSpaceship", false)
+		player:SetAttribute("SpaceshipEscapeStage", "")
+	end
+
 	local preChar = player.Character
 	local preHrp = if preChar then preChar:FindFirstChild("HumanoidRootPart") else nil
 	if
-		player:GetAttribute("InCommandLobby") ~= true
+		not wasInsideSpaceship
+		and player:GetAttribute("InCommandLobby") ~= true
 		and preHrp
 		and preHrp:IsA("BasePart")
 		and preHrp.Position.Y < 240.0
@@ -6098,6 +6407,7 @@ ReturnToCommandLobbyRemote.OnServerEvent:Connect(function(player: Player)
 		player:SetAttribute("SavedResumeYaw", yawRad)
 	end
 
+	clientEnteredBoothHoldUntil[player.UserId] = nil
 	removePlayerFromAllSquadBooths(player)
 	playerActiveShopPad[player.UserId] = nil
 	pcall(function()
@@ -6238,18 +6548,26 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	playerActiveShopPad[uid] = nil
 	fullBoothNotifyUntil[uid] = nil
 	leaveBoothGraceUntil[uid] = nil
+	clientEnteredBoothHoldUntil[uid] = nil
 	returnLobbyCooldownUntil[uid] = nil
 	removePlayerFromAllSquadBooths(player)
 end)
 
--- 0.20s Authoritative 4-Player Squad Booth Party & Countdown Loop + Walk-Up Shop Ring Auto-Open Check
-task.spawn(function()
-	local lastTick = os.clock()
-	while true do
-		task.wait(0.20)
-		local now = os.clock()
-		local stepDt = math.clamp(now - lastTick, 0.05, 0.60)
-		lastTick = now
+-- Fast ~33 Hz (0.03s) Heartbeat Accumulator + Hardware .Touched Instant Evaluation for Squad Pods & Shop Booths
+do
+	local SHOP_PAD_TRIGGER_RADIUS = 5.35
+	local SHOP_PAD_RELEASE_HYSTERESIS = 6.60
+	local BOOTH_STEP_INTERVAL = 0.03
+
+	local lastBoothEvalClock = os.clock()
+	local boothHeartbeatAccum = 0.0
+	local boothStepRunning = false
+
+	local function stepSquadAndShopBooths(now: number, stepDt: number)
+		if boothStepRunning then
+			return
+		end
+		boothStepRunning = true
 
 		local onlinePlayers = Players:GetPlayers()
 		local assignedBoothByPlayer: { [Player]: number } = {}
@@ -6269,28 +6587,49 @@ task.spawn(function()
 				end
 
 				local pos = hrp.Position
+				local plrInLobby = (plr:GetAttribute("InCommandLobby") == true)
 				local curLatched = playerActiveShopPad[uid]
+				local latchedDistXZ = math.huge
+
 				if curLatched ~= nil then
 					local stillNearLatched = false
 					for _, pad in ipairs(activeShopBoothPads) do
-						if pad.ModalTarget == curLatched and math.abs(pos.Y - pad.GroundY) <= 8.0 then
+						if pad.ModalTarget == curLatched and math.abs(pos.Y - pad.GroundY) <= 8.5 then
 							local dx = pos.X - pad.PadCenter.X
 							local dz = pos.Z - pad.PadCenter.Z
 							local distXZ = math.sqrt(dx * dx + dz * dz)
-							if distXZ <= 5.0 then
+							if distXZ <= SHOP_PAD_RELEASE_HYSTERESIS then
 								stillNearLatched = true
-								break
+								if distXZ < latchedDistXZ then
+									latchedDistXZ = distXZ
+								end
 							end
 						end
 					end
 					if not stillNearLatched then
 						playerActiveShopPad[uid] = nil
 						curLatched = nil
+					else
+						-- Allow instant switch if player walked directly onto a different closer shop pad
+						for _, pad in ipairs(activeShopBoothPads) do
+							if pad.GroundY > 200 and not plrInLobby then
+								continue
+							end
+							if pad.ModalTarget ~= curLatched and math.abs(pos.Y - pad.GroundY) <= 8.0 then
+								local dx = pos.X - pad.PadCenter.X
+								local dz = pos.Z - pad.PadCenter.Z
+								local distXZ = math.sqrt(dx * dx + dz * dz)
+								if distXZ <= SHOP_PAD_TRIGGER_RADIUS and (distXZ + 0.25) < latchedDistXZ then
+									curLatched = nil
+									playerActiveShopPad[uid] = nil
+									break
+								end
+							end
+						end
 					end
 				end
 
 				if curLatched == nil then
-					local plrInLobby = (plr:GetAttribute("InCommandLobby") == true)
 					for _, pad in ipairs(activeShopBoothPads) do
 						if pad.GroundY > 200 and not plrInLobby then
 							continue
@@ -6298,7 +6637,8 @@ task.spawn(function()
 						local dx = pos.X - pad.PadCenter.X
 						local dz = pos.Z - pad.PadCenter.Z
 						local distXZ = math.sqrt(dx * dx + dz * dz)
-						if distXZ <= 3.9 and math.abs(pos.Y - pad.GroundY) <= 7.5 then
+						if distXZ <= SHOP_PAD_TRIGGER_RADIUS and math.abs(pos.Y - pad.GroundY) <= 8.0 then
+							clientEnteredBoothHoldUntil[uid] = nil
 							removePlayerFromAllSquadBooths(plr)
 							playerActiveShopPad[uid] = pad.ModalTarget
 							Remotes.OpenSpeedShop:FireClient(plr, pad.ModalTarget)
@@ -6331,7 +6671,12 @@ task.spawn(function()
 						local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 						local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 						if hum and hum.Health > 0 and hrp and hrp:IsA("BasePart") then
-							if isPositionInsideSquadBooth(hrp.Position, booth) and #kept < allowedCap then
+							local insideNow = isPositionInsideSquadBooth(hrp.Position, booth)
+								or (
+									now < (clientEnteredBoothHoldUntil[occ.UserId] or 0)
+									and isPositionWithinSquadBoothClientTolerance(hrp.Position, booth)
+								)
+							if insideNow and #kept < allowedCap then
 								table.insert(kept, occ)
 								assignedBoothByPlayer[occ] = bIdx
 								keepOcc = true
@@ -6341,6 +6686,7 @@ task.spawn(function()
 					if not keepOcc then
 						removedSomeone = true
 						if occ and occ.Parent == Players then
+							clientEnteredBoothHoldUntil[occ.UserId] = nil
 							resetPlayerSquadBoothAttributes(occ)
 						end
 					end
@@ -6394,8 +6740,8 @@ task.spawn(function()
 									syncBoothOccupantAttributes(booth)
 									refreshSquadBoothVisuals(booth)
 								else
-									-- Pod is FULL: gently nudge walk-in just outside the booth ring and show POD FULL (X/X)!
-									teleportPlayerOutsideSquadBooth(plr, booth, 7.4, true)
+									-- Pod is FULL: gently nudge walk-in outside the booth threshold (offsetZ = 8.4 > 6.50) and show POD FULL!
+									teleportPlayerOutsideSquadBooth(plr, booth, 8.4, true)
 									booth.FullFlashUntil = now + 2.4
 									refreshSquadBoothVisuals(booth)
 									if now >= (fullBoothNotifyUntil[plr.UserId] or 0) then
@@ -6462,8 +6808,29 @@ task.spawn(function()
 				end
 			end
 		end
+
+		boothStepRunning = false
 	end
-end)
+
+	triggerImmediateBoothEvalRef = function()
+		local now = os.clock()
+		local stepDt = math.clamp(now - lastBoothEvalClock, 0.0, 0.25)
+		lastBoothEvalClock = now
+		boothHeartbeatAccum = 0.0
+		stepSquadAndShopBooths(now, stepDt)
+	end
+
+	RunService.Heartbeat:Connect(function(dt: number)
+		boothHeartbeatAccum += dt
+		if boothHeartbeatAccum >= BOOTH_STEP_INTERVAL then
+			boothHeartbeatAccum = 0.0
+			local now = os.clock()
+			local stepDt = math.clamp(now - lastBoothEvalClock, 0.0, 0.25)
+			lastBoothEvalClock = now
+			stepSquadAndShopBooths(now, stepDt)
+		end
+	end)
+end
 
 -- 0.4s Safe Shelter Protection, +25% Character/Vehicle Heal & ShelterStatusUpdated Sync Loop
 task.spawn(function()
