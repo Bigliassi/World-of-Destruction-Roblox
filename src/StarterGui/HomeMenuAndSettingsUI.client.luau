@@ -15,10 +15,12 @@
 	  - Live 4-Player Squad Booth Status & Quick-Deploy Bar (bottom-center while `InCommandLobby == true`):
 	      * Shows live Squad Booth occupancy & countdown (`SQUAD 1 [ 2 / 4 ] - STARTING IN 6s`) + big
 	        `DEPLOY NOW` / `QUICK PLAY` CTA firing `Remotes.SquadDeployNow:FireServer()`.
-	  - First-Deploy Story Cinema Trigger + Giant Skip CTA:
-	      * When `InCommandLobby` transitions from `true` to `false` for the first time in a session
-	        and `shouldAutoTriggerFirstPlayCutscene()` is true, launches `replayFamilyStoryMovie()`
-	        alongside an oversized top-right `SKIP INTRO >>` button so players can watch or jump right in!
+	  - First-Deploy Story Cinema Architecture & Manual Replay:
+	      * Joining the 3D Sky Command Lobby never auto-triggers the story movie prematurely in the lobby,
+	        keeping weapon/car booths and 1-4 player Squad Pods immediately interactive.
+	      * ViralRewardsAndRebirthUI launches the full 4-member Family Story Movie on the first deployment
+	        of each session (`InCommandLobby: true -> false` / `HasDeployedOnce`), while Settings
+	        `REPLAY INTRO MOVIE` sets `ForceReplayStoryCutscene = true` before `TriggerStoryCutscene = true`.
 	  - Oversized 10-Foot PS5 TV & Tablet Typography across `Settings` and `Player Feedback` Modals:
 	      * Headers `22px-26px`, row labels `16px-18px`, buttons `18px-20px`, Feedback labels `18px-22px`.
 	      * Includes `RETURN TO LOBBY` (`ReturnToCommandLobby:FireServer()`), `REPLAY INTRO MOVIE`,
@@ -369,11 +371,8 @@ local function toggleSettingsDebounced()
 end
 
 local INTRO_CINEMA_VERSION = 17
-local hasAutoTriggeredIntro = false
-local hasPlayedSessionOpeningMovie = false
 
 local function markWave17IntroCinemaSeen()
-	hasAutoTriggeredIntro = true
 	local curVer = tonumber(localPlayer:GetAttribute("IntroCinemaSeenVersion")) or 0
 	if curVer < INTRO_CINEMA_VERSION then
 		localPlayer:SetAttribute("IntroCinemaSeenVersion", INTRO_CINEMA_VERSION)
@@ -382,7 +381,6 @@ local function markWave17IntroCinemaSeen()
 end
 
 local function replayFamilyStoryMovie()
-	hasPlayedSessionOpeningMovie = true
 	markWave17IntroCinemaSeen()
 	if feedbackBackdrop and feedbackBackdrop.Visible then
 		feedbackBackdrop.Visible = false
@@ -402,6 +400,7 @@ local function replayFamilyStoryMovie()
 	if localPlayer:GetAttribute("TriggerStoryCutscene") == true then
 		localPlayer:SetAttribute("TriggerStoryCutscene", false)
 	end
+	localPlayer:SetAttribute("ForceReplayStoryCutscene", true)
 	localPlayer:SetAttribute("StoryCutscenePlaying", true)
 	localPlayer:SetAttribute("TriggerStoryCutscene", true)
 end
@@ -413,6 +412,7 @@ local function forceSkipActiveStoryCutscene()
 	localPlayer:SetAttribute("HomeMenuActive", true)
 	localPlayer:SetAttribute("HomeMenuActive", false)
 	localPlayer:SetAttribute("HomeMenuCameraActive", false)
+	localPlayer:SetAttribute("ForceReplayStoryCutscene", false)
 	localPlayer:SetAttribute("TriggerStoryCutscene", false)
 	localPlayer:SetAttribute("StoryCutscenePlaying", false)
 	localPlayer:SetAttribute("WODIntroCamActive", false)
@@ -553,23 +553,9 @@ for _, watchAttr in ipairs({
 end
 task.defer(refreshLobbySquadBar)
 
--- Automatically play the Opening Alien Invasion Story Movie ONCE per fresh game session on join
--- (~1.0s after DataLoaded / character spawn while InCommandLobby == true; SKIP INTRO visible at 0.2s!)
-task.spawn(function()
-	local readyDeadline = os.clock() + 4.5
-	while (localPlayer:GetAttribute("DataLoaded") ~= true or localPlayer.Character == nil)
-		and os.clock() < readyDeadline
-	do
-		task.wait(0.10)
-	end
-	task.wait(1.0)
-	if not hasPlayedSessionOpeningMovie and localPlayer:GetAttribute("InCommandLobby") == true then
-		hasPlayedSessionOpeningMovie = true
-		if localPlayer:GetAttribute("StoryCutscenePlaying") ~= true then
-			replayFamilyStoryMovie()
-		end
-	end
-end)
+-- Do NOT auto-trigger the Opening Family Story Movie inside the Sky Command Lobby on join:
+-- players stay cleanly in the 3D lobby to visit weapon/car booths and Squad Pods, and
+-- ViralRewardsAndRebirthUI launches the full Family Story Movie on the FIRST deployment of the session.
 
 --------------------------------------------------------------------------------
 -- 2. LARGE-TEXT COUCH-TV & TABLET `SETTINGS` MODAL (`920 x 636`)

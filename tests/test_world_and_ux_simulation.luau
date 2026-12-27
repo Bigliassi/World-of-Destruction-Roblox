@@ -402,7 +402,17 @@ function CFrameShim.fromAxisAngle(axis: any, angle: number)
 	)
 end
 
-CFrameMT.__index = CFrameMT
+CFrameMT.__index = function(self, k: string)
+	if k == "Rotation" then
+		return makeCFrameFromComponents(
+			0, 0, 0,
+			self.R00, self.R01, self.R02,
+			self.R10, self.R11, self.R12,
+			self.R20, self.R21, self.R22
+		)
+	end
+	return rawget(CFrameMT, k)
+end
 function CFrameMT:GetComponents()
 	return self.X, self.Y, self.Z,
 		self.R00, self.R01, self.R02,
@@ -22495,7 +22505,7 @@ local function spawnFenceRun(pos: Vector3, yawDeg: number, segments: number, col
 	end
 end
 
-local function spawnBusStop(pos: Vector3, yawDeg: number)
+local function spawnBusStop(pos: Vector3, yawDeg: number): Model
 	pos = snapToGround(pos)
 	local m = Instance.new("Model")
 	m.Name = "BusStop"
@@ -22641,7 +22651,7 @@ local function spawnBusStop(pos: Vector3, yawDeg: number)
 		CollectionService:AddTag(m, "CityBusStop")
 		CollectionService:AddTag(core, "PedDest")
 		m:SetAttribute("PedDestKind", "BusStop")
-		return
+		return m
 	end
 
 	-- 14-part architectural transit shelter: sloped translucent glass canopy, wind panel, backlit route map diagram, slatted bench, warm light & BUS blade
@@ -22681,6 +22691,7 @@ local function spawnBusStop(pos: Vector3, yawDeg: number)
 	CollectionService:AddTag(m, "CityBusStop")
 	CollectionService:AddTag(backGlass, "PedDest")
 	m:SetAttribute("PedDestKind", "BusStop")
+	return m
 end
 
 local function spawnBillboard(pos: Vector3, yawDeg: number, slogan: string, accentColor: Color3)
@@ -22897,8 +22908,9 @@ end
 local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?, asDestructible: boolean?): Model
 	pos = snapToGround(pos)
 	local s = scale or 1.0
+	local destructible = (asDestructible ~= false)
 	local m = Instance.new("Model")
-	m.Name = if asDestructible then "LushPlazaSpruce" else "NordicConiferTree"
+	m.Name = if asDestructible == true then "LushPlazaSpruce" else "NordicConiferTree"
 
 	local barkCol = Color3.fromRGB(74, 52, 36)
 	-- Flush circular stone & dark-mulch tree-ring (0.05 studs thick at pos.Y + 0.025, CanCollide = false -> zero square brown dirt boxes!)
@@ -22909,7 +22921,7 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 		CFrame.new(pos + Vector3.new(0, 0.025, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(132, 128, 118),
 		Enum.Material.Cobblestone,
-		not asDestructible
+		not destructible
 	)
 	stoneRing.Shape = Enum.PartType.Cylinder
 	stoneRing.CanCollide = false
@@ -22923,7 +22935,7 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 		CFrame.new(pos + Vector3.new(0, 0.028, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(64, 48, 36),
 		Enum.Material.Ground,
-		not asDestructible
+		not destructible
 	)
 	mulchDisc.Shape = Enum.PartType.Cylinder
 	mulchDisc.CanCollide = false
@@ -22954,14 +22966,14 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 			"PineTreeMesh",
 			scaled,
 			CFrame.new(pos + Vector3.new(0, scaled.Y * 0.5, 0)) * CFrame.Angles(0, math.rad(yaw), 0),
-			not asDestructible,
+			not destructible,
 			false
 		)
 		if pineMesh then
 			pineMesh.Color = Color3.fromRGB(48, 86, 56)
 		end
 		m.PrimaryPart = trunk
-		if asDestructible then
+		if destructible then
 			weldChildrenToPrimary(m, trunk)
 			m.Parent = PropsFolder
 			tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
@@ -22986,7 +22998,7 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 		CFrame.new(pos + Vector3.new(0, 0.32 * s, 0)),
 		barkCol,
 		Enum.Material.Wood,
-		not asDestructible
+		not destructible
 	)
 	makeEllipsoid(rootFlare)
 	rootFlare.CanCollide = false
@@ -23020,7 +23032,7 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 			CFrame.new(pos + Vector3.new(0, ts.y * s, 0)) * CFrame.Angles(0, yawBase, 0),
 			pineShades[math.max(1, idx - 1)],
 			Enum.Material.LeafyGrass,
-			not asDestructible
+			not destructible
 		)
 		makeEllipsoid(core)
 		core.CanCollide = false
@@ -23035,7 +23047,7 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 				CFrame.new(pos + Vector3.new(0, ts.y * s, 0) + lOff) * CFrame.Angles(math.rad(10), -ang, math.rad(14)),
 				pineShades[math.min(#pineShades, idx + (l % 2))],
 				Enum.Material.LeafyGrass,
-				not asDestructible
+				not destructible
 			)
 			makeEllipsoid(lobe)
 			lobe.CanCollide = false
@@ -23050,14 +23062,14 @@ local function buildNordicConiferTree(pos: Vector3, seed: number, scale: number?
 		CFrame.new(pos + Vector3.new(0, 14.3 * s, 0)),
 		pineShades[5],
 		Enum.Material.LeafyGrass,
-		not asDestructible
+		not destructible
 	)
 	makeEllipsoid(tip)
 	tip.CanCollide = false
 	tip.CastShadow = false
 
 	m.PrimaryPart = trunk
-	if asDestructible then
+	if destructible then
 		weldChildrenToPrimary(m, trunk)
 		m.Parent = PropsFolder
 		tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
@@ -25098,7 +25110,7 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 		CFrame.new(pos + Vector3.new(0, 0.025, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(134, 130, 120),
 		Enum.Material.Cobblestone,
-		true
+		false
 	)
 	stoneRing.Shape = Enum.PartType.Cylinder
 	stoneRing.CanCollide = false
@@ -25112,7 +25124,7 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 		CFrame.new(pos + Vector3.new(0, 0.028, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(64, 48, 36),
 		Enum.Material.Ground,
-		true
+		false
 	)
 	mulchDisc.Shape = Enum.PartType.Cylinder
 	mulchDisc.CanCollide = false
@@ -25143,14 +25155,15 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 			"UrbanTreeMesh",
 			scaled,
 			CFrame.new(pos + Vector3.new(0, scaled.Y * 0.5, 0)) * CFrame.Angles(0, math.rad(yaw), 0),
-			true,
+			false,
 			false
 		)
 		if treeMesh then
 			treeMesh.Color = Color3.fromRGB(62, 102, 56)
 		end
-		m.PrimaryPart = trunk
-		m.Parent = BuildingsFolder
+		weldChildrenToPrimary(m, trunk)
+		m.Parent = PropsFolder
+		tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
 		return
 	end
 
@@ -25176,9 +25189,10 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 		CFrame.new(pos + Vector3.new(0, 0.36 * s, 0)),
 		bark,
 		Enum.Material.Wood,
-		true
+		false
 	)
 	makeEllipsoid(rootFlare)
+	rootFlare.CanCollide = false
 
 	local trunk = makePart(
 		m,
@@ -25208,7 +25222,7 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 				* CFrame.Angles(0, -yaw, math.rad(44)),
 			bark,
 			Enum.Material.Wood,
-			true
+			false
 		)
 		limb.Shape = Enum.PartType.Cylinder
 		limb.CanCollide = false
@@ -25227,15 +25241,16 @@ local function buildSpreadingCanopyTree(pos: Vector3, seed: number, scale: numbe
 				* CFrame.Angles(math.rad((idx % 3 - 1) * 5), math.rad((baseYaw + idx * 31) % 360), 0),
 			tones[spec.tone],
 			Enum.Material.LeafyGrass,
-			true
+			false
 		)
 		puff.CanCollide = false
 		puff.CastShadow = false
 		makeEllipsoid(puff)
 	end
 
-	m.PrimaryPart = trunk
-	m.Parent = BuildingsFolder
+	weldChildrenToPrimary(m, trunk)
+	m.Parent = PropsFolder
+	tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
 end
 
 -- Realistic Organic Tree Builder #3: Silver Birch Tree
@@ -25267,7 +25282,7 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 		CFrame.new(pos + Vector3.new(0, 0.025, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(134, 130, 120),
 		Enum.Material.Cobblestone,
-		true
+		false
 	)
 	stoneRing.Shape = Enum.PartType.Cylinder
 	stoneRing.CanCollide = false
@@ -25281,7 +25296,7 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 		CFrame.new(pos + Vector3.new(0, 0.028, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		Color3.fromRGB(64, 48, 36),
 		Enum.Material.Ground,
-		true
+		false
 	)
 	mulchDisc.Shape = Enum.PartType.Cylinder
 	mulchDisc.CanCollide = false
@@ -25312,14 +25327,15 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 			"BirchUrbanTreeMesh",
 			scaled,
 			CFrame.new(pos + Vector3.new(0, scaled.Y * 0.5, 0)) * CFrame.Angles(0, math.rad(yaw), 0),
-			true,
+			false,
 			false
 		)
 		if treeMesh then
 			treeMesh.Color = Color3.fromRGB(88, 122, 62)
 		end
-		m.PrimaryPart = trunk
-		m.Parent = BuildingsFolder
+		weldChildrenToPrimary(m, trunk)
+		m.Parent = PropsFolder
+		tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
 		return
 	end
 	local darkBand = Color3.fromRGB(52, 50, 48)
@@ -25339,15 +25355,16 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 		CFrame.new(pos + Vector3.new(0, 0.3 * s, 0)),
 		Color3.fromRGB(68, 64, 58),
 		Enum.Material.Wood,
-		true
+		false
 	)
 	makeEllipsoid(rootFlare)
+	rootFlare.CanCollide = false
 
 	local trunk = makePart(
 		m,
 		"BirchTrunk",
 		Vector3.new(trunkH, 0.92 * s, 0.92 * s),
-		CFrame.new(pos + Vector3.new(0, trunkH * 0.49, 0)) * CFrame.Angles(0, math.rad(baseYaw), math.rad(90) + leanRad),
+		CFrame.new(pos + Vector3.new(0, trunkH * 0.50 + 0.035 * s, 0)) * CFrame.Angles(0, math.rad(baseYaw), math.rad(90) + leanRad),
 		paleBark,
 		Enum.Material.Wood,
 		true
@@ -25365,7 +25382,7 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 			CFrame.new(pos + Vector3.new(math.cos(ang) * 0.38 * s, trunkH * frac, math.sin(ang) * 0.38 * s)) * CFrame.Angles(0, -ang, math.rad(8)),
 			darkBand,
 			Enum.Material.Wood,
-			true
+			false
 		)
 		mark.CanCollide = false
 		mark.CastShadow = false
@@ -25384,7 +25401,7 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 				* CFrame.Angles(0, -yaw, math.rad(46)),
 			paleBark,
 			Enum.Material.Wood,
-			true
+			false
 		)
 		limb.Shape = Enum.PartType.Cylinder
 		limb.CanCollide = false
@@ -25401,15 +25418,16 @@ local function buildSilverBirchTree(pos: Vector3, seed: number, scale: number?)
 				* CFrame.Angles(math.rad((idx % 3 - 1) * 7), math.rad((baseYaw + idx * 29) % 360), 0),
 			tones[spec.tone],
 			Enum.Material.LeafyGrass,
-			true
+			false
 		)
 		puff.CanCollide = false
 		puff.CastShadow = false
 		makeEllipsoid(puff)
 	end
 
-	m.PrimaryPart = trunk
-	m.Parent = BuildingsFolder
+	weldChildrenToPrimary(m, trunk)
+	m.Parent = PropsFolder
+	tagDestructible(m, "PalmTree", 35, 20, 12, false, 1)
 end
 
 -- Raised Brick & Carved-Granite Urban Sidewalk Tree Planter Curb (spawned outside tree container so Gate 7 anti-cube-tree & ground-contact raycasts stay 100% clean!)
@@ -26661,9 +26679,16 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		end
 	end
 	local function signBoard(x: number, z: number, text: string, color: Color3, w: number?, h: number?)
-		local board = makePart(scene, "SceneSign", Vector3.new(w or 12, h or 3.2, 0.4), rot * CFrame.new(x, (h or 3.2) * 0.5 + 6.0, z), Color3.fromRGB(22, 24, 30), Enum.Material.Metal, true)
+		local sPos = snapToGround(L(x, z), SIDEWALK_TOP)
+		local sRot = CFrame.new(sPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		local sm = Instance.new("Model")
+		sm.Name = "SceneSignPost"
+		local post = makePart(sm, "SignPost", Vector3.new(0.5, 6.0, 0.5), sRot * CFrame.new(0, 3.0, 0), LIFE_PALETTE.steel, Enum.Material.Metal, true)
+		local board = makePart(sm, "SceneSign", Vector3.new(w or 12, h or 3.2, 0.4), sRot * CFrame.new(0, (h or 3.2) * 0.5 + 6.0, 0), Color3.fromRGB(22, 24, 30), Enum.Material.Metal, false)
 		addSurfaceSign(board, text, color, Enum.NormalId.Front)
-		makePart(scene, "SignPost", Vector3.new(0.5, 6.0, 0.5), rot * CFrame.new(x, 3.0, z), LIFE_PALETTE.steel, Enum.Material.Metal, true)
+		weldChildrenToPrimary(sm, post)
+		sm.Parent = PropsFolder
+		tagDestructible(sm, "Mailbox", 20, 12, 6, false, 1)
 	end
 
 	if kind == "StreetMarket" then
@@ -26725,9 +26750,12 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		m.Parent = PropsFolder
 		tagDestructible(m, "Billboard", 160, 100, 14, false, 1)
 		for i, lx in ipairs({ -16, 16, -8 }) do
-			local stand = makePart(scene, "LightStand", Vector3.new(0.4, 12, 0.4), rot * CFrame.new(lx, 6, 6), LIFE_PALETTE.darkSteel, Enum.Material.Metal, true)
-			local _ = stand
-			local lamp = makePart(scene, "StudioLamp", Vector3.new(2.6, 2.2, 1.6), rot * CFrame.new(lx, 12.4, 5) * CFrame.Angles(math.rad(30), 0, 0), Color3.fromRGB(196, 192, 178), Enum.Material.Glass, true)
+			local lPos = snapToGround(L(lx, 6), SIDEWALK_TOP)
+			local lRot = CFrame.new(lPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local lm = Instance.new("Model")
+			lm.Name = "StudioLightStand"
+			local stand = makePart(lm, "LightStand", Vector3.new(0.4, 12, 0.4), lRot * CFrame.new(0, 6, 0), LIFE_PALETTE.darkSteel, Enum.Material.Metal, true)
+			local lamp = makePart(lm, "StudioLamp", Vector3.new(2.6, 2.2, 1.6), lRot * CFrame.new(0, 12.4, -1) * CFrame.Angles(math.rad(30), 0, 0), Color3.fromRGB(196, 192, 178), Enum.Material.Glass, false)
 			lamp:SetAttribute("IsWindowBay", false)
 			local spot = Instance.new("SpotLight")
 			spot.Color = if i == 3 then Color3.fromRGB(214, 162, 180) else Color3.fromRGB(218, 212, 196)
@@ -26736,12 +26764,25 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 			spot.Angle = 60
 			spot.Face = Enum.NormalId.Front
 			spot.Parent = lamp
+			weldChildrenToPrimary(lm, stand)
+			lm.Parent = PropsFolder
+			tagDestructible(lm, "StreetLight", 30, 18, 6, false, 1)
 		end
 		barrierLine(-13, -22, 22, 11)
 		for i = 1, 2 do
-			local chair = makePart(scene, "DirectorChair", Vector3.new(1.8, 0.4, 1.8), rot * CFrame.new(8 + i * 3, 1.8, 9), Color3.fromRGB(28, 28, 32), Enum.Material.Fabric, true)
-			makePart(scene, "ChairBack", Vector3.new(1.8, 1.6, 0.3), rot * CFrame.new(8 + i * 3, 2.8, 9.8), Color3.fromRGB(28, 28, 32), Enum.Material.Fabric, true)
-			local _ = chair
+			local cPos = snapToGround(L(8 + i * 3, 9), SIDEWALK_TOP)
+			local cRot = CFrame.new(cPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local cm = Instance.new("Model")
+			cm.Name = "DirectorChair"
+			local legL = makePart(cm, "ChairLegL", Vector3.new(0.18, 1.6, 1.7), cRot * CFrame.new(-0.76, 0.8, 0), LIFE_PALETTE.wood, Enum.Material.Wood, true)
+			local legR = makePart(cm, "ChairLegR", Vector3.new(0.18, 1.6, 1.7), cRot * CFrame.new(0.76, 0.8, 0), LIFE_PALETTE.wood, Enum.Material.Wood, false)
+			legR.CanCollide = false
+			makePart(cm, "DirectorChair", Vector3.new(1.8, 0.4, 1.8), cRot * CFrame.new(0, 1.8, 0), Color3.fromRGB(28, 28, 32), Enum.Material.Fabric, false)
+			makePart(cm, "ChairBack", Vector3.new(1.8, 1.6, 0.3), cRot * CFrame.new(0, 2.8, 0.8), Color3.fromRGB(28, 28, 32), Enum.Material.Fabric, false)
+			noShadow(cm)
+			weldChildrenToPrimary(cm, legL)
+			cm.Parent = PropsFolder
+			tagDestructible(cm, "Bench", 18, 10, 5, false, 1)
 		end
 		spawnParkedVehicle(L(24, 4), yawAt(90), "Van", seed + 3)
 		signBoard(-20, 10, "QUIET ON SET\nFILMING IN PROGRESS", Color3.fromRGB(255, 80, 80), 12, 4)
@@ -26829,8 +26870,11 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		spawnParkedVehicle(L(8, 4), yawAt(90), "Mixer", seed)
 		makeWedge(scene, "DirtPileA", Vector3.new(10, 4, 7), rot * CFrame.new(22, 2.0, 6), Color3.fromRGB(96, 74, 52), Enum.Material.Ground)
 		makeWedge(scene, "DirtPileB", Vector3.new(10, 4, 7), rot * CFrame.new(22, 2.0, 13) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(96, 74, 52), Enum.Material.Ground)
-		local potty = makePart(scene, "PortaPotty", Vector3.new(3.0, 6.0, 3.0), rot * CFrame.new(-24, 3.0, 10), Color3.fromRGB(40, 110, 200), Enum.Material.SmoothPlastic, true)
+		local pPos = snapToGround(L(-24, 10), SIDEWALK_TOP)
+		local pRot = CFrame.new(pPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		local potty = makePart(PropsFolder, "PortaPotty", Vector3.new(3.0, 6.0, 3.0), pRot * CFrame.new(0, 3.0, 0), Color3.fromRGB(40, 110, 200), Enum.Material.SmoothPlastic, true)
 		addSurfaceSign(potty, "WC", Color3.fromRGB(240, 240, 240), Enum.NormalId.Front)
+		tagDestructible(potty, "Crate", 25, 15, 8, false, 1)
 		for i = 1, 6 do
 			spawnTrafficCone(L(-26 + i * 8, -14 + (i % 2) * 1.5))
 		end
@@ -26846,7 +26890,10 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 			spawnParkedVehicle(L(-21 + (i - 1) * 14, -22.4), yawAt(90), "Cab", seed + i)
 		end
 		for _, px in ipairs({ -6, 6 }) do
-			makePart(scene, "CanopyPost", Vector3.new(0.6, 10, 0.6), rot * CFrame.new(px, 5, -9), Color3.fromRGB(180, 150, 80), Enum.Material.Metal, true)
+			local cpPos = snapToGround(L(px, -9), SIDEWALK_TOP)
+			local cpRot = CFrame.new(cpPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local cPost = makePart(PropsFolder, "CanopyPost", Vector3.new(0.6, 10, 0.6), cpRot * CFrame.new(0, 5, 0), Color3.fromRGB(180, 150, 80), Enum.Material.Metal, true)
+			tagDestructible(cPost, "Fence", 20, 12, 6, false, 1)
 		end
 		local canopy = makePart(scene, "HotelCanopy", Vector3.new(16, 0.8, 24), rot * CFrame.new(0, 10.2, 2), Color3.fromRGB(96, 24, 32), Enum.Material.Fabric, true)
 		addSurfaceSign(canopy, "THE LEO GRAND HOTEL", Color3.fromRGB(244, 228, 186), Enum.NormalId.Front)
@@ -26854,9 +26901,20 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		carpet.CanCollide = false
 		signBoard(14, -14, "TAXI STAND", LIFE_PALETTE.safetyYellow, 6, 2)
 		for i = 1, 2 do
-			local cart = makePart(scene, "LuggageCart", Vector3.new(3.2, 0.3, 1.6), rot * CFrame.new(-12 + i * 5, 1.0, -8), Color3.fromRGB(190, 150, 70), Enum.Material.Metal, true)
-			makePart(scene, "Luggage", Vector3.new(2.4, 1.6, 1.3), rot * CFrame.new(-12 + i * 5, 2.0, -8), if i == 1 then Color3.fromRGB(60, 40, 30) else Color3.fromRGB(30, 60, 120), Enum.Material.Leather, true)
-			local _ = cart
+			local cPos = snapToGround(L(-12 + i * 5, -8), SIDEWALK_TOP)
+			local cRot = CFrame.new(cPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local cm = Instance.new("Model")
+			cm.Name = "HotelLuggageCart"
+			local cart = makePart(cm, "LuggageCart", Vector3.new(3.2, 0.3, 1.6), cRot * CFrame.new(0, 1.0, 0), Color3.fromRGB(190, 150, 70), Enum.Material.Metal, true)
+			for _, wx in ipairs({ -1.1, 1.1 }) do
+				local cw = makePart(cm, if wx < 0 then "CartWheelF" else "CartWheelR", Vector3.new(1.52, 0.85, 0.85), cRot * CFrame.new(wx, 0.425, 0) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(28, 30, 36), Enum.Material.Rubber, false)
+				cw.Shape = Enum.PartType.Cylinder
+			end
+			makePart(cm, "Luggage", Vector3.new(2.4, 1.6, 1.3), cRot * CFrame.new(0, 1.95, 0), if i == 1 then Color3.fromRGB(60, 40, 30) else Color3.fromRGB(30, 60, 120), Enum.Material.Leather, false)
+			noShadow(cm)
+			weldChildrenToPrimary(cm, cart)
+			cm.Parent = PropsFolder
+			tagDestructible(cm, "FoodVendorCart", 25, 15, 6, false, 1)
 		end
 		spawnStaticCitizen(scene, L(3, -12), yawAt(180), "Vendor", seed)
 		spawnCrowdGroup(scene, L(-4, -14), 4, { "Tourist", "Commuter", "Elder", "Tourist" }, seed + 2, 2.4)
@@ -26879,8 +26937,17 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 			spawnTrafficCone(L(tx - 9, -22.4))
 			spawnTrafficCone(L(tx + 9, -22.4))
 		end
-		local hand = makePart(scene, "HandTruck", Vector3.new(1.6, 3.2, 0.3), rot * CFrame.new(0, 1.6, -15) * CFrame.Angles(math.rad(-20), 0, 0), LIFE_PALETTE.steel, Enum.Material.Metal, true)
-		local _ = hand
+		local hPos = snapToGround(L(0, -15), SIDEWALK_TOP)
+		local hRot = CFrame.new(hPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		local hm = Instance.new("Model")
+		hm.Name = "DeliveryHandTruck"
+		local hBase = makePart(hm, "HandTruckBase", Vector3.new(1.6, 0.16, 0.9), hRot * CFrame.new(0, 0.08, 0.35), LIFE_PALETTE.steel, Enum.Material.Metal, true)
+		local hand = makePart(hm, "HandTruck", Vector3.new(1.6, 3.2, 0.3), hRot * CFrame.new(0, 1.56, 0) * CFrame.Angles(math.rad(-20), 0, 0), LIFE_PALETTE.steel, Enum.Material.Metal, false)
+		hand.CanCollide = false
+		noShadow(hm)
+		weldChildrenToPrimary(hm, hBase)
+		hm.Parent = PropsFolder
+		tagDestructible(hm, "Crate", 18, 10, 5, false, 1)
 		spawnCrateCluster(L(0, -12), 2)
 		spawnCrateCluster(L(24, -10), 1)
 		spawnStaticCitizen(scene, L(-6, -14), yawAt(90), "Worker", seed)
@@ -26899,16 +26966,27 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		CollectionService:AddTag(pit, "PedDest")
 		pit:SetAttribute("PedDestKind", "Subway")
 		for _, sx in ipairs({ -4.2, 4.2 }) do
-			makePart(scene, "SubwayRail", Vector3.new(0.4, 3.4, 14.0), rot * CFrame.new(sx, 1.9, 0), Color3.fromRGB(40, 90, 60), Enum.Material.Metal, true)
-			local globe = makePart(scene, "SubwayGlobe", Vector3.new(1.4, 1.4, 1.4), rot * CFrame.new(sx, 7.2, -7.2), Color3.fromRGB(54, 148, 78), Enum.Material.Glass, true)
+			local rPos = snapToGround(L(sx, 0), SIDEWALK_TOP)
+			local rRot = CFrame.new(rPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local rail = makePart(PropsFolder, "SubwayRail", Vector3.new(0.4, 3.6, 14.0), rRot * CFrame.new(0, 1.8, 0), Color3.fromRGB(40, 90, 60), Enum.Material.Metal, true)
+			tagDestructible(rail, "Fence", 22, 14, 7, false, 1)
+
+			local gpPos = snapToGround(L(sx, -7.2), SIDEWALK_TOP)
+			local gpRot = CFrame.new(gpPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local gm = Instance.new("Model")
+			gm.Name = "SubwayGlobePost"
+			local gPost = makePart(gm, "GlobePost", Vector3.new(0.4, 6.5, 0.4), gpRot * CFrame.new(0, 3.25, 0), Color3.fromRGB(40, 90, 60), Enum.Material.Metal, true)
+			local globe = makePart(gm, "SubwayGlobe", Vector3.new(1.4, 1.4, 1.4), gpRot * CFrame.new(0, 7.2, 0), Color3.fromRGB(54, 148, 78), Enum.Material.Glass, false)
 			globe.Shape = Enum.PartType.Ball
 			globe:SetAttribute("IsWindowBay", false)
-			makePart(scene, "GlobePost", Vector3.new(0.4, 6.5, 0.4), rot * CFrame.new(sx, 3.25, -7.2), Color3.fromRGB(40, 90, 60), Enum.Material.Metal, true)
 			local gl = Instance.new("PointLight")
 			gl.Color = Color3.fromRGB(84, 186, 108)
 			gl.Brightness = 0.7
 			gl.Range = 10
 			gl.Parent = globe
+			weldChildrenToPrimary(gm, gPost)
+			gm.Parent = PropsFolder
+			tagDestructible(gm, "StreetLight", 25, 15, 6, false, 1)
 		end
 		signBoard(0, 8, "METRO RAIL", Color3.fromRGB(232, 236, 240), 14, 2.4)
 		spawnNewsstand(L(-18, 8), yawAt(0), seed)
@@ -26924,17 +27002,34 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		end
 		signBoard(0, 12, "METRO PATROL", Color3.fromRGB(228, 234, 242), 18, 3)
 		for _, lx in ipairs({ -10, 10 }) do
-			local lamp = makePart(scene, "PrecinctLamp", Vector3.new(1.2, 1.6, 1.2), rot * CFrame.new(lx, 7.2, 11), Color3.fromRGB(62, 128, 214), Enum.Material.Glass, true)
+			local lpPos = snapToGround(L(lx, 11), SIDEWALK_TOP)
+			local lpRot = CFrame.new(lpPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local lm = Instance.new("Model")
+			lm.Name = "PrecinctLampPost"
+			local lPost = makePart(lm, "LampPost", Vector3.new(0.5, 6.4, 0.5), lpRot * CFrame.new(0, 3.2, 0), LIFE_PALETTE.darkSteel, Enum.Material.Metal, true)
+			local lamp = makePart(lm, "PrecinctLamp", Vector3.new(1.2, 1.6, 1.2), lpRot * CFrame.new(0, 7.2, 0), Color3.fromRGB(62, 128, 214), Enum.Material.Glass, false)
 			lamp:SetAttribute("IsWindowBay", false)
 			local pl = Instance.new("PointLight")
 			pl.Color = Color3.fromRGB(76, 142, 224)
 			pl.Brightness = 0.75
 			pl.Range = 14
 			pl.Parent = lamp
-			makePart(scene, "LampPost", Vector3.new(0.5, 6.4, 0.5), rot * CFrame.new(lx, 3.2, 11), LIFE_PALETTE.darkSteel, Enum.Material.Metal, true)
+			weldChildrenToPrimary(lm, lPost)
+			lm.Parent = PropsFolder
+			tagDestructible(lm, "StreetLight", 25, 15, 6, false, 1)
 		end
-		makePart(scene, "Flagpole", Vector3.new(0.4, 22, 0.4), rot * CFrame.new(20, 11, 8), Color3.fromRGB(204, 210, 218), Enum.Material.Metal, true)
-		makePart(scene, "Flag", Vector3.new(5, 3, 0.2), rot * CFrame.new(22.6, 20, 8), Color3.fromRGB(40, 70, 160), Enum.Material.Fabric, true)
+		do
+			local fpPos = snapToGround(L(20, 8), SIDEWALK_TOP)
+			local fpRot = CFrame.new(fpPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local fm = Instance.new("Model")
+			fm.Name = "PrecinctFlagpole"
+			local fPole = makePart(fm, "Flagpole", Vector3.new(0.4, 22, 0.4), fpRot * CFrame.new(0, 11, 0), Color3.fromRGB(204, 210, 218), Enum.Material.Metal, true)
+			local flag = makePart(fm, "Flag", Vector3.new(5, 3, 0.2), fpRot * CFrame.new(2.6, 20, 0), Color3.fromRGB(40, 70, 160), Enum.Material.Fabric, false)
+			flag.CanCollide = false
+			weldChildrenToPrimary(fm, fPole)
+			fm.Parent = PropsFolder
+			tagDestructible(fm, "StreetLight", 30, 18, 8, false, 1)
+		end
 		barrierLine(-12, -24, 24, 12)
 		spawnStaticCitizen(scene, L(-6, -6), yawAt(0), "Officer", seed)
 		spawnStaticCitizen(scene, L(6, -6), yawAt(0), "Officer", seed + 1)
@@ -26977,8 +27072,10 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 			addSurfaceSign(placard, slogans[((seed + i) % #slogans) + 1], Color3.fromRGB(30, 30, 36), Enum.NormalId.Front)
 		end
 		barrierLine(-13, -24, 24, 12)
-		local stage = makePart(scene, "SoapBox", Vector3.new(4, 1.6, 4), rot * CFrame.new(0, 0.8, 8), LIFE_PALETTE.wood, Enum.Material.WoodPlanks, true)
-		local _ = stage
+		local sbPos = snapToGround(L(0, 8), SIDEWALK_TOP)
+		local sbRot = CFrame.new(sbPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		local stage = makePart(PropsFolder, "SoapBox", Vector3.new(4, 1.6, 4), sbRot * CFrame.new(0, 0.8, 0), LIFE_PALETTE.wood, Enum.Material.WoodPlanks, true)
+		tagDestructible(stage, "Crate", 20, 12, 6, false, 1)
 		spawnStaticCitizen(scene, L(0, 8) + Vector3.new(0, 1.6, 0), yawAt(180), "Student", seed + 20)
 		spawnParkedVehicle(L(-22, -22.4), yawAt(90), "Police", seed + 9)
 		spawnStaticCitizen(scene, L(-16, -14), yawAt(0), "Officer", seed + 10)
@@ -26986,14 +27083,17 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		for i = 1, 5 do
 			local tx = -20 + ((i - 1) % 3) * 20
 			local tz = if i <= 3 then 2 else 10
-			buildNordicConiferTree(L(tx, tz), seed + i * 7, 0.52, false)
+			buildNordicConiferTree(L(tx, tz), seed + i * 7, 0.52, true)
 		end
 		spawnFenceRun(L(0, -8), yawAt(0), 4, Color3.fromRGB(120, 90, 50))
 		if getMeshTemplate("Prop_MarketKioskCart") ~= nil then
 			spawnFoodVendorCart(L(26, 6), yawAt(0), seed)
 		else
-			local booth = makePart(scene, "TreeLotBooth", Vector3.new(5, 6, 4), rot * CFrame.new(26, 3.0, 6), Color3.fromRGB(118, 72, 42), Enum.Material.WoodPlanks, true)
+			local bPos = snapToGround(L(26, 6), SIDEWALK_TOP)
+			local bRot = CFrame.new(bPos) * CFrame.Angles(0, math.rad(yawDeg), 0)
+			local booth = makePart(PropsFolder, "TreeLotBooth", Vector3.new(5, 6, 4), bRot * CFrame.new(0, 3.0, 0), Color3.fromRGB(118, 72, 42), Enum.Material.WoodPlanks, true)
 			addSurfaceSign(booth, "WINTER SPRUCE\n$40 & UP", Color3.fromRGB(238, 218, 148), Enum.NormalId.Front)
+			tagDestructible(booth, "Crate", 35, 22, 10, false, 1)
 		end
 		spawnStringLights(L(-26, -8) + Vector3.new(0, 28, 0), L(26, -8) + Vector3.new(0, 28, 0), nil)
 		spawnStaticCitizen(scene, L(22, 2), yawAt(200), "Vendor", seed)
@@ -27001,9 +27101,19 @@ local function buildScene(kind: string, center: Vector3, yawDeg: number, seed: n
 		spawnParkedVehicle(L(10, -22.4), yawAt(90), "Van", seed + 4)
 	else
 		-- BusStopCrowd (default): shelter with poster, waiting group, and a bus pulled into the curb lane.
-		spawnBusStop(L(0, -12), yawAt(180))
-		local poster = makePart(scene, "ShelterPoster", Vector3.new(0.2, 4.0, 2.8), rot * CFrame.new(-4.9, 3.6, -11.2), Color3.fromRGB(28, 30, 38), Enum.Material.SmoothPlastic, true)
+		local busStopModel = spawnBusStop(L(0, -12), yawAt(180))
+		local poster = makePart(busStopModel, "ShelterPoster", Vector3.new(0.2, 4.0, 2.8), rot * CFrame.new(-4.9, 3.6, -11.2), Color3.fromRGB(28, 30, 38), Enum.Material.SmoothPlastic, false)
+		poster.CanCollide = false
+		poster.CastShadow = false
 		addSurfaceSign(poster, if seed % 2 == 0 then "NEON ARCADE\nWINTER SHOW" else "IRONHAVEN\nWINTER RUN", Color3.fromRGB(232, 204, 118), Enum.NormalId.Left)
+		if busStopModel.PrimaryPart then
+			local pw = Instance.new("Weld")
+			pw.Name = "ShelterPoster_Weld"
+			pw.Part0 = busStopModel.PrimaryPart
+			pw.Part1 = poster
+			pw.C0 = busStopModel.PrimaryPart.CFrame:Inverse() * poster.CFrame
+			pw.Parent = poster
+		end
 		spawnParkedVehicle(L(0, -22.4), yawAt(90), "Bus", seed)
 		spawnCrowdGroup(scene, L(6, -8), 4, { "Commuter", "Elder", "Student", "Kid" }, seed, 2.4)
 		spawnStaticCitizen(scene, L(-8, -9), yawAt(0), "Commuter", seed + 7)
@@ -27041,9 +27151,15 @@ local function buildBlockFiller(origin: Vector3, side: string, seed: number)
 		Palette.applyAsphalt(lot, false)
 		registerGroundSlab(lot, false)
 		spawnParkedVehicle(origin + Vector3.new(sx + (if side == "E" then 4 else -4), y + 0.08, 0), if side == "E" then 90 else -90, if seed % 3 == 0 then "Van" else "Sedan", seed + 13)
-		local sign = makePart(CityRoot, "ParkingLotSign", Vector3.new(6, 3, 0.4), CFrame.new(origin + Vector3.new(sx + (if side == "E" then -10 else 10), y + 8, -26)), Color3.fromRGB(20, 40, 110), Enum.Material.SmoothPlastic, true)
+		local signPos = snapToGround(origin + Vector3.new(sx + (if side == "E" then -10 else 10), y + 0.08, -26), y + 0.08)
+		local signModel = Instance.new("Model")
+		signModel.Name = "ParkingLotSignPost"
+		local signPost = makePart(signModel, "ParkingLotSignPost", Vector3.new(0.5, 6.5, 0.5), CFrame.new(signPos + Vector3.new(0, 3.25, 0)), LIFE_PALETTE.steel, Enum.Material.Metal, true)
+		local sign = makePart(signModel, "ParkingLotSign", Vector3.new(6, 3, 0.4), CFrame.new(signPos + Vector3.new(0, 8.0, 0)), Color3.fromRGB(20, 40, 110), Enum.Material.SmoothPlastic, false)
 		addSurfaceSign(sign, "PARK FAST\n$18 / HR", Color3.fromRGB(232, 204, 88), if side == "E" then Enum.NormalId.Front else Enum.NormalId.Back)
-		makePart(CityRoot, "ParkingLotSignPost", Vector3.new(0.5, 6.5, 0.5), CFrame.new(origin + Vector3.new(sx + (if side == "E" then -10 else 10), y + 3.25, -26)), LIFE_PALETTE.steel, Enum.Material.Metal, true)
+		weldChildrenToPrimary(signModel, signPost)
+		signModel.Parent = PropsFolder
+		tagDestructible(signModel, "Mailbox", 20, 12, 6, false, 1)
 		spawnFenceRun(origin + Vector3.new(sx, y, 29), 0, 3, Color3.fromRGB(70, 64, 56))
 	else
 		local lawn = makePart(GroundSlabsFolder, "PocketParkLawn", Vector3.new(30, 0.08, 56), CFrame.new(origin + Vector3.new(sx, y + 0.04, 0)), Color3.fromRGB(66, 108, 58), Enum.Material.LeafyGrass, true)
@@ -29231,7 +29347,7 @@ end
 
 -- Realistic Organic Nordic Conifer / Spruce (delegates 100% to cylindrical trunk + SpecialMesh(Sphere) bough skirts - ZERO wedges or rotated cubes!)
 local function spawnParkPine(pos: Vector3, seed: number, scale: number?)
-	buildNordicConiferTree(pos, seed, scale, false)
+	buildNordicConiferTree(pos, seed, scale, true)
 end
 
 -- Cast-iron park lamppost rebuilt around crisp 3D Prop_StreetLamp (~13.5 studs natural 1:1 scale, dark cast-iron finish,
@@ -29251,13 +29367,13 @@ local function spawnParkLamp(pos: Vector3, yawDegOpt: number?)
 		local pole = makePart(m, "ParkLampPole", Vector3.new(0.84, 12.6, 0.84), rot * CFrame.new(0, 6.3, 0), castIron, Enum.Material.Metal, true)
 		pole.Transparency = 1
 		pole.CastShadow = false
-		local lampMesh = spawnScaledMesh(m, "Prop_StreetLamp", "ParkStreetLampMesh", scaled, rot * CFrame.new(0, scaled.Y * 0.5, -1.10), true, false)
+		local lampMesh = spawnScaledMesh(m, "Prop_StreetLamp", "ParkStreetLampMesh", scaled, rot * CFrame.new(0, scaled.Y * 0.5, -1.10), false, false)
 		if lampMesh then
 			lampMesh.Color = castIron
 			lampMesh.Reflectance = 0.06
 			lampMesh.CastShadow = true
 		end
-		local head = makePart(m, "ParkLampHead", Vector3.new(0.76, 0.22, 1.08), rot * CFrame.new(0, 12.56, -2.44), warm2800K, Enum.Material.Glass, true)
+		local head = makePart(m, "ParkLampHead", Vector3.new(0.76, 0.22, 1.08), rot * CFrame.new(0, 12.56, -2.44), warm2800K, Enum.Material.Glass, false)
 		head.Transparency = 0.20
 		head.CanCollide = false
 		head.CastShadow = false
@@ -29284,28 +29400,33 @@ local function spawnParkLamp(pos: Vector3, yawDegOpt: number?)
 		light.Enabled = true
 		light.Parent = head
 
-		m.PrimaryPart = pole
-		m.Parent = CityRoot
+		weldChildrenToPrimary(m, pole)
+		m.Parent = PropsFolder
+		tagDestructible(m, "StreetLight", 35, 20, 6, false, 1)
 		return
 	end
 
-	local base = makePart(m, "BasePlinth", Vector3.new(1.30, 1.32, 1.32), rot * CFrame.new(0, 0.65, 0) * CFrame.Angles(0, 0, math.rad(90)), castIron, Enum.Material.Metal, true)
+	local base = makePart(m, "BasePlinth", Vector3.new(1.30, 1.32, 1.32), rot * CFrame.new(0, 0.65, 0) * CFrame.Angles(0, 0, math.rad(90)), castIron, Enum.Material.Metal, false)
 	base.Shape = Enum.PartType.Cylinder
+	base.CanCollide = false
 	base.CastShadow = true
-	local collar = makePart(m, "BaseCollar", Vector3.new(0.42, 0.94, 0.94), rot * CFrame.new(0, 1.50, 0) * CFrame.Angles(0, 0, math.rad(90)), castIron, Enum.Material.Metal, true)
+	local collar = makePart(m, "BaseCollar", Vector3.new(0.42, 0.94, 0.94), rot * CFrame.new(0, 1.50, 0) * CFrame.Angles(0, 0, math.rad(90)), castIron, Enum.Material.Metal, false)
 	collar.Shape = Enum.PartType.Cylinder
+	collar.CanCollide = false
 	collar.CastShadow = false
 	local pole = makePart(m, "ParkLampPole", Vector3.new(8.6, 0.44, 0.44), rot * CFrame.new(0, 5.95, 0) * CFrame.Angles(0, 0, math.rad(90)), castIron, Enum.Material.Metal, true)
 	pole.Shape = Enum.PartType.Cylinder
 	pole.CastShadow = true
 	Palette.applyStreetPole(pole)
-	local arm = makePart(m, "GooseneckArm", Vector3.new(2.4, 0.28, 0.28), rot * CFrame.new(0, 11.1, -0.85) * CFrame.Angles(0, math.rad(90), math.rad(28)), castIron, Enum.Material.Metal, true)
+	local arm = makePart(m, "GooseneckArm", Vector3.new(2.4, 0.28, 0.28), rot * CFrame.new(0, 11.1, -0.85) * CFrame.Angles(0, math.rad(90), math.rad(28)), castIron, Enum.Material.Metal, false)
 	arm.Shape = Enum.PartType.Cylinder
+	arm.CanCollide = false
 	arm.CastShadow = true
-	local cap = makePart(m, "LanternCap", Vector3.new(1.42, 0.56, 1.42), rot * CFrame.new(0, 11.95, -1.78), castIron, Enum.Material.Metal, true)
+	local cap = makePart(m, "LanternCap", Vector3.new(1.42, 0.56, 1.42), rot * CFrame.new(0, 11.95, -1.78), castIron, Enum.Material.Metal, false)
 	makeEllipsoid(cap)
+	cap.CanCollide = false
 	cap.CastShadow = true
-	local head = makePart(m, "ParkLampHead", Vector3.new(0.96, 1.16, 0.96), rot * CFrame.new(0, 11.32, -1.78), warm2800K, Enum.Material.Glass, true)
+	local head = makePart(m, "ParkLampHead", Vector3.new(0.96, 1.16, 0.96), rot * CFrame.new(0, 11.32, -1.78), warm2800K, Enum.Material.Glass, false)
 	makeEllipsoid(head)
 	head.Transparency = 0.16
 	head.CanCollide = false
@@ -29332,8 +29453,9 @@ local function spawnParkLamp(pos: Vector3, yawDegOpt: number?)
 	light.Shadows = false
 	light.Enabled = true
 	light.Parent = head
-	m.PrimaryPart = pole
-	m.Parent = CityRoot
+	weldChildrenToPrimary(m, pole)
+	m.Parent = PropsFolder
+	tagDestructible(m, "StreetLight", 35, 20, 6, false, 1)
 end
 
 -- Real 3D Mossy Granite Boulder Formations (2-3 clustered Prop_NaturalRockOutcrop meshes + pine sapling & winter shrubs, CanCollide = true).
@@ -29490,11 +29612,25 @@ local function buildParkGazebo(pos: Vector3, yawDeg: number)
 			local mid = (a + b) * 0.5
 			local len = (b - a).Magnitude
 			local segRot = CFrame.lookAt((rot * CFrame.new(mid)).Position, (rot * CFrame.new(b)).Position)
-			makePart(m, "RailTop_" .. i, Vector3.new(0.32, 0.28, len), segRot * CFrame.new(0, 3.6, 0), cedar, Enum.Material.Wood, true)
-			makePart(m, "RailBot_" .. i, Vector3.new(0.28, 0.24, len), segRot * CFrame.new(0, 1.5, 0), cedar, Enum.Material.Wood, true)
+			local railM = Instance.new("Model")
+			railM.Name = "GazeboRailingPanel"
+			makePart(railM, "RailTop_" .. i, Vector3.new(0.32, 0.28, len), segRot * CFrame.new(0, 3.6, 0), cedar, Enum.Material.Wood, false)
+			local bot = makePart(railM, "RailBot_" .. i, Vector3.new(0.28, 0.24, len), segRot * CFrame.new(0, 1.5, 0), cedar, Enum.Material.Wood, false)
+			bot.CanCollide = false
+			local centerBal: BasePart? = nil
 			for _, t in ipairs({ -0.28, 0, 0.28 }) do
-				local bal = makePart(m, "Baluster", Vector3.new(0.18, 2.0, 0.18), segRot * CFrame.new(0, 2.55, t * len), creamTrim, Enum.Material.Wood, true)
+				local isCenter = (t == 0)
+				local bal = makePart(railM, "Baluster", Vector3.new(0.18, 2.44, 0.18), segRot * CFrame.new(0, 2.25, t * len), creamTrim, Enum.Material.Wood, isCenter)
+				bal.CanCollide = isCenter
 				bal.CastShadow = false
+				if isCenter then
+					centerBal = bal
+				end
+			end
+			if centerBal then
+				weldChildrenToPrimary(railM, centerBal)
+				railM.Parent = LandmarksFolder
+				tagDestructible(railM, "Fence", 20, 12, 6, false, 1)
 			end
 		end
 	end
@@ -29615,13 +29751,29 @@ local function buildParkLakeBridge(center: Vector3)
 		makePart(m, "StoneAbutment", Vector3.new(bridgeW + 4.4, 3.6, 5.2), CFrame.new(center + Vector3.new(0, -0.3, az)), stoneDark, Enum.Material.Cobblestone, true)
 	end
 	for _, px in ipairs({ -bridgeW * 0.5 - 0.6, bridgeW * 0.5 + 0.6 }) do
-		-- Lower timber curb + upper iron handrail + vertical balusters
+		-- Lower timber curb stays structural; upper iron handrails & balusters split into 2 smashable spans per side!
 		makePart(m, "TimberSideCurb", Vector3.new(1.2, 0.9, 32), CFrame.new(center + Vector3.new(px, 2.6, 0)), stone, Enum.Material.Limestone, true)
-		makePart(m, "IronTopHandrail", Vector3.new(0.45, 0.34, 32.8), CFrame.new(center + Vector3.new(px, 4.5, 0)), iron, Enum.Material.Metal, true)
-		makePart(m, "IronMidRail", Vector3.new(0.3, 0.2, 32.2), CFrame.new(center + Vector3.new(px, 3.65, 0)), iron, Enum.Material.Metal, true)
-		for bz = -14, 14, 4 do
-			local bal = makePart(m, "BridgeBaluster", Vector3.new(0.22, 1.8, 0.22), CFrame.new(center + Vector3.new(px, 3.6, bz)), iron, Enum.Material.Metal, true)
-			bal.CastShadow = false
+		for _, spanZ in ipairs({ -8.0, 8.0 }) do
+			local railM = Instance.new("Model")
+			railM.Name = "FrostpeakBridgeRailing"
+			makePart(railM, "IronTopHandrail", Vector3.new(0.45, 0.34, 13.2), CFrame.new(center + Vector3.new(px, 4.5, spanZ)), iron, Enum.Material.Metal, false)
+			local midRail = makePart(railM, "IronMidRail", Vector3.new(0.3, 0.2, 13.2), CFrame.new(center + Vector3.new(px, 3.65, spanZ)), iron, Enum.Material.Metal, false)
+			midRail.CanCollide = false
+			local centerBal: BasePart? = nil
+			for _, dz in ipairs({ -4.0, 0.0, 4.0 }) do
+				local isCenter = (dz == 0.0)
+				local bal = makePart(railM, "BridgeBaluster", Vector3.new(0.22, 1.42, 0.22), CFrame.new(center + Vector3.new(px, 3.76, spanZ + dz)), iron, Enum.Material.Metal, isCenter)
+				bal.CanCollide = isCenter
+				bal.CastShadow = false
+				if isCenter then
+					centerBal = bal
+				end
+			end
+			if centerBal then
+				weldChildrenToPrimary(railM, centerBal)
+				railM.Parent = LandmarksFolder
+				tagDestructible(railM, "Fence", 20, 12, 6, false, 1)
+			end
 		end
 		-- Stone support piers
 		for _, sz in ipairs({ -16, 0, 16 }) do
@@ -29739,13 +29891,16 @@ local function buildUnifiedFrostpeakParkBlock(origin: Vector3, bx: number, bz: n
 	local fenceIron = Color3.fromRGB(36, 40, 48)
 	local wallCopingCol = Color3.fromRGB(168, 162, 150)
 	local function perimeterWall(size: Vector3, localPos: Vector3)
+		local wallModel = Instance.new("Model")
+		wallModel.Name = "FrostpeakParkFenceWall"
 		local wallCenter = origin + localPos + Vector3.new(0, groundY + wallH * 0.5, 0)
-		local w = makePart(CityRoot, "FrostpeakPerimeterWall", size, CFrame.new(wallCenter), Color3.fromRGB(112, 108, 98), Enum.Material.Cobblestone, true)
+		local w = makePart(wallModel, "FrostpeakPerimeterWall", size, CFrame.new(wallCenter), Color3.fromRGB(112, 108, 98), Enum.Material.Cobblestone, true)
 		w.CastShadow = true
 		local alongZ = (size.Z > size.X)
 		local spanLen = if alongZ then size.Z else size.X
 		local copingSize = if alongZ then Vector3.new(size.X + 0.36, 0.28, spanLen + 0.32) else Vector3.new(spanLen + 0.32, 0.28, size.Z + 0.36)
-		local coping = makePart(CityRoot, "FrostpeakWallCoping", copingSize, CFrame.new(origin + localPos + Vector3.new(0, groundY + wallH + 0.14, 0)), wallCopingCol, Enum.Material.Limestone, true)
+		local coping = makePart(wallModel, "FrostpeakWallCoping", copingSize, CFrame.new(origin + localPos + Vector3.new(0, groundY + wallH + 0.14, 0)), wallCopingCol, Enum.Material.Limestone, false)
+		coping.CanCollide = false
 		coping.CastShadow = true
 
 		-- Wrought-iron park fence crest + end stone gate pillars along every perimeter stone wall!
@@ -29753,10 +29908,10 @@ local function buildUnifiedFrostpeakParkBlock(origin: Vector3, bx: number, bz: n
 		local railH = 2.05
 		local topRailSize = if alongZ then Vector3.new(0.18, 0.16, spanLen - 1.6) else Vector3.new(spanLen - 1.6, 0.16, 0.18)
 		local botRailSize = if alongZ then Vector3.new(0.16, 0.14, spanLen - 1.6) else Vector3.new(spanLen - 1.6, 0.14, 0.16)
-		local topRail = makePart(CityRoot, "ParkWroughtIronTopRail", topRailSize, CFrame.new(origin + localPos + Vector3.new(0, fenceTopY + railH, 0)), fenceIron, Enum.Material.Metal, true)
+		local topRail = makePart(wallModel, "ParkWroughtIronTopRail", topRailSize, CFrame.new(origin + localPos + Vector3.new(0, fenceTopY + railH, 0)), fenceIron, Enum.Material.Metal, false)
 		topRail.CanCollide = false
 		topRail.CastShadow = true
-		local botRail = makePart(CityRoot, "ParkWroughtIronBotRail", botRailSize, CFrame.new(origin + localPos + Vector3.new(0, fenceTopY + 0.38, 0)), fenceIron, Enum.Material.Metal, true)
+		local botRail = makePart(wallModel, "ParkWroughtIronBotRail", botRailSize, CFrame.new(origin + localPos + Vector3.new(0, fenceTopY + 0.38, 0)), fenceIron, Enum.Material.Metal, false)
 		botRail.CanCollide = false
 		botRail.CastShadow = false
 
@@ -29765,20 +29920,28 @@ local function buildUnifiedFrostpeakParkBlock(origin: Vector3, bx: number, bz: n
 			local frac = (pIdx / picketCount) - 0.5
 			local offsetAlong = frac * (spanLen - 4.2)
 			local pOff = if alongZ then Vector3.new(0, fenceTopY + railH * 0.5 + 0.12, offsetAlong) else Vector3.new(offsetAlong, fenceTopY + railH * 0.5 + 0.12, 0)
-			local picket = makePart(CityRoot, "ParkWroughtIronPicket", Vector3.new(0.14, railH + 0.32, 0.14), CFrame.new(origin + localPos + pOff), fenceIron, Enum.Material.Metal, true)
+			local picket = makePart(wallModel, "ParkWroughtIronPicket", Vector3.new(0.14, railH + 0.32, 0.14), CFrame.new(origin + localPos + pOff), fenceIron, Enum.Material.Metal, false)
 			picket.CanCollide = false
 			picket.CastShadow = (pIdx % 2 == 0)
 		end
+		weldChildrenToPrimary(wallModel, w)
+		wallModel.Parent = PropsFolder
+		tagDestructible(wallModel, "Fence", 35, 22, 10, false, 1)
 
 		for _, endSgn in ipairs({ -1, 1 }) do
 			local endOff = if alongZ then Vector3.new(0, 0, endSgn * (spanLen * 0.5)) else Vector3.new(endSgn * (spanLen * 0.5), 0, 0)
 			local pilH = wallH + railH + 0.65
-			local pil = makePart(CityRoot, "FrostpeakWallGatePillar", Vector3.new(2.3, pilH, 2.3), CFrame.new(origin + localPos + endOff + Vector3.new(0, groundY + pilH * 0.5, 0)), wallCopingCol, Enum.Material.Limestone, true)
+			local pilModel = Instance.new("Model")
+			pilModel.Name = "FrostpeakFenceGatePillar"
+			local pil = makePart(pilModel, "FrostpeakWallGatePillar", Vector3.new(2.3, pilH, 2.3), CFrame.new(origin + localPos + endOff + Vector3.new(0, groundY + pilH * 0.5, 0)), wallCopingCol, Enum.Material.Limestone, true)
 			pil.CastShadow = true
-			local finial = makePart(CityRoot, "FrostpeakGatePillarFinial", Vector3.new(0.92, 0.92, 0.92), CFrame.new(origin + localPos + endOff + Vector3.new(0, groundY + pilH + 0.42, 0)), fenceIron, Enum.Material.Metal, true)
+			local finial = makePart(pilModel, "FrostpeakGatePillarFinial", Vector3.new(0.92, 0.92, 0.92), CFrame.new(origin + localPos + endOff + Vector3.new(0, groundY + pilH + 0.42, 0)), fenceIron, Enum.Material.Metal, false)
 			makeEllipsoid(finial)
 			finial.CanCollide = false
 			finial.CastShadow = true
+			weldChildrenToPrimary(pilModel, pil)
+			pilModel.Parent = PropsFolder
+			tagDestructible(pilModel, "Fence", 25, 15, 8, false, 1)
 		end
 	end
 	local function frostDrift(size: Vector3, localPos: Vector3)
@@ -30043,11 +30206,12 @@ local function buildSuburbanParkBlock(origin: Vector3, withFountainCourt: boolea
 		poolWater.Shape = Enum.PartType.Cylinder
 		poolWater.Reflectance = 0.42
 		poolWater.Transparency = 0.18
+		poolWater.CanCollide = false
 		poolWater:SetAttribute("IsWindowBay", false)
 	end
 
 	local shadeSpots = {
-		Vector3.new(-42, 0, -22), Vector3.new(-28, 0, 24), Vector3.new(44, 0, -42),
+		Vector3.new(-52, 0, -22), Vector3.new(-28, 0, 24), Vector3.new(44, 0, -42),
 	}
 	for i, spot in ipairs(shadeSpots) do
 		spawnBareWinterTree(origin + spot + Vector3.new(0, groundY, 0), seed + i * 13, if i % 2 == 0 then 1.08 else 0.94)
@@ -30412,8 +30576,10 @@ local function buildChargingBull(parent: Instance, pos: Vector3, yawDeg: number)
 		for _, bz in ipairs({ -7.6, 0, 7.6 }) do
 			local boll = bPart("PerimeterBollard", Vector3.new(2.2, 0.52, 0.52), CFrame.new(bx, 1.1, bz) * CFrame.Angles(0, 0, math.rad(90)), granite, Enum.Material.Metal)
 			boll.Shape = Enum.PartType.Cylinder
+			boll.CanCollide = false
 			boll.CastShadow = false
 			local cap = bOval("BollardBrassCap", Vector3.new(0.58, 0.38, 0.58), CFrame.new(bx, 2.26, bz), brassCol)
+			cap.CanCollide = false
 			cap.CastShadow = false
 		end
 	end
@@ -31451,16 +31617,23 @@ local function buildMonumentArch(pos: Vector3, yawDeg: number)
 		urn.CastShadow = true
 	end
 
-	-- 6 Perimeter Stone & Brass Bollards flanking the arch plaza approaches
+	-- 8 Perimeter Stone & Brass Bollards flanking the arch plaza approaches (individual Tier-1 destructibles!)
 	for _, bx in ipairs({ -22, -10, 10, 22 }) do
 		for _, bz in ipairs({ -10.5, 10.5 }) do
 			if math.abs(bx) == 22 or math.abs(bx) == 10 then
-				local boll = makePart(m, "ArchBollard", Vector3.new(2.6, 0.82, 0.82), rot * CFrame.new(bx, 1.3, bz) * CFrame.Angles(0, 0, math.rad(90)), granitePlinth, Enum.Material.Marble, true)
+				local bPos = snapToGround((rot * CFrame.new(bx, 0, bz)).Position)
+				local bModel = Instance.new("Model")
+				bModel.Name = "PlazaArchBollard"
+				local boll = makePart(bModel, "ArchBollard", Vector3.new(2.6, 0.82, 0.82), CFrame.new(bPos + Vector3.new(0, 1.3, 0)) * CFrame.Angles(0, math.rad(yawDeg), math.rad(90)), granitePlinth, Enum.Material.Marble, true)
 				boll.Shape = Enum.PartType.Cylinder
 				boll.CastShadow = false
-				local cap = makePart(m, "ArchBollardCap", Vector3.new(0.88, 0.45, 0.88), rot * CFrame.new(bx, 2.7, bz), bronzeAccent, Enum.Material.Metal, true)
+				local cap = makePart(bModel, "ArchBollardCap", Vector3.new(0.88, 0.45, 0.88), CFrame.new(bPos + Vector3.new(0, 2.7, 0)), bronzeAccent, Enum.Material.Metal, false)
 				makeEllipsoid(cap)
+				cap.CanCollide = false
 				cap.CastShadow = false
+				weldChildrenToPrimary(bModel, boll)
+				bModel.Parent = PropsFolder
+				tagDestructible(bModel, "TrafficCone", 18, 12, 6, false, 1)
 			end
 		end
 	end
@@ -32306,8 +32479,10 @@ local function buildLeoCity()
 			nose.CastShadow = false
 
 			local bollardZ = endSgn * (bodyLen * 0.5 - 1.2)
+			local bModel = Instance.new("Model")
+			bModel.Name = "MedianSafetyBollard"
 			local post = makePart(
-				median,
+				bModel,
 				"SafetyBollardPost",
 				Vector3.new(2.35, 0.52, 0.52),
 				rot * CFrame.new(0, curbH + 1.175, bollardZ) * CFrame.Angles(0, 0, math.rad(90)),
@@ -32316,17 +32491,17 @@ local function buildLeoCity()
 				true
 			)
 			post.Shape = Enum.PartType.Cylinder
-			post.CanCollide = false
+			post.CanCollide = true
 			post.CastShadow = true
 
 			local bandA = makePart(
-				median,
+				bModel,
 				"BollardReflectorAmber",
 				Vector3.new(0.44, 0.56, 0.56),
 				rot * CFrame.new(0, curbH + 1.85, bollardZ) * CFrame.Angles(0, 0, math.rad(90)),
 				safetyAmber,
 				Enum.Material.Neon,
-				true
+				false
 			)
 			bandA.Shape = Enum.PartType.Cylinder
 			bandA.CanCollide = false
@@ -32334,17 +32509,21 @@ local function buildLeoCity()
 			bandA:SetAttribute("IsWindowBay", false)
 
 			local bandW = makePart(
-				median,
+				bModel,
 				"BollardReflectorWhite",
 				Vector3.new(0.28, 0.55, 0.55),
 				rot * CFrame.new(0, curbH + 1.32, bollardZ) * CFrame.Angles(0, 0, math.rad(90)),
 				safetyWhite,
 				Enum.Material.SmoothPlastic,
-				true
+				false
 			)
 			bandW.Shape = Enum.PartType.Cylinder
 			bandW.CanCollide = false
 			bandW.CastShadow = false
+
+			weldChildrenToPrimary(bModel, post)
+			bModel.Parent = W18.CityPropsFolder
+			tagDestructible(bModel, "TrafficCone", 15, 10, 5, false, 1)
 		end
 
 		median.PrimaryPart = medianCurb
@@ -32570,20 +32749,18 @@ local function buildLeoCity()
 				bunkerSize,
 				rot * CFrame.new(-1.8, bunkerSize.Y * 0.5, 0),
 				true,
-				false
+				true
 			)
 			if bunker then
-				bunker.CanQuery = false
-				bunker.CanTouch = false
 				bunker.CastShadow = true
 				primary = bunker
 			end
 		else
 			local bagBase = makePart(post, "SandbagCourseLow", Vector3.new(4.2, 1.35, 2.2), rot * CFrame.new(-1.8, 0.675, 0), Color3.fromRGB(146, 132, 102), Enum.Material.Fabric, true)
-			bagBase.CanCollide = false
+			bagBase.CanCollide = true
 			bagBase.CastShadow = true
 			primary = bagBase
-			local bagTop = makePart(post, "SandbagCourseTop", Vector3.new(3.8, 1.15, 1.9), rot * CFrame.new(-1.8, 1.9, 0.1), Color3.fromRGB(136, 122, 94), Enum.Material.Fabric, true)
+			local bagTop = makePart(post, "SandbagCourseTop", Vector3.new(3.8, 1.15, 1.9), rot * CFrame.new(-1.8, 1.9, 0.1), Color3.fromRGB(136, 122, 94), Enum.Material.Fabric, false)
 			bagTop.CanCollide = false
 			bagTop.CastShadow = true
 		end
@@ -32596,23 +32773,21 @@ local function buildLeoCity()
 				"EmergencyPoliceBarricadeMesh",
 				barricadeSize,
 				rot * CFrame.new(2.5, barricadeSize.Y * 0.5, -0.5) * CFrame.Angles(0, math.rad(-22), 0),
-				true,
-				false
+				primary == nil,
+				primary == nil
 			)
 			if bar then
-				bar.CanQuery = false
-				bar.CanTouch = false
 				bar.CastShadow = true
 				if not primary then
 					primary = bar
 				end
 			end
 		else
-			local bar = makePart(post, "EmergencySawhorseBar", Vector3.new(4.6, 0.85, 0.32), rot * CFrame.new(2.5, 2.35, -0.5) * CFrame.Angles(0, math.rad(-22), 0), Color3.fromRGB(224, 152, 34), Enum.Material.Metal, true)
+			local bar = makePart(post, "EmergencySawhorseBar", Vector3.new(4.6, 0.85, 0.32), rot * CFrame.new(2.5, 2.35, -0.5) * CFrame.Angles(0, math.rad(-22), 0), Color3.fromRGB(224, 152, 34), Enum.Material.Metal, false)
 			bar.CanCollide = false
 			bar.CastShadow = true
 			for _, lx in ipairs({ -1.8, 1.8 }) do
-				local leg = makePart(post, "BarricadeLeg", Vector3.new(0.28, 2.6, 1.2), rot * CFrame.new(2.5, 1.3, -0.5) * CFrame.Angles(0, math.rad(-22), 0) * CFrame.new(lx, 0, 0), Color3.fromRGB(48, 52, 60), Enum.Material.Metal, true)
+				local leg = makePart(post, "BarricadeLeg", Vector3.new(0.28, 2.6, 1.2), rot * CFrame.new(2.5, 1.3, -0.5) * CFrame.Angles(0, math.rad(-22), 0) * CFrame.new(lx, 0, 0), Color3.fromRGB(48, 52, 60), Enum.Material.Metal, false)
 				leg.CanCollide = false
 				leg.CastShadow = true
 			end
@@ -32621,10 +32796,10 @@ local function buildLeoCity()
 		-- Pulsing red & amber tactical warning beacons on the defense barricade
 		local isAmber = (seed % 2 == 1)
 		local beaconCol = if isAmber then Color3.fromRGB(255, 168, 38) else Color3.fromRGB(236, 48, 52)
-		local mast = makePart(post, "DefenseBeaconTripod", Vector3.new(0.24, 4.1, 0.24), rot * CFrame.new(0.45, 2.05, 0.85), Color3.fromRGB(42, 46, 54), Enum.Material.Metal, true)
+		local mast = makePart(post, "DefenseBeaconTripod", Vector3.new(0.24, 4.1, 0.24), rot * CFrame.new(0.45, 2.05, 0.85), Color3.fromRGB(42, 46, 54), Enum.Material.Metal, false)
 		mast.CanCollide = false
 		mast.CastShadow = true
-		local beacon = makePart(post, "DefenseWarningBeacon", Vector3.new(0.68, 0.68, 0.68), rot * CFrame.new(0.45, 4.35, 0.85), beaconCol, Enum.Material.Neon, true)
+		local beacon = makePart(post, "DefenseWarningBeacon", Vector3.new(0.68, 0.68, 0.68), rot * CFrame.new(0.45, 4.35, 0.85), beaconCol, Enum.Material.Neon, false)
 		makeEllipsoid(beacon)
 		beacon.CanCollide = false
 		beacon.CanQuery = false
@@ -32642,9 +32817,12 @@ local function buildLeoCity()
 		bLight.Parent = beacon
 
 		if primary then
-			post.PrimaryPart = primary
+			weldChildrenToPrimary(post, primary)
+			post.Parent = W18.CityPropsFolder
+			tagDestructible(post, "ConstructionBarrier", 28, 16, 10, false, 1)
+		else
+			post.Parent = W18.CityPropsFolder
 		end
-		post.Parent = LandmarksFolder
 	end
 
 	--------------------------------------------------------------------------------
@@ -33951,6 +34129,28 @@ local function buildColossalSkyAlienMothership()
 		Color3.fromRGB(154, 78, 255),
 		Enum.Material.ForceField,
 		0.78,
+		0
+	)
+	makeSkyPart(
+		m,
+		"MothershipTractorGroundRing",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.18, 27.0, 27.0),
+		CFrame.new(0, 0.24, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(84, 255, 164),
+		Enum.Material.Neon,
+		0.28,
+		0
+	)
+	makeSkyPart(
+		m,
+		"MothershipTractorGroundInner",
+		Enum.PartType.Cylinder,
+		Vector3.new(0.20, 13.0, 13.0),
+		CFrame.new(0, 0.26, -290) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(162, 84, 255),
+		Enum.Material.Neon,
+		0.22,
 		0
 	)
 	for pIdx = 1, 5 do
@@ -40578,6 +40778,142 @@ runTest("Assertion 5 (Skyline Clarity & Cold Overcast Sky): WoDAtmosphere.Densit
 	assert(sky ~= nil and sky.CelestialBodiesShown == false, "WoDSky.CelestialBodiesShown must be false")
 
 	print(string.format("         WoDAtmosphere.Density=%.3f (<=0.20), Clouds.Cover=%.2f (>=0.85), Brightness=%.2f", density, cover, brightness))
+end)
+
+-- ASSERTION 6: 100% Breakable Tier-1 Trees, Park Fences, Gate Pillars, Bollards & Street/Sign Posts
+runTest("Assertion 6 (Tier-1 Breakable Trees, Fences, Pillars, Bollards & Posts): 0 untagged collidable street/park obstacles & all RequiredTier == 1", function()
+	local REQUIRED_TIER1_MODEL_NAMES: { [string]: boolean } = {
+		LushPlazaSpruce = true,
+		NordicConiferTree = true,
+		SpreadingCanopyTree = true,
+		SilverBirchTree = true,
+		FrostpeakParkFenceWall = true,
+		FrostpeakFenceGatePillar = true,
+		StreetLight = true,
+		TrafficLight = true,
+		ParkLamp = true,
+		BusStop = true,
+		PlazaArchBollard = true,
+		MedianSafetyBollard = true,
+		ParkingLotSignPost = true,
+		SceneSignPost = true,
+		SubwayRail = true,
+		SubwayGlobePost = true,
+		PrecinctLampPost = true,
+		PrecinctFlagpole = true,
+		InvasionDefenseVignette = true,
+		GazeboRailingPanel = true,
+		FrostpeakBridgeRailing = true,
+	}
+
+	local countsByCat: { [string]: number } = {}
+	local untaggedViolations: { string } = {}
+	local tierViolations: { string } = {}
+
+	local function findDestructibleOwner(inst: any): any
+		local cur: any = inst
+		while cur and cur ~= Workspace do
+			if CollectionService:HasTag(cur, "Destructible") then
+				return cur
+			end
+			cur = cur._props and cur._props.Parent or nil
+		end
+		return nil
+	end
+
+	for _, d in ipairs(LeoCity:GetDescendants()) do
+		local nm = d._props.Name
+		if REQUIRED_TIER1_MODEL_NAMES[nm] and (d._props.ClassName == "Model" or BASE_PART_CLASSES[d._props.ClassName]) then
+			local owner = findDestructibleOwner(d)
+			if owner == d then
+				countsByCat[nm] = (countsByCat[nm] or 0) + 1
+				local reqTier = tonumber(d:GetAttribute("RequiredTier")) or 0
+				if reqTier ~= 1 then
+					table.insert(tierViolations, string.format("%s (RequiredTier=%s)", d:GetFullName(), tostring(d:GetAttribute("RequiredTier"))))
+				end
+			elseif owner == nil then
+				countsByCat[nm] = (countsByCat[nm] or 0) + 1
+				local hasCollidable = false
+				if BASE_PART_CLASSES[d._props.ClassName] then
+					hasCollidable = (d._props.CanCollide == true)
+				else
+					for _, sub in ipairs(d:GetDescendants()) do
+						if BASE_PART_CLASSES[sub._props.ClassName] and sub._props.CanCollide == true then
+							hasCollidable = true
+							break
+						end
+					end
+				end
+				if hasCollidable then
+					table.insert(untaggedViolations, d:GetFullName())
+				end
+			end
+		end
+	end
+
+	-- Also assert zero untagged collidable tree trunks/FenceWall/FenceGatePillar parts anywhere under LeoCity
+	local treesFolder = LeoCity:FindFirstChild("Trees")
+	if treesFolder ~= nil then
+		for _, sub in ipairs(treesFolder:GetDescendants()) do
+			if BASE_PART_CLASSES[sub._props.ClassName] and sub._props.CanCollide == true then
+				local taggedOwner = nil
+				local cur: any = sub
+				while cur and cur ~= Workspace do
+					if CollectionService:HasTag(cur, "Destructible") then
+						taggedOwner = cur
+						break
+					end
+					cur = cur._props and cur._props.Parent or nil
+				end
+				if taggedOwner == nil then
+					table.insert(untaggedViolations, sub:GetFullName())
+				end
+			end
+		end
+	end
+
+	assert(
+		#untaggedViolations == 0,
+		string.format("Found %d untagged collidable tree/fence/pillar/bollard/post obstacles! First: %s", #untaggedViolations, tostring(untaggedViolations[1]))
+	)
+	assert(
+		#tierViolations == 0,
+		string.format("Found %d tree/fence/pillar/bollard/post props with RequiredTier ~= 1! First: %s", #tierViolations, tostring(tierViolations[1]))
+	)
+
+	local treeCount = (countsByCat.LushPlazaSpruce or 0)
+		+ (countsByCat.NordicConiferTree or 0)
+		+ (countsByCat.SpreadingCanopyTree or 0)
+		+ (countsByCat.SilverBirchTree or 0)
+	local fenceAndPillarCount = (countsByCat.FrostpeakParkFenceWall or 0) + (countsByCat.FrostpeakFenceGatePillar or 0)
+	local postAndBollardCount = (countsByCat.StreetLight or 0)
+		+ (countsByCat.TrafficLight or 0)
+		+ (countsByCat.ParkLamp or 0)
+		+ (countsByCat.BusStop or 0)
+		+ (countsByCat.PlazaArchBollard or 0)
+		+ (countsByCat.MedianSafetyBollard or 0)
+		+ (countsByCat.ParkingLotSignPost or 0)
+
+	assert(treeCount >= 150, string.format("Expected >= 150 breakable Tier-1 trees across LeoCity, found %d", treeCount))
+	assert(fenceAndPillarCount >= 80, string.format("Expected >= 80 breakable Tier-1 park fence walls & stone gate pillars, found %d", fenceAndPillarCount))
+	assert(postAndBollardCount >= 800, string.format("Expected >= 800 breakable Tier-1 street/park posts & bollards, found %d", postAndBollardCount))
+
+	local skyMother = Workspace:FindFirstChild("LeoCityAlienMothership")
+	if skyMother ~= nil then
+		assert(
+			skyMother:FindFirstChild("MothershipTractorGroundRing") ~= nil,
+			"LeoCityAlienMothership missing MothershipTractorGroundRing!"
+		)
+	end
+
+	print(
+		string.format(
+			"         100%% Tier-1 Breakable Coverage: Trees=%d, ParkFences+GatePillars=%d, Posts+Bollards=%d (0 untagged collidable obstacles)",
+			treeCount,
+			fenceAndPillarCount,
+			postAndBollardCount
+		)
+	)
 end)
 
 print("------------------------------------------------------------------------")

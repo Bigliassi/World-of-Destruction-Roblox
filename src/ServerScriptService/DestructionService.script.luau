@@ -381,8 +381,8 @@ local VEHICLE_CLASS_BASE_TIER: { [string]: number } = {
 }
 
 -- Canonical 5-Tier Prop Requirements aligned with GameConfig:
--- Tier 1: Cones, Fences, Crates, Trash Cans, Mailboxes, Hydrants, Compact/Sedan Parked & Traffic Cars
--- Tier 2: StreetLights, BusStops, Kiosks, ATMs, Police Roadblocks, Heavy Parked SUVs/Trucks, Explosive GasPumps/Barrels
+-- Tier 1: Cones, Fences, Trees, Bollards, Small Pillars/Posts, StreetLights, TrafficLights, BusStops, Crates, Trash Cans, Mailboxes, Hydrants, Compact/Sedan Parked & Traffic Cars
+-- Tier 2: Kiosks, ATMs, Police Roadblocks, Heavy Parked SUVs/Trucks, Explosive GasPumps/Barrels
 -- Tier 3: Billboards, Commercial Delivery Trucks, Armored Bank Vans, Security Vault Gates
 -- Tier 4: Heavy Cargo Containers, Harbor Cranes, Reinforced Vault Safes
 -- Tier 5: Collapsible District Mega-Towers / Goliath Boss Targets
@@ -402,6 +402,18 @@ local PROP_REQUIRED_TIER: { [string]: number } = {
 	FoodVendorCart = 1,
 	CafePatio = 1,
 	ConstructionBarrier = 1,
+	StreetLight = 1,
+	TrafficLight = 1,
+	BusStop = 1,
+	ParkLamp = 1,
+	Bollard = 1,
+	Pillar = 1,
+	SmallPillar = 1,
+	SignPost = 1,
+	Tree = 1,
+	NordicConiferTree = 1,
+	SpreadingCanopyTree = 1,
+	SilverBirchTree = 1,
 	PalmTree = 1,
 	SnowyChristmasTree = 1,
 	Snowman = 1,
@@ -417,9 +429,6 @@ local PROP_REQUIRED_TIER: { [string]: number } = {
 	VexRoamingPatrolBot = 1,
 
 	-- Tier 2
-	StreetLight = 2,
-	TrafficLight = 2,
-	BusStop = 2,
 	Kiosk = 2,
 	ATM = 2,
 	GoldATM = 2,
@@ -721,7 +730,7 @@ local function inferCanonicalTier(inst: Instance): number
 		return 4
 	elseif string.find(lower, "billboard") or string.find(lower, "cashtruck") or string.find(lower, "bankvan") or string.find(lower, "vaultgate") or string.find(lower, "citybus") or string.find(lower, "metrobus") or string.find(lower, "firetruck") or string.find(lower, "mixer") then
 		return 3
-	elseif string.find(lower, "streetlight") or string.find(lower, "trafficlight") or string.find(lower, "busstop") or string.find(lower, "kiosk") or string.find(lower, "atm") or string.find(lower, "roadblock") or string.find(lower, "gaspump") or string.find(lower, "barrel") or string.find(lower, "deliveryvan") or string.find(lower, "foodtruck") or string.find(lower, "goldbankgate") then
+	elseif string.find(lower, "kiosk") or string.find(lower, "atm") or string.find(lower, "roadblock") or string.find(lower, "gaspump") or string.find(lower, "barrel") or string.find(lower, "deliveryvan") or string.find(lower, "foodtruck") or string.find(lower, "goldbankgate") then
 		return 2
 	end
 
@@ -733,13 +742,10 @@ local function getPropRequiredTier(inst: Instance): number
 		return 1
 	end
 	local explicit = tonumber(inst:GetAttribute("RequiredTier"))
-	if inst:GetAttribute("ForceRequiredTier") == true and explicit and explicit >= 1 then
+	if explicit and explicit >= 1 then
 		return math.clamp(math.floor(explicit), 1, 6)
 	end
 	local canonical = inferCanonicalTier(inst)
-	if explicit and explicit > canonical then
-		return math.clamp(math.floor(explicit), 1, 6)
-	end
 	return math.clamp(canonical, 1, 6)
 end
 
@@ -987,8 +993,34 @@ local function isDestructibleRoot(inst: Instance): boolean
 	return false
 end
 
+local function isProtectedLandmarkOrRoadName(rawName: string): boolean
+	local lower = string.lower(rawName)
+	return string.find(lower, "ramp", 1, true) ~= nil
+		or string.find(lower, "stunt", 1, true) ~= nil
+		or string.find(lower, "road", 1, true) ~= nil
+		or string.find(lower, "sidewalk", 1, true) ~= nil
+		or string.find(lower, "ground", 1, true) ~= nil
+		or string.find(lower, "floor", 1, true) ~= nil
+		or string.find(lower, "shelter", 1, true) ~= nil
+		or string.find(lower, "booth", 1, true) ~= nil
+		or string.find(lower, "dome", 1, true) ~= nil
+end
+
+local function isProtectedRampOrLandmarkServerPart(part: BasePart): boolean
+	if part == Workspace.Terrain then
+		return true
+	end
+	if part:IsA("WedgePart") and (part.Size.X >= 4.5 or part.Size.Z >= 4.5) then
+		return true
+	end
+	if isProtectedLandmarkOrRoadName(part.Name) then
+		return true
+	end
+	return part.Size.X >= 16.0 or part.Size.Z >= 16.0 or part.Size.Y >= 25.0
+end
+
 local function resolveDestructibleInstance(candidate: Instance?): Instance?
-	if not candidate or not candidate:IsDescendantOf(Workspace) then
+	if not candidate or candidate == Workspace.Terrain or not candidate:IsDescendantOf(Workspace) then
 		return nil
 	end
 	if candidate:GetAttribute("WoDDebris") == true or candidate:GetAttribute("IsUFOBeamFX") == true then
@@ -1011,14 +1043,53 @@ local function resolveDestructibleInstance(candidate: Instance?): Instance?
 		return bestMatch
 	end
 
+	local aiTraffic = Workspace:FindFirstChild("AITraffic")
+	if aiTraffic and candidate:IsDescendantOf(aiTraffic) then
+		local tNode: Instance? = candidate
+		while tNode and tNode.Parent and tNode.Parent ~= aiTraffic do
+			tNode = tNode.Parent
+		end
+		if tNode and (tNode:IsA("Model") or tNode:IsA("BasePart")) then
+			return tNode
+		end
+	end
+
+	local candidatePart: BasePart? = if candidate:IsA("BasePart") then candidate else nil
+	local candidatePartProtected = if candidatePart then isProtectedRampOrLandmarkServerPart(candidatePart) else false
+
 	local leoCity = Workspace:FindFirstChild("LeoCity")
 	if leoCity then
 		local propsFolder = leoCity:FindFirstChild("DestructibleProps")
 		local lightsFolder = leoCity:FindFirstChild("TrafficLights")
+		local treesFolder = leoCity:FindFirstChild("Trees")
+		local landmarksFolder = leoCity:FindFirstChild("Landmarks")
 		local node: Instance? = candidate
 		while node and node.Parent and node.Parent ~= Workspace do
 			if (propsFolder and node.Parent == propsFolder) or (lightsFolder and node.Parent == lightsFolder) then
 				if node:IsA("Model") or node:IsA("BasePart") then
+					return node
+				end
+			end
+			if treesFolder and node.Parent == treesFolder and not candidatePartProtected then
+				if node:IsA("Model") or node:IsA("BasePart") then
+					return node
+				end
+			end
+			if
+				landmarksFolder
+				and node.Parent
+				and node.Parent.Parent == landmarksFolder
+				and node.Parent:IsA("Folder")
+				and string.sub(node.Parent.Name, 1, 6) == "Scene_"
+				and not candidatePartProtected
+				and not isProtectedLandmarkOrRoadName(node.Name)
+			then
+				if node:IsA("Model") then
+					local _, ext = node:GetBoundingBox()
+					if ext.X < 16.0 and ext.Z < 16.0 and ext.Y < 25.0 then
+						return node
+					end
+				elseif node:IsA("BasePart") and not isProtectedRampOrLandmarkServerPart(node) then
 					return node
 				end
 			end
@@ -1873,6 +1944,8 @@ local function ensureSavedVehicleClone(inst: Instance)
 	if ok and cleanClone then
 		cleanClone:SetAttribute("Destroyed", false)
 		cleanClone:SetAttribute("DamageStage", 0)
+		cleanClone:SetAttribute("WeaponDamageTaken", nil)
+		cleanClone:SetAttribute("WeaponShattered", nil)
 		savedTemplateTags[cleanClone] = stashRespawnTemplate(cleanClone)
 		savedVehicleTemplates[inst] = cleanClone
 	end
@@ -2460,6 +2533,8 @@ handleDestructibleImpact = function(
 	local smashTier, plowDmgMult = getPlayerSmashTierAndPlowMult(attacker, attackerVehModel)
 	if isFromExplosion then
 		smashTier = math.max(smashTier, 3)
+	elseif inst:GetAttribute("WeaponShattered") == true then
+		smashTier = math.max(smashTier, 2)
 	end
 	local requiredTier = getPropRequiredTier(inst)
 
@@ -2533,6 +2608,8 @@ handleDestructibleImpact = function(
 		end)
 		if ok and cleanClone then
 			cleanClone:SetAttribute("Destroyed", false)
+			cleanClone:SetAttribute("WeaponDamageTaken", nil)
+			cleanClone:SetAttribute("WeaponShattered", nil)
 			local stashedTags = stashRespawnTemplate(cleanClone)
 			table.insert(respawnQueue, {
 				template = cleanClone,
@@ -5086,7 +5163,7 @@ local function attachScoutSaucerAnatomy(
 
 	local beamPart, beamWeld = makeBeamPart(
 		"UFOTractorBeam",
-		Vector3.new(beamHeight, 10.8, 10.8),
+		Vector3.new(beamHeight, 12.6, 12.6),
 		beamColor,
 		0.81,
 		shaftWorldCF,
@@ -5094,7 +5171,7 @@ local function attachScoutSaucerAnatomy(
 	)
 	local corePart, coreWeld = makeBeamPart(
 		"UFOTractorBeamCore",
-		Vector3.new(beamHeight, 4.4, 4.4),
+		Vector3.new(beamHeight, 5.0, 5.0),
 		coreColor,
 		0.74,
 		shaftWorldCF,
@@ -5102,7 +5179,7 @@ local function attachScoutSaucerAnatomy(
 	)
 	local groundRing, groundRingWeld = makeBeamPart(
 		"UFOTractorGroundRing",
-		Vector3.new(0.12, 14.4, 14.4),
+		Vector3.new(0.12, 18.0, 18.0),
 		beamColor,
 		0.45,
 		ringWorldCF,
@@ -5110,7 +5187,7 @@ local function attachScoutSaucerAnatomy(
 	)
 	local groundDisc, groundDiscWeld = makeBeamPart(
 		"UFOTractorGroundDisc",
-		Vector3.new(0.08, 9.2, 9.2),
+		Vector3.new(0.08, 11.4, 11.4),
 		coreColor,
 		0.68,
 		discWorldCF,
@@ -7344,12 +7421,22 @@ end
 --------------------------------------------------------------------------------
 -- ROAMING UFO TRACTOR-BEAM ABDUCTION SYSTEM (STRICTLY ON-FOOT ONLY!)
 --------------------------------------------------------------------------------
-local UFO_ABDUCTION_TRIGGER_RADIUS = 7.2
-local UFO_ABDUCTION_LOCKON_DURATION = 0.45
+local UFO_ABDUCTION_TRIGGER_RADIUS = 9.2
+local UFO_ABDUCTION_LOCKON_DURATION = 0.18
 local UFO_ABDUCTION_LIFT_DURATION = 1.65
-local UFO_ABDUCTION_COOLDOWN_SECONDS = 14.0
+local UFO_ABDUCTION_COOLDOWN_SECONDS = 10.0
 local UFO_BEAM_POWERDOWN_SECONDS = 2.4
 local UFO_ABDUCTION_APEX_DAMAGE = 20.0
+
+local MASSIVE_MOTHERSHIP_BEAM_RADIUS = 14.5
+local MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET = 34.0
+local MASSIVE_MOTHERSHIP_LIFT_DURATION = 2.30
+local BOSS_DROP_MOTHERSHIP_BEAM_RADIUS = 12.0
+local BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET = 24.0
+local BOSS_DROP_MOTHERSHIP_LIFT_DURATION = 1.95
+local MASSIVE_BEAM_DWELL_REQUIRED = 0.16
+local MASSIVE_BEAM_COOLDOWN_SECONDS = 10.0
+local MASSIVE_BEAM_APEX_DAMAGE = 20.0
 
 type ActiveUFOAbductionRecord = {
 	Player: Player,
@@ -7499,10 +7586,10 @@ local function syncSaucerTractorBeamVisuals(
 	local shaftCol = Color3.fromRGB(78, 232, 255)
 	local coreCol = Color3.fromRGB(162, 248, 255)
 	local ringCol = Color3.fromRGB(78, 232, 255)
-	local shaftDiam = 10.8
-	local coreDiam = 4.4
-	local ringDiam = 14.4
-	local discDiam = 9.2
+	local shaftDiam = 12.6
+	local coreDiam = 5.0
+	local ringDiam = 18.0
+	local discDiam = 11.4
 	local shaftTrans = 0.81
 	local coreTrans = 0.74
 	local ringTrans = 0.45
@@ -7513,10 +7600,10 @@ local function syncSaucerTractorBeamVisuals(
 		shaftCol = Color3.fromRGB(118, 186, 255)
 		coreCol = Color3.fromRGB(196, 122, 255)
 		ringCol = Color3.fromRGB(162, 140, 255)
-		shaftDiam = 13.4
-		coreDiam = 5.8
-		ringDiam = 14.8
-		discDiam = 10.8
+		shaftDiam = 14.8
+		coreDiam = 6.2
+		ringDiam = 18.4
+		discDiam = 12.6
 		shaftTrans = 0.64
 		coreTrans = 0.50
 		ringTrans = 0.18
@@ -7526,10 +7613,10 @@ local function syncSaucerTractorBeamVisuals(
 		shaftCol = Color3.fromRGB(110, 208, 255)
 		coreCol = Color3.fromRGB(206, 130, 255)
 		ringCol = Color3.fromRGB(145, 224, 255)
-		shaftDiam = 14.2
-		coreDiam = 6.4
-		ringDiam = 15.0
-		discDiam = 11.4
+		shaftDiam = 15.6
+		coreDiam = 6.8
+		ringDiam = 18.6
+		discDiam = 13.2
 		shaftTrans = 0.55
 		coreTrans = 0.40
 		ringTrans = 0.12
@@ -7798,6 +7885,20 @@ local function applyUFOAbductionApexZapDamage(targetPlayer: Player, bayWorldPos:
 	targetPlayer:SetAttribute("LastHitClock", Workspace:GetServerTimeNow())
 end
 
+local function isCharacterInsideAnyVehicleModel(char: Model, hum: Humanoid): boolean
+	if hum.Sit == true or hum.SeatPart ~= nil then
+		return true
+	end
+	local curr: Instance? = char.Parent
+	while curr and curr ~= Workspace do
+		if curr:IsA("Model") and (CollectionService:HasTag(curr, "Vehicle") or curr:FindFirstChildWhichIsA("VehicleSeat", true) ~= nil) then
+			return true
+		end
+		curr = curr.Parent
+	end
+	return false
+end
+
 local function isPlayerEligibleForUFOBeam(
 	player: Player,
 	beamX: number,
@@ -7812,8 +7913,11 @@ local function isPlayerEligibleForUFOBeam(
 		return false, nil, nil, nil
 	end
 	if player:GetAttribute("InCommandLobby") == true
+		or player:GetAttribute("HomeMenuActive") == true
 		or player:GetAttribute("InsideSafeShelter") == true
+		or player:GetAttribute("InSafeShelter") == true
 		or player:GetAttribute("InCutscene") == true
+		or player:GetAttribute("StoryCutscenePlaying") == true
 		or player:GetAttribute("StoryStageActive") == true
 	then
 		return false, nil, nil, nil
@@ -7831,6 +7935,9 @@ local function isPlayerEligibleForUFOBeam(
 	if not hum or hum.Health <= 0 or not hrp then
 		return false, nil, nil, nil
 	end
+	if hrp.Position.Y >= 180.0 then
+		return false, nil, nil, nil
+	end
 
 	local spawnedAt = playerCharacterSpawnedAt[player] or (tonumber(player:GetAttribute("LastCharacterSpawnAt")) or -100)
 	if (now - spawnedAt) < 2.5 then
@@ -7838,17 +7945,17 @@ local function isPlayerEligibleForUFOBeam(
 	end
 
 	-- STRICT ON-FOOT TRIGGER RULE: Driving / seated players are 100% immune!
-	local isDrivingOrSeated = (hum.Sit == true)
-		or (hum.SeatPart ~= nil)
+	local isDrivingOrSeated = isCharacterInsideAnyVehicleModel(char, hum)
 		or (player:GetAttribute("InVehicle") == true)
 		or (player:GetAttribute("IsDriving") == true)
 	if isDrivingOrSeated then
 		local refPart: BasePart = hum.SeatPart or hrp
 		local dxV = refPart.Position.X - beamX
 		local dzV = refPart.Position.Z - beamZ
-		if (dxV * dxV + dzV * dzV) <= (UFO_ABDUCTION_TRIGGER_RADIUS * UFO_ABDUCTION_TRIGGER_RADIUS) then
+		local sparkRad = math.max(UFO_ABDUCTION_TRIGGER_RADIUS, maxHorizRadius)
+		if (dxV * dxV + dzV * dzV) <= (sparkRad * sparkRad) then
 			local prevSpark = lastVehicleBeamSparkAt[player] or -10
-			if (now - prevSpark) >= 1.35 then
+			if (now - prevSpark) >= 1.20 then
 				lastVehicleBeamSparkAt[player] = now
 				spawnHarmlessVehicleRoofBeamSpark(refPart.Position + Vector3.new(0, 2.8, 0))
 			end
@@ -8195,6 +8302,610 @@ local function stepSaucerTractorBeamAndAbduction(
 	syncSaucerTractorBeamVisuals(slot, m, p, now, false)
 	return "None"
 end
+
+--------------------------------------------------------------------------------
+-- MASSIVE SKY MOTHERSHIP & BOSS-DROP BEAM ABDUCTION CONTROLLER (ON-FOOT ONLY!)
+--------------------------------------------------------------------------------
+type MassiveBeamSourceSpec = {
+	Id: string,
+	SourceInst: Instance,
+	BeamX: number,
+	BeamZ: number,
+	GroundY: number,
+	BeamTopY: number,
+	CaptureRadius: number,
+	LiftApexOffset: number,
+	LiftDuration: number,
+}
+
+type ActiveMassiveUFOAbductionRecord = {
+	Player: Player,
+	BeamId: string,
+	SourceInst: Instance,
+	BeamX: number,
+	BeamZ: number,
+	GroundY: number,
+	CaptureRadius: number,
+	LiftApexOffset: number,
+	LiftDuration: number,
+	HRP: BasePart,
+	Humanoid: Humanoid,
+	Attachment: Attachment?,
+	LinearVel: LinearVelocity?,
+	AngularVel: AngularVelocity?,
+	RingsFolder: Folder?,
+	Rings: { BasePart },
+	HumSound: Sound?,
+	StartY: number,
+	StartedAt: number,
+	ShotsFired: number,
+	BreakFreeRequested: boolean,
+	CharRemovingConn: RBXScriptConnection?,
+}
+
+local activeMassiveUFOAbductions: { [Player]: ActiveMassiveUFOAbductionRecord } = setmetatable({}, { __mode = "k" }) :: any
+local massiveBeamDwellByPlayer: { [Player]: { BeamId: string, Dwell: number } } = setmetatable({}, { __mode = "k" }) :: any
+local lastMassiveAbductedAt: { [Player]: number } = setmetatable({}, { __mode = "k" }) :: any
+local cachedMassiveBeams: { MassiveBeamSourceSpec } = {}
+local nextMassiveBeamScanAt = 0
+local cachedSkyMothershipGroundY: number? = nil
+local cachedSkyMothershipXZKey = ""
+
+local function cleanupMassivePlayerAbduction(
+	player: Player,
+	ejectionHorizDir: Vector3?,
+	ejectHorizSpeed: number?,
+	ejectUpSpeed: number?
+)
+	local rec = activeMassiveUFOAbductions[player]
+	activeMassiveUFOAbductions[player] = nil
+	massiveBeamDwellByPlayer[player] = nil
+
+	pcall(function()
+		if player.Parent then
+			player:SetAttribute("AbductedByMassiveUFO", false)
+			if activeUFOAbductions[player] == nil then
+				player:SetAttribute("BeingAbductedByUFO", false)
+			end
+		end
+	end)
+
+	if rec then
+		if rec.CharRemovingConn then
+			pcall(function()
+				rec.CharRemovingConn:Disconnect()
+			end)
+			rec.CharRemovingConn = nil
+		end
+		for _, inst in ipairs({
+			rec.LinearVel :: Instance?,
+			rec.AngularVel :: Instance?,
+			rec.Attachment :: Instance?,
+			rec.HumSound :: Instance?,
+			rec.RingsFolder :: Instance?,
+		}) do
+			if inst then
+				pcall(function()
+					inst:Destroy()
+				end)
+			end
+		end
+		table.clear(rec.Rings)
+	end
+
+	local char = player.Character
+	local hrp = if rec and rec.HRP and rec.HRP.Parent
+		then rec.HRP
+		elseif char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
+		else nil
+	local hum = if rec and rec.Humanoid and rec.Humanoid.Parent
+		then rec.Humanoid
+		elseif char then char:FindFirstChildOfClass("Humanoid")
+		else nil
+
+	if hrp then
+		for _, leftoverName in ipairs({
+			"WODMassiveUFOAttachment",
+			"WODMassiveUFOLinearVel",
+			"WODMassiveUFOAngularVel",
+			"WODMassiveUFOTractorHum",
+		}) do
+			local leftover = hrp:FindFirstChild(leftoverName)
+			if leftover then
+				pcall(function()
+					leftover:Destroy()
+				end)
+			end
+		end
+	end
+
+	if hum and hum.Parent then
+		pcall(function()
+			hum.PlatformStand = false
+		end)
+	end
+
+	if hrp and hrp.Parent and not hrp.Anchored then
+		pcall(function()
+			hrp.AssemblyAngularVelocity = Vector3.zero
+			if ejectionHorizDir then
+				local hSpd = ejectHorizSpeed or 22.0
+				local uSpd = ejectUpSpeed or 6.0
+				hrp.AssemblyLinearVelocity = ejectionHorizDir * hSpd + Vector3.new(0, uSpd, 0)
+			else
+				local curV = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = Vector3.new(curV.X * 0.30, math.clamp(curV.Y, -3.5, 3.0), curV.Z * 0.30)
+			end
+		end)
+	end
+end
+
+Players.PlayerRemoving:Connect(function(plr: Player)
+	cleanupMassivePlayerAbduction(plr, nil, nil, nil)
+	massiveBeamDwellByPlayer[plr] = nil
+	lastMassiveAbductedAt[plr] = nil
+end)
+
+local function ensureSkyMothershipStreetTargetRing(skyMothership: Model, beamX: number, beamZ: number, groundY: number)
+	if skyMothership:FindFirstChild("MothershipStreetTargetRing") == nil then
+		local ring = Instance.new("Part")
+		ring.Name = "MothershipStreetTargetRing"
+		ring.Shape = Enum.PartType.Cylinder
+		ring.Size = Vector3.new(0.16, 28.6, 28.6)
+		ring.CFrame = CFrame.new(beamX, groundY + 0.08, beamZ) * CFrame.Angles(0, 0, math.rad(90))
+		ring.Color = Color3.fromRGB(84, 255, 178)
+		ring.Material = Enum.Material.Neon
+		ring.Transparency = 0.28
+		ring.Anchored = true
+		ring.CanCollide = false
+		ring.CanQuery = false
+		ring.CanTouch = false
+		ring.CastShadow = false
+		ring:SetAttribute("IsUFOBeamFX", true)
+		ring.Parent = skyMothership
+
+		local disc = Instance.new("Part")
+		disc.Name = "MothershipStreetInnerDisc"
+		disc.Shape = Enum.PartType.Cylinder
+		disc.Size = Vector3.new(0.10, 16.4, 16.4)
+		disc.CFrame = CFrame.new(beamX, groundY + 0.05, beamZ) * CFrame.Angles(0, 0, math.rad(90))
+		disc.Color = Color3.fromRGB(162, 92, 255)
+		disc.Material = Enum.Material.Neon
+		disc.Transparency = 0.56
+		disc.Anchored = true
+		disc.CanCollide = false
+		disc.CanQuery = false
+		disc.CanTouch = false
+		disc.CastShadow = false
+		disc:SetAttribute("IsUFOBeamFX", true)
+		disc.Parent = skyMothership
+
+		local sLight = Instance.new("PointLight")
+		sLight.Name = "MothershipStreetBeamLight"
+		sLight.Color = Color3.fromRGB(96, 255, 184)
+		sLight.Brightness = 2.65
+		sLight.Range = 34
+		sLight.Shadows = false
+		sLight.Parent = ring
+	end
+end
+
+local function refreshActiveMassiveUFOBeams(now: number)
+	if now < nextMassiveBeamScanAt then
+		return
+	end
+	nextMassiveBeamScanAt = now + 0.15
+	table.clear(cachedMassiveBeams)
+
+	-- 1) Workspace.LeoCityAlienMothership (Grand Central Avenue massive vertical tractor beam)
+	local skyMothership = Workspace:FindFirstChild("LeoCityAlienMothership")
+	if skyMothership and skyMothership:IsA("Model") then
+		local beamPart = (skyMothership:FindFirstChild("MothershipTractorBeamSheath")
+			or skyMothership:FindFirstChild("MothershipTractorBeamCore")) :: BasePart?
+		local beamX = if beamPart then beamPart.Position.X else 0.0
+		local beamZ = if beamPart then beamPart.Position.Z else -290.0
+		local xzKey = string.format("%.1f_%.1f", beamX, beamZ)
+		if cachedSkyMothershipGroundY == nil or cachedSkyMothershipXZKey ~= xzKey then
+			cachedSkyMothershipGroundY = samplePatrolRoadY(beamX, beamZ)
+			cachedSkyMothershipXZKey = xzKey
+		end
+		local gy = cachedSkyMothershipGroundY :: number
+		ensureSkyMothershipStreetTargetRing(skyMothership, beamX, beamZ, gy)
+		table.insert(cachedMassiveBeams, {
+			Id = "LeoCitySkyMothership",
+			SourceInst = beamPart or skyMothership,
+			BeamX = beamX,
+			BeamZ = beamZ,
+			GroundY = gy,
+			BeamTopY = 235.0,
+			CaptureRadius = MASSIVE_MOTHERSHIP_BEAM_RADIUS,
+			LiftApexOffset = MASSIVE_MOTHERSHIP_LIFT_APEX_OFFSET,
+			LiftDuration = MASSIVE_MOTHERSHIP_LIFT_DURATION,
+		})
+	end
+
+	-- 2) Active MothershipDropPortalRing / MothershipTractorBeamOuter (Boss-drop OverheadAlienMotherships)
+	local function considerDropBeamCandidate(inst: Instance)
+		if not inst:IsA("BasePart") or not inst:IsDescendantOf(Workspace) then
+			return
+		end
+		if inst.Name ~= "MothershipDropPortalRing" and inst.Name ~= "MothershipTractorBeamOuter" then
+			return
+		end
+		if inst:GetAttribute("BeamFadingOut") == true or inst.Transparency >= 0.92 then
+			return
+		end
+		local bx = inst.Position.X
+		local bz = inst.Position.Z
+		for _, existing in ipairs(cachedMassiveBeams) do
+			local dx = existing.BeamX - bx
+			local dz = existing.BeamZ - bz
+			if (dx * dx + dz * dz) <= 25.0 then
+				return
+			end
+		end
+		local gyAttr = tonumber(inst:GetAttribute("BeamGroundY"))
+		local gy = if gyAttr ~= nil then gyAttr else samplePatrolRoadY(bx, bz)
+		table.insert(cachedMassiveBeams, {
+			Id = string.format("BossDropBeam_%d_%d", math.round(bx), math.round(bz)),
+			SourceInst = inst,
+			BeamX = bx,
+			BeamZ = bz,
+			GroundY = gy,
+			BeamTopY = gy + 125.0,
+			CaptureRadius = BOSS_DROP_MOTHERSHIP_BEAM_RADIUS,
+			LiftApexOffset = BOSS_DROP_MOTHERSHIP_LIFT_APEX_OFFSET,
+			LiftDuration = BOSS_DROP_MOTHERSHIP_LIFT_DURATION,
+		})
+	end
+
+	for _, tagged in ipairs(CollectionService:GetTagged("MassiveMothershipDropBeam")) do
+		considerDropBeamCandidate(tagged)
+	end
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if child.Name == "MothershipDropPortalRing" or child.Name == "MothershipTractorBeamOuter" then
+			considerDropBeamCandidate(child)
+		end
+	end
+end
+
+local function computeSafeMassiveBeamEjectDir(beamX: number, beamZ: number, hrpPos: Vector3, player: Player): Vector3
+	local radial = Vector3.new(hrpPos.X - beamX, 0, hrpPos.Z - beamZ)
+	local ejectDir: Vector3
+	if radial.Magnitude > 0.35 then
+		ejectDir = radial.Unit
+	else
+		local ang = ((player.UserId % 11) * 0.57) + os.clock()
+		ejectDir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+	end
+	if isPositionInsideSafeShelter(beamX + ejectDir.X * 18.0, beamZ + ejectDir.Z * 18.0, 2.0) then
+		ejectDir = -ejectDir
+	end
+	return ejectDir
+end
+
+local function onPlayerWeaponShotWhileAbducted(player: Player)
+	local rec = activeMassiveUFOAbductions[player]
+	if rec then
+		rec.ShotsFired += 1
+		if rec.ShotsFired >= 2 then
+			rec.BreakFreeRequested = true
+		end
+		return
+	end
+end
+
+local function beginMassiveMothershipPlayerAbduction(
+	beam: MassiveBeamSourceSpec,
+	player: Player,
+	char: Model,
+	hum: Humanoid,
+	hrp: BasePart,
+	now: number
+)
+	cleanupPlayerUFOAbduction(player, nil)
+	cleanupMassivePlayerAbduction(player, nil, nil, nil)
+
+	player:SetAttribute("BeingAbductedByUFO", true)
+	player:SetAttribute("AbductedByMassiveUFO", true)
+	hum.PlatformStand = false
+	hrp.AssemblyLinearVelocity = Vector3.new(0, 3.2, 0)
+
+	NotificationRemote:FireClient(player, {
+		Title = "MOTHERSHIP TRACTOR BEAM!",
+		Message = "TRACTOR BEAM! SHOOT UP TO ESCAPE!",
+		Text = "TRACTOR BEAM! SHOOT UP TO ESCAPE!",
+		Category = "Danger",
+		Color = Color3.fromRGB(96, 255, 184),
+		Duration = 2.6,
+	})
+
+	local dur = beam.LiftDuration
+	local att = Instance.new("Attachment")
+	att.Name = "WODMassiveUFOAttachment"
+	att.Parent = hrp
+	Debris:AddItem(att, dur + 1.2)
+
+	local lv = Instance.new("LinearVelocity")
+	lv.Name = "WODMassiveUFOLinearVel"
+	lv.Attachment0 = att
+	lv.RelativeTo = Enum.ActuatorRelativeTo.World
+	lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+	lv.MaxForce = 115000
+	lv.VectorVelocity = Vector3.new(0, 11.5, 0)
+	lv.Parent = hrp
+	Debris:AddItem(lv, dur + 1.1)
+
+	local av = Instance.new("AngularVelocity")
+	av.Name = "WODMassiveUFOAngularVel"
+	av.Attachment0 = att
+	av.RelativeTo = Enum.ActuatorRelativeTo.World
+	av.AngularVelocity = Vector3.new(0, 1.85, 0)
+	av.MaxTorque = 18000
+	av.Parent = hrp
+	Debris:AddItem(av, dur + 1.1)
+
+	local humSound = Instance.new("Sound")
+	humSound.Name = "WODMassiveUFOTractorHum"
+	humSound.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+	humSound.PlaybackSpeed = 0.44
+	humSound.Volume = 0.28
+	humSound.Looped = true
+	humSound.RollOffMode = Enum.RollOffMode.InverseTapered
+	humSound.RollOffMinDistance = 12
+	humSound.RollOffMaxDistance = 95
+	humSound.Parent = hrp
+	humSound:Play()
+	Debris:AddItem(humSound, dur + 1.1)
+
+	local ringsFolder = Instance.new("Folder")
+	ringsFolder.Name = "WODMassiveUFOEnergyRings"
+	ringsFolder.Parent = Workspace
+	Debris:AddItem(ringsFolder, dur + 1.0)
+
+	local rings: { BasePart } = {}
+	for rIdx = 1, 3 do
+		local rPart = Instance.new("Part")
+		rPart.Name = "MassiveUFOEnergyRing_" .. tostring(rIdx)
+		rPart.Shape = Enum.PartType.Cylinder
+		local diam = 5.4 + (rIdx - 1) * 1.1
+		rPart.Size = Vector3.new(0.18, diam, diam)
+		rPart.Color = if (rIdx % 2) == 1
+			then Color3.fromRGB(84, 255, 172)
+			else Color3.fromRGB(178, 112, 255)
+		rPart.Material = Enum.Material.Neon
+		rPart.Transparency = 0.14
+		rPart.Anchored = true
+		rPart.CanCollide = false
+		rPart.CanQuery = false
+		rPart.CanTouch = false
+		rPart.CastShadow = false
+		rPart:SetAttribute("IsUFOBeamFX", true)
+		rPart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 1.5 + (rIdx - 1) * 1.5, hrp.Position.Z)
+			* CFrame.Angles(0, 0, math.rad(90))
+		rPart.Parent = ringsFolder
+		table.insert(rings, rPart)
+	end
+
+	local rec: ActiveMassiveUFOAbductionRecord = {
+		Player = player,
+		BeamId = beam.Id,
+		SourceInst = beam.SourceInst,
+		BeamX = beam.BeamX,
+		BeamZ = beam.BeamZ,
+		GroundY = beam.GroundY,
+		CaptureRadius = beam.CaptureRadius,
+		LiftApexOffset = beam.LiftApexOffset,
+		LiftDuration = dur,
+		HRP = hrp,
+		Humanoid = hum,
+		Attachment = att,
+		LinearVel = lv,
+		AngularVel = av,
+		RingsFolder = ringsFolder,
+		Rings = rings,
+		HumSound = humSound,
+		StartY = math.max(beam.GroundY + 2.8, hrp.Position.Y),
+		StartedAt = now,
+		ShotsFired = 0,
+		BreakFreeRequested = false,
+		CharRemovingConn = nil,
+	}
+	rec.CharRemovingConn = player.CharacterRemoving:Connect(function(remChar: Model)
+		if remChar == char then
+			cleanupMassivePlayerAbduction(player, nil, nil, nil)
+		end
+	end)
+	activeMassiveUFOAbductions[player] = rec
+end
+
+local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
+	refreshActiveMassiveUFOBeams(now)
+
+	-- 1. Step active Massive Mothership levitations
+	for plr, rec in pairs(activeMassiveUFOAbductions) do
+		local sourceActive = rec.SourceInst ~= nil
+			and rec.SourceInst:IsDescendantOf(Workspace)
+			and rec.SourceInst:GetAttribute("BeamFadingOut") ~= true
+		if not sourceActive then
+			cleanupMassivePlayerAbduction(plr, nil, nil, nil)
+			continue
+		end
+
+		if rec.BreakFreeRequested then
+			local curPos = if rec.HRP and rec.HRP.Parent then rec.HRP.Position else Vector3.new(rec.BeamX, rec.GroundY + 8.0, rec.BeamZ)
+			local burstHost = makeFxCarrier(curPos + Vector3.new(0, 1.4, 0), 0.65)
+			flashLight(burstHost, Color3.fromRGB(92, 255, 172), 2.8, 16, 0.24)
+			burstEmitter(burstHost, {
+				name = "MassiveBeamEscapeSparks",
+				color = ColorSequence.new(Color3.fromRGB(96, 255, 184), Color3.fromRGB(168, 238, 255)),
+				size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.34),
+					NumberSequenceKeypoint.new(1, 0.03),
+				}),
+				lifetime = NumberRange.new(0.20, 0.44),
+				speed = NumberRange.new(14, 28),
+				lightEmission = 1,
+				lightInfluence = 0,
+				acceleration = Vector3.new(0, -28, 0),
+			}, 18)
+			playSmashSound(burstHost, "rbxasset://sounds/electronicpingshort.wav", 1.52, 0.28, 0)
+
+			if plr.Parent then
+				NotificationRemote:FireClient(plr, {
+					Title = "TRACTOR BEAM BROKEN!",
+					Message = "TRACTOR BEAM BROKEN! NICE SHOOTING!",
+					Text = "TRACTOR BEAM BROKEN! NICE SHOOTING!",
+					Category = "Success",
+					Color = Color3.fromRGB(92, 255, 172),
+					Duration = 2.4,
+				})
+			end
+			lastMassiveAbductedAt[plr] = now
+			lastAbductedAt[plr] = now
+			local ejectDir = computeSafeMassiveBeamEjectDir(rec.BeamX, rec.BeamZ, curPos, plr)
+			cleanupMassivePlayerAbduction(plr, ejectDir, 18.0, 4.5)
+			continue
+		end
+
+		local stillValid, _, liveHum, liveHrp = isPlayerEligibleForUFOBeam(
+			plr,
+			rec.BeamX,
+			rec.BeamZ,
+			rec.GroundY + rec.LiftApexOffset + 20.0,
+			rec.GroundY,
+			rec.CaptureRadius + 7.5,
+			true,
+			now
+		)
+		if not stillValid or not liveHum or not liveHrp then
+			cleanupMassivePlayerAbduction(plr, nil, nil, nil)
+			continue
+		end
+
+		liveHum.PlatformStand = false
+		local elapsed = now - rec.StartedAt
+		local progress = math.clamp(elapsed / rec.LiftDuration, 0, 1)
+		local targetApexY = rec.GroundY + rec.LiftApexOffset
+		local smoothU = progress * progress * (3.0 - 2.0 * progress)
+		local desiredY = rec.StartY + (targetApexY - rec.StartY) * smoothU
+		local curPos = liveHrp.Position
+
+		local lv = rec.LinearVel
+		if lv and lv.Parent then
+			local vx = math.clamp((rec.BeamX - curPos.X) * 6.5, -18.0, 18.0)
+			local vz = math.clamp((rec.BeamZ - curPos.Z) * 6.5, -18.0, 18.0)
+			local baseClimbRate = (targetApexY - rec.StartY) / rec.LiftDuration
+			local vy = math.clamp((desiredY - curPos.Y) * 6.8 + baseClimbRate * 0.90, -4.0, 24.0)
+			lv.VectorVelocity = Vector3.new(vx, vy, vz)
+		end
+
+		-- Animate 3 rising glowing neon containment rings swirling around the levitating character
+		for rIdx, ringPart in ipairs(rec.Rings) do
+			if ringPart and ringPart.Parent then
+				local ringPhase = (elapsed * 1.95 + (rIdx - 1) / 3.0) % 1.0
+				local ringY = curPos.Y - 2.4 + ringPhase * 5.2
+				local pulseDiam = 5.0 + math.sin(ringPhase * math.pi) * 2.2
+				local tiltX = math.sin(now * 7.5 + rIdx * 2.0) * math.rad(7)
+				local tiltZ = math.cos(now * 7.5 + rIdx * 2.0) * math.rad(7)
+				ringPart.Size = Vector3.new(0.18, pulseDiam, pulseDiam)
+				ringPart.Transparency = 0.12 + (1.0 - math.sin(ringPhase * math.pi)) * 0.42
+				ringPart.CFrame = CFrame.new(curPos.X, ringY, curPos.Z)
+					* CFrame.Angles(tiltX, 0, math.rad(90) + tiltZ)
+			end
+		end
+
+		if elapsed >= rec.LiftDuration or curPos.Y >= (targetApexY - 0.35) then
+			local apexPos = Vector3.new(rec.BeamX, curPos.Y + 1.4, rec.BeamZ)
+			spawnUFOApexPlasmaZapFX(apexPos)
+			applyUFOAbductionApexZapDamage(plr, apexPos, MASSIVE_BEAM_APEX_DAMAGE)
+
+			lastMassiveAbductedAt[plr] = now
+			lastAbductedAt[plr] = now
+			local ejectDir = computeSafeMassiveBeamEjectDir(rec.BeamX, rec.BeamZ, curPos, plr)
+			cleanupMassivePlayerAbduction(plr, ejectDir, 22.0, 6.0)
+		end
+	end
+
+	-- 2. Scan on-foot players inside any active Massive Mothership / Boss-Drop vertical laser beam
+	if #cachedMassiveBeams == 0 then
+		return
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if activeMassiveUFOAbductions[plr] ~= nil or activeUFOAbductions[plr] ~= nil then
+			continue
+		end
+		if plr:GetAttribute("BeingAbductedByUFO") == true then
+			massiveBeamDwellByPlayer[plr] = nil
+			continue
+		end
+		if (now - (lastMassiveAbductedAt[plr] or -100)) < MASSIVE_BEAM_COOLDOWN_SECONDS
+			or (now - (lastAbductedAt[plr] or -100)) < MASSIVE_BEAM_COOLDOWN_SECONDS
+		then
+			massiveBeamDwellByPlayer[plr] = nil
+			continue
+		end
+
+		local matchedBeam: MassiveBeamSourceSpec? = nil
+		local matchedChar: Model? = nil
+		local matchedHum: Humanoid? = nil
+		local matchedHrp: BasePart? = nil
+		local bestDistSq = math.huge
+
+		for _, beam in ipairs(cachedMassiveBeams) do
+			local ok, char, hum, hrp = isPlayerEligibleForUFOBeam(
+				plr,
+				beam.BeamX,
+				beam.BeamZ,
+				beam.GroundY + beam.LiftApexOffset + 10.0,
+				beam.GroundY,
+				beam.CaptureRadius,
+				false,
+				now
+			)
+			if ok and char and hum and hrp then
+				local dx = hrp.Position.X - beam.BeamX
+				local dz = hrp.Position.Z - beam.BeamZ
+				local dSq = dx * dx + dz * dz
+				if dSq < bestDistSq then
+					bestDistSq = dSq
+					matchedBeam = beam
+					matchedChar = char
+					matchedHum = hum
+					matchedHrp = hrp
+				end
+			end
+		end
+
+		if matchedBeam and matchedChar and matchedHum and matchedHrp then
+			local dwellRec = massiveBeamDwellByPlayer[plr]
+			if dwellRec and dwellRec.BeamId == matchedBeam.Id then
+				dwellRec.Dwell += dt
+			else
+				dwellRec = { BeamId = matchedBeam.Id, Dwell = dt }
+				massiveBeamDwellByPlayer[plr] = dwellRec
+				spawnUFOAbductionLockTelegraphRing(matchedHrp.Position, matchedBeam.GroundY)
+			end
+			if dwellRec.Dwell >= MASSIVE_BEAM_DWELL_REQUIRED then
+				massiveBeamDwellByPlayer[plr] = nil
+				beginMassiveMothershipPlayerAbduction(matchedBeam, plr, matchedChar, matchedHum, matchedHrp, now)
+			end
+		else
+			local dwellRec = massiveBeamDwellByPlayer[plr]
+			if dwellRec then
+				dwellRec.Dwell = math.max(0, dwellRec.Dwell - dt * 3.0)
+				if dwellRec.Dwell <= 0 then
+					massiveBeamDwellByPlayer[plr] = nil
+				end
+			end
+		end
+	end
+end
+
+RunService.Heartbeat:Connect(function(rawDt: number)
+	stepMassiveMothershipBeamAbduction(math.min(rawDt, 0.1), os.clock())
+end)
 
 RunService.Heartbeat:Connect(function(rawDt: number)
 	if not patrolBotsReady or #activePatrolSlots == 0 then
@@ -8597,6 +9308,14 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 				)
 				local horizDrift = Vector3.new(desiredGoalPos.X - curPos.X, 0, desiredGoalPos.Z - curPos.Z).Magnitude
 				cruiseSpeed = math.clamp(horizDrift * 4.5, 0, slot.Speed * 0.65)
+			elseif abductionPhase == "LockOn" then
+				-- Hold roaming UFO nearly stationary (0.06x cruise speed) right over the player during 0.18s lock-on!
+				desiredGoalPos = Vector3.new(
+					slot.AbductionAnchorPos.X,
+					math.max(slot.GroundY + 14.8, slot.AbductionAnchorPos.Y),
+					slot.AbductionAnchorPos.Z
+				)
+				cruiseSpeed = slot.Speed * 0.06 * slowScale
 			elseif slot.ReturningHome then
 				if slot.AbductionState ~= "None" and slot.AbductionState ~= "Cooldown" then
 					abortSlotUFOAbduction(slot, false)
@@ -8605,7 +9324,7 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 				cruiseSpeed = slot.Speed * 1.15 * slowScale
 			elseif bestTarget then
 				-- Curved tangential aerial strafing orbit around player!
-				slot.FlightPhase += dt * (if abductionPhase == "LockOn" then 0.25 else 0.95)
+				slot.FlightPhase += dt * 0.95
 				local orbitSign = if (slot.Index % 2) == 0 then 1 else -1
 				local orbitAng = slot.FlankAngle + slot.PackFlankRad + slot.FlightPhase * orbitSign
 				local orbitRad = 27.0 + (slot.Index % 3) * 4.0
@@ -8614,7 +9333,7 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 				local sx, sz = enforceSafeShelterExclusion(ox, oz)
 				local strafeAlt = slot.GroundY + slot.BaseRootOffsetY - 0.3 + math.sin(slot.FlightPhase * 2.1) * 1.15
 				desiredGoalPos = Vector3.new(sx, strafeAlt, sz)
-				cruiseSpeed = slot.Speed * (if abductionPhase == "LockOn" then 0.24 else 1.12) * slowScale
+				cruiseSpeed = slot.Speed * 1.12 * slowScale
 
 				if abductionPhase == "None" and slot.AttackPhase == "None" and now >= slot.NextAttackAt and bestDist <= 56.0 then
 					slot.AttackPhase = "Windup"
@@ -8626,12 +9345,9 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 				end
 			else
 				-- Smooth 3D banked figure-8 patrol loop over avenue intersection!
-				local omega = (slot.Speed * slowScale * (if abductionPhase == "LockOn" then 0.25 else 1.0)) / 52.0
+				local omega = (slot.Speed * slowScale) / 52.0
 				slot.FlightPhase += dt * omega
 				desiredGoalPos = sampleSaucerFigure8Point(slot, slot.FlightPhase + 0.42)
-				if abductionPhase == "LockOn" then
-					cruiseSpeed *= 0.24
-				end
 			end
 
 			desiredGoalPos = Vector3.new(
@@ -9550,6 +10266,7 @@ end)
 			return
 		end
 		lastDestructionWeaponFireAt[player.UserId] = now
+		onPlayerWeaponShotWhileAbducted(player)
 
 		local roofTurretLvl = math.max(1, getPlayerUpgradeTrackLevel(player, "RoofTurretCore"))
 		local bonusRange = if hasRoofTurret then ((roofTurretLvl - 1) * 14.0) else 0.0
@@ -9747,6 +10464,110 @@ end)
 					for _, cand in ipairs(candidates) do
 						if (cand.Pos - finalHitPos).Magnitude <= splashRadius then
 							hitModels[cand.Model] = cand.Pos
+						end
+					end
+				end
+			end
+
+			-- =================================================================
+			-- DIRECT & EXPLOSIVE WEAPON DESTRUCTION OF TIER 1-2 STREET PROPS
+			-- =================================================================
+			local isExplosiveWeapon = (splashRadius >= 5.0)
+				or (weaponId == "RocketLauncher")
+				or (weaponId == "ClusterMortarLauncher")
+				or (weaponId == "OrbitalStrikeDesignator")
+				or (weaponId == "PlasmaCannon")
+
+			local function isShootableStreetProp(prop: Instance?): boolean
+				if not prop or prop == seatedVeh or not prop:IsDescendantOf(Workspace) then
+					return false
+				end
+				if prop:GetAttribute("Destroyed") == true
+					or prop:GetAttribute("IsRoamingPatrolAlien") == true
+					or prop:GetAttribute("IsAlienMonster") == true
+					or CollectionService:HasTag(prop, "AlienMonster")
+					or isDistrictMegaTower(prop)
+				then
+					return false
+				end
+				return getPropRequiredTier(prop) <= 2
+			end
+
+			local function computePropWeaponBreakHP(prop: Instance, reqTier: number): number
+				local rawType = tostring(prop:GetAttribute("PropType") or prop:GetAttribute("DestructibleType") or prop.Name)
+				local lower = string.lower(rawType)
+				if string.find(lower, "barrel", 1, true) ~= nil then
+					return 20
+				end
+				if string.find(lower, "gaspump", 1, true) ~= nil
+					or string.find(lower, "tree", 1, true) ~= nil
+					or string.find(lower, "streetlight", 1, true) ~= nil
+					or string.find(lower, "trafficlight", 1, true) ~= nil
+					or string.find(lower, "parklamp", 1, true) ~= nil
+					or string.find(lower, "busstop", 1, true) ~= nil
+				then
+					return 44
+				end
+				if isVehicleDestructible(prop) or reqTier >= 2 then
+					return 88
+				end
+				return 20
+			end
+
+			if worldHit and worldHit.Instance and (primaryCand == nil or splashRadius > 0) then
+				local hitProp = resolveDestructibleInstance(worldHit.Instance)
+				if hitProp and isShootableStreetProp(hitProp) then
+					local reqTier = getPropRequiredTier(hitProp)
+					local prevDmg = tonumber(hitProp:GetAttribute("WeaponDamageTaken")) or 0
+					local nextDmg = prevDmg + baseShotDamage
+					local breakHP = computePropWeaponBreakHP(hitProp, reqTier)
+					if nextDmg >= breakHP then
+						hitProp:SetAttribute("WeaponDamageTaken", 0)
+						hitProp:SetAttribute("WeaponShattered", true)
+						handleDestructibleImpact(
+							hitProp,
+							player,
+							aimDir * 46 + Vector3.new(0, 18, 0),
+							isExplosiveWeapon,
+							seatedVeh
+						)
+					else
+						hitProp:SetAttribute("WeaponDamageTaken", nextDmg)
+						local hitBase: BasePart? = if hitProp:IsA("BasePart")
+							then hitProp
+							elseif hitProp:IsA("Model") then (hitProp.PrimaryPart or hitProp:FindFirstChildWhichIsA("BasePart", true))
+							else nil
+						if hitBase then
+							shakeLockedProp(hitProp, hitBase)
+						end
+					end
+				end
+			end
+
+			if splashRadius >= 6.0 then
+				local propBlastR = math.min(splashRadius, 14.0)
+				local overlapParams = OverlapParams.new()
+				overlapParams.FilterType = Enum.RaycastFilterType.Exclude
+				overlapParams.FilterDescendantsInstances = filterList
+				local nearbyParts = Workspace:GetPartBoundsInRadius(finalHitPos, propBlastR, overlapParams)
+				local seenProps: { [Instance]: boolean } = {}
+				for _, part in ipairs(nearbyParts) do
+					local prop = resolveDestructibleInstance(part)
+					if prop and not seenProps[prop] then
+						seenProps[prop] = true
+						if isShootableStreetProp(prop) then
+							local pPos = getDestructiblePosition(prop) or part.Position
+							local outVec = Vector3.new(pPos.X - finalHitPos.X, 0, pPos.Z - finalHitPos.Z)
+							local outDir = if outVec.Magnitude > 0.1 then outVec.Unit else aimDir
+							prop:SetAttribute("WeaponDamageTaken", 0)
+							prop:SetAttribute("WeaponShattered", true)
+							handleDestructibleImpact(
+								prop,
+								player,
+								outDir * 52 + Vector3.new(0, 20, 0),
+								true,
+								seatedVeh
+							)
 						end
 					end
 				end

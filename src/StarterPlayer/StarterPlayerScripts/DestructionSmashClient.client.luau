@@ -239,7 +239,17 @@ local PROP_REQUIRED_TIER: { [string]: number } = {
 	JackpotCrate = 1,
 	TrafficCone = 1,
 	Cone = 1,
+	Bollard = 1,
+	MedianSafetyBollard = 1,
+	PlazaArchBollard = 1,
 	Fence = 1,
+	FrostpeakParkFenceWall = 1,
+	FrostpeakFenceGatePillar = 1,
+	Pillar = 1,
+	SignPost = 1,
+	SceneSignPost = 1,
+	ParkingLotSignPost = 1,
+	StreetSign = 1,
 	Bench = 1,
 	StreetBench = 1,
 	TrashCan = 1,
@@ -251,9 +261,18 @@ local PROP_REQUIRED_TIER: { [string]: number } = {
 	ConstructionBarrier = 1,
 	FireHydrant = 1,
 	Hydrant = 1,
+	Tree = 1,
 	PalmTree = 1,
 	SnowyChristmasTree = 1,
+	NordicConiferTree = 1,
+	LushPlazaSpruce = 1,
+	SpreadingCanopyTree = 1,
+	SilverBirchTree = 1,
 	Snowman = 1,
+	StreetLight = 1,
+	ParkLamp = 1,
+	TrafficLight = 1,
+	BusStop = 1,
 	ParkedCar = 1,
 	ParkedSedan = 1,
 	ParkedYellowCab = 1,
@@ -264,9 +283,6 @@ local PROP_REQUIRED_TIER: { [string]: number } = {
 	VexRoamingPatrolBot = 1,
 
 	-- Tier 2
-	StreetLight = 2,
-	TrafficLight = 2,
-	BusStop = 2,
 	Kiosk = 2,
 	ATM = 2,
 	GoldATM = 2,
@@ -431,7 +447,7 @@ local function getPropRequiredTier(inst: Instance): number
 		return 4
 	elseif string.find(lower, "cashtruck") or string.find(lower, "citybus") or string.find(lower, "schoolbus") or string.find(lower, "firetruck") or string.find(lower, "billboard") then
 		return 3
-	elseif string.find(lower, "atm") or string.find(lower, "gaspump") or string.find(lower, "barrel") or string.find(lower, "kiosk") or string.find(lower, "busstop") or string.find(lower, "light") then
+	elseif string.find(lower, "atm") or string.find(lower, "gaspump") or string.find(lower, "barrel") or string.find(lower, "kiosk") then
 		return 2
 	end
 	return 1

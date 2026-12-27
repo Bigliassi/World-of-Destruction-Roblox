@@ -1448,7 +1448,14 @@ type PendingRadioTransmission = {
 }
 
 local pendingPostCutsceneRadio: PendingRadioTransmission? = nil
+local hasPlayedFirstDeployFamilyMovie = false
+local checkInitialDeployedCityState: (() -> ())? = nil
+local startOpeningFamilyStoryMovie: () -> () = function() end
 local startFrontlineArrivalMiniCutscene: (() -> ())? = nil
+local cleanupCutsceneRef: ((wasSkipped: boolean?) -> ())? = nil
+if localPlayer:GetAttribute("PlayedFirstDeployFamilyMovie") == nil then
+	localPlayer:SetAttribute("PlayedFirstDeployFamilyMovie", false)
+end
 local hideTacticalRadioImmediate: () -> ()
 local showTacticalRadioTransmission: (
 	speaker: string,
@@ -1635,36 +1642,85 @@ hideTacticalRadioImmediate = function()
 end
 
 local wasInCommandLobbyState = (localPlayer:GetAttribute("InCommandLobby") == true)
+local isCurrentlyDeployedInCity = false
+
+local function handlePlayerDeployedToCity()
+	if isCurrentlyDeployedInCity then
+		return
+	end
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
+	isCurrentlyDeployedInCity = true
+	wasInCommandLobbyState = false
+	lastFrontlineDeployAt = os.clock()
+	pendingPostCutsceneRadio = nil
+	hideTacticalRadioImmediate()
+
+	if not hasPlayedFirstDeployFamilyMovie then
+		hasPlayedFirstDeployFamilyMovie = true
+		localPlayer:SetAttribute("PlayedFirstDeployFamilyMovie", true)
+		localPlayer:SetAttribute("StoryCutscenePlaying", true)
+		localPlayer:SetAttribute("WODIntroCamActive", true)
+		task.defer(function()
+			if localPlayer:GetAttribute("InCommandLobby") ~= true and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+				if not (cutsceneActive and cutsceneKind == "OPENING") then
+					startOpeningFamilyStoryMovie()
+				end
+			elseif not cutsceneActive then
+				localPlayer:SetAttribute("StoryCutscenePlaying", false)
+				localPlayer:SetAttribute("WODIntroCamActive", false)
+			end
+		end)
+	elseif startFrontlineArrivalMiniCutscene then
+		task.defer(function()
+			if localPlayer:GetAttribute("InCommandLobby") ~= true and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+				if not (cutsceneActive and cutsceneKind == "OPENING") and startFrontlineArrivalMiniCutscene then
+					startFrontlineArrivalMiniCutscene()
+				end
+			end
+		end)
+	end
+end
+
+checkInitialDeployedCityState = function()
+	if localPlayer:GetAttribute("HasDeployedOnce") == true and localPlayer:GetAttribute("InCommandLobby") ~= true then
+		handlePlayerDeployedToCity()
+	end
+end
+
 localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 	local nowInLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
 	if nowInLobby then
 		wasInCommandLobbyState = true
-		if cutsceneActive and cutsceneKind == "FRONTLINE_ARRIVAL" then
-			-- Abort deploy camera sweep cleanly if player immediately returned to lobby
-			pcall(function()
-				RunService:UnbindFromRenderStep(CUTSCENE_BIND_NAME)
-			end)
-			cutsceneActive = false
-			cutsceneKind = "NONE"
-			cutsceneLayer.Visible = false
-			localPlayer:SetAttribute("StoryCutscenePlaying", false)
-			localPlayer:SetAttribute("WODIntroCamActive", false)
+		isCurrentlyDeployedInCity = false
+		if cutsceneActive and (cutsceneKind == "FRONTLINE_ARRIVAL" or cutsceneKind == "OPENING") then
+			-- Abort deploy cutscene cleanly if player immediately returned to lobby
+			if cleanupCutsceneRef then
+				cleanupCutsceneRef(true)
+			else
+				pcall(function()
+					RunService:UnbindFromRenderStep(CUTSCENE_BIND_NAME)
+				end)
+				cutsceneActive = false
+				cutsceneKind = "NONE"
+				cutsceneLayer.Visible = false
+				localPlayer:SetAttribute("StoryCutscenePlaying", false)
+				localPlayer:SetAttribute("WODIntroCamActive", false)
+			end
 		end
 		hideEmotePillImmediate()
 		hideTacticalRadioImmediate()
-	else
-		local transitionedFromLobby = wasInCommandLobbyState
-		wasInCommandLobbyState = false
-		lastFrontlineDeployAt = os.clock()
-		pendingPostCutsceneRadio = nil
-		hideTacticalRadioImmediate()
-		if transitionedFromLobby and startFrontlineArrivalMiniCutscene then
-			task.defer(function()
-				if localPlayer:GetAttribute("InCommandLobby") ~= true and localPlayer:GetAttribute("HomeMenuActive") ~= true then
-					startFrontlineArrivalMiniCutscene()
-				end
-			end)
+	elseif localPlayer:GetAttribute("InCommandLobby") == false then
+		if wasInCommandLobbyState or localPlayer:GetAttribute("HasDeployedOnce") == true then
+			handlePlayerDeployedToCity()
 		end
+	end
+end)
+
+localPlayer:GetAttributeChangedSignal("HasDeployedOnce"):Connect(function()
+	if localPlayer:GetAttribute("HasDeployedOnce") == true and localPlayer:GetAttribute("InCommandLobby") ~= true then
+		handlePlayerDeployedToCity()
 	end
 end)
 
@@ -6375,6 +6431,7 @@ local function cleanupCutscene(wasSkipped: boolean?)
 		end
 	end
 end
+cleanupCutsceneRef = cleanupCutscene
 
 local INTRO_CINEMA_VERSION = 17
 
@@ -6428,7 +6485,7 @@ local OPENING_SCENE_CUT_SPECS = {
 	{ time = 23.8, halfWindow = 0.40 },
 }
 
-local function startOpeningFamilyStoryMovie()
+startOpeningFamilyStoryMovie = function()
 	if localPlayer:GetAttribute("HomeMenuActive") == true then
 		return
 	end
@@ -7844,11 +7901,7 @@ startFrontlineArrivalMiniCutscene = function()
 		return
 	end
 	if cutsceneActive then
-		if cutsceneKind == "OPENING" then
-			cleanupCutscene(true)
-		else
-			return
-		end
+		return
 	end
 
 	pcall(function()
@@ -9060,7 +9113,7 @@ local function startSpeciesOrFinaleStoryMovie(movieId: string, payload: any)
 			return
 		end
 	else
-		if cutsceneActive and cutsceneKind == "VICTORY" then
+		if cutsceneActive and (cutsceneKind == "VICTORY" or cutsceneKind == "OPENING") then
 			return
 		end
 	end
@@ -9665,7 +9718,6 @@ script.Destroying:Connect(function()
 	end
 end)
 
-local storyDirectorBootClock = os.clock()
 local hasHandledInitialAutoJoinOpening = false
 local lastSettingsModalOpenClock = if tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Settings"
 	or localPlayer:GetAttribute("WODModalOpen_Settings") == true
@@ -9699,10 +9751,6 @@ local function consumeExplicitOpeningReplayFlag(payload: any?): boolean
 	if (os.clock() - lastSettingsModalOpenClock) <= 2.2 then
 		return true
 	end
-	-- Any trigger fired after the initial join window (> 12s after script boot once initial join check ran) is a manual replay
-	if hasHandledInitialAutoJoinOpening and (os.clock() - storyDirectorBootClock) > 12.0 then
-		return true
-	end
 	return false
 end
 
@@ -9714,8 +9762,25 @@ local function checkCutsceneTrigger()
 		return
 	end
 	local isExplicitReplay = consumeExplicitOpeningReplayFlag(nil)
-	if not isExplicitReplay and hasReturningSavedProgressOrSeenOpening() then
-		-- Returning player with saved progress or already seen opening story: skip forced auto-replay smoothly!
+	if isExplicitReplay then
+		hasHandledInitialAutoJoinOpening = true
+		startOpeningFamilyStoryMovie()
+		return
+	end
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		-- Do not auto-play inside the Sky Command Lobby; clear trigger and wait for first deployment!
+		localPlayer:SetAttribute("TriggerStoryCutscene", false)
+		if not cutsceneActive then
+			if localPlayer:GetAttribute("StoryCutscenePlaying") == true then
+				localPlayer:SetAttribute("StoryCutscenePlaying", false)
+			end
+			if localPlayer:GetAttribute("WODIntroCamActive") == true then
+				localPlayer:SetAttribute("WODIntroCamActive", false)
+			end
+		end
+		return
+	end
+	if hasPlayedFirstDeployFamilyMovie and hasReturningSavedProgressOrSeenOpening() then
 		hasHandledInitialAutoJoinOpening = true
 		localPlayer:SetAttribute("TriggerStoryCutscene", false)
 		if not cutsceneActive then
@@ -10171,9 +10236,16 @@ task.spawn(function()
 				elseif idStr == "OpeningFamilyIntro" or idStr == "FamilyLunchIntro" or idStr == "Intro" then
 					if localPlayer:GetAttribute("HomeMenuActive") ~= true then
 						local explicitReplay = consumeExplicitOpeningReplayFlag(payload)
-						if explicitReplay or not hasReturningSavedProgressOrSeenOpening() then
+						if explicitReplay then
 							hasHandledInitialAutoJoinOpening = true
 							startOpeningFamilyStoryMovie()
+						elseif localPlayer:GetAttribute("InCommandLobby") ~= true then
+							if (not hasPlayedFirstDeployFamilyMovie) or (not hasReturningSavedProgressOrSeenOpening()) then
+								hasPlayedFirstDeployFamilyMovie = true
+								localPlayer:SetAttribute("PlayedFirstDeployFamilyMovie", true)
+								hasHandledInitialAutoJoinOpening = true
+								startOpeningFamilyStoryMovie()
+							end
 						end
 					end
 				end
@@ -10397,10 +10469,17 @@ end
 localPlayer:GetAttributeChangedSignal("AlienWavesCleared"):Connect(onWavesClearedAttrChanged)
 localPlayer:GetAttributeChangedSignal("WavesCleared"):Connect(onWavesClearedAttrChanged)
 
--- Handle case where TriggerStoryCutscene is already true at startup with HomeMenu already closed
+-- Handle case where TriggerStoryCutscene is already true at startup or player spawned already deployed
 if localPlayer:GetAttribute("TriggerStoryCutscene") == true and localPlayer:GetAttribute("HomeMenuActive") ~= true then
 	task.defer(function()
 		checkCutsceneTrigger()
+	end)
+end
+if checkInitialDeployedCityState then
+	task.defer(function()
+		if checkInitialDeployedCityState then
+			checkInitialDeployedCityState()
+		end
 	end)
 end
 end)()

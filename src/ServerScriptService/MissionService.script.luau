@@ -3031,27 +3031,71 @@ buildScoutSaucerAnatomy = function(model: Model, root: BasePart, scale: number, 
 	attachBreakawayArmorPair(model, root, scale, 4.35, 0.18, 0.0, Color3.fromRGB(48, 60, 78), Enum.Material.Metal)
 
 	if model:FindFirstChild("UFOSearchlightCone") == nil then
+		local beamRadius = math.max(9.2, 7.8 * math.max(1.0, scale))
+		local coneDiam = beamRadius * 1.55
+		local ringDiam = beamRadius * 2.0
+
 		local cone = Instance.new("Part")
 		cone.Name = "UFOSearchlightCone"
 		cone.Shape = Enum.PartType.Cylinder
-		cone.Size = Vector3.new(11.6 * scale, 8.8 * scale, 8.8 * scale)
-		cone.CFrame = root.CFrame * CFrame.new(0, -6.9 * scale, 0) * CFrame.Angles(0, 0, math.rad(90))
+		cone.Size = Vector3.new(16.0 * scale, coneDiam, coneDiam)
+		cone.CFrame = CFrame.new(root.Position.X, root.Position.Y - 8.0 * scale, root.Position.Z)
+			* CFrame.Angles(0, 0, math.rad(90))
 		cone.Color = Color3.fromRGB(72, 245, 195)
 		cone.Material = Enum.Material.ForceField
-		cone.Transparency = 0.76
+		cone.Transparency = 0.68
 		cone.Anchored = false
 		cone.CanCollide = false
 		cone.CanQuery = false
 		cone.CanTouch = false
 		cone.Massless = true
 		cone.CastShadow = false
+		cone:SetAttribute("IsUFOBeamFX", true)
 		applyAlienTargetCollisionGroup(cone)
 		cone.Parent = model
 
-		local coneWeld = Instance.new("WeldConstraint")
+		local coneWeld = Instance.new("Weld")
+		coneWeld.Name = "UFOSearchlightConeWeld"
 		coneWeld.Part0 = root
 		coneWeld.Part1 = cone
+		coneWeld.C0 = root.CFrame:ToObjectSpace(cone.CFrame)
+		coneWeld.C1 = CFrame.identity
 		coneWeld.Parent = cone
+
+		local groundRing = Instance.new("Part")
+		groundRing.Name = "UFOSearchlightGroundRing"
+		groundRing.Shape = Enum.PartType.Cylinder
+		groundRing.Size = Vector3.new(0.14, ringDiam, ringDiam)
+		groundRing.CFrame = CFrame.new(root.Position.X, root.Position.Y - 15.0 * scale, root.Position.Z)
+			* CFrame.Angles(0, 0, math.rad(90))
+		groundRing.Color = Color3.fromRGB(84, 255, 206)
+		groundRing.Material = Enum.Material.Neon
+		groundRing.Transparency = 0.32
+		groundRing.Anchored = false
+		groundRing.CanCollide = false
+		groundRing.CanQuery = false
+		groundRing.CanTouch = false
+		groundRing.Massless = true
+		groundRing.CastShadow = false
+		groundRing:SetAttribute("IsUFOBeamFX", true)
+		applyAlienTargetCollisionGroup(groundRing)
+		groundRing.Parent = model
+
+		local ringLight = Instance.new("PointLight")
+		ringLight.Name = "UFOSearchlightGroundLight"
+		ringLight.Color = Color3.fromRGB(84, 255, 206)
+		ringLight.Brightness = 1.85
+		ringLight.Range = math.clamp(16.0 * math.max(1.0, scale), 16.0, 42.0)
+		ringLight.Shadows = false
+		ringLight.Parent = groundRing
+
+		local ringWeld = Instance.new("Weld")
+		ringWeld.Name = "UFOSearchlightGroundRingWeld"
+		ringWeld.Part0 = root
+		ringWeld.Part1 = groundRing
+		ringWeld.C0 = root.CFrame:ToObjectSpace(groundRing.CFrame)
+		ringWeld.C1 = CFrame.identity
+		ringWeld.Parent = groundRing
 	end
 end
 
@@ -3636,6 +3680,8 @@ local function spawnMothershipTractorBeamDrop(groundOrigin: Vector3, folder: Fol
 	local beamHeight = 135.0
 	local beamCenter = groundOrigin + Vector3.new(0, beamHeight * 0.5, 0)
 
+	local beamParent: Instance = if keepMothershipForFinale then folder else Workspace
+
 	local outerBeam = Instance.new("Part")
 	outerBeam.Name = "MothershipTractorBeamOuter"
 	outerBeam.Shape = Enum.PartType.Cylinder
@@ -3643,13 +3689,16 @@ local function spawnMothershipTractorBeamDrop(groundOrigin: Vector3, folder: Fol
 	outerBeam.CFrame = CFrame.new(beamCenter) * CFrame.Angles(0, 0, math.rad(90))
 	outerBeam.Color = TRACTOR_BEAM_PURPLE
 	outerBeam.Material = Enum.Material.Neon
-	outerBeam.Transparency = 0.52
+	outerBeam.Transparency = if keepMothershipForFinale then 0.66 else 0.52
 	outerBeam.Anchored = true
 	outerBeam.CanCollide = false
 	outerBeam.CanQuery = false
 	outerBeam.CanTouch = false
 	outerBeam.CastShadow = false
-	outerBeam.Parent = Workspace
+	outerBeam:SetAttribute("IsUFOBeamFX", true)
+	outerBeam:SetAttribute("BeamGroundY", groundOrigin.Y)
+	CollectionService:AddTag(outerBeam, "MassiveMothershipDropBeam")
+	outerBeam.Parent = beamParent
 
 	local innerBeam = Instance.new("Part")
 	innerBeam.Name = "MothershipTractorBeamCore"
@@ -3658,13 +3707,15 @@ local function spawnMothershipTractorBeamDrop(groundOrigin: Vector3, folder: Fol
 	innerBeam.CFrame = CFrame.new(beamCenter) * CFrame.Angles(0, 0, math.rad(90))
 	innerBeam.Color = ALIEN_PLASMA_GREEN
 	innerBeam.Material = Enum.Material.Neon
-	innerBeam.Transparency = 0.30
+	innerBeam.Transparency = if keepMothershipForFinale then 0.44 else 0.30
 	innerBeam.Anchored = true
 	innerBeam.CanCollide = false
 	innerBeam.CanQuery = false
 	innerBeam.CanTouch = false
 	innerBeam.CastShadow = false
-	innerBeam.Parent = Workspace
+	innerBeam:SetAttribute("IsUFOBeamFX", true)
+	innerBeam:SetAttribute("BeamGroundY", groundOrigin.Y)
+	innerBeam.Parent = beamParent
 
 	local landingDisc = Instance.new("Part")
 	landingDisc.Name = "MothershipDropPortalRing"
@@ -3673,13 +3724,16 @@ local function spawnMothershipTractorBeamDrop(groundOrigin: Vector3, folder: Fol
 	landingDisc.CFrame = CFrame.new(groundOrigin + Vector3.new(0, 0.14, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	landingDisc.Color = ALIEN_PLASMA_GREEN
 	landingDisc.Material = Enum.Material.Neon
-	landingDisc.Transparency = 0.22
+	landingDisc.Transparency = if keepMothershipForFinale then 0.28 else 0.22
 	landingDisc.Anchored = true
 	landingDisc.CanCollide = false
 	landingDisc.CanQuery = false
 	landingDisc.CanTouch = false
 	landingDisc.CastShadow = false
-	landingDisc.Parent = Workspace
+	landingDisc:SetAttribute("IsUFOBeamFX", true)
+	landingDisc:SetAttribute("BeamGroundY", groundOrigin.Y)
+	CollectionService:AddTag(landingDisc, "MassiveMothershipDropBeam")
+	landingDisc.Parent = beamParent
 
 	local mothershipTmpl = getWODMeshTemplate("UFO_AlienMothership")
 	if mothershipTmpl then
@@ -3720,30 +3774,35 @@ local function spawnMothershipTractorBeamDrop(groundOrigin: Vector3, folder: Fol
 		end
 	end
 
-	task.delay(2.0, function()
-		if outerBeam.Parent then
-			TweenService:Create(outerBeam, TweenInfo.new(0.48), {
-				Size = Vector3.new(beamHeight, 1.5, 1.5),
-				Transparency = 1.0,
-			}):Play()
-		end
-		if innerBeam.Parent then
-			TweenService:Create(innerBeam, TweenInfo.new(0.48), {
-				Size = Vector3.new(beamHeight, 0.8, 0.8),
-				Transparency = 1.0,
-			}):Play()
-		end
-		if landingDisc.Parent then
-			TweenService:Create(landingDisc, TweenInfo.new(0.48), {
-				Size = Vector3.new(0.12, 30.0, 30.0),
-				Transparency = 1.0,
-			}):Play()
-		end
-	end)
+	if not keepMothershipForFinale then
+		task.delay(3.6, function()
+			if outerBeam.Parent then
+				outerBeam:SetAttribute("BeamFadingOut", true)
+				TweenService:Create(outerBeam, TweenInfo.new(0.48), {
+					Size = Vector3.new(beamHeight, 1.5, 1.5),
+					Transparency = 1.0,
+				}):Play()
+			end
+			if innerBeam.Parent then
+				innerBeam:SetAttribute("BeamFadingOut", true)
+				TweenService:Create(innerBeam, TweenInfo.new(0.48), {
+					Size = Vector3.new(beamHeight, 0.8, 0.8),
+					Transparency = 1.0,
+				}):Play()
+			end
+			if landingDisc.Parent then
+				landingDisc:SetAttribute("BeamFadingOut", true)
+				TweenService:Create(landingDisc, TweenInfo.new(0.48), {
+					Size = Vector3.new(0.12, 30.0, 30.0),
+					Transparency = 1.0,
+				}):Play()
+			end
+		end)
 
-	Debris:AddItem(outerBeam, 2.55)
-	Debris:AddItem(innerBeam, 2.55)
-	Debris:AddItem(landingDisc, 2.55)
+		Debris:AddItem(outerBeam, 4.15)
+		Debris:AddItem(innerBeam, 4.15)
+		Debris:AddItem(landingDisc, 4.15)
+	end
 end
 
 local function spawnOrbitalArmoredDropPodFX(groundOrigin: Vector3, glowColor: Color3, podScaleArg: number?)
@@ -6979,6 +7038,10 @@ local function launchSaucerMaydaySpiralCrash(
 	local cone = mdlToDestroy:FindFirstChild("UFOSearchlightCone")
 	if cone then
 		cone:Destroy()
+	end
+	local gRing = mdlToDestroy:FindFirstChild("UFOSearchlightGroundRing")
+	if gRing then
+		gRing:Destroy()
 	end
 	-- Disable C++ flight constraints so ScoutSaucer physically spirals down under real gravity & explodes on street impact!
 	for _, d in ipairs(saucerRoot:GetChildren()) do
@@ -10387,6 +10450,7 @@ end)
 		duration: number,
 		startPos: Vector3,
 		damageDealtToUFO: number,
+		shotsLandedOnUFO: number,
 		breakFreeThreshold: number,
 		tractorAtt: Attachment,
 		tractorAlign: AlignPosition,
@@ -10396,21 +10460,26 @@ end)
 		sound: Sound,
 	}
 
-	local UFO_ABDUCTION_BEAM_RADIUS_XZ = 7.2
-	local UFO_ABDUCTION_DWELL_REQUIRED_SEC = 0.45
-	local UFO_ABDUCTION_DURATION_SEC = 1.60
-	local UFO_ABDUCTION_COOLDOWN_SEC = 14.0
+	local UFO_ABDUCTION_BEAM_RADIUS_XZ = 9.2
+	local UFO_ABDUCTION_DWELL_REQUIRED_SEC = 0.18
+	local UFO_ABDUCTION_DURATION_SEC = 1.65
+	local UFO_ABDUCTION_COOLDOWN_SEC = 10.0
 	local UFO_ABDUCTION_NONLETHAL_ZAP_DMG = 20
 
 	local activeUFOAbductions: { [number]: ActiveWaveUFOAbduction } = {}
 	local ufoBeamDwellByUser: { [number]: { saucer: ActiveAlienEntity?, dwell: number } } = {}
 	local nextUFOAbductionAllowedAt: { [number]: number } = {}
+	local lastWaveVehicleBeamSparkAt: { [number]: number } = {}
 
 	local function isPlayerEligibleOnFootForUFOAbduction(player: Player): (boolean, Humanoid?, BasePart?)
 		if not player or player.Parent ~= Players then
 			return false, nil, nil
 		end
-		if player:GetAttribute("InCommandLobby") == true or player:GetAttribute("HomeMenuActive") == true then
+		if player:GetAttribute("InCommandLobby") == true
+			or player:GetAttribute("HomeMenuActive") == true
+			or player:GetAttribute("StoryCutscenePlaying") == true
+			or player:GetAttribute("InCutscene") == true
+		then
 			return false, nil, nil
 		end
 		-- STRICT ON-FOOT CHECK: Driving a vehicle NEVER triggers UFO abduction!
@@ -10435,8 +10504,18 @@ end)
 		if not hum or not hrp or not hrp:IsA("BasePart") or hum.Health <= 0 then
 			return false, nil, nil
 		end
+		if hrp.Position.Y >= 180.0 then
+			return false, nil, nil
+		end
 		if hum.Sit == true or hum.SeatPart ~= nil then
 			return false, nil, nil
+		end
+		local anc: Instance? = char.Parent
+		while anc and anc ~= Workspace do
+			if anc:IsA("Model") and CollectionService:HasTag(anc, "Vehicle") then
+				return false, nil, nil
+			end
+			anc = anc.Parent
 		end
 		if select(1, isPointInsideSafeShelter(hrp.Position, 2.5)) then
 			return false, nil, nil
@@ -10518,11 +10597,22 @@ end)
 				if ab.hrp and ab.hrp.Parent then
 					local ejectAngle = (userId % 7) * 0.9 + now
 					local ejectDir = Vector3.new(math.cos(ejectAngle), 0, math.sin(ejectAngle))
-					ab.hrp.AssemblyLinearVelocity = ejectDir * 14.0 + Vector3.new(0, -3.5, 0)
+					local ejectSpeed = math.max(16.0, 11.0 * math.max(1.0, ab.saucerEntry.scale or 1.0))
+					ab.hrp.AssemblyLinearVelocity = ejectDir * ejectSpeed + Vector3.new(0, 5.0, 0)
 				end
 			elseif ab.hrp and ab.hrp.Parent then
 				spawnSaucerHitSparksFX(ab.hrp.Position + Vector3.new(0, 2.2, 0), Color3.fromRGB(72, 245, 210))
 				ab.hrp.AssemblyLinearVelocity = Vector3.new(0, -2.0, 0)
+				if _reason == "ShotUFO" and NotificationRemote then
+					NotificationRemote:FireClient(plr, {
+						Title = "TRACTOR BEAM BROKEN!",
+						Message = "TRACTOR BEAM BROKEN! SAFE DROP!",
+						Text = "TRACTOR BEAM BROKEN! SAFE DROP!",
+						Category = "Success",
+						Color = Color3.fromRGB(92, 255, 172),
+						Duration = 2.2,
+					})
+				end
 			end
 		end
 	end
@@ -10530,6 +10620,11 @@ end)
 	isSaucerCurrentlyAbductingAnyPlayer = function(entry: ActiveAlienEntity): boolean
 		for _, ab in pairs(activeUFOAbductions) do
 			if ab.saucerEntry == entry then
+				return true
+			end
+		end
+		for _, rec in pairs(ufoBeamDwellByUser) do
+			if rec.saucer == entry and rec.dwell > 0.01 then
 				return true
 			end
 		end
@@ -10543,7 +10638,8 @@ end)
 		local ab = activeUFOAbductions[attacker.UserId]
 		if ab and ab.saucerEntry == entry then
 			ab.damageDealtToUFO += dealtDamage
-			if ab.damageDealtToUFO >= ab.breakFreeThreshold or entry.hp <= 0 or entry.dead then
+			ab.shotsLandedOnUFO += 1
+			if ab.shotsLandedOnUFO >= 2 or ab.damageDealtToUFO >= ab.breakFreeThreshold or entry.hp <= 0 or entry.dead then
 				if releasePlayerWaveUFOAbduction then
 					releasePlayerWaveUFOAbduction(attacker.UserId, false, "ShotUFO")
 				end
@@ -10563,8 +10659,20 @@ end)
 		ufoBeamDwellByUser[uid] = nil
 		player:SetAttribute("BeingAbductedByUFO", true)
 
+		if NotificationRemote then
+			NotificationRemote:FireClient(player, {
+				Title = if saucerEntry.isBoss then "BOSS UFO TRACTOR BEAM!" else "UFO TRACTOR BEAM!",
+				Message = "TRACTOR BEAM! SHOOT THE UFO TO ESCAPE!",
+				Text = "TRACTOR BEAM! SHOOT THE UFO TO ESCAPE!",
+				Category = "Danger",
+				Color = Color3.fromRGB(96, 245, 212),
+				Duration = 2.6,
+			})
+		end
+
 		local startPos = hrp.Position
 		local saucerPos = saucerEntry.root.Position
+		local visualScale = math.clamp(saucerEntry.scale or 1.0, 1.0, 2.2)
 
 		local tractorAtt = Instance.new("Attachment")
 		tractorAtt.Name = "WaveUFOTractorAttachment"
@@ -10575,8 +10683,8 @@ end)
 		tractorAlign.Mode = Enum.PositionAlignmentMode.OneAttachment
 		tractorAlign.Attachment0 = tractorAtt
 		tractorAlign.MaxForce = 240000
-		tractorAlign.MaxVelocity = 22
-		tractorAlign.Responsiveness = 15
+		tractorAlign.MaxVelocity = 26
+		tractorAlign.Responsiveness = 16
 		tractorAlign.Position = startPos + Vector3.new(0, 1.4, 0)
 		tractorAlign.Parent = hrp
 		Debris:AddItem(tractorAlign, UFO_ABDUCTION_DURATION_SEC + 0.85)
@@ -10588,10 +10696,11 @@ end)
 		Debris:AddItem(fxFolder, UFO_ABDUCTION_DURATION_SEC + 0.90)
 
 		local beamLen = math.max(6.0, saucerPos.Y - saucerEntry.cachedGroundY)
+		local colDiam = 7.8 * visualScale
 		local beamColumn = Instance.new("Part")
 		beamColumn.Name = "UFOAbductionTractorColumn"
 		beamColumn.Shape = Enum.PartType.Cylinder
-		beamColumn.Size = Vector3.new(beamLen, 7.6, 7.6)
+		beamColumn.Size = Vector3.new(beamLen, colDiam, colDiam)
 		beamColumn.CFrame = CFrame.new(saucerPos.X, saucerPos.Y - beamLen * 0.5, saucerPos.Z) * CFrame.Angles(0, 0, math.rad(90))
 		beamColumn.Color = Color3.fromRGB(115, 245, 220)
 		beamColumn.Material = Enum.Material.ForceField
@@ -10601,6 +10710,7 @@ end)
 		beamColumn.CanQuery = false
 		beamColumn.CanTouch = false
 		beamColumn.CastShadow = false
+		beamColumn:SetAttribute("IsUFOBeamFX", true)
 		beamColumn.Parent = fxFolder
 
 		local rings: { BasePart } = {}
@@ -10608,7 +10718,8 @@ end)
 			local ring = Instance.new("Part")
 			ring.Name = "UFOTractorSwirlRing_" .. tostring(rIdx)
 			ring.Shape = Enum.PartType.Cylinder
-			ring.Size = Vector3.new(0.22, 6.2, 6.2)
+			local rDiamInit = 6.4 * visualScale
+			ring.Size = Vector3.new(0.22, rDiamInit, rDiamInit)
 			ring.CFrame = CFrame.new(startPos.X, startPos.Y + rIdx * 2.2, startPos.Z) * CFrame.Angles(0, 0, math.rad(90))
 			ring.Color = if (rIdx % 2 == 1) then Color3.fromRGB(78, 250, 212) else TRACTOR_BEAM_PURPLE
 			ring.Material = Enum.Material.Neon
@@ -10618,6 +10729,7 @@ end)
 			ring.CanQuery = false
 			ring.CanTouch = false
 			ring.CastShadow = false
+			ring:SetAttribute("IsUFOBeamFX", true)
 			ring.Parent = fxFolder
 			table.insert(rings, ring)
 		end
@@ -10644,6 +10756,7 @@ end)
 			duration = UFO_ABDUCTION_DURATION_SEC,
 			startPos = startPos,
 			damageDealtToUFO = 0,
+			shotsLandedOnUFO = 0,
 			breakFreeThreshold = breakFreeThresh,
 			tractorAtt = tractorAtt,
 			tractorAlign = tractorAlign,
@@ -10684,7 +10797,8 @@ end)
 					local alpha = math.clamp(elapsed / ab.duration, 0, 1)
 					local sPos = saucer.root.Position
 					local gy = saucer.cachedGroundY
-					local topTargetY = math.max(gy + 5.6, sPos.Y - 3.6 * saucer.scale)
+					local visualScale = math.clamp(saucer.scale or 1.0, 1.0, 2.2)
+					local topTargetY = math.min(gy + 28.0, math.max(gy + 7.5, sPos.Y - 3.6 * saucer.scale))
 					local curLiftY = ab.startPos.Y + (topTargetY - ab.startPos.Y) * (1 - math.pow(1 - alpha, 1.65))
 					local targetLiftPos = Vector3.new(
 						ab.startPos.X + (sPos.X - ab.startPos.X) * math.min(1, alpha * 1.4),
@@ -10696,8 +10810,9 @@ end)
 					end
 
 					local beamLen = math.max(5.0, sPos.Y - gy)
+					local colDiam = 7.6 * visualScale
 					if ab.beamColumn and ab.beamColumn.Parent then
-						ab.beamColumn.Size = Vector3.new(beamLen, 7.4, 7.4)
+						ab.beamColumn.Size = Vector3.new(beamLen, colDiam, colDiam)
 						ab.beamColumn.CFrame = CFrame.new(sPos.X, sPos.Y - beamLen * 0.5, sPos.Z)
 							* CFrame.Angles(0, 0, math.rad(90))
 					end
@@ -10705,8 +10820,8 @@ end)
 					for rIdx, ring in ipairs(ab.rings) do
 						if ring.Parent then
 							local rPhase = (elapsed * 1.75 + (rIdx - 1) / 3.0) % 1.0
-							local rY = gy + 0.8 + rPhase * math.max(3.0, beamLen - 2.2)
-							local rDiam = 7.4 - rPhase * 2.4
+							local rY = gy + 0.8 + rPhase * math.max(3.0, (topTargetY + 2.0) - gy)
+							local rDiam = (7.4 - rPhase * 2.2) * visualScale
 							local tiltX = math.sin(now * 8.0 + rIdx * 2.1) * math.rad(8)
 							local tiltZ = math.cos(now * 8.0 + rIdx * 2.1) * math.rad(8)
 							ring.Size = Vector3.new(0.20, rDiam, rDiam)
@@ -10726,11 +10841,35 @@ end)
 
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local uid = plr.UserId
-			if activeUFOAbductions[uid] ~= nil then
+			if activeUFOAbductions[uid] ~= nil or plr:GetAttribute("BeingAbductedByUFO") == true then
+				ufoBeamDwellByUser[uid] = nil
 				continue
 			end
 			if now < (nextUFOAbductionAllowedAt[uid] or 0) then
 				ufoBeamDwellByUser[uid] = nil
+				continue
+			end
+
+			-- Harmless roof deflection spark if driving under a wave/boss ScoutSaucer beam (100% immune in vehicles!)
+			local charCheck = plr.Character
+			local humCheck = if charCheck then charCheck:FindFirstChildOfClass("Humanoid") else nil
+			if humCheck and (humCheck.Sit == true or humCheck.SeatPart ~= nil or plr:GetAttribute("InVehicle") == true) then
+				ufoBeamDwellByUser[uid] = nil
+				local refPart: BasePart? = humCheck.SeatPart or (if charCheck then charCheck:FindFirstChild("HumanoidRootPart") :: BasePart? else nil)
+				if refPart and (now - (lastWaveVehicleBeamSparkAt[uid] or -10)) >= 1.25 then
+					for _, entry in ipairs(activeAliens) do
+						if entry.archetypeId == "ScoutSaucer" and not entry.dead and entry.root.Parent ~= nil then
+							local sPos = entry.root.Position
+							local saucerBeamRadius = math.max(UFO_ABDUCTION_BEAM_RADIUS_XZ, 7.8 * math.max(1.0, entry.scale or 1.0))
+							local dXZ = Vector3.new(refPart.Position.X - sPos.X, 0, refPart.Position.Z - sPos.Z).Magnitude
+							if dXZ <= saucerBeamRadius and (sPos.Y - refPart.Position.Y) >= 2.0 and (sPos.Y - refPart.Position.Y) <= 115.0 then
+								lastWaveVehicleBeamSparkAt[uid] = now
+								spawnSaucerHitSparksFX(refPart.Position + Vector3.new(0, 2.6, 0), Color3.fromRGB(96, 232, 255))
+								break
+							end
+						end
+					end
+				end
 				continue
 			end
 
@@ -10742,23 +10881,26 @@ end)
 
 			local pPos = hrp.Position
 			local bestSaucer: ActiveAlienEntity? = nil
-			local bestDistXZ = UFO_ABDUCTION_BEAM_RADIUS_XZ
+			local bestNormScore = math.huge
 
 			for _, entry in ipairs(activeAliens) do
 				if entry.archetypeId == "ScoutSaucer"
 					and not entry.dead
-					and not entry.returningToArenaHome
 					and entry.model.Parent ~= nil
 					and entry.root.Parent ~= nil
 					and entry.model:GetAttribute("Destroyed") ~= true
 				then
 					local sPos = entry.root.Position
 					local dy = sPos.Y - pPos.Y
-					if dy >= 3.0 and dy <= 26.0 then
+					if dy >= 2.5 and dy <= 115.0 then
+						local saucerBeamRadius = math.max(UFO_ABDUCTION_BEAM_RADIUS_XZ, 7.8 * math.max(1.0, entry.scale or 1.0))
 						local dXZ = Vector3.new(pPos.X - sPos.X, 0, pPos.Z - sPos.Z).Magnitude
-						if dXZ <= bestDistXZ then
-							bestDistXZ = dXZ
-							bestSaucer = entry
+						if dXZ <= saucerBeamRadius then
+							local normScore = dXZ / saucerBeamRadius
+							if normScore < bestNormScore then
+								bestNormScore = normScore
+								bestSaucer = entry
+							end
 						end
 					end
 				end
@@ -11939,8 +12081,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 				entry.cachedGroundY = raycastGroundY(curPos.X, curPos.Z, entry.folder)
 				entry.nextGroundSampleAt = now + 0.18
 			end
-			if entry.archetypeId == "ScoutSaucer" and WaveAdventureHooks.isSaucerAbducting and WaveAdventureHooks.isSaucerAbducting(entry) then
-				horizVel *= 0.22
+			local saucerLockingOrAbducting = (
+				entry.archetypeId == "ScoutSaucer"
+				and WaveAdventureHooks.isSaucerAbducting ~= nil
+				and WaveAdventureHooks.isSaucerAbducting(entry)
+			)
+			if saucerLockingOrAbducting then
+				horizVel *= 0.04
 			end
 			local hoverAlt = if (entry.isBoss and entry.attackState == "Overheated")
 				then math.max(8.5, entry.hoverHeight * 0.62)
@@ -11982,6 +12129,41 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if entry.alignOrientation and entry.alignOrientation.Parent then
 				entry.alignOrientation.CFrame = CFrame.lookAt(Vector3.zero, entry.facingDir)
 					* CFrame.Angles(pitchTilt + entry.hitTiltPitch, 0, bankRoll + entry.hitTiltRoll)
+			end
+
+			-- Keep every ScoutSaucer & massive Boss UFO tractor searchlight cone + ground ring strictly vertical & flush with street groundY!
+			if entry.archetypeId == "ScoutSaucer" then
+				local rootCF = entry.root.CFrame
+				local saucerBeamRadius = math.max(9.2, 7.8 * math.max(1.0, entry.scale or 1.0))
+				local emitterY = curPos.Y - 1.35 * entry.scale
+				local beamHeight = math.max(3.5, emitterY - entry.cachedGroundY)
+				local beamMidY = entry.cachedGroundY + beamHeight * 0.5
+
+				local cone = entry.model:FindFirstChild("UFOSearchlightCone")
+				if cone and cone:IsA("BasePart") then
+					local coneWeld = cone:FindFirstChild("UFOSearchlightConeWeld")
+					local coneDiam = saucerBeamRadius * (if saucerLockingOrAbducting then 1.72 else 1.55)
+					cone.Size = Vector3.new(beamHeight, coneDiam, coneDiam)
+					cone.Color = if saucerLockingOrAbducting then Color3.fromRGB(132, 232, 255) else Color3.fromRGB(72, 245, 195)
+					cone.Transparency = if saucerLockingOrAbducting then 0.50 else 0.68
+					if coneWeld and coneWeld:IsA("Weld") then
+						local worldConeCF = CFrame.new(curPos.X, beamMidY, curPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+						coneWeld.C0 = rootCF:ToObjectSpace(worldConeCF)
+					end
+				end
+
+				local gRing = entry.model:FindFirstChild("UFOSearchlightGroundRing")
+				if gRing and gRing:IsA("BasePart") then
+					local gWeld = gRing:FindFirstChild("UFOSearchlightGroundRingWeld")
+					local ringDiam = saucerBeamRadius * 2.0
+					gRing.Size = Vector3.new(0.14, ringDiam, ringDiam)
+					gRing.Color = if saucerLockingOrAbducting then Color3.fromRGB(186, 122, 255) else Color3.fromRGB(84, 255, 206)
+					gRing.Transparency = if saucerLockingOrAbducting then 0.14 else 0.32
+					if gWeld and gWeld:IsA("Weld") then
+						local worldRingCF = CFrame.new(curPos.X, entry.cachedGroundY + 0.08, curPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+						gWeld.C0 = rootCF:ToObjectSpace(worldRingCF)
+					end
+				end
 			end
 
 			entry.livePos = curPos
