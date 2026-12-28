@@ -63,9 +63,11 @@ end
 --------------------------------------------------------------------------------
 -- 1. SCREEN VIGNETTE FOR POLICE PURSUIT, IMPACTS & CAMERA MODE TOAST
 --------------------------------------------------------------------------------
-local existingFxGui = playerGui:FindFirstChild("WorldOfDestructionFXGui")
-if existingFxGui then
-	existingFxGui:Destroy()
+do
+	local existingFxGui = playerGui:FindFirstChild("WorldOfDestructionFXGui")
+	if existingFxGui then
+		existingFxGui:Destroy()
+	end
 end
 
 local fxGui = Instance.new("ScreenGui")
@@ -75,18 +77,20 @@ fxGui.ResetOnSpawn = false
 fxGui.DisplayOrder = -5
 fxGui.Parent = playerGui
 
-local vignetteFrame = Instance.new("Frame")
-vignetteFrame.Name = "PursuitVignette"
-vignetteFrame.Size = UDim2.fromScale(1, 1)
-vignetteFrame.BackgroundTransparency = 1
-vignetteFrame.BorderSizePixel = 0
-vignetteFrame.Parent = fxGui
-
 local vignetteStroke = Instance.new("UIStroke")
-vignetteStroke.Thickness = 26
-vignetteStroke.Color = Color3.fromRGB(255, 45, 45)
-vignetteStroke.Transparency = 1
-vignetteStroke.Parent = vignetteFrame
+do
+	local vignetteFrame = Instance.new("Frame")
+	vignetteFrame.Name = "PursuitVignette"
+	vignetteFrame.Size = UDim2.fromScale(1, 1)
+	vignetteFrame.BackgroundTransparency = 1
+	vignetteFrame.BorderSizePixel = 0
+	vignetteFrame.Parent = fxGui
+
+	vignetteStroke.Thickness = 26
+	vignetteStroke.Color = Color3.fromRGB(255, 45, 45)
+	vignetteStroke.Transparency = 1
+	vignetteStroke.Parent = vignetteFrame
+end
 
 local impactFlash = Instance.new("Frame")
 impactFlash.Name = "ImpactFlash"
@@ -135,6 +139,412 @@ local function showCameraModeToast(labelText: string)
 		end
 	end)
 end
+
+--------------------------------------------------------------------------------
+-- 1B. SOFT MODAL BLUR (`Lighting.WODHangarModalBlur`) & 3D HANGAR SHOWCASE STATE
+--------------------------------------------------------------------------------
+local HangarCtrl = (function()
+	local Lighting = game:GetService("Lighting")
+	local sharedFolder = ReplicatedStorage:WaitForChild("Shared")
+	local GameConfig = require(sharedFolder:WaitForChild("GameConfig"))
+	local VehicleCatalog = require(sharedFolder:WaitForChild("VehicleCatalog"))
+
+	local existingBlur = Lighting:FindFirstChild("WODHangarModalBlur")
+	local modalBlur: BlurEffect
+	if existingBlur and existingBlur:IsA("BlurEffect") then
+		modalBlur = existingBlur
+	else
+		if existingBlur then
+			existingBlur:Destroy()
+		end
+		local b = Instance.new("BlurEffect")
+		b.Name = "WODHangarModalBlur"
+		b.Size = 0
+		b.Enabled = false
+		b.Parent = Lighting
+		modalBlur = b
+	end
+
+	local existingRef = Workspace:FindFirstChild("ClientHangarDisplayVehicleRef")
+	local displayRef: ObjectValue
+	if existingRef and existingRef:IsA("ObjectValue") then
+		displayRef = existingRef
+	else
+		if existingRef then
+			existingRef:Destroy()
+		end
+		local ov = Instance.new("ObjectValue")
+		ov.Name = "ClientHangarDisplayVehicleRef"
+		ov.Parent = Workspace
+		displayRef = ov
+	end
+
+	local DEFAULT_STAGE_CF = CFrame.new(160.0, 320.465, 440.0) * CFrame.Angles(0, math.rad(128), 0)
+	local ORBIT_MAX_RAD = math.rad(35)
+	local hiddenPeerParts: { [BasePart]: boolean } = {}
+
+	local ctrl = {
+		ModalBlur = modalBlur,
+		CurrentBlurSize = 0.0,
+		OrbitMaxRad = ORBIT_MAX_RAD,
+		OrbitYaw = 0.0,
+		SmoothOrbitYaw = 0.0,
+		VehicleModel = nil :: Model?,
+		VehicleSig = "",
+		VehicleSize = Vector3.new(7.2, 4.6, 14.8),
+		VehicleHalfW = 3.6,
+		VehicleCenterPos = DEFAULT_STAGE_CF.Position + Vector3.new(0, 2.4, 0),
+		WasActive = false,
+		SavedPlazaCF = CFrame.lookAt(Vector3.new(0.0, 323.55, 480.0), Vector3.new(0.0, 323.55, 380.5)),
+	}
+
+	function ctrl.IsActive(): boolean
+		return (player:GetAttribute("InCommandLobby") == true)
+			and (player:GetAttribute("HangarWalkMode") ~= true)
+			and (player:GetAttribute("StoryCutscenePlaying") ~= true)
+			and (player:GetAttribute("WODIntroCamActive") ~= true)
+	end
+
+	function ctrl.IsOrbitAllowed(): boolean
+		return ctrl.IsActive()
+			and tostring(player:GetAttribute("ActiveModal") or "") == ""
+			and player:GetAttribute("DailyRewardsModalOpen") ~= true
+			and player:GetAttribute("FreeGiftModalOpen") ~= true
+			and UserInputService:GetFocusedTextBox() == nil
+			and not GuiService.MenuIsOpen
+	end
+
+	function ctrl.AddOrbitDelta(deltaRad: number)
+		ctrl.OrbitYaw = math.clamp(ctrl.OrbitYaw + deltaRad, -ORBIT_MAX_RAD, ORBIT_MAX_RAD)
+	end
+
+	function ctrl.StepModalBlur(dt: number)
+		local activeModalName = tostring(player:GetAttribute("ActiveModal") or "")
+		local anyModalOpen = (activeModalName ~= "")
+			or (player:GetAttribute("DailyRewardsModalOpen") == true)
+			or (player:GetAttribute("FreeGiftModalOpen") == true)
+		local wantBlur = anyModalOpen and (player:GetAttribute("StoryCutscenePlaying") ~= true)
+		local targetBlur = if wantBlur then 14.0 else 0.0
+		ctrl.CurrentBlurSize += (targetBlur - ctrl.CurrentBlurSize) * (1.0 - math.exp(-14.0 * dt))
+		if math.abs(ctrl.CurrentBlurSize - targetBlur) < 0.04 then
+			ctrl.CurrentBlurSize = targetBlur
+		end
+		if modalBlur.Size ~= ctrl.CurrentBlurSize then
+			modalBlur.Size = ctrl.CurrentBlurSize
+		end
+		local enableBlur = ctrl.CurrentBlurSize > 0.05
+		if modalBlur.Enabled ~= enableBlur then
+			modalBlur.Enabled = enableBlur
+		end
+	end
+
+	function ctrl.ResolveStage(): (Instance, CFrame)
+		local leoLobby = Workspace:FindFirstChild("LeoCityCommandLobby")
+		local stageInst: Instance? = if leoLobby then leoLobby:FindFirstChild("HangarShowcaseStage") else nil
+		local rawCF: any = nil
+		if leoLobby then
+			rawCF = leoLobby:GetAttribute("HangarStageCFrame")
+		end
+		if typeof(rawCF) ~= "CFrame" and stageInst then
+			rawCF = stageInst:GetAttribute("HangarStageCFrame")
+		end
+		if typeof(rawCF) ~= "CFrame" then
+			rawCF = Workspace:GetAttribute("HangarStageCFrame")
+		end
+		local resolvedCF = if typeof(rawCF) == "CFrame" then rawCF else DEFAULT_STAGE_CF
+		local parentContainer: Instance = stageInst or (Workspace.CurrentCamera :: any) or Workspace
+		return parentContainer, resolvedCF
+	end
+
+	local function resolvePaintOptions(rawPaint: any): (Color3?, number?)
+		if typeof(rawPaint) == "Color3" then
+			return rawPaint, nil
+		elseif type(rawPaint) == "number" then
+			local idx = math.clamp(math.floor(rawPaint), 1, 16)
+			local opt = if type(GameConfig.GetPaint) == "function" then GameConfig.GetPaint(idx) else nil
+			local col = if type(opt) == "table" and typeof(opt.Color) == "Color3"
+				then opt.Color
+				else VehicleCatalog.GetPaintColor(idx)
+			return col, idx
+		elseif type(rawPaint) == "string" and rawPaint ~= "" then
+			local asNum = tonumber(rawPaint)
+			if asNum and asNum >= 1 then
+				local idx = math.clamp(math.floor(asNum), 1, 16)
+				local opt = if type(GameConfig.GetPaint) == "function" then GameConfig.GetPaint(idx) else nil
+				local col = if type(opt) == "table" and typeof(opt.Color) == "Color3"
+					then opt.Color
+					else VehicleCatalog.GetPaintColor(idx)
+				return col, idx
+			end
+			if string.lower(rawPaint) ~= "factory" and string.lower(rawPaint) ~= "default" then
+				local opt = if type(GameConfig.GetPaint) == "function" then GameConfig.GetPaint(rawPaint) else nil
+				if type(opt) == "table" and typeof(opt.Color) == "Color3" then
+					return opt.Color, tonumber(opt.Index)
+				end
+			end
+		end
+		return nil, nil
+	end
+
+	local function attachRoofTurretAndHotspots(vehModel: Model, roofTurretLevel: number)
+		local chassis = vehModel.PrimaryPart or (vehModel:FindFirstChild("Chassis") :: BasePart?)
+		if not chassis then
+			return
+		end
+
+		local cfg = VehicleCatalog.GetConfig(tostring(vehModel:GetAttribute("VehicleType") or vehModel.Name))
+		local hasMesh = (vehModel:GetAttribute("HasWODSculptedMesh") == true)
+		local w = if hasMesh then (tonumber(vehModel:GetAttribute("WODMeshWidth")) or chassis.Size.X) else chassis.Size.X
+		local len = if hasMesh then (tonumber(vehModel:GetAttribute("WODMeshLength")) or chassis.Size.Z) else chassis.Size.Z
+		local halfW = w * 0.5
+		local halfL = len * 0.5
+		local roofTopY = tonumber(vehModel:GetAttribute("RoofTopY")) or (chassis.Size.Y * 0.5 + 1.4)
+		local hoodTopY = tonumber(vehModel:GetAttribute("HoodTopY")) or (chassis.Size.Y * 0.35)
+		local tireBottomY = tonumber(vehModel:GetAttribute("TireBottomY")) or (-chassis.Size.Y * 0.5)
+
+		local hasIntegralTurret = (cfg.HasValkyrieBuggyKit == true)
+			or (cfg.HasInterceptorAPCKit == true)
+			or (cfg.HasCryoHalftrackKit == true)
+			or (cfg.HasRailgunTankKit == true)
+			or (cfg.HasOverlordCrawlerKit == true)
+
+		if roofTurretLevel >= 1 and not hasIntegralTurret then
+			local tFolder = Instance.new("Model")
+			tFolder.Name = "HangarRoofTurretPreview"
+			tFolder.Parent = vehModel
+
+			local tScale = math.clamp(0.95 + math.min(roofTurretLevel, 10) * 0.025, 0.95, 1.22)
+			local mountCF = chassis.CFrame * CFrame.new(0, roofTopY + 0.12, -0.05)
+			local darkGunmetal = Color3.fromRGB(36, 42, 54)
+			local brushedSteel = Color3.fromRGB(118, 128, 142)
+			local opticGold = Color3.fromRGB(245, 192, 56)
+
+			local function addTurretPart(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, shape: Enum.PartType?): Part
+				local p = Instance.new("Part")
+				p.Name = name
+				p.Size = size
+				p.CFrame = mountCF * relCF
+				p.Color = col
+				p.Material = mat
+				if shape then
+					p.Shape = shape
+				end
+				p.Anchored = true
+				p.CanCollide = false
+				p.CanQuery = false
+				p.CanTouch = false
+				p.CastShadow = false
+				p.TopSurface = Enum.SurfaceType.Smooth
+				p.BottomSurface = Enum.SurfaceType.Smooth
+				p.Parent = tFolder
+				return p
+			end
+
+			addTurretPart("TurretRing", Vector3.new(0.18, 1.35 * tScale, 1.35 * tScale), CFrame.Angles(0, 0, math.rad(90)), darkGunmetal, Enum.Material.Metal, Enum.PartType.Cylinder)
+			addTurretPart("TurretReceiver", Vector3.new(0.92 * tScale, 0.44 * tScale, 1.18 * tScale), CFrame.new(0, 0.28 * tScale, 0), darkGunmetal, Enum.Material.Metal, nil)
+			addTurretPart("TurretAmmoBox", Vector3.new(0.36 * tScale, 0.36 * tScale, 0.64 * tScale), CFrame.new(-0.62 * tScale, 0.28 * tScale, 0.05), brushedSteel, Enum.Material.DiamondPlate, nil)
+			addTurretPart("TurretOptic", Vector3.new(0.36 * tScale, 0.14 * tScale, 0.10), CFrame.new(0, 0.44 * tScale, -0.58 * tScale), opticGold, Enum.Material.Neon, nil)
+			local barrelCount = if roofTurretLevel >= 3 then 2 else 1
+			for bIdx = 1, barrelCount do
+				local bx = if barrelCount == 1 then 0.0 else ((bIdx == 1 and -1 or 1) * 0.20 * tScale)
+				addTurretPart(
+					"TurretBarrel_" .. tostring(bIdx),
+					Vector3.new(1.55 * tScale, 0.14 * tScale, 0.14 * tScale),
+					CFrame.new(bx, 0.28 * tScale, -1.25 * tScale) * CFrame.Angles(0, math.rad(90), 0),
+					brushedSteel,
+					Enum.Material.Metal,
+					Enum.PartType.Cylinder
+				)
+			end
+		end
+
+		local HOTSPOT_OFFSETS: { { Name: string, Pos: Vector3 } } = {
+			{ Name = "Hotspot_WEAPON", Pos = Vector3.new(-halfW * 0.10, hoodTopY + 0.35, -halfL * 0.92) },
+			{ Name = "Hotspot_TURRET", Pos = Vector3.new(0.0, roofTopY + 0.92, -halfL * 0.06) },
+			{ Name = "Hotspot_ARMOR", Pos = Vector3.new(-halfW * 0.88, (tireBottomY + hoodTopY) * 0.5 + 0.45, -halfL * 0.18) },
+			{ Name = "Hotspot_SPEED", Pos = Vector3.new(-halfW * 0.95, tireBottomY + cfg.WheelRadius + 0.15, -halfL * 0.58) },
+			{ Name = "Hotspot_PAINT", Pos = Vector3.new(halfW * 0.42, roofTopY + 0.22, halfL * 0.56) },
+		}
+		for _, hs in ipairs(HOTSPOT_OFFSETS) do
+			local att = Instance.new("Attachment")
+			att.Name = hs.Name
+			att.Position = hs.Pos
+			att.Parent = chassis
+			Workspace:SetAttribute("Hangar" .. hs.Name, att.WorldPosition)
+		end
+	end
+
+	function ctrl.DestroyVehicle()
+		if ctrl.VehicleModel then
+			ctrl.VehicleModel:Destroy()
+			ctrl.VehicleModel = nil
+		end
+		ctrl.VehicleSig = ""
+		if displayRef.Value ~= nil then
+			displayRef.Value = nil
+		end
+	end
+
+	function ctrl.SyncVehicle(inLobbyNow: boolean)
+		if not inLobbyNow then
+			if ctrl.VehicleModel ~= nil then
+				ctrl.DestroyVehicle()
+			end
+			return
+		end
+
+		local parentContainer, stageCF = ctrl.ResolveStage()
+		local rawVehId = tostring(player:GetAttribute("EquippedVehicle") or GameConfig.StarterVehicle or "Compact")
+		local equippedVehId = VehicleCatalog.ResolveArchetypeId(rawVehId)
+		local rawPaint = player:GetAttribute("VehiclePaint")
+		local rawFinish = player:GetAttribute("VehicleFinish")
+		local rawRim = player:GetAttribute("VehicleRim")
+		local rawUnderglow = player:GetAttribute("VehicleUnderglow")
+		local rawRoofTurret = player:GetAttribute("Upgrade_RoofTurretCore")
+		local hasMeshTemplates = (ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil)
+
+		local paintStr = if typeof(rawPaint) == "Color3"
+			then string.format("%.3f,%.3f,%.3f", rawPaint.R, rawPaint.G, rawPaint.B)
+			else tostring(rawPaint or "")
+		local stagePos = stageCF.Position
+		local sig = string.format(
+			"%s|%s|%s|%s|%s|%s|%s|%.2f,%.2f,%.2f",
+			equippedVehId,
+			paintStr,
+			tostring(rawFinish or ""),
+			tostring(rawRim or ""),
+			tostring(rawUnderglow or ""),
+			tostring(rawRoofTurret or ""),
+			tostring(hasMeshTemplates),
+			stagePos.X,
+			stagePos.Y,
+			stagePos.Z
+		)
+
+		if ctrl.VehicleModel and ctrl.VehicleModel.Parent and sig == ctrl.VehicleSig then
+			if ctrl.VehicleModel.Parent ~= parentContainer then
+				ctrl.VehicleModel.Parent = parentContainer
+			end
+			return
+		end
+
+		ctrl.DestroyVehicle()
+		ctrl.VehicleSig = sig
+
+		local resolvedColor, resolvedPaintIdx = resolvePaintOptions(rawPaint)
+		local resolvedFinish: string? = nil
+		if rawFinish ~= nil and tostring(rawFinish) ~= "" then
+			local finOpt = if type(GameConfig.GetFinish) == "function" then GameConfig.GetFinish(rawFinish) else nil
+			resolvedFinish = if type(finOpt) == "table" and type(finOpt.Id) == "string" then finOpt.Id else tostring(rawFinish)
+		end
+		local resolvedRimIdx = math.clamp(math.floor(tonumber(rawRim) or 1), 1, 6)
+		local resolvedUnderglowIdx = math.clamp(math.floor(tonumber(rawUnderglow) or 0), 0, 5)
+		local roofTurretLvl = math.max(0, math.floor(tonumber(rawRoofTurret) or 1))
+
+		local rideClearance = VehicleCatalog.GetRideClearance(equippedVehId, 1.0)
+		local vehOriginCF = stageCF * CFrame.new(0, rideClearance, 0)
+
+		local buildOpts: any = {
+			PrimaryColor = resolvedColor,
+			PaintIndex = resolvedPaintIdx,
+			Finish = resolvedFinish,
+			RimIndex = resolvedRimIdx,
+			UnderglowIndex = resolvedUnderglowIdx,
+			RoofTurretLevel = roofTurretLvl,
+			IsShowcaseDisplay = true,
+			CFrame = vehOriginCF,
+		}
+
+		local okBuild, builtVeh = pcall(function()
+			return VehicleCatalog.BuildVehicle(equippedVehId, buildOpts)
+		end)
+		if not (okBuild and builtVeh and builtVeh:IsA("Model")) then
+			ctrl.VehicleSig = ""
+			return
+		end
+
+		builtVeh.Name = "ClientHangarDisplayVehicle"
+		builtVeh:SetAttribute("IsHangarDisplayVehicle", true)
+		builtVeh:SetAttribute("RoofTurretLevel", roofTurretLvl)
+		CollectionService:RemoveTag(builtVeh, "Vehicle")
+		CollectionService:AddTag(builtVeh, "ClientHangarDisplayVehicle")
+
+		attachRoofTurretAndHotspots(builtVeh, roofTurretLvl)
+
+		for _, desc in ipairs(builtVeh:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				desc.CanQuery = false
+				desc.CanTouch = false
+			end
+		end
+
+		builtVeh.Parent = parentContainer
+		ctrl.VehicleModel = builtVeh
+		displayRef.Value = builtVeh
+
+		local _, bboxSize = builtVeh:GetBoundingBox()
+		local cfg = VehicleCatalog.GetConfig(equippedVehId)
+		local meshW = tonumber(builtVeh:GetAttribute("WODMeshWidth")) or cfg.Size.X
+		local meshH = tonumber(builtVeh:GetAttribute("WODMeshHeight")) or math.max(cfg.Size.Y * 1.45, bboxSize.Y)
+		local meshL = tonumber(builtVeh:GetAttribute("WODMeshLength")) or cfg.Size.Z
+		ctrl.VehicleSize = Vector3.new(
+			math.clamp(math.max(meshW, bboxSize.X * 0.85), 5.8, 13.5),
+			math.clamp(math.max(meshH, bboxSize.Y * 0.88), 3.6, 12.2),
+			math.clamp(math.max(meshL, bboxSize.Z * 0.88), 11.0, 24.0)
+		)
+		ctrl.VehicleHalfW = ctrl.VehicleSize.X * 0.5
+		ctrl.VehicleCenterPos = stageCF.Position + Vector3.new(0, ctrl.VehicleSize.Y * 0.44, 0)
+
+		Workspace:SetAttribute("HangarVehicleCenterPos", ctrl.VehicleCenterPos)
+		Workspace:SetAttribute("HangarVehicleCFrame", if builtVeh.PrimaryPart then builtVeh.PrimaryPart.CFrame else vehOriginCF)
+		Workspace:SetAttribute("HangarVehicleSize", ctrl.VehicleSize)
+	end
+
+	function ctrl.RestorePeers()
+		if next(hiddenPeerParts) == nil then
+			return
+		end
+		for part in pairs(hiddenPeerParts) do
+			if part.Parent then
+				part.LocalTransparencyModifier = 0
+			end
+		end
+		table.clear(hiddenPeerParts)
+	end
+
+	function ctrl.HideOverlappingPeers(stageCenterPos: Vector3)
+		for prevPart in pairs(hiddenPeerParts) do
+			if not prevPart.Parent then
+				hiddenPeerParts[prevPart] = nil
+			end
+		end
+		for _, otherPlr in ipairs(Players:GetPlayers()) do
+			if otherPlr ~= player and otherPlr.Character then
+				local oRoot = otherPlr.Character:FindFirstChild("HumanoidRootPart")
+				local hidePeer = oRoot ~= nil
+					and oRoot:IsA("BasePart")
+					and (oRoot.Position - stageCenterPos).Magnitude < 48.0
+				for _, desc in ipairs(otherPlr.Character:GetDescendants()) do
+					if desc:IsA("BasePart") then
+						if hidePeer then
+							hiddenPeerParts[desc] = true
+							if desc.LocalTransparencyModifier ~= 1 then
+								desc.LocalTransparencyModifier = 1
+							end
+						elseif hiddenPeerParts[desc] then
+							hiddenPeerParts[desc] = nil
+							desc.LocalTransparencyModifier = 0
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return ctrl
+end)()
 
 --------------------------------------------------------------------------------
 -- 2. PUNCHY ONE-SHOT FOLEY & SOUND ENGINE (`WODClientSFXGroup` + `SFXVolume`)
@@ -790,6 +1200,9 @@ local function releasePooledCoin(coin: Part)
 end
 
 local function getPlayerCenterPosition(): Vector3
+	if HangarCtrl.IsActive() and HangarCtrl.VehicleModel then
+		return HangarCtrl.VehicleCenterPos
+	end
 	local char = player.Character
 	if char then
 		local hum = char:FindFirstChildOfClass("Humanoid")
@@ -1490,14 +1903,19 @@ task.spawn(function()
 
 	-- Authoritative 3D Flying Magnet Coin Fountain (`4..12` gleaming pooled Gold Coins -> Car Roof!)
 	bindEvent("SpawnCoinBurstFX", function(posOrPayload: any, countArg: any, cashArg: any, isCritArg: any)
-		if isLobbyOrMenuSilenceActive() then
+		local inCutsceneOrHome = (player:GetAttribute("StoryCutscenePlaying") == true)
+			or (player:GetAttribute("HomeMenuActive") == true)
+		if inCutsceneOrHome then
 			return
 		end
 		local originPos = getPlayerCenterPosition()
 		local coinCount = 6
 		local cashVal = 50
 		local isCrit = (isCritArg == true)
-		if typeof(posOrPayload) == "Vector3" then
+		if type(posOrPayload) == "number" then
+			cashVal = posOrPayload
+			coinCount = math.clamp(math.floor(5 + cashVal / 1200), 6, 12)
+		elseif typeof(posOrPayload) == "Vector3" then
 			originPos = posOrPayload
 			coinCount = tonumber(countArg) or 6
 			cashVal = tonumber(cashArg) or 50
@@ -1511,6 +1929,13 @@ task.spawn(function()
 			isCrit = (posOrPayload.IsCrit == true) or (posOrPayload.isCrit == true) or (isCritArg == true)
 		end
 		lastServerCoinBurstAt = os.clock()
+		if player:GetAttribute("InCommandLobby") == true then
+			playOverdriveFanfare()
+			if HangarCtrl.VehicleModel then
+				triggerCarRoofGoldFlash(HangarCtrl.VehicleCenterPos + Vector3.new(0, 1.8, 0), HangarCtrl.VehicleModel)
+			end
+			return
+		end
 		spawnMagnetizedGoldCoins(originPos, cashVal, math.clamp(coinCount, 4, 12), false, isCrit)
 		if isCrit then
 			addCameraTrauma(0.16, 0.04)
@@ -1819,6 +2244,8 @@ local function isUiModalOpen(): boolean
 		or player:GetAttribute("WODModalOpen_Settings") == true
 		or player:GetAttribute("WODModalOpen_Wardrobe") == true
 		or player:GetAttribute("WODModalOpen_Guide") == true
+		or player:GetAttribute("DailyRewardsModalOpen") == true
+		or player:GetAttribute("FreeGiftModalOpen") == true
 		or tostring(player:GetAttribute("ActiveModal") or "") ~= ""
 	then
 		return true
@@ -2183,7 +2610,7 @@ local pinchBaseOnFootZoom = 1.0
 local pinchBaseVehicleZoom = 1.0
 
 local function isThirdPersonZoomAllowed(): boolean
-	if isUiModalOpen() then
+	if isUiModalOpen() or HangarCtrl.IsActive() then
 		return false
 	end
 	if isCurrentlySeatedInVehicle() then
@@ -2327,9 +2754,14 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		local cam = Workspace.CurrentCamera
 		if
 			cam
-			and input.Position.X >= cam.ViewportSize.X * 0.40
-			and not isCurrentlySeatedInVehicle()
-			and not isUiModalOpen()
+			and (
+				HangarCtrl.IsOrbitAllowed()
+				or (
+					input.Position.X >= cam.ViewportSize.X * 0.40
+					and not isCurrentlySeatedInVehicle()
+					and not isUiModalOpen()
+				)
+			)
 		then
 			activeTouchLookInput = input
 		end
@@ -2383,8 +2815,8 @@ UserInputService.InputChanged:Connect(function(input: InputObject)
 				lastOrbitInputAt = os.clock()
 			end
 		elseif player:GetAttribute("InCommandLobby") == true then
-			-- In Sky Command Lobby, free cursor moves across UI without spinning camera; right-mouse drag orbits smoothly
-			if rightMouseHeld and not isUiModalOpen() then
+			-- In Sky Command Lobby: right-mouse drag orbits +-35 deg in 3D Hangar Showcase, or orbits shooter camera in Walk Mode
+			if rightMouseHeld and (HangarCtrl.IsOrbitAllowed() or (not HangarCtrl.IsActive() and not isUiModalOpen())) then
 				local curPos = Vector2.new(input.Position.X, input.Position.Y)
 				local dx = input.Delta.X
 				local dy = input.Delta.Y
@@ -2394,7 +2826,11 @@ UserInputService.InputChanged:Connect(function(input: InputObject)
 				end
 				lastLobbyRightDragPos = curPos
 				if math.abs(dx) > 0.001 or math.abs(dy) > 0.001 then
-					applyShooterLookDelta(dx, dy)
+					if HangarCtrl.IsActive() then
+						HangarCtrl.AddOrbitDelta(-dx * 0.0048)
+					else
+						applyShooterLookDelta(dx, dy)
+					end
 				end
 			else
 				lastLobbyRightDragPos = nil
@@ -2406,9 +2842,13 @@ UserInputService.InputChanged:Connect(function(input: InputObject)
 		if
 			(os.clock() - lastPinchActiveClock) >= 0.10
 			and not isCurrentlySeatedInVehicle()
-			and not isUiModalOpen()
+			and (HangarCtrl.IsOrbitAllowed() or (not HangarCtrl.IsActive() and not isUiModalOpen()))
 		then
-			applyShooterLookDelta(input.Delta.X * 1.35, input.Delta.Y * 1.25, true)
+			if HangarCtrl.IsActive() then
+				HangarCtrl.AddOrbitDelta(-input.Delta.X * 0.0052)
+			else
+				applyShooterLookDelta(input.Delta.X * 1.35, input.Delta.Y * 1.25, true)
+			end
 		end
 	end
 end)
@@ -2943,12 +3383,20 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 
 	local camMode = tostring(player:GetAttribute("WODCameraMode") or "Chase")
 	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
+	local hangarWalkMode = (player:GetAttribute("HangarWalkMode") == true)
+	local inHangarShowcase = inCommandLobby and (not hangarWalkMode) and (not introCamActive)
 	local beingAbductedByUFO = (player:GetAttribute("BeingAbductedByUFO") == true)
 	local insideAlienSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
 	local insideSafeShelter = (player:GetAttribute("InsideSafeShelter") == true)
 		or (player:GetAttribute("InSafeShelter") == true)
 	local escapeStage = tostring(player:GetAttribute("SpaceshipEscapeStage") or "")
 	local isEscapePodDropping = (escapeStage == "DROPPING")
+
+	-- Soft Modal Blur (`Lighting.WODHangarModalBlur`): smoothly interpolate Size -> 14 when ActiveModal ~= "" (and StoryCutscenePlaying ~= true), else -> 0
+	HangarCtrl.StepModalBlur(dt)
+
+	-- Maintain Client 3D Hangar Display Vehicle while in Command Lobby (rebuilds ONLY when vehicle/customization attributes change!)
+	HangarCtrl.SyncVehicle(inCommandLobby and not introCamActive)
 
 	-- Gently clamp CameraMaxZoomDistance to 14 studs inside the 24-stud-tall Alien Spaceship & restore immediately on exit
 	syncIndoorSpaceshipZoomBounds(insideAlienSpaceship)
@@ -3002,6 +3450,8 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	local targetFov = 75
 	if punchActive then
 		targetFov = KILL_PUNCH_FOV
+	elseif inHangarShowcase then
+		targetFov = 45
 	elseif inHomeMenu and not introCamActive then
 		targetFov = 76
 	elseif isSeatedInVehicle then
@@ -3093,6 +3543,10 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 
 	-- 3. Explicit CameraType & Single-Pass CFrame Control
 	if introCamActive then
+		if HangarCtrl.WasActive then
+			HangarCtrl.WasActive = false
+			HangarCtrl.RestorePeers()
+		end
 		hasSmoothCam = false
 		hasSmoothVehicleFocus = false
 		hasSmoothVehicleWallDist = false
@@ -3104,6 +3558,29 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		setCharacterFirstPersonHidden(false, char)
 		restoreShooterAutoRotate()
 		return
+	end
+
+	-- Handle clean exit from 3D Hangar Showcase -> Central Squad Plaza (when HangarWalkMode becomes true) or City Deployment
+	if HangarCtrl.WasActive and not inHangarShowcase then
+		HangarCtrl.WasActive = false
+		HangarCtrl.RestorePeers()
+		restoreShooterAutoRotate()
+		if inCommandLobby and hangarWalkMode and char and root and humanoid and humanoid.Health > 0 then
+			char:PivotTo(HangarCtrl.SavedPlazaCF)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			local lk = HangarCtrl.SavedPlazaCF.LookVector
+			local flat = Vector3.new(lk.X, 0, lk.Z)
+			if flat.Magnitude > 0.01 then
+				local u = flat.Unit
+				shooterYaw = math.atan2(-u.X, -u.Z)
+			else
+				shooterYaw = 0.0
+			end
+			shooterPitch = 0.0
+			hasShooterAngles = true
+			hasSmoothOtsCam = false
+		end
 	end
 
 	-- Seamless Vehicle <-> On-Foot Shooter Transition
@@ -3142,7 +3619,7 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	end
 
 	-- Gamepad Thumbstick2 Radial-Deadzone + Smooth Cubic Aiming + Tactical Rotational Aiming Magnetism
-	if not inHomeMenu and not uiModalOpen then
+	if (inHangarShowcase and HangarCtrl.IsOrbitAllowed()) or (not inHomeMenu and not uiModalOpen) then
 		local stickCurvedX = 0.0
 		local stickCurvedY = 0.0
 		local stickRawNorm = 0.0
@@ -3167,7 +3644,10 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		end
 
 		if stickRawNorm > 0.001 then
-			if isSeatedInVehicle then
+			if inHangarShowcase then
+				gamepadOuterTurnBoost = 0.0
+				HangarCtrl.AddOrbitDelta(-stickCurvedX * dt * 1.85)
+			elseif isSeatedInVehicle then
 				gamepadOuterTurnBoost = 0.0
 				orbitYawOffset = math.clamp(orbitYawOffset - stickCurvedX * dt * 2.75, -math.rad(165), math.rad(165))
 				orbitPitchOffset = math.clamp(orbitPitchOffset - stickCurvedY * dt * 1.70, -math.rad(12), math.rad(28))
@@ -3258,13 +3738,13 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		end
 	end
 
-	local onFootReady = (not isSeatedInVehicle) and (not inHomeMenu) and (root ~= nil) and (humanoid ~= nil)
+	local onFootReady = (not isSeatedInVehicle) and (not inHomeMenu) and (not inHangarShowcase) and (root ~= nil) and (humanoid ~= nil)
 	local effectiveFpsNow = onFootReady and (onFootCamMode == "FirstPerson") and (not introCamActive)
 	if lastPublishedEffectiveFps ~= effectiveFpsNow then
 		lastPublishedEffectiveFps = effectiveFpsNow
 		player:SetAttribute("EffectiveFirstPersonActive", effectiveFpsNow)
 	end
-	local wantScriptable = inHomeMenu or (isSeatedInVehicle and vehicleRoot ~= nil) or onFootReady
+	local wantScriptable = inHangarShowcase or inHomeMenu or (isSeatedInVehicle and vehicleRoot ~= nil) or onFootReady
 	if wantScriptable then
 		if cam.CameraType ~= Enum.CameraType.Scriptable then
 			cam.CameraType = Enum.CameraType.Scriptable
@@ -3289,7 +3769,9 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	end
 
 	-- Detect Vehicle <-> On-Foot mount/dismount (0.22s) and On-Foot FPS <-> TPS toggle (0.18s) transitions
-	local curCamContext = if inHomeMenu
+	local curCamContext = if inHangarShowcase
+		then "HangarShowcase"
+		elseif inHomeMenu
 		then "HomeMenu"
 		elseif isSeatedInVehicle and vehicleRoot ~= nil then ("Vehicle_" .. camMode)
 		elseif onFootReady then ("OnFoot_" .. onFootCamMode)
@@ -3323,7 +3805,86 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	local desiredBaseCamCF: CFrame? = nil
 	local fpsEyeTargetPos: Vector3? = nil
 
-	if inHomeMenu then
+	if inHangarShowcase then
+		if not HangarCtrl.WasActive then
+			HangarCtrl.WasActive = true
+			HangarCtrl.OrbitYaw = 0.0
+			HangarCtrl.SmoothOrbitYaw = 0.0
+			currentFov = 45.0
+			cam.FieldOfView = 45.0
+			if root and math.abs(root.Position.X) <= 91.0 and root.Position.Z >= 368.0 and root.Position.Z <= 511.0 and root.Position.Y >= 318.0 then
+				local curLook = root.CFrame.LookVector
+				local flatLook = Vector3.new(curLook.X, 0, curLook.Z)
+				local faceDir = if flatLook.Magnitude > 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
+				HangarCtrl.SavedPlazaCF = CFrame.lookAt(root.Position, root.Position + faceDir * 20.0)
+			else
+				HangarCtrl.SavedPlazaCF = CFrame.lookAt(Vector3.new(0.0, 323.55, 480.0), Vector3.new(0.0, 323.55, 380.5))
+			end
+		end
+
+		hasSmoothCam = false
+		hasSmoothVehicleFocus = false
+		hasSmoothVehicleWallDist = false
+		hasSmoothOtsCam = false
+		camTransitionActive = false
+		clearOccludedParts()
+		setCharacterFirstPersonHidden(false, char)
+
+		local _, stageCF = HangarCtrl.ResolveStage()
+		local stagePos = stageCF.Position
+		HangarCtrl.HideOverlappingPeers(stagePos)
+
+		HangarCtrl.SmoothOrbitYaw += (HangarCtrl.OrbitYaw - HangarCtrl.SmoothOrbitYaw) * (1.0 - math.exp(-14.0 * dt))
+		local smoothYaw = HangarCtrl.SmoothOrbitYaw
+		local vehSize = HangarCtrl.VehicleSize
+
+		-- Frame 3D Vehicle + Avatar from the exact 3/4 front-left showcase angle in IMG_1950.HEIC (FOV = 45, +-35 deg orbit)
+		local vehSpan = math.max(14.5, vehSize.Z, vehSize.X * 1.35, vehSize.Y * 1.55)
+		local camDist = 17.6 + vehSpan * 0.42
+		local camHeight = 5.4 + math.clamp(vehSize.Y * 0.28, 1.1, 3.0)
+		local baseCamPos = Vector3.new(stagePos.X, stagePos.Y + camHeight, stagePos.Z + camDist)
+		local orbitCamPos = Vector3.new(
+			stagePos.X + math.sin(smoothYaw) * camDist,
+			stagePos.Y + camHeight,
+			stagePos.Z + math.cos(smoothYaw) * camDist
+		)
+
+		-- Pose LocalPlayer Character standing proudly on the solid CanCollide turntable beside the vehicle's fender facing camera
+		if char and root and humanoid and humanoid.Health > 0 and not isSeatedInVehicle then
+			if humanoid.AutoRotate then
+				humanoid.AutoRotate = false
+			end
+			shooterAutoRotateHum = humanoid
+			local hipH = if humanoid.HipHeight > 0.1 then humanoid.HipHeight else 2.0
+			local standY = stagePos.Y + hipH + root.Size.Y * 0.5
+			local fenderStandWorld = (stageCF * CFrame.new(-(HangarCtrl.VehicleHalfW + 1.68), 0, 1.05)).Position
+			local desiredCharPos = Vector3.new(fenderStandWorld.X, standY, fenderStandWorld.Z)
+			local charFaceTarget = Vector3.new(baseCamPos.X - 0.8, standY, baseCamPos.Z)
+			local desiredCharCF = CFrame.lookAt(desiredCharPos, charFaceTarget)
+
+			local curVel = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.new(0, math.min(0, curVel.Y), 0)
+			root.AssemblyAngularVelocity = Vector3.zero
+
+			local dx = root.Position.X - desiredCharPos.X
+			local dz = root.Position.Z - desiredCharPos.Z
+			local dy = math.abs(root.Position.Y - standY)
+			if (dx * dx + dz * dz) > (0.28 * 0.28) or dy > 2.2 then
+				char:PivotTo(desiredCharCF)
+			elseif root.CFrame.LookVector:Dot(desiredCharCF.LookVector) < 0.996 then
+				local liveStandCF = CFrame.lookAt(
+					root.Position,
+					Vector3.new(baseCamPos.X - 0.8, root.Position.Y, baseCamPos.Z)
+				)
+				root.CFrame = liveStandCF
+			end
+		end
+
+		local orbitRight = Vector3.new(math.cos(smoothYaw), 0, -math.sin(smoothYaw))
+		local lookHeight = math.clamp(vehSize.Y * 0.48, 2.25, 4.45)
+		local lookTarget = Vector3.new(stagePos.X, stagePos.Y + lookHeight, stagePos.Z) + orbitRight * 0.95
+		desiredBaseCamCF = CFrame.lookAt(orbitCamPos, lookTarget)
+	elseif inHomeMenu then
 		hasSmoothCam = false
 		hasSmoothVehicleFocus = false
 		hasSmoothVehicleWallDist = false
@@ -3749,14 +4310,20 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char, now, dt)
 	end
 
-	-- 6. Police Pursuit Screen Vignette
-	local stars = tonumber(player:GetAttribute("HeatStars") or player:GetAttribute("WantedLevel")) or 0
-	if stars >= 1 then
-		local wave = math.sin(sirenPhase)
-		vignetteStroke.Color = if wave >= 0 then Color3.fromRGB(255, 45, 55) else Color3.fromRGB(45, 130, 255)
-		local pulseAlpha = 0.78 - (math.abs(wave) * (0.14 + stars * 0.04))
-		vignetteStroke.Transparency = math.clamp(pulseAlpha, 0.42, 0.92)
+	-- 6. Police Pursuit Screen Vignette & Tutorial Pause Freeze Vignette
+	if player:GetAttribute("TutorialPauseActive") == true then
+		local tutWave = math.sin(now * 3.2) * 0.5 + 0.5
+		vignetteStroke.Color = Color3.fromRGB(245, 198, 74):Lerp(Color3.fromRGB(72, 224, 255), tutWave * 0.45)
+		vignetteStroke.Transparency = 0.65
 	else
-		vignetteStroke.Transparency = 1
+		local stars = tonumber(player:GetAttribute("HeatStars") or player:GetAttribute("WantedLevel")) or 0
+		if stars >= 1 then
+			local wave = math.sin(sirenPhase)
+			vignetteStroke.Color = if wave >= 0 then Color3.fromRGB(255, 45, 55) else Color3.fromRGB(45, 130, 255)
+			local pulseAlpha = 0.78 - (math.abs(wave) * (0.14 + stars * 0.04))
+			vignetteStroke.Transparency = math.clamp(pulseAlpha, 0.42, 0.92)
+		else
+			vignetteStroke.Transparency = 1
+		end
 	end
 end)

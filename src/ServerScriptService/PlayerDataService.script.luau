@@ -186,6 +186,10 @@ export type PlayerProfile = {
 	DefenderShieldLevel: number,
 	ShieldCoreLevel: number,
 	FeedbackRewardClaimed: boolean,
+	CoachV15Completed: boolean,
+	DailyRewardDay: number,
+	FreeGiftClaimed: boolean,
+	OwnedSupplyBoxes: number,
 	LastSaved: number,
 }
 
@@ -1000,6 +1004,10 @@ local function createDefaultProfile(): PlayerProfile
 		DefenderShieldLevel = 1,
 		ShieldCoreLevel = 0,
 		FeedbackRewardClaimed = false,
+		CoachV15Completed = false,
+		DailyRewardDay = 1,
+		FreeGiftClaimed = false,
+		OwnedSupplyBoxes = 0,
 		LastSaved = os.time(),
 	}
 end
@@ -2058,6 +2066,10 @@ local function reconcileProfile(raw: any): PlayerProfile
 	profile.ShieldCoreLevel = mergedBonusSteps
 	profile.DefenderShieldLevel = mergedBonusSteps + 1
 	profile.FeedbackRewardClaimed = (raw.FeedbackRewardClaimed == true)
+	profile.CoachV15Completed = (raw.CoachV15Completed == true)
+	profile.DailyRewardDay = math.clamp(math.floor(tonumber(raw.DailyRewardDay) or 1), 1, 7)
+	profile.FreeGiftClaimed = (raw.FreeGiftClaimed == true)
+	profile.OwnedSupplyBoxes = math.max(0, math.floor(tonumber(raw.OwnedSupplyBoxes) or 0))
 
 	if computeHasSavedProgress(profile) then
 		profile.TutorialComplete = true
@@ -2127,6 +2139,10 @@ local function deepCopyProfile(src: PlayerProfile): PlayerProfile
 	copy.HasSeenOpeningStory = src.HasSeenOpeningStory == true
 	copy.IntroCinemaSeenVersion = math.max(0, math.floor(tonumber(src.IntroCinemaSeenVersion) or 0))
 	copy.FeedbackRewardClaimed = src.FeedbackRewardClaimed == true
+	copy.CoachV15Completed = src.CoachV15Completed == true
+	copy.DailyRewardDay = math.clamp(math.floor(tonumber(src.DailyRewardDay) or 1), 1, 7)
+	copy.FreeGiftClaimed = src.FreeGiftClaimed == true
+	copy.OwnedSupplyBoxes = math.max(0, math.floor(tonumber(src.OwnedSupplyBoxes) or 0))
 	copy.LastDistrictId = tostring(src.LastDistrictId or "")
 	copy.LastSafeShelterId = tostring(src.LastSafeShelterId or "")
 	copy.SavedWorldPos = if src.SavedWorldPos
@@ -2516,6 +2532,10 @@ local function serializeForDataStore(src: PlayerProfile): { [string]: any }
 		DefenderShieldLevel = math.clamp(math.floor(tonumber(src.DefenderShieldLevel) or 1), 1, 20),
 		ShieldCoreLevel = math.clamp(math.floor(tonumber(src.ShieldCoreLevel) or 0), 0, 19),
 		FeedbackRewardClaimed = src.FeedbackRewardClaimed == true,
+		CoachV15Completed = src.CoachV15Completed == true,
+		DailyRewardDay = math.clamp(math.floor(tonumber(src.DailyRewardDay) or 1), 1, 7),
+		FreeGiftClaimed = src.FreeGiftClaimed == true,
+		OwnedSupplyBoxes = math.max(0, math.floor(tonumber(src.OwnedSupplyBoxes) or 0)),
 		LastSaved = roundFinite(src.LastSaved or os.time(), 0),
 	}
 
@@ -3019,6 +3039,16 @@ local function applyProfileToPlayer(player: Player, profile: PlayerProfile, mark
 	if profile.LastSafeShelterId ~= "" then
 		player:SetAttribute("LastSafeShelterId", profile.LastSafeShelterId)
 	end
+
+	-- 10. Cloud v15 Interactive Spotlight Coach, Daily Rewards, Free Gift & Supply Boxes Attributes
+	profile.CoachV15Completed = (profile.CoachV15Completed == true)
+	profile.DailyRewardDay = math.clamp(math.floor(tonumber(profile.DailyRewardDay) or 1), 1, 7)
+	profile.FreeGiftClaimed = (profile.FreeGiftClaimed == true)
+	profile.OwnedSupplyBoxes = math.max(0, math.floor(tonumber(profile.OwnedSupplyBoxes) or 0))
+	player:SetAttribute("CoachV15Completed", profile.CoachV15Completed)
+	player:SetAttribute("DailyRewardDay", profile.DailyRewardDay)
+	player:SetAttribute("FreeGiftClaimed", profile.FreeGiftClaimed)
+	player:SetAttribute("OwnedSupplyBoxes", profile.OwnedSupplyBoxes)
 
 	if markDataLoaded then
 		player:SetAttribute("DataLoaded", true)
@@ -3791,6 +3821,24 @@ local function captureAttributesIntoProfile(player: Player, profile: PlayerProfi
 			end
 		end
 	end
+
+	-- Cloud v15 Onboarding & Viral Retention attributes mirrored back into live profile
+	local coachV15Attr = player:GetAttribute("CoachV15Completed")
+	if type(coachV15Attr) == "boolean" then
+		profile.CoachV15Completed = coachV15Attr
+	end
+	local dailyRewardDayAttr = tonumber(player:GetAttribute("DailyRewardDay"))
+	if dailyRewardDayAttr ~= nil then
+		profile.DailyRewardDay = math.clamp(math.floor(dailyRewardDayAttr), 1, 7)
+	end
+	local freeGiftAttr = player:GetAttribute("FreeGiftClaimed")
+	if type(freeGiftAttr) == "boolean" then
+		profile.FreeGiftClaimed = freeGiftAttr
+	end
+	local supplyBoxesAttr = tonumber(player:GetAttribute("OwnedSupplyBoxes"))
+	if supplyBoxesAttr ~= nil then
+		profile.OwnedSupplyBoxes = math.max(0, math.floor(supplyBoxesAttr))
+	end
 end
 
 -- Full pre-save harvest combining live Player Attributes + live deployed Leo's City world position
@@ -3983,6 +4031,14 @@ local function mirrorDerivedAttributesFromProfile(player: Player, profile: Playe
 		end
 		if rawCur ~= clampedCur then
 			player:SetAttribute("DefenderShield", clampedCur)
+		end
+	elseif changedAttrName == "DailyRewardDay" then
+		if player:GetAttribute("DailyRewardDay") ~= profile.DailyRewardDay then
+			player:SetAttribute("DailyRewardDay", profile.DailyRewardDay)
+		end
+	elseif changedAttrName == "OwnedSupplyBoxes" then
+		if player:GetAttribute("OwnedSupplyBoxes") ~= profile.OwnedSupplyBoxes then
+			player:SetAttribute("OwnedSupplyBoxes", profile.OwnedSupplyBoxes)
 		end
 	end
 
@@ -4498,8 +4554,35 @@ local function tryRestoreSavedWorldPosOnFirstDeploy(player: Player)
 	end)
 end
 
+local CLOUD_V15_PROFILE_ATTRIBUTES: { [string]: boolean } = {
+	CoachV15Completed = true,
+	DailyRewardDay = true,
+	FreeGiftClaimed = true,
+	OwnedSupplyBoxes = true,
+}
+
 local function attachAttributeWatchers(player: Player)
 	local conns: { RBXScriptConnection } = {}
+
+	-- Mirror Cloud v15 attributes from OnboardingTutorialService & ViralRetentionAndZonesService back into profile for DataStore auto-save
+	local cloudV15AttrConn = player.AttributeChanged:Connect(function(attrName: string)
+		if not CLOUD_V15_PROFILE_ATTRIBUTES[attrName] then
+			return
+		end
+		if isApplyingProfileToPlayer[player.UserId] or player:GetAttribute("DataLoaded") ~= true then
+			return
+		end
+		local profile = activeProfiles[player.UserId]
+		if not profile then
+			return
+		end
+		captureAttributesIntoProfile(player, profile, attrName)
+		mirrorDerivedAttributesFromProfile(player, profile, attrName)
+		dirtyFlags[player.UserId] = true
+		scheduleImportantDirtySave(player)
+	end)
+	table.insert(conns, cloudV15AttrConn)
+
 	for _, attrName in ipairs(WATCHED_ATTRIBUTES) do
 		local conn = player:GetAttributeChangedSignal(attrName):Connect(function()
 			if isApplyingProfileToPlayer[player.UserId] or player:GetAttribute("DataLoaded") ~= true then
@@ -4934,6 +5017,14 @@ local function applyPatchTable(profile: PlayerProfile, patch: { [string]: any })
 			local steps = math.clamp(math.max(0, math.floor(v)), 0, 19)
 			profile.ShieldCoreLevel = steps
 			profile.DefenderShieldLevel = steps + 1
+		elseif k == "CoachV15Completed" and type(v) == "boolean" then
+			profile.CoachV15Completed = v
+		elseif k == "DailyRewardDay" and type(v) == "number" then
+			profile.DailyRewardDay = math.clamp(math.floor(v), 1, 7)
+		elseif k == "FreeGiftClaimed" and type(v) == "boolean" then
+			profile.FreeGiftClaimed = v
+		elseif k == "OwnedSupplyBoxes" and type(v) == "number" then
+			profile.OwnedSupplyBoxes = math.max(0, math.floor(v))
 		elseif k == "Upgrades" and type(v) == "table" then
 			for track, lvl in pairs(v) do
 				if type(track) == "string" then

@@ -27,6 +27,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 local Debris = game:GetService("Debris")
+local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -61,6 +62,11 @@ end
 local existingCommandLobby = Workspace:FindFirstChild("CommandLobbyBase")
 if existingCommandLobby then
 	existingCommandLobby:Destroy()
+end
+
+local existingLeoCommandLobby = Workspace:FindFirstChild("LeoCityCommandLobby")
+if existingLeoCommandLobby then
+	existingLeoCommandLobby:Destroy()
 end
 
 --------------------------------------------------------------------------------
@@ -105,14 +111,6 @@ local SpawnCoinBurstFXRemote = ensureRemoteEvent("SpawnCoinBurstFX")
 local SquadDeployNowRemote = ensureRemoteEvent("SquadDeployNow")
 local ReturnToCommandLobbyRemote = ensureRemoteEvent("ReturnToCommandLobby")
 
-claimPlaytimeGiftRF.OnServerInvoke = function(_player: Player, _giftIndex: any)
-	return {
-		Success = false,
-		Disabled = true,
-		Message = "AFK gifts retired -- smash props, cars, and district targets to earn cash!",
-	}
-end
-
 requestRebirthRF.OnServerInvoke = function(_player: Player)
 	return {
 		Success = false,
@@ -122,7 +120,7 @@ requestRebirthRF.OnServerInvoke = function(_player: Player)
 end
 
 --------------------------------------------------------------------------------
--- Economy & Vehicle Helpers
+-- Economy, Hangar Daily Rewards, Free Gift, Supply Boxes & Vehicle Helpers
 --------------------------------------------------------------------------------
 local SHREDDER_REWARD_CASH = 450
 local SHREDDER_COOLDOWN_SEC = 30.0
@@ -158,6 +156,392 @@ local function awardZoneCash(player: Player, amount: number, reason: string)
 		end
 		WalletUpdatedRemote:FireClient(player, newCash, amount, reason)
 	end
+end
+
+local function addPlayerAlienCores(player: Player, deltaCores: number): number
+	local curCores = math.max(0, math.floor(tonumber(player:GetAttribute("AlienCores")) or 0))
+	local nextCores = math.max(0, curCores + math.floor(deltaCores))
+	player:SetAttribute("AlienCores", nextCores)
+	local ls = player:FindFirstChild("leaderstats")
+	if ls then
+		for _, coreName in ipairs({ "AlienCores", "Cores" }) do
+			local coreVal = ls:FindFirstChild(coreName)
+			if coreVal and coreVal:IsA("IntValue") then
+				coreVal.Value = nextCores
+			end
+		end
+	end
+	return nextCores
+end
+
+local function trimToken(raw: string): string
+	return (string.gsub(raw, "^%s*(.-)%s*$", "%1"))
+end
+
+local function unlockPlayerCatalogItem(
+	player: Player,
+	attrName: string,
+	starterDefault: string,
+	itemId: string
+): boolean
+	if itemId == "" or itemId == starterDefault then
+		return false
+	end
+	local rawAttr = player:GetAttribute(attrName)
+	if type(rawAttr) == "string" and string.sub(trimToken(rawAttr), 1, 1) == "[" then
+		local okDec, decoded = pcall(function()
+			return HttpService:JSONDecode(rawAttr)
+		end)
+		if okDec and type(decoded) == "table" then
+			local hasStarter = false
+			for _, entry in ipairs(decoded) do
+				local s = tostring(entry)
+				if s == starterDefault then
+					hasStarter = true
+				end
+				if s == itemId then
+					return false
+				end
+			end
+			if not hasStarter and starterDefault ~= "" then
+				table.insert(decoded, 1, starterDefault)
+			end
+			table.insert(decoded, itemId)
+			local okEnc, encoded = pcall(function()
+				return HttpService:JSONEncode(decoded)
+			end)
+			if okEnc and type(encoded) == "string" then
+				player:SetAttribute(attrName, encoded)
+				return true
+			end
+		end
+	end
+
+	local list: { string } = {}
+	local seen: { [string]: boolean } = {}
+	if starterDefault ~= "" then
+		table.insert(list, starterDefault)
+		seen[starterDefault] = true
+	end
+	if type(rawAttr) == "string" and rawAttr ~= "" then
+		for token in string.gmatch(rawAttr, "[^,]+") do
+			local cleaned = trimToken(token)
+			cleaned = (string.gsub(cleaned, '^"(.-)"$', "%1"))
+			if cleaned ~= "" and not seen[cleaned] then
+				seen[cleaned] = true
+				table.insert(list, cleaned)
+			end
+		end
+	end
+	if seen[itemId] then
+		return false
+	end
+	table.insert(list, itemId)
+	player:SetAttribute(attrName, table.concat(list, ","))
+	return true
+end
+
+type SupplyBoxPoolEntry = {
+	Kind: string,
+	Id: string,
+}
+
+local SUPPLY_BOX_POOLS: { [string]: { SupplyBoxPoolEntry } } = {
+	COMMON = {
+		{ Kind = "Vehicle", Id = "Sedan" },
+		{ Kind = "Vehicle", Id = "Muscle" },
+		{ Kind = "Vehicle", Id = "Rally" },
+		{ Kind = "Weapon", Id = "DualShockPistols" },
+		{ Kind = "Weapon", Id = "PulseRifle" },
+		{ Kind = "Weapon", Id = "ScatterShotgun" },
+		{ Kind = "Weapon", Id = "EMPStunCarbine" },
+	},
+	RARE = {
+		{ Kind = "Vehicle", Id = "SUV" },
+		{ Kind = "Vehicle", Id = "Pickup" },
+		{ Kind = "Vehicle", Id = "Sports" },
+		{ Kind = "Weapon", Id = "BurstMarksmanAR" },
+		{ Kind = "Weapon", Id = "CryoBeam" },
+		{ Kind = "Weapon", Id = "AcidBioRifle" },
+		{ Kind = "Weapon", Id = "CryoFreezeCannon" },
+	},
+	EPIC = {
+		{ Kind = "Vehicle", Id = "Van" },
+		{ Kind = "Vehicle", Id = "MonsterTruck" },
+		{ Kind = "Vehicle", Id = "SemiTruck" },
+		{ Kind = "Vehicle", Id = "ValkyrieBuggy" },
+		{ Kind = "Weapon", Id = "HeavyPlasmaCannon" },
+		{ Kind = "Weapon", Id = "TeslaCaster" },
+		{ Kind = "Weapon", Id = "LaserMinigun" },
+		{ Kind = "Weapon", Id = "RocketPodLauncher" },
+	},
+	GODLY = {
+		{ Kind = "Vehicle", Id = "Bulldozer" },
+		{ Kind = "Vehicle", Id = "WreckerCrane" },
+		{ Kind = "Vehicle", Id = "ApexLeviathan" },
+		{ Kind = "Vehicle", Id = "RailgunTank" },
+		{ Kind = "Weapon", Id = "QuantumRailgun" },
+		{ Kind = "Weapon", Id = "SniperGaussRifle" },
+		{ Kind = "Weapon", Id = "VoidSingularityRifle" },
+		{ Kind = "Weapon", Id = "SolarAnnihilator" },
+	},
+}
+
+local DUPLICATE_SALVAGE_BY_RARITY: { [string]: { Cash: number, Cores: number } } = {
+	COMMON = { Cash = 200, Cores = 1 },
+	RARE = { Cash = 550, Cores = 3 },
+	EPIC = { Cash = 1400, Cores = 7 },
+	GODLY = { Cash = 4000, Cores = 18 },
+}
+
+local supplyBoxRng = Random.new()
+
+local function rollSupplyBoxRarity(): string
+	local roll = supplyBoxRng:NextNumber() * 100.0
+	if roll < 58.0 then
+		return "COMMON"
+	elseif roll < 85.0 then
+		return "RARE"
+	elseif roll < 96.0 then
+		return "EPIC"
+	else
+		return "GODLY"
+	end
+end
+
+local function resolveSupplyItemNames(kind: string, itemId: string): (string, string, number)
+	if kind == "Vehicle" then
+		local vCfg = if type(GameConfig.GetVehicleConfig) == "function"
+			then GameConfig.GetVehicleConfig(itemId)
+			else nil
+		if type(vCfg) == "table" then
+			local disp = tostring(vCfg.DisplayName or vCfg.Name or itemId)
+			local short = tostring(vCfg.ShortName or disp)
+			local tier = tonumber(vCfg.BaseSmashTier or vCfg.SmashTier or vCfg.Tier) or 1
+			return disp, short, tier
+		end
+		local catCfg = VehicleCatalog.GetConfig(itemId)
+		return tostring(catCfg.DisplayName or itemId), tostring(catCfg.ShortDisplayName or catCfg.DisplayName or itemId), tonumber(catCfg.BaseSmashTier) or 1
+	else
+		local wCfg = if type(GameConfig.GetWeaponConfig) == "function"
+			then GameConfig.GetWeaponConfig(itemId)
+			else (GameConfig.Weapons and GameConfig.Weapons[itemId])
+		if type(wCfg) == "table" then
+			local disp = tostring(wCfg.DisplayName or wCfg.Name or itemId)
+			local short = tostring(wCfg.ShortName or disp)
+			local tier = tonumber(wCfg.Tier or wCfg.Level) or 1
+			return disp, short, tier
+		end
+		return itemId, itemId, 1
+	end
+end
+
+local DAILY_REWARD_SCHEDULE: { { Cash: number, Boxes: number, BoostAttr: string?, BoostSec: number? } } = {
+	[1] = { Cash = 2500, Boxes = 0 },
+	[2] = { Cash = 2000, Boxes = 0, BoostAttr = "DoubleXPBoostUntil", BoostSec = 600 },
+	[3] = { Cash = 5000, Boxes = 0 },
+	[4] = { Cash = 3500, Boxes = 0, BoostAttr = "DoubleCashBoostUntil", BoostSec = 600 },
+	[5] = { Cash = 4000, Boxes = 1 },
+	[6] = { Cash = 7500, Boxes = 0 },
+	[7] = { Cash = 10000, Boxes = 2 },
+}
+
+claimPlaytimeGiftRF.OnServerInvoke = function(player: Player, actionOrIndex: any, extraArg: any)
+	if typeof(player) ~= "Instance" or not player:IsA("Player") or player.Parent ~= Players then
+		return {
+			Success = false,
+			Message = "Invalid player session.",
+		}
+	end
+
+	if type(actionOrIndex) == "string" then
+		if actionOrIndex == "GetHangarRewardsState" then
+			return {
+				Success = true,
+				DailyDay = math.clamp(math.floor(tonumber(player:GetAttribute("DailyRewardDay")) or 1), 1, 7),
+				CanClaimDaily = (player:GetAttribute("DailyRewardClaimedSession") ~= true),
+				FreeGiftClaimed = (player:GetAttribute("FreeGiftClaimed") == true),
+				SupplyBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0)),
+			}
+		elseif actionOrIndex == "ClaimDailyReward" then
+			if player:GetAttribute("DailyRewardClaimedSession") == true then
+				return {
+					Success = false,
+					Message = "Already claimed today!",
+				}
+			end
+
+			local day = math.clamp(math.floor(tonumber(player:GetAttribute("DailyRewardDay")) or 1), 1, 7)
+			local rewardSpec = DAILY_REWARD_SCHEDULE[day] or DAILY_REWARD_SCHEDULE[1]
+			local cashAmt = rewardSpec.Cash
+			local boxesBonus = rewardSpec.Boxes
+
+			if rewardSpec.BoostAttr and rewardSpec.BoostSec then
+				local nowUnix = os.time()
+				local existingUntil = tonumber(player:GetAttribute(rewardSpec.BoostAttr)) or 0
+				local baseTime = math.max(nowUnix, existingUntil)
+				player:SetAttribute(rewardSpec.BoostAttr, baseTime + rewardSpec.BoostSec)
+			end
+
+			if boxesBonus > 0 then
+				local curBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0))
+				player:SetAttribute("OwnedSupplyBoxes", curBoxes + boxesBonus)
+			end
+
+			awardZoneCash(player, cashAmt, "DailyReward")
+			player:SetAttribute("DailyRewardClaimedSession", true)
+			local nextDay = (day % 7) + 1
+			player:SetAttribute("DailyRewardDay", nextDay)
+			SpawnCoinBurstFXRemote:FireClient(player, cashAmt)
+
+			return {
+				Success = true,
+				DayClaimed = day,
+				CashAwarded = cashAmt,
+				BoxesAwarded = boxesBonus,
+				NextDay = nextDay,
+				SupplyBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0)),
+			}
+		elseif actionOrIndex == "ClaimFreeGift" then
+			if player:GetAttribute("FreeGiftClaimed") == true then
+				return {
+					Success = false,
+					Message = "Free gift already claimed!",
+				}
+			end
+
+			player:SetAttribute("FreeGiftClaimed", true)
+			awardZoneCash(player, 5000, "FreeGift")
+			addPlayerAlienCores(player, 6)
+			local curBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0))
+			local updatedBoxes = curBoxes + 2
+			player:SetAttribute("OwnedSupplyBoxes", updatedBoxes)
+			SpawnCoinBurstFXRemote:FireClient(player, 5000)
+
+			return {
+				Success = true,
+				CashAwarded = 5000,
+				CoresAwarded = 6,
+				BoxesAwarded = 2,
+				SupplyBoxes = updatedBoxes,
+			}
+		elseif actionOrIndex == "OpenSupplyBox" then
+			local rawCount = tonumber(extraArg)
+			local count = if rawCount == 10 then 10 elseif rawCount == 3 then 3 else 1
+			local cost = if count == 10 then 3900 elseif count == 3 then 1250 else 450
+
+			local ownedBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0))
+			local usedFreeBoxes = false
+			if ownedBoxes >= count then
+				ownedBoxes -= count
+				player:SetAttribute("OwnedSupplyBoxes", ownedBoxes)
+				cost = 0
+				usedFreeBoxes = true
+			else
+				local curCash = getPlayerCash(player)
+				if curCash < cost then
+					return {
+						Success = false,
+						InsufficientCash = true,
+						Cost = cost,
+						Cash = curCash,
+						SupplyBoxes = ownedBoxes,
+					}
+				end
+				awardZoneCash(player, -cost, "SupplyBoxOpen")
+			end
+
+			local rolledList = {}
+			local totalDupCash = 0
+			local totalDupCores = 0
+			local curEquippedVeh = tostring(player:GetAttribute("EquippedVehicle") or GameConfig.StarterVehicle or "Compact")
+			local _, _, curEquippedVehTier = resolveSupplyItemNames("Vehicle", curEquippedVeh)
+
+			for _ = 1, count do
+				local rarity = rollSupplyBoxRarity()
+				local pool = SUPPLY_BOX_POOLS[rarity] or SUPPLY_BOX_POOLS.COMMON
+				local picked = pool[supplyBoxRng:NextInteger(1, #pool)]
+				local displayName, shortName, itemTier = resolveSupplyItemNames(picked.Kind, picked.Id)
+
+				local isNewUnlock: boolean
+				if picked.Kind == "Vehicle" then
+					isNewUnlock = unlockPlayerCatalogItem(
+						player,
+						"UnlockedVehicles",
+						tostring(GameConfig.StarterVehicle or "Compact"),
+						picked.Id
+					)
+					if isNewUnlock and itemTier >= curEquippedVehTier then
+						curEquippedVeh = picked.Id
+						curEquippedVehTier = itemTier
+						player:SetAttribute("EquippedVehicle", picked.Id)
+					end
+				else
+					isNewUnlock = unlockPlayerCatalogItem(
+						player,
+						"UnlockedWeapons",
+						tostring(GameConfig.StarterWeapon or "StarterBlaster"),
+						picked.Id
+					)
+				end
+
+				local dupCash = 0
+				local dupCores = 0
+				if not isNewUnlock then
+					local salvage = DUPLICATE_SALVAGE_BY_RARITY[rarity] or DUPLICATE_SALVAGE_BY_RARITY.COMMON
+					dupCash = salvage.Cash
+					dupCores = salvage.Cores
+					totalDupCash += dupCash
+					totalDupCores += dupCores
+				end
+
+				table.insert(rolledList, {
+					Id = picked.Id,
+					ItemId = picked.Id,
+					Kind = picked.Kind,
+					Type = picked.Kind,
+					Name = displayName,
+					DisplayName = displayName,
+					ShortName = shortName,
+					Rarity = rarity,
+					Tier = itemTier,
+					IsNew = isNewUnlock,
+					IsDuplicate = not isNewUnlock,
+					DuplicateCash = dupCash,
+					DuplicateCores = dupCores,
+				})
+			end
+
+			if totalDupCash > 0 then
+				awardZoneCash(player, totalDupCash, "SupplyBoxDuplicate")
+			end
+			if totalDupCores > 0 then
+				addPlayerAlienCores(player, totalDupCores)
+			end
+			if totalDupCash > 0 then
+				SpawnCoinBurstFXRemote:FireClient(player, totalDupCash)
+			end
+
+			return {
+				Success = true,
+				Count = count,
+				UsedFreeBoxes = usedFreeBoxes,
+				Cost = cost,
+				DuplicateCashAwarded = totalDupCash,
+				DuplicateCoresAwarded = totalDupCores,
+				RolledItems = rolledList,
+				Cash = getPlayerCash(player),
+				SupplyBoxes = math.max(0, math.floor(tonumber(player:GetAttribute("OwnedSupplyBoxes")) or 0)),
+			}
+		end
+	end
+
+	-- Legacy numeric index / retired AFK playtime gift fallback
+	return {
+		Success = false,
+		Disabled = true,
+		Message = "AFK gifts retired -- smash props, cars, and district targets to earn cash!",
+	}
 end
 
 local function isPlayerDeployedInCity(plr: Player): boolean
@@ -2075,6 +2459,9 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 end
 
 local SKY_LOBBY_CENTER = Vector3.new(0.0, 320.4, 440.0)
+local HANGAR_STAGE_BAY_CENTER = Vector3.new(160.0, 320.4, 440.0)
+local HANGAR_STAGE_TURNTABLE_Y = 320.465
+local HANGAR_STAGE_VEHICLE_YAW_DEG = 128.0
 local SKY_LOBBY_ROTUNDA_Z = 434.0
 local SKY_LOBBY_FLOOR_TOP_Y = 320.4
 local SKY_LOBBY_CEILING_Y = 356.4
@@ -6022,6 +6409,537 @@ local function buildCommandLobbyBase(): Model
 	buildSkyCommandLobbyShopBooths(lobbyModel, initTemplates)
 	buildSkyCommandLobbySquadChambers(lobbyModel)
 
+	-- Dedicated 3D Hangar Showcase Stage (`Workspace.LeoCityCommandLobby.HangarShowcaseStage`)
+	do
+		local oldLeoLobby = Workspace:FindFirstChild("LeoCityCommandLobby")
+		if oldLeoLobby then
+			oldLeoLobby:Destroy()
+		end
+
+		local leoLobbyModel = Instance.new("Model")
+		leoLobbyModel.Name = "LeoCityCommandLobby"
+		leoLobbyModel:SetAttribute("FloorTopY", SKY_LOBBY_FLOOR_TOP_Y)
+		leoLobbyModel.Parent = Workspace
+
+		local stageModel = Instance.new("Model")
+		stageModel.Name = "HangarShowcaseStage"
+		stageModel.Parent = leoLobbyModel
+
+		local bayCenterX = HANGAR_STAGE_BAY_CENTER.X -- 160.0
+		local floorTopY = SKY_LOBBY_FLOOR_TOP_Y -- 320.4
+		local bayCenterZ = HANGAR_STAGE_BAY_CENTER.Z -- 440.0
+		local bayWidth = 128.0 -- X in [96.0, 224.0] (100% clear of CommandLobbyBase pillars!)
+		local bayDepth = 112.0 -- Z in [384.0, 496.0]
+		local bayCeilingY = 358.4
+		local stageWallH = bayCeilingY - floorTopY
+
+		local stageCenterCF = CFrame.new(bayCenterX, HANGAR_STAGE_TURNTABLE_Y, bayCenterZ)
+			* CFrame.Angles(0, math.rad(HANGAR_STAGE_VEHICLE_YAW_DEG), 0)
+
+		leoLobbyModel:SetAttribute("HangarStageCFrame", stageCenterCF)
+		stageModel:SetAttribute("HangarStageCFrame", stageCenterCF)
+		lobbyModel:SetAttribute("HangarStageCFrame", stageCenterCF)
+		Workspace:SetAttribute("HangarStageCFrame", stageCenterCF)
+
+		local charcoalConcrete = Color3.fromRGB(48, 52, 60)
+		local seamDarkSteel = Color3.fromRGB(32, 36, 44)
+		local hangarWallDark = Color3.fromRGB(24, 28, 36)
+		local hangarRibSteel = Color3.fromRGB(36, 42, 52)
+		local hazardGold = Color3.fromRGB(244, 186, 36)
+		local turntableOuterAmber = Color3.fromRGB(198, 122, 58)
+		local turntableInnerAmber = Color3.fromRGB(224, 150, 74)
+		local spotlightCream = Color3.fromRGB(255, 242, 208)
+
+		-- 1) Void-Proof Matte Dark-Charcoal Hangar Concrete Floor + Enclosure Walls & Industrial Ceiling
+		local bayFloor = makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseFloor",
+			Vector3.new(bayWidth, 3.2, bayDepth),
+			CFrame.new(bayCenterX, floorTopY - 1.6, bayCenterZ),
+			charcoalConcrete,
+			Enum.Material.Concrete
+		)
+		bayFloor.CanCollide = true
+		stageModel.PrimaryPart = bayFloor
+		leoLobbyModel.PrimaryPart = bayFloor
+
+		for _, gx in ipairs({ 116.0, 138.0, 160.0, 182.0, 204.0 }) do
+			makeDecorPart(
+				stageModel,
+				"HangarFloorJointZ_" .. tostring(math.round(gx)),
+				Vector3.new(0.32, 0.016, bayDepth - 6.0),
+				CFrame.new(gx, floorTopY + 0.006, bayCenterZ),
+				seamDarkSteel,
+				Enum.Material.Metal
+			)
+		end
+		for _, gz in ipairs({ 404.0, 422.0, 440.0, 458.0, 476.0 }) do
+			makeDecorPart(
+				stageModel,
+				"HangarFloorJointX_" .. tostring(math.round(gz)),
+				Vector3.new(bayWidth - 6.0, 0.016, 0.32),
+				CFrame.new(bayCenterX, floorTopY + 0.006, gz),
+				seamDarkSteel,
+				Enum.Material.Metal
+			)
+		end
+
+		-- Raised concrete service curb apron along the rear wall (matching IMG_1949 & IMG_1950!)
+		makeDecorPart(
+			stageModel,
+			"HangarRearServiceApron",
+			Vector3.new(bayWidth - 4.0, 0.36, 16.0),
+			CFrame.new(bayCenterX, floorTopY + 0.18, 393.5),
+			Color3.fromRGB(64, 70, 80),
+			Enum.Material.Concrete
+		)
+		makeDecorPart(
+			stageModel,
+			"HangarRearApronCurbLip",
+			Vector3.new(bayWidth - 4.0, 0.40, 0.55),
+			CFrame.new(bayCenterX, floorTopY + 0.20, 401.6),
+			Color3.fromRGB(88, 96, 108),
+			Enum.Material.Concrete
+		)
+
+		local stageWallMidY = floorTopY + stageWallH * 0.5
+		makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseWallNorthRear",
+			Vector3.new(bayWidth, stageWallH, 1.8),
+			CFrame.new(bayCenterX, stageWallMidY, 384.9),
+			hangarWallDark,
+			Enum.Material.Slate
+		)
+		makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseWallSouth",
+			Vector3.new(bayWidth, stageWallH, 1.8),
+			CFrame.new(bayCenterX, stageWallMidY, 495.1),
+			hangarWallDark,
+			Enum.Material.Slate
+		)
+		makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseWallWest",
+			Vector3.new(1.8, stageWallH, bayDepth),
+			CFrame.new(bayCenterX - bayWidth * 0.5 + 0.9, stageWallMidY, bayCenterZ),
+			hangarWallDark,
+			Enum.Material.Slate
+		)
+		makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseWallEast",
+			Vector3.new(1.8, stageWallH, bayDepth),
+			CFrame.new(bayCenterX + bayWidth * 0.5 - 0.9, stageWallMidY, bayCenterZ),
+			hangarWallDark,
+			Enum.Material.Slate
+		)
+		makeAnchoredPart(
+			stageModel,
+			"HangarShowcaseCeiling",
+			Vector3.new(bayWidth, 2.0, bayDepth),
+			CFrame.new(bayCenterX, bayCeilingY + 1.0, bayCenterZ),
+			seamDarkSteel,
+			Enum.Material.Metal
+		)
+
+		for pIdx, px in ipairs({ 112.0, 136.0, 160.0, 184.0, 208.0 }) do
+			makeDecorPart(
+				stageModel,
+				"HangarRearPilaster_" .. tostring(pIdx),
+				Vector3.new(2.2, stageWallH, 1.6),
+				CFrame.new(px, stageWallMidY, 386.4),
+				hangarRibSteel,
+				Enum.Material.Metal
+			)
+		end
+		makeDecorPart(
+			stageModel,
+			"HangarRearBlastDoorPanel",
+			Vector3.new(22.0, 18.0, 0.8),
+			CFrame.new(166.5, floorTopY + 9.2, 386.2),
+			Color3.fromRGB(34, 40, 50),
+			Enum.Material.Metal
+		)
+		for sIdx = 1, 5 do
+			makeDecorPart(
+				stageModel,
+				"HangarRearPostHazardStripe_" .. tostring(sIdx),
+				Vector3.new(0.95, 0.75, 0.95),
+				CFrame.new(157.2, floorTopY + 9.5 + sIdx * 1.65, 387.0),
+				if sIdx % 2 == 1 then Color3.fromRGB(198, 52, 44) else Color3.fromRGB(44, 48, 58),
+				Enum.Material.SmoothPlastic
+			)
+		end
+
+		-- 2) Circular Amber-Orange Turntable Pad (24 studs diameter) + Golden-Yellow Hazard Stripes & Corner Chevrons
+		local padFrameCF = CFrame.new(bayCenterX, floorTopY, bayCenterZ) * CFrame.Angles(0, math.rad(-16), 0)
+		local boxSpan = 27.6
+		local halfBox = boxSpan * 0.5
+		local lineW = 0.56
+		local lineY = 0.018
+
+		for _, zSide in ipairs({ -halfBox, halfBox }) do
+			makeDecorPart(
+				stageModel,
+				if zSide < 0 then "TurntableHazardFrameNorth" else "TurntableHazardFrameSouth",
+				Vector3.new(boxSpan + lineW, 0.024, lineW),
+				padFrameCF * CFrame.new(0, lineY, zSide),
+				hazardGold,
+				Enum.Material.SmoothPlastic
+			)
+		end
+		for _, xSide in ipairs({ -halfBox, halfBox }) do
+			makeDecorPart(
+				stageModel,
+				if xSide < 0 then "TurntableHazardFrameWest" else "TurntableHazardFrameEast",
+				Vector3.new(lineW, 0.024, boxSpan + lineW),
+				padFrameCF * CFrame.new(xSide, lineY, 0),
+				hazardGold,
+				Enum.Material.SmoothPlastic
+			)
+		end
+
+		local chevLen = 3.4
+		local chevW = 0.92
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -1, 1 }) do
+				local cTag = string.format("%s%s", if sz < 0 then "N" else "S", if sx < 0 then "W" else "E")
+				local cornerX = sx * (halfBox + 0.16)
+				local cornerZ = sz * (halfBox + 0.16)
+				makeDecorPart(
+					stageModel,
+					"TurntableCornerChevronX_" .. cTag,
+					Vector3.new(chevLen, 0.030, chevW),
+					padFrameCF * CFrame.new(cornerX - sx * (chevLen * 0.5 - chevW * 0.5), lineY + 0.004, cornerZ),
+					hazardGold,
+					Enum.Material.SmoothPlastic
+				)
+				makeDecorPart(
+					stageModel,
+					"TurntableCornerChevronZ_" .. cTag,
+					Vector3.new(chevW, 0.030, chevLen),
+					padFrameCF * CFrame.new(cornerX, lineY + 0.004, cornerZ - sz * (chevLen * 0.5 - chevW * 0.5)),
+					hazardGold,
+					Enum.Material.SmoothPlastic
+				)
+			end
+		end
+
+		for barIdx = 1, 5 do
+			local bz = 2.6 + (barIdx - 1) * 2.35
+			makeDecorPart(
+				stageModel,
+				"TurntableApproachHazardBar_" .. tostring(barIdx),
+				Vector3.new(3.35, 0.028, 1.18),
+				padFrameCF * CFrame.new(-halfBox - 2.15, lineY + 0.003, bz),
+				hazardGold,
+				Enum.Material.SmoothPlastic
+			)
+		end
+
+		local turntableCollar = makeDecorPart(
+			stageModel,
+			"HangarTurntableSteelCollar",
+			Vector3.new(0.05, 24.9, 24.9),
+			CFrame.new(bayCenterX, floorTopY + 0.022, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			seamDarkSteel,
+			Enum.Material.Metal
+		)
+		turntableCollar.Shape = Enum.PartType.Cylinder
+
+		local turntableOuter = makeAnchoredPart(
+			stageModel,
+			"HangarTurntablePadOuter",
+			Vector3.new(0.08, 24.0, 24.0),
+			CFrame.new(bayCenterX, floorTopY + 0.036, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			turntableOuterAmber,
+			Enum.Material.SmoothPlastic
+		)
+		turntableOuter.Shape = Enum.PartType.Cylinder
+		turntableOuter.CanCollide = true
+		turntableOuter.CastShadow = false
+		CollectionService:AddTag(turntableOuter, "ShowroomTurntable")
+
+		local turntableInner = makeDecorPart(
+			stageModel,
+			"HangarTurntablePadInner",
+			Vector3.new(0.09, 16.6, 16.6),
+			CFrame.new(bayCenterX, floorTopY + 0.045, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			turntableInnerAmber,
+			Enum.Material.SmoothPlastic
+		)
+		turntableInner.Shape = Enum.PartType.Cylinder
+
+		-- 3) Dramatic Overhead Volumetric Spotlight Cone (Transparency = 0.86, CanCollide = false) + Warm SpotLight & Key PointLight
+		local spotRigY = floorTopY + 21.6
+		local spotHousing = makeDecorPart(
+			stageModel,
+			"HangarOverheadSpotlightHousing",
+			Vector3.new(1.8, 5.4, 5.4),
+			CFrame.new(bayCenterX, spotRigY, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			seamDarkSteel,
+			Enum.Material.Metal
+		)
+		spotHousing.Shape = Enum.PartType.Cylinder
+
+		local spotLens = makeDecorPart(
+			stageModel,
+			"HangarOverheadSpotlightLens",
+			Vector3.new(0.22, 4.6, 4.6),
+			CFrame.new(bayCenterX, spotRigY - 0.85, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			spotlightCream,
+			Enum.Material.Neon
+		)
+		spotLens.Shape = Enum.PartType.Cylinder
+		spotLens.Transparency = 0.35
+
+		local downSpot = Instance.new("SpotLight")
+		downSpot.Name = "HangarShowroomMainSpotLight"
+		downSpot.Face = Enum.NormalId.Left -- Cylinder -X axis points straight down after +90 deg Z rotation
+		downSpot.Color = Color3.fromRGB(255, 232, 188)
+		downSpot.Brightness = 2.65
+		downSpot.Range = 44
+		downSpot.Angle = 58
+		downSpot.Shadows = true
+		downSpot.Parent = spotHousing
+
+		local coneHeight = spotRigY - floorTopY - 1.0
+		local spotVolumeCone = makeDecorPart(
+			stageModel,
+			"HangarSpotlightVolumeCone",
+			Vector3.new(coneHeight, 6.2, 6.2),
+			CFrame.new(bayCenterX, floorTopY + coneHeight * 0.5 + 0.1, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
+			spotlightCream,
+			Enum.Material.Neon
+		)
+		spotVolumeCone.Shape = Enum.PartType.Cylinder
+		spotVolumeCone.Transparency = 0.86
+		spotVolumeCone.CanCollide = false
+
+		local beamAnchorTop = Instance.new("Attachment")
+		beamAnchorTop.Name = "SpotBeamTopAtt"
+		beamAnchorTop.WorldPosition = Vector3.new(bayCenterX, spotRigY - 0.9, bayCenterZ)
+		beamAnchorTop.Parent = bayFloor
+
+		local beamAnchorBot = Instance.new("Attachment")
+		beamAnchorBot.Name = "SpotBeamBottomAtt"
+		beamAnchorBot.WorldPosition = Vector3.new(bayCenterX, floorTopY + 0.12, bayCenterZ)
+		beamAnchorBot.Parent = bayFloor
+
+		local spotBeam = Instance.new("Beam")
+		spotBeam.Name = "HangarVolumetricSpotlightBeam"
+		spotBeam.Attachment0 = beamAnchorTop
+		spotBeam.Attachment1 = beamAnchorBot
+		spotBeam.Width0 = 4.8
+		spotBeam.Width1 = 19.8
+		spotBeam.FaceCamera = true
+		spotBeam.LightEmission = 0.72
+		spotBeam.LightInfluence = 0.0
+		spotBeam.Color = ColorSequence.new(spotlightCream)
+		spotBeam.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.0, 0.80),
+			NumberSequenceKeypoint.new(0.55, 0.86),
+			NumberSequenceKeypoint.new(1.0, 0.97),
+		})
+		spotBeam.Parent = stageModel
+
+		local keyLightHost = makeDecorPart(
+			stageModel,
+			"HangarFrontKeyLightHost",
+			Vector3.new(0.5, 0.5, 0.5),
+			CFrame.new(bayCenterX + 2.0, floorTopY + 7.2, bayCenterZ + 10.5),
+			spotlightCream,
+			Enum.Material.SmoothPlastic
+		)
+		keyLightHost.Transparency = 1
+
+		local keyPointLight = Instance.new("PointLight")
+		keyPointLight.Name = "HangarShowroomKeyPointLight"
+		keyPointLight.Color = Color3.fromRGB(255, 236, 206)
+		keyPointLight.Brightness = 1.25
+		keyPointLight.Range = 30
+		keyPointLight.Shadows = false
+		keyPointLight.Parent = keyLightHost
+
+		-- 4) Festive Rear Hangar Bokeh Lights (Red, Gold, Emerald, Cyan) + Pine Tree Accent + Hangar Props
+		local bokehFolder = Instance.new("Folder")
+		bokehFolder.Name = "HangarFestiveBokehDecor"
+		bokehFolder.Parent = stageModel
+
+		local BULB_PALETTE = {
+			Color3.fromRGB(255, 68, 68),
+			Color3.fromRGB(255, 204, 52),
+			Color3.fromRGB(54, 236, 108),
+			Color3.fromRGB(62, 192, 255),
+		}
+
+		local STRING_ROWS = {
+			{ Tag = "Upper", StartX = 112.0, EndX = 208.0, BaseY = floorTopY + 15.8, Z = 390.5, Count = 32, Sag = 1.15, BulbDiam = 0.88 },
+			{ Tag = "Lower", StartX = 116.0, EndX = 204.0, BaseY = floorTopY + 11.2, Z = 392.0, Count = 26, Sag = 0.95, BulbDiam = 0.78 },
+		}
+		for rIdx, row in ipairs(STRING_ROWS) do
+			for bIdx = 1, row.Count do
+				local frac = (bIdx - 1) / math.max(1, row.Count - 1)
+				local bx = row.StartX + (row.EndX - row.StartX) * frac
+				local bayPhase = (frac * 4.0) % 1.0
+				local sagOffset = math.sin(bayPhase * math.pi) * row.Sag
+				local by = row.BaseY - sagOffset
+				local bulbCol = BULB_PALETTE[((bIdx + rIdx * 2 - 1) % #BULB_PALETTE) + 1]
+
+				local bulb = makeDecorPart(
+					bokehFolder,
+					string.format("HangarStringBulb_%s_%d", row.Tag, bIdx),
+					Vector3.new(row.BulbDiam, row.BulbDiam, row.BulbDiam),
+					CFrame.new(bx, by, row.Z),
+					bulbCol,
+					Enum.Material.Neon
+				)
+				bulb.Shape = Enum.PartType.Ball
+				bulb.Transparency = 0.08
+			end
+		end
+
+		local treeBasePos = Vector3.new(149.2, floorTopY + 0.36, 406.5)
+		local pineModel = Instance.new("Model")
+		pineModel.Name = "HangarFestivePineTree"
+		pineModel.Parent = bokehFolder
+
+		local trunkPart = makeDecorPart(
+			pineModel,
+			"PineTrunk",
+			Vector3.new(2.2, 1.35, 1.35),
+			CFrame.new(treeBasePos + Vector3.new(0, 1.1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(102, 68, 42),
+			Enum.Material.Wood
+		)
+		trunkPart.Shape = Enum.PartType.Cylinder
+		pineModel.PrimaryPart = trunkPart
+
+		local pineDeepGreen = Color3.fromRGB(34, 146, 58)
+		local pineBrightGreen = Color3.fromRGB(48, 174, 72)
+		local TREE_TIERS = {
+			{ Y = 2.6, Radius = 3.5, Height = 1.9, Col = pineDeepGreen },
+			{ Y = 4.2, Radius = 2.9, Height = 1.8, Col = pineBrightGreen },
+			{ Y = 5.7, Radius = 2.3, Height = 1.7, Col = pineDeepGreen },
+			{ Y = 7.1, Radius = 1.7, Height = 1.5, Col = pineBrightGreen },
+			{ Y = 8.3, Radius = 1.05, Height = 1.3, Col = pineDeepGreen },
+		}
+		for tIdx, tier in ipairs(TREE_TIERS) do
+			local bough = makeDecorPart(
+				pineModel,
+				"PineBoughTier_" .. tostring(tIdx),
+				Vector3.new(tier.Height, tier.Radius * 2.0, tier.Radius * 2.0),
+				CFrame.new(treeBasePos + Vector3.new(0, tier.Y, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				tier.Col,
+				Enum.Material.Grass
+			)
+			bough.Shape = Enum.PartType.Cylinder
+
+			local numOrnaments = math.max(3, 7 - tIdx)
+			for oIdx = 1, numOrnaments do
+				local ang = ((oIdx - 1) / numOrnaments) * math.pi * 2 + tIdx * 0.65
+				local ox = math.cos(ang) * (tier.Radius * 0.96)
+				local oz = math.sin(ang) * (tier.Radius * 0.96)
+				local ornCol = BULB_PALETTE[((tIdx + oIdx - 1) % #BULB_PALETTE) + 1]
+				local orn = makeDecorPart(
+					pineModel,
+					string.format("PineOrnamentBulb_%d_%d", tIdx, oIdx),
+					Vector3.new(0.46, 0.46, 0.46),
+					CFrame.new(treeBasePos + Vector3.new(ox, tier.Y - 0.15, oz)),
+					ornCol,
+					Enum.Material.Neon
+				)
+				orn.Shape = Enum.PartType.Ball
+			end
+		end
+
+		local starTopper = makeDecorPart(
+			pineModel,
+			"PineGoldenStarTopper",
+			Vector3.new(1.15, 1.15, 1.15),
+			CFrame.new(treeBasePos + Vector3.new(0, 9.55, 0)),
+			Color3.fromRGB(255, 218, 68),
+			Enum.Material.Neon
+		)
+		starTopper.Shape = Enum.PartType.Ball
+
+		local treeGlow = Instance.new("PointLight")
+		treeGlow.Name = "PineTreeWarmGlow"
+		treeGlow.Color = Color3.fromRGB(145, 245, 165)
+		treeGlow.Brightness = 1.15
+		treeGlow.Range = 16
+		treeGlow.Shadows = false
+		treeGlow.Parent = starTopper
+
+		for gIdx, gSpec in ipairs({
+			{ Offset = Vector3.new(-2.4, 0.55, 1.8), Size = Vector3.new(1.2, 1.1, 1.2), Col = Color3.fromRGB(224, 54, 54) },
+			{ Offset = Vector3.new(2.2, 0.48, 1.9), Size = Vector3.new(1.05, 0.96, 1.05), Col = Color3.fromRGB(52, 168, 238) },
+			{ Offset = Vector3.new(-0.4, 0.42, 2.7), Size = Vector3.new(0.95, 0.84, 0.95), Col = Color3.fromRGB(242, 188, 44) },
+		}) do
+			makeDecorPart(
+				pineModel,
+				"PineBaseGiftBox_" .. tostring(gIdx),
+				gSpec.Size,
+				CFrame.new(treeBasePos + gSpec.Offset) * CFrame.Angles(0, math.rad(gIdx * 22), 0),
+				gSpec.Col,
+				Enum.Material.SmoothPlastic
+			)
+		end
+
+		local conePos = Vector3.new(bayCenterX - 18.2, floorTopY, bayCenterZ + 4.4)
+		makeDecorPart(
+			bokehFolder,
+			"HangarSafetyConeBase",
+			Vector3.new(1.85, 0.18, 1.85),
+			CFrame.new(conePos + Vector3.new(0, 0.09, 0)),
+			Color3.fromRGB(238, 92, 34),
+			Enum.Material.SmoothPlastic
+		)
+		makeDecorPart(
+			bokehFolder,
+			"HangarSafetyConeLower",
+			Vector3.new(1.15, 1.32, 1.32),
+			CFrame.new(conePos + Vector3.new(0, 0.72, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(238, 92, 34),
+			Enum.Material.SmoothPlastic
+		).Shape = Enum.PartType.Cylinder
+		makeDecorPart(
+			bokehFolder,
+			"HangarSafetyConeReflectiveBand",
+			Vector3.new(0.52, 1.02, 1.02),
+			CFrame.new(conePos + Vector3.new(0, 1.48, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(242, 244, 248),
+			Enum.Material.SmoothPlastic
+		).Shape = Enum.PartType.Cylinder
+		makeDecorPart(
+			bokehFolder,
+			"HangarSafetyConeTip",
+			Vector3.new(0.75, 0.74, 0.74),
+			CFrame.new(conePos + Vector3.new(0, 2.02, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(238, 92, 34),
+			Enum.Material.SmoothPlastic
+		).Shape = Enum.PartType.Cylinder
+
+		for tStackIdx, tCoord in ipairs({
+			Vector3.new(138.5, floorTopY, 412.5),
+			Vector3.new(141.6, floorTopY, 413.8),
+		}) do
+			for layer = 1, (if tStackIdx == 1 then 3 else 2) do
+				local tire = makeDecorPart(
+					bokehFolder,
+					string.format("HangarBgTire_%d_%d", tStackIdx, layer),
+					Vector3.new(0.92, 2.55, 2.55),
+					CFrame.new(tCoord + Vector3.new(0, (layer - 0.5) * 0.92, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(30, 34, 40),
+					Enum.Material.SmoothPlastic
+				)
+				tire.Shape = Enum.PartType.Cylinder
+			end
+		end
+	end
+
 	if not initTemplates then
 		local conn: RBXScriptConnection? = nil
 		conn = ReplicatedStorage.ChildAdded:Connect(function(ch: Instance)
@@ -7397,6 +8315,10 @@ local function buildCityDeployRaycastParams(sheltersFolder: Instance?): RaycastP
 	if lobbyBase then
 		table.insert(excludes, lobbyBase)
 	end
+	local leoCommandLobby = Workspace:FindFirstChild("LeoCityCommandLobby")
+	if leoCommandLobby then
+		table.insert(excludes, leoCommandLobby)
+	end
 	for _, folderName in ipairs({
 		"Vehicles",
 		"PlayerVehicles",
@@ -8033,6 +8955,7 @@ ReturnToCommandLobbyRemote.OnServerEvent:Connect(function(player: Player)
 	unseatPlayerCleanly(player)
 
 	player:SetAttribute("InCommandLobby", true)
+	player:SetAttribute("HangarWalkMode", false)
 	resetPlayerSquadBoothAttributes(player)
 
 	local char = player.Character
@@ -8079,6 +9002,21 @@ local function setupPlayer(player: Player)
 	player:SetAttribute("RebirthMultiplier", 1)
 	player:SetAttribute("ShredderCooldownRemaining", 0)
 	player:SetAttribute("InCommandLobby", true)
+	if player:GetAttribute("HangarWalkMode") == nil then
+		player:SetAttribute("HangarWalkMode", false)
+	end
+	if player:GetAttribute("DailyRewardDay") == nil then
+		player:SetAttribute("DailyRewardDay", 1)
+	end
+	if player:GetAttribute("DailyRewardClaimedSession") == nil then
+		player:SetAttribute("DailyRewardClaimedSession", false)
+	end
+	if player:GetAttribute("FreeGiftClaimed") == nil then
+		player:SetAttribute("FreeGiftClaimed", false)
+	end
+	if player:GetAttribute("OwnedSupplyBoxes") == nil then
+		player:SetAttribute("OwnedSupplyBoxes", 0)
+	end
 	player:SetAttribute("InSquadBoothId", 0)
 	player:SetAttribute("SquadBoothState", "")
 	player:SetAttribute("SquadBoothIsLeader", false)
@@ -8118,11 +9056,18 @@ local function setupPlayer(player: Player)
 					player:SetAttribute("InCommandLobby", true)
 				end
 				unseatPlayerCleanly(player)
-				local outsideSkyHangar = (hrp.Position.Y < 318.0)
-					or (hrp.Position.Y > 355.5)
-					or (math.abs(hrp.Position.X) > 91.8)
-					or (hrp.Position.Z < 367.5)
-					or (hrp.Position.Z > 512.0)
+				local inMainSkyConcourse = (hrp.Position.Y >= 318.0)
+					and (hrp.Position.Y <= 355.5)
+					and (math.abs(hrp.Position.X) <= 91.8)
+					and (hrp.Position.Z >= 367.5)
+					and (hrp.Position.Z <= 512.0)
+				local inHangarShowcaseBay = (hrp.Position.Y >= 318.0)
+					and (hrp.Position.Y <= 358.5)
+					and (hrp.Position.X >= 96.0)
+					and (hrp.Position.X <= 224.0)
+					and (hrp.Position.Z >= 384.0)
+					and (hrp.Position.Z <= 496.0)
+				local outsideSkyHangar = (not inMainSkyConcourse) and (not inHangarShowcaseBay)
 				if forcePivot or outsideSkyHangar then
 					local lobbyCF = resolveLobbyOnFootSpawnCFrame(player, character)
 					character:PivotTo(lobbyCF)

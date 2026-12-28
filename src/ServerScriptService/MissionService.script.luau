@@ -1769,6 +1769,29 @@ local function getPlayerLivePosition(player: Player): Vector3?
 	return nil
 end
 
+local function isPlayerInTutorialPause(plr: Player?): boolean
+	return plr ~= nil and plr:GetAttribute("TutorialPauseActive") == true
+end
+
+local function isAnyNearbyPlayerInTutorialPause(worldPos: Vector3, radius: number): boolean
+	local rSq = radius * radius
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Parent == Players
+			and isPlayerInTutorialPause(plr)
+			and plr:GetAttribute("InCommandLobby") ~= true
+		then
+			local pPos = getPlayerLivePosition(plr)
+			if pPos then
+				local d = pPos - worldPos
+				if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= rSq then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
 do
 	local lastRespawnAt: { [Player]: number } = {}
 	local respawnWatchConns: { [Player]: RBXScriptConnection } = {}
@@ -1801,6 +1824,9 @@ do
 
 	isPlayerDeadOrInSafeZone = function(player: Player?): boolean
 		if not player or not player.Parent then
+			return true
+		end
+		if isPlayerInTutorialPause(player) then
 			return true
 		end
 		local char = player.Character
@@ -7130,7 +7156,7 @@ applyAlienAttackDamageToPlayer = function(
 	if not player or not player.Parent then
 		return
 	end
-	if isPlayerDeadOrInSafeZone(player) then
+	if isPlayerInTutorialPause(player) or isPlayerDeadOrInSafeZone(player) then
 		return
 	end
 	if (os.clock() < (playerEvacLockUntil[player.UserId] or 0)) then
@@ -7263,7 +7289,7 @@ local function chipPlayerCityIntegrity(ownerUserId: number, amount: number)
 	if not state or not plr or not plr.Parent then
 		return
 	end
-	if plr:GetAttribute("InsideAlienSpaceship") == true then
+	if plr:GetAttribute("InsideAlienSpaceship") == true or isPlayerInTutorialPause(plr) then
 		return
 	end
 	if state.step ~= 1 and state.step ~= 2 then
@@ -7271,7 +7297,11 @@ local function chipPlayerCityIntegrity(ownerUserId: number, amount: number)
 	end
 	for uid, st in pairs(playerStates) do
 		local mate = Players:GetPlayerByUserId(uid)
-		if mate and mate.Parent == Players and st.missionNumber == state.missionNumber and mate:GetAttribute("InsideAlienSpaceship") == true then
+		if mate
+			and mate.Parent == Players
+			and st.missionNumber == state.missionNumber
+			and (mate:GetAttribute("InsideAlienSpaceship") == true or isPlayerInTutorialPause(mate))
+		then
 			return
 		end
 	end
@@ -8150,7 +8180,7 @@ local function spawnSpiderWebSlowPulseRing(impactGround: Vector3, ownerEntry: Ac
 	local hitRadius = maxWebDiam * 0.5
 	local pounceDmg = computeAlienAttackDamage(ownerEntry.archetypeId, ownerEntry.waveNum, ownerEntry.isBoss)
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Parent == Players and plr:GetAttribute("IsEvadeDodging") ~= true then
+		if plr.Parent == Players and not isPlayerInTutorialPause(plr) and plr:GetAttribute("IsEvadeDodging") ~= true then
 			local pPos = getPlayerLivePosition(plr)
 			if pPos and not select(1, isPointInsideSafeShelter(pPos, 0)) and plr:GetAttribute("InsideSafeShelter") ~= true then
 				local flatDist = Vector3.new(pPos.X - impactGround.X, 0, pPos.Z - impactGround.Z).Magnitude
@@ -8467,6 +8497,9 @@ local function triggerBossSeismicRepulsorCounterattack(
 	chassis: BasePart?,
 	_now: number
 )
+	if isPlayerInTutorialPause(ramPlayer) then
+		return
+	end
 	local bossOrigin = Vector3.new(bossEntry.livePos.X, bossEntry.cachedGroundY, bossEntry.livePos.Z)
 	local awayDir = -bossEntry.facingDir
 	if chassis and chassis.Parent then
@@ -9358,6 +9391,8 @@ local function applyDamageToAlien(
 	end
 end
 
+local computePlayerWeaponOverclockBonusRatio: (player: Player) -> number
+
 do
 local ENERGY_WEAPON_IDS: { [string]: boolean } = {
 	DualShockPistols = true,
@@ -9373,7 +9408,7 @@ local ENERGY_WEAPON_IDS: { [string]: boolean } = {
 	OmegaDisruptor = true,
 }
 
-local function computePlayerWeaponOverclockBonusRatio(player: Player): number
+computePlayerWeaponOverclockBonusRatio = function(player: Player): number
 	local overclockLvl = math.max(1, math.floor(tonumber(player:GetAttribute("Upgrade_WeaponOverclock")) or 1))
 	local legacyLvl = math.max(1, math.floor(tonumber(player:GetAttribute("WeaponOverclockLevel")) or 1))
 	if overclockLvl ~= legacyLvl and player:GetAttribute("Upgrade_WeaponOverclock") ~= nil then
@@ -14692,7 +14727,7 @@ end)
 	local lastWaveVehicleBeamSparkAt: { [number]: number } = {}
 
 	local function isPlayerEligibleOnFootForUFOAbduction(player: Player): (boolean, Humanoid?, BasePart?)
-		if not player or player.Parent ~= Players then
+		if not player or player.Parent ~= Players or isPlayerInTutorialPause(player) then
 			return false, nil, nil
 		end
 		if player:GetAttribute("InCommandLobby") == true
@@ -14913,6 +14948,9 @@ end)
 		saucerEntry: ActiveAlienEntity,
 		now: number
 	)
+		if isPlayerInTutorialPause(player) then
+			return
+		end
 		local uid = player.UserId
 		nextUFOAbductionAllowedAt[uid] = now + UFO_ABDUCTION_COOLDOWN_SEC
 		ufoBeamDwellByUser[uid] = nil
@@ -15063,6 +15101,7 @@ end)
 				and saucer.model:GetAttribute("Destroyed") ~= true
 			local plrAlive = plr ~= nil
 				and plr.Parent == Players
+				and not isPlayerInTutorialPause(plr)
 				and ab.humanoid.Parent ~= nil
 				and ab.humanoid.Health > 0
 				and ab.hrp.Parent ~= nil
@@ -15137,6 +15176,10 @@ end)
 
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local uid = plr.UserId
+			if isPlayerInTutorialPause(plr) then
+				ufoBeamDwellByUser[uid] = nil
+				continue
+			end
 			if activeUFOAbductions[uid] ~= nil or plr:GetAttribute("BeingAbductedByUFO") == true then
 				ufoBeamDwellByUser[uid] = nil
 				continue
@@ -15706,6 +15749,80 @@ RunService.Heartbeat:Connect(function(dt: number)
 			cleanupAlienEntityTracks(entry)
 			activeAliens[i] = activeAliens[#activeAliens]
 			activeAliens[#activeAliens] = nil
+			continue
+		end
+
+		-- Cloud v15 Bullet-Time Tutorial Freeze: freeze locomotion & attack timers of wave aliens & bosses within 110 studs of any paused player!
+		if isAnyNearbyPlayerInTutorialPause(entry.root.Position, 110.0) then
+			if entry.lastDamagedAt > 0 then
+				entry.lastDamagedAt += dt
+			end
+			if entry.overheatExposedUntil > now then
+				entry.overheatExposedUntil += dt
+			end
+			if entry.attackStateEndsAt > now then
+				entry.attackStateEndsAt += dt
+			end
+			if entry.windupKind ~= "" then
+				entry.windupStartedAt += dt
+				entry.windupEndsAt += dt
+			end
+			if entry.comboSlashPendingAt > 0 then
+				entry.comboSlashPendingAt += dt
+			end
+			if entry.nextAttackAt > 0 then
+				entry.nextAttackAt += dt
+			end
+			if entry.nextBuildingAttackAt > 0 then
+				entry.nextBuildingAttackAt += dt
+			end
+			if entry.nextSlamAt > 0 then
+				entry.nextSlamAt += dt
+			end
+			if entry.nextMissileVolleyAt > 0 then
+				entry.nextMissileVolleyAt += dt
+			end
+			if entry.nextMegaBeamAt > 0 then
+				entry.nextMegaBeamAt += dt
+			end
+			if entry.nextPounceAt > 0 then
+				entry.nextPounceAt += dt
+			end
+			if entry.slowUntil > now then
+				entry.slowUntil += dt
+			end
+			if entry.flashUntil > now then
+				entry.flashUntil += dt
+			end
+
+			entry.smoothedMoveVel = Vector3.zero
+			if entry.isHumanoidRig and entry.humanoid and entry.humanoid.Parent then
+				entry.humanoid.WalkSpeed = 0
+				entry.humanoid:Move(Vector3.zero, false)
+				entry.nextMoveToAt = 0
+				entry.root.AssemblyLinearVelocity = Vector3.zero
+				for _, trk in ipairs({
+					entry.walkTrack,
+					entry.chaseTrack,
+					entry.slashTrack,
+					entry.attackTrack,
+					entry.spitTrack,
+					entry.leapComboTrack,
+					entry.roarTrack,
+				}) do
+					if trk and trk.IsPlaying and trk.Speed ~= 0 then
+						pcall(function()
+							trk:AdjustSpeed(0)
+						end)
+					end
+				end
+			else
+				if entry.linearVelocity and entry.linearVelocity.Parent then
+					entry.linearVelocity.VectorVelocity = Vector3.zero
+				end
+				entry.root.AssemblyLinearVelocity = Vector3.zero
+				publishNonHumanoidKinematics(entry, Vector3.zero, entry.lastPublishedYaw, entry.lastPublishedHoverY, now)
+			end
 			continue
 		end
 
@@ -16338,7 +16455,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						local followOwner = entry.ownerUserId
 						local followWave = entry.waveNum
 						task.delay(0.42, function()
-							if not entry.dead and entry.root.Parent then
+							if not entry.dead and entry.root.Parent and not isAnyNearbyPlayerInTutorialPause(entry.root.Position, 110.0) then
 								launchAlienShockwaveRing(
 									Vector3.new(entry.root.Position.X, entry.cachedGroundY, entry.root.Position.Z),
 									followOwner,
@@ -17382,6 +17499,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- 2. Alien Plasma Bolts (Saucer Bolts & Parabolic Gravity AcidSpitter Orbs; blocked cleanly by Blue Safe Shelter Domes!)
 	for i = #activePlasmaBolts, 1, -1 do
 		local b = activePlasmaBolts[i]
+		if not b.part.Parent then
+			activePlasmaBolts[i] = activePlasmaBolts[#activePlasmaBolts]
+			activePlasmaBolts[#activePlasmaBolts] = nil
+			continue
+		end
+		if isAnyNearbyPlayerInTutorialPause(b.pos, 110.0) then
+			continue
+		end
 		b.elapsed += dt
 		if b.gravity ~= 0 then
 			b.vel = Vector3.new(b.vel.X, b.vel.Y + b.gravity * dt, b.vel.Z)
@@ -17456,6 +17581,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- 3. Expanding Goliath & Boss Ground-Slam Shockwave Rings (dodged cleanly by jumping > groundY + 4.3, IsEvadeDodging, or > 26 studs!)
 	for i = #activeShockwaveRings, 1, -1 do
 		local sw = activeShockwaveRings[i]
+		if isAnyNearbyPlayerInTutorialPause(sw.origin, 110.0) then
+			continue
+		end
 		sw.elapsed += dt
 		local alpha = math.clamp(sw.elapsed / sw.duration, 0, 1)
 		local ringR = 3.0 + alpha * (sw.maxRadius - 3.0)
@@ -17479,6 +17607,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if not sw.hitUserIds[snap.userId]
 				and not snap.inSpaceship
 				and not snap.isEvadeDodging
+				and not isPlayerInTutorialPause(plr)
 			then
 				local char = plr.Character
 				local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
@@ -17540,15 +17669,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- 3B. Sizzling Acid Pools from Venom Spitter 3-Orb Mortar Fan
 	for i = #activeAcidPools, 1, -1 do
 		local pool = activeAcidPools[i]
+		if not pool.part.Parent then
+			activeAcidPools[i] = activeAcidPools[#activeAcidPools]
+			activeAcidPools[#activeAcidPools] = nil
+			continue
+		end
+		if isAnyNearbyPlayerInTutorialPause(pool.pos, 110.0) then
+			continue
+		end
 		pool.elapsed += dt
-		if pool.elapsed >= pool.duration or not pool.part.Parent then
+		if pool.elapsed >= pool.duration then
 			activeAcidPools[i] = activeAcidPools[#activeAcidPools]
 			activeAcidPools[#activeAcidPools] = nil
 			continue
 		end
 		for pIdx = 1, framePlayerCount do
 			local snap = framePlayerSnapshots[pIdx]
-			if not snap.isEvadeDodging and not snap.isDeadOrSafe and snap.livePos ~= nil then
+			if not snap.isEvadeDodging and not snap.isDeadOrSafe and not isPlayerInTutorialPause(snap.player) and snap.livePos ~= nil then
 				local readyAt = pool.nextTickByUser[snap.userId] or 0
 				if now >= readyAt then
 					local pPos = snap.livePos
@@ -17565,10 +17702,25 @@ RunService.Heartbeat:Connect(function(dt: number)
 	-- 3C. Sweeping Ground Plasma Lasers (Saucer/Gunship 1.4s sweep) & Boss Phase 3 Chest Mega-Beams (1.8s sweep)
 	for i = #activeSweepingLasers, 1, -1 do
 		local ls = activeSweepingLasers[i]
-		ls.elapsed += dt
 		local owner = ls.ownerEntry
 		local ownerAlive = owner ~= nil and not owner.dead and owner.model.Parent ~= nil and owner.root.Parent ~= nil
-		if ls.elapsed >= ls.duration or not ownerAlive or not ls.beamPart.Parent then
+		if not ownerAlive or not ls.beamPart.Parent then
+			if ls.beamPart.Parent then
+				ls.beamPart:Destroy()
+			end
+			if ls.scorchDisc.Parent then
+				ls.scorchDisc:Destroy()
+			end
+			activeSweepingLasers[i] = activeSweepingLasers[#activeSweepingLasers]
+			activeSweepingLasers[#activeSweepingLasers] = nil
+			continue
+		end
+		local ownerPos = (owner :: ActiveAlienEntity).root.Position
+		if isAnyNearbyPlayerInTutorialPause(ownerPos, 110.0) or isAnyNearbyPlayerInTutorialPause(ls.startGroundPos, 110.0) then
+			continue
+		end
+		ls.elapsed += dt
+		if ls.elapsed >= ls.duration then
 			if ls.beamPart.Parent then
 				ls.beamPart:Destroy()
 			end
@@ -18897,7 +19049,20 @@ task.spawn(function()
 
 			while serverEventTimeLeft > 0 do
 				task.wait(1.0)
-				serverEventTimeLeft = math.max(0, serverEventTimeLeft - 1.0)
+				local allOnlinePaused = false
+				local onlinePlrs = Players:GetPlayers()
+				if #onlinePlrs > 0 then
+					allOnlinePaused = true
+					for _, p in ipairs(onlinePlrs) do
+						if not isPlayerInTutorialPause(p) then
+							allOnlinePaused = false
+							break
+						end
+					end
+				end
+				if not allOnlinePaused then
+					serverEventTimeLeft = math.max(0, serverEventTimeLeft - 1.0)
+				end
 				publishServerEventAttributes()
 			end
 
@@ -20660,6 +20825,13 @@ task.spawn(function()
 						continue
 					end
 				elseif state.step == 3 and not state.bankingLock and plr:GetAttribute("InsideAlienSpaceship") ~= true then
+					if isPlayerInTutorialPause(plr) then
+						if state.step3EnteredAt > 0 then
+							state.step3EnteredAt += 0.15
+						end
+						publishPlayerMissionAttributes(plr, state, false, nil)
+						continue
+					end
 					-- Wave 1 instant completion if player equips an upgraded weapon or Tier 2+ car!
 					if state.missionNumber == 1 then
 						local eqWeapon = tostring(plr:GetAttribute("EquippedWeapon") or "StarterBlaster")

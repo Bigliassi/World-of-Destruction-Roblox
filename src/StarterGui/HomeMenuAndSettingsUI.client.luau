@@ -130,25 +130,27 @@ uiScale.Scale = 1.0
 uiScale.Parent = screenGui
 
 --------------------------------------------------------------------------------
--- High-Contrast Matte Obsidian & Warm Tactical Amber-Gold Palette (100% Pure ASCII)
+-- Playful Rounded Slate-Blue & Warm Golden Palette (Matches Hangar Hub, 100% Pure ASCII)
 --------------------------------------------------------------------------------
-local COL_BACKDROP = Color3.fromRGB(5, 7, 11)
-local COL_COMMAND_GLASS = Color3.fromRGB(11, 14, 20) -- #0B0E14 Matte Obsidian
-local COL_SLATE_PANEL = Color3.fromRGB(16, 21, 30)
-local COL_SLATE_PILL = Color3.fromRGB(22, 28, 39)
-local COL_SLATE_PILL_HOVER = Color3.fromRGB(32, 41, 56)
-local COL_STEEL_BORDER = Color3.fromRGB(42, 52, 70) -- #2A3446 Thin Architectural Border
-local COL_STEEL_BRIGHT = Color3.fromRGB(71, 85, 105)
+local COL_BACKDROP = Color3.fromRGB(8, 12, 20)
+local COL_COMMAND_GLASS = Color3.fromRGB(53, 70, 94) -- #35465E Rounded Slate-Blue Modal
+local COL_SLATE_PANEL = Color3.fromRGB(42, 56, 76) -- #2A384C Header & Section Surface
+local COL_SLATE_PILL = Color3.fromRGB(34, 46, 64) -- #222E40 Tactile Button Surface
+local COL_SLATE_PILL_HOVER = Color3.fromRGB(62, 81, 108) -- #3E516C Hover
+local COL_DARK_OUTLINE = Color3.fromRGB(24, 34, 48) -- #182230 Crisp Outer Modal Rim
+local COL_STEEL_BORDER = Color3.fromRGB(71, 90, 116) -- #475A74 Clean Section Border
+local COL_STEEL_BRIGHT = Color3.fromRGB(100, 116, 139)
 local COL_TEXT_MAIN = Color3.fromRGB(248, 250, 252) -- #F8FAFC Pure White
-local COL_TEXT_MUTED = Color3.fromRGB(148, 163, 184) -- #94A3B8 Muted Silver
-local COL_ACCENT_AMBER = Color3.fromRGB(245, 158, 11) -- #F59E0B Warm Tactical Amber-Gold
-local COL_ACCENT_AMBER_HOVER = Color3.fromRGB(251, 191, 36)
-local COL_ACCENT_CYAN = COL_ACCENT_AMBER
-local COL_ACCENT_CYAN_HOVER = COL_ACCENT_AMBER_HOVER
+local COL_TEXT_GOLD = Color3.fromRGB(253, 224, 71) -- #FDE047 Playful Golden Header Text
+local COL_TEXT_MUTED = Color3.fromRGB(203, 213, 225) -- #CBD5E1 Crisp Light Slate
+local COL_ACCENT_AMBER = Color3.fromRGB(246, 185, 59) -- #F6B93B Warm Golden Active CTA
+local COL_ACCENT_AMBER_HOVER = Color3.fromRGB(253, 224, 71) -- #FDE047
+local COL_ACCENT_CYAN = Color3.fromRGB(56, 189, 248) -- #38BDF8 Sky-Blue Slider Accent
+local COL_ACCENT_CYAN_HOVER = Color3.fromRGB(125, 211, 252)
 local COL_ACCENT_EMERALD = COL_ACCENT_AMBER
 local COL_ACCENT_EMERALD_HOVER = COL_ACCENT_AMBER_HOVER
-local COL_CLOSE_CRIMSON = Color3.fromRGB(30, 38, 52)
-local COL_CLOSE_CRIMSON_HOVER = Color3.fromRGB(48, 58, 76)
+local COL_CLOSE_RED = Color3.fromRGB(242, 95, 95) -- #F25F5F Overlapping Red Square X
+local COL_CLOSE_RED_HOVER = Color3.fromRGB(248, 113, 113) -- #F87171
 
 local SETTINGS_MODAL_W = 920
 local SETTINGS_MODAL_H = 636
@@ -226,6 +228,69 @@ local function bindCamera()
 	end
 end
 Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCamera)
+
+local function addTextOutline(lbl: TextLabel, thickness: number?): UIStroke
+	local st = Instance.new("UIStroke")
+	st.Color = COL_DARK_OUTLINE
+	st.Thickness = thickness or 1.8
+	st.Transparency = 0.08
+	st.Parent = lbl
+	return st
+end
+
+local function makeOverlappingRedCloseButton(name: string, zBase: number, parent: Instance, onClick: () -> ()): TextButton
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Size = UDim2.fromOffset(52, 52)
+	btn.Position = UDim2.new(1, 10, 0, -10)
+	btn.AnchorPoint = Vector2.new(1, 0)
+	btn.BackgroundColor3 = COL_CLOSE_RED
+	btn.BorderSizePixel = 0
+	btn.AutoButtonColor = false
+	btn.Text = ""
+	btn.Active = true
+	btn.Selectable = true
+	btn.ZIndex = zBase
+	btn.Parent = parent
+	addCorner(btn, 13)
+	addStroke(btn, COL_DARK_OUTLINE, 2.6, 0.0)
+
+	local topGloss = Instance.new("Frame")
+	topGloss.Name = "TopGloss"
+	topGloss.Size = UDim2.new(1, -8, 0, 14)
+	topGloss.Position = UDim2.fromOffset(4, 3)
+	topGloss.BackgroundColor3 = Color3.fromRGB(254, 202, 202)
+	topGloss.BackgroundTransparency = 0.65
+	topGloss.BorderSizePixel = 0
+	topGloss.Active = false
+	topGloss.ZIndex = zBase + 1
+	topGloss.Parent = btn
+	addCorner(topGloss, 8)
+
+	for idx, rot in ipairs({ 45, -45 }) do
+		local bar = Instance.new("Frame")
+		bar.Name = "XBar_" .. tostring(idx)
+		bar.Size = UDim2.fromOffset(26, 6)
+		bar.Position = UDim2.fromScale(0.5, 0.5)
+		bar.AnchorPoint = Vector2.new(0.5, 0.5)
+		bar.Rotation = rot
+		bar.BackgroundColor3 = Color3.new(1, 1, 1)
+		bar.BorderSizePixel = 0
+		bar.Active = false
+		bar.ZIndex = zBase + 2
+		bar.Parent = btn
+		addCorner(bar, 3)
+	end
+
+	btn.MouseEnter:Connect(function()
+		btn.BackgroundColor3 = COL_CLOSE_RED_HOVER
+	end)
+	btn.MouseLeave:Connect(function()
+		btn.BackgroundColor3 = COL_CLOSE_RED
+	end)
+	btn.Activated:Connect(onClick)
+	return btn
+end
 
 local function makeLargePillButton(params: {
 	name: string,
@@ -468,48 +533,49 @@ localPlayer:GetAttributeChangedSignal("WODIntroCamActive"):Connect(syncSkipCutsc
 syncSkipCutsceneBtnVisibility()
 
 --------------------------------------------------------------------------------
--- 1C. BOTTOM-CENTER 3D COMMAND LOBBY & 4-PLAYER SQUAD BOOTH READY BAR
+-- 1C. BOTTOM-CENTER 3D WALKABLE SQUAD POD BAR (Visible ONLY when InCommandLobby & HangarWalkMode == true!)
 --------------------------------------------------------------------------------
 lobbySquadBar = Instance.new("Frame")
 lobbySquadBar.Name = "CommandLobbySquadBar"
-lobbySquadBar.Size = UDim2.fromOffset(776, 68)
-lobbySquadBar.Position = UDim2.new(0.5, 0, 1, -22)
+lobbySquadBar.Size = UDim2.fromOffset(680, 64)
+lobbySquadBar.Position = UDim2.new(0.5, 0, 1, -18)
 lobbySquadBar.AnchorPoint = Vector2.new(0.5, 1)
 lobbySquadBar.BackgroundColor3 = COL_COMMAND_GLASS
-lobbySquadBar.BackgroundTransparency = 0.08
+lobbySquadBar.BackgroundTransparency = 0.04
 lobbySquadBar.BorderSizePixel = 0
 lobbySquadBar.Visible = false
 lobbySquadBar.ZIndex = 14
 lobbySquadBar.Parent = screenGui
-addCorner(lobbySquadBar, 12)
-local lobbyBarStroke = addStroke(lobbySquadBar, COL_ACCENT_EMERALD, 1.8, 0.14)
+addCorner(lobbySquadBar, 16)
+local lobbyBarStroke = addStroke(lobbySquadBar, COL_DARK_OUTLINE, 2.5, 0.0)
 
 local lobbyStatusLabel = Instance.new("TextLabel")
 lobbyStatusLabel.Name = "LobbySquadStatusLabel"
-lobbyStatusLabel.Size = UDim2.new(1, -238, 1, -8)
+lobbyStatusLabel.Size = UDim2.new(1, -226, 1, -8)
 lobbyStatusLabel.Position = UDim2.fromOffset(18, 4)
 lobbyStatusLabel.BackgroundTransparency = 1
 lobbyStatusLabel.Font = Enum.Font.GothamBlack
-lobbyStatusLabel.Text = "STEP IN A GREEN SQUAD RING (1-4 PLAYERS) OR SHOP RINGS!"
-lobbyStatusLabel.TextSize = 18
+lobbyStatusLabel.Text = "STEP IN A 4-PLAYER SQUAD POD TO TEAM UP!"
+lobbyStatusLabel.TextSize = 16
 lobbyStatusLabel.TextColor3 = COL_TEXT_MAIN
 lobbyStatusLabel.TextWrapped = true
 lobbyStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 lobbyStatusLabel.ZIndex = 15
 lobbyStatusLabel.Parent = lobbySquadBar
+addTextOutline(lobbyStatusLabel, 1.5)
 
 local lobbyDeployNowBtn, lobbyDeployNowLbl = makeLargePillButton({
 	name = "SquadDeployNowBtn",
-	label = "QUICK PLAY >>",
-	size = UDim2.fromOffset(202, 50),
+	label = "PLAY NOW",
+	size = UDim2.fromOffset(188, 46),
 	position = UDim2.new(1, -12, 0.5, 0),
 	anchorPoint = Vector2.new(1, 0.5),
-	bgColor = COL_ACCENT_EMERALD,
-	hoverColor = COL_ACCENT_EMERALD_HOVER,
-	textColor = Color3.fromRGB(7, 18, 12),
-	borderColor = Color3.fromRGB(200, 255, 224),
+	bgColor = COL_ACCENT_AMBER,
+	hoverColor = COL_ACCENT_AMBER_HOVER,
+	textColor = Color3.fromRGB(20, 26, 36),
+	borderColor = COL_DARK_OUTLINE,
 	textSize = 19,
-	cornerRadius = 10,
+	cornerRadius = 12,
 	zIndex = 15,
 	parent = lobbySquadBar,
 	onClick = function()
@@ -527,13 +593,49 @@ local lobbyDeployNowBtn, lobbyDeployNowLbl = makeLargePillButton({
 })
 
 local function refreshLobbySquadBar()
-	-- GameHUD owns the unified top-center ActionDirectiveBanner + SquadBoothPartyModal + SquadLaunchCountdownCard and bottom-center QuickGearBar
-	-- so zero duplicate bars overlap QuickGearBar at bottom-center!
-	lobbySquadBar.Visible = false
+	local inLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
+	local walkMode = (localPlayer:GetAttribute("HangarWalkMode") == true)
+	local anyModal = (tostring(localPlayer:GetAttribute("ActiveModal") or "") ~= "")
+		or (localPlayer:GetAttribute("WODModalOpen_Garage") == true)
+		or (localPlayer:GetAttribute("WODModalOpen_Settings") == true)
+		or (localPlayer:GetAttribute("WODModalOpen_Wardrobe") == true)
+		or (localPlayer:GetAttribute("WODModalOpen_Map") == true)
+		or (localPlayer:GetAttribute("StoryCutscenePlaying") == true)
+		or (localPlayer:GetAttribute("WODIntroCamActive") == true)
+
+	-- Strictly hidden when HangarWalkMode ~= true so it NEVER overlaps the Hangar Showcase bottom bar!
+	if not inLobby or not walkMode or anyModal then
+		lobbySquadBar.Visible = false
+		return
+	end
+
+	local bId = math.max(0, math.floor(tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0))
+	local bState = tostring(localPlayer:GetAttribute("SquadBoothState") or "")
+	if bId >= 1 and bState == "Configuring" then
+		-- Hide bottom bar while centered SquadBoothPartyModal is open
+		lobbySquadBar.Visible = false
+		return
+	end
+
+	if bId >= 1 then
+		local curP = math.max(1, math.floor(tonumber(localPlayer:GetAttribute("SquadBoothCurrentPlayers") or localPlayer:GetAttribute("SquadBoothCount")) or 1))
+		local maxP = math.max(1, math.floor(tonumber(localPlayer:GetAttribute("SquadBoothMaxPlayers") or localPlayer:GetAttribute("SquadBoothMax")) or 4))
+		local cd = math.max(1, math.floor(tonumber(localPlayer:GetAttribute("SquadBoothCountdown")) or 5))
+		local isLeader = (localPlayer:GetAttribute("SquadBoothIsLeader") == true)
+		lobbyStatusLabel.Text = string.format("SQUAD POD #%d  [ %d / %d ]  -  LAUNCH IN %ds", bId, curP, maxP, cd)
+		lobbyDeployNowLbl.Text = if isLeader then "START NOW" else "READY!"
+		lobbyBarStroke.Color = COL_ACCENT_AMBER
+	else
+		lobbyStatusLabel.Text = "STEP IN A 4-PLAYER SQUAD POD OR WALK UP TO BOOTHS!"
+		lobbyDeployNowLbl.Text = "PLAY NOW"
+		lobbyBarStroke.Color = COL_DARK_OUTLINE
+	end
+	lobbySquadBar.Visible = true
 end
 
 for _, watchAttr in ipairs({
 	"InCommandLobby",
+	"HangarWalkMode",
 	"InSquadBoothId",
 	"SquadBoothState",
 	"SquadBoothIsLeader",
@@ -586,24 +688,18 @@ settingsModal.Size = UDim2.fromOffset(SETTINGS_MODAL_W, SETTINGS_MODAL_H)
 settingsModal.Position = UDim2.new(0.5, 0, 0.5, 24)
 settingsModal.AnchorPoint = Vector2.new(0.5, 0.5)
 settingsModal.BackgroundColor3 = COL_COMMAND_GLASS
-settingsModal.BackgroundTransparency = 0.06
+settingsModal.BackgroundTransparency = 0
 settingsModal.BorderSizePixel = 0
 settingsModal.Active = true
 settingsModal.Visible = false
 settingsModal.ZIndex = 31
 settingsModal.Parent = settingsBackdrop
-addCorner(settingsModal, 14)
-addStroke(settingsModal, COL_STEEL_BORDER, 1.4, 0.08)
+addCorner(settingsModal, 18)
+addStroke(settingsModal, COL_DARK_OUTLINE, 3.0, 0.0)
 
-local settingsTopAccent = Instance.new("Frame")
-settingsTopAccent.Name = "SettingsAmberTopSpine"
-settingsTopAccent.Size = UDim2.new(1, -28, 0, 3)
-settingsTopAccent.Position = UDim2.fromOffset(14, 4)
-settingsTopAccent.BackgroundColor3 = COL_ACCENT_AMBER
-settingsTopAccent.BorderSizePixel = 0
-settingsTopAccent.ZIndex = 33
-settingsTopAccent.Parent = settingsModal
-addCorner(settingsTopAccent, 2)
+makeOverlappingRedCloseButton("CloseSettingsBtn", 38, settingsModal, function()
+	setSettingsOpen(false)
+end)
 
 settingsBackdrop:GetPropertyChangedSignal("Visible"):Connect(function()
 	local vis = settingsBackdrop.Visible
@@ -620,37 +716,38 @@ screenGui:GetPropertyChangedSignal("Enabled"):Connect(function()
 	localPlayer:SetAttribute("WODModalOpen_Settings", vis)
 end)
 
--- Row 0: Oversized Header (`24px` title + `+ INVITE` + Giant `CLOSE` button)
+-- Row 0: Playful Rounded Slate Header (`26px` Golden Outlined Title + `+ INVITE` + Overlapping Top-Right Red `X`)
 local settingsHeader = Instance.new("Frame")
 settingsHeader.Name = "SettingsHeaderBar"
-settingsHeader.Size = UDim2.new(1, -28, 0, 58)
+settingsHeader.Size = UDim2.new(1, -28, 0, 56)
 settingsHeader.Position = UDim2.fromOffset(14, 12)
 settingsHeader.BackgroundColor3 = COL_SLATE_PANEL
 settingsHeader.BorderSizePixel = 0
 settingsHeader.ZIndex = 32
 settingsHeader.Parent = settingsModal
-addCorner(settingsHeader, 10)
-addStroke(settingsHeader, COL_STEEL_BORDER, 1.2, 0.22)
+addCorner(settingsHeader, 12)
+addStroke(settingsHeader, COL_STEEL_BORDER, 1.4, 0.20)
 
 local settingsTitle = Instance.new("TextLabel")
 settingsTitle.Name = "SettingsHeaderTitle"
-settingsTitle.Size = UDim2.new(1, -340, 1, 0)
+settingsTitle.Size = UDim2.new(1, -220, 1, 0)
 settingsTitle.Position = UDim2.fromOffset(18, 0)
 settingsTitle.BackgroundTransparency = 1
-settingsTitle.Font = Enum.Font.GothamBlack
-settingsTitle.Text = "SETTINGS  //  DEVICE: PC"
-settingsTitle.TextColor3 = COL_TEXT_MAIN
-settingsTitle.TextSize = 24
+settingsTitle.Font = Enum.Font.FredokaOne
+settingsTitle.Text = "SETTINGS  -  PC"
+settingsTitle.TextColor3 = COL_TEXT_GOLD
+settingsTitle.TextSize = 26
 settingsTitle.TextTruncate = Enum.TextTruncate.AtEnd
 settingsTitle.TextXAlignment = Enum.TextXAlignment.Left
 settingsTitle.ZIndex = 33
 settingsTitle.Parent = settingsHeader
+addTextOutline(settingsTitle, 2.0)
 
 local function syncDetectedDeviceLabels()
 	local devProfile = tostring(localPlayer:GetAttribute("ActiveDeviceProfile") or "")
 	local platform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
 	local badge = if devProfile ~= "" then string.upper(devProfile) else string.upper(platform)
-	settingsTitle.Text = "SETTINGS  //  " .. badge
+	settingsTitle.Text = "SETTINGS  -  " .. badge
 end
 localPlayer:GetAttributeChangedSignal("ActiveDeviceProfile"):Connect(syncDetectedDeviceLabels)
 localPlayer:GetAttributeChangedSignal("ActiveInputPlatform"):Connect(syncDetectedDeviceLabels)
@@ -661,15 +758,15 @@ local inviteFriendsLbl: TextLabel
 inviteFriendsBtn, inviteFriendsLbl = makeLargePillButton({
 	name = "InviteFriendsBtn",
 	label = "+ INVITE",
-	size = UDim2.fromOffset(142, 44),
-	position = UDim2.new(1, -178, 0.5, 0),
+	size = UDim2.fromOffset(136, 40),
+	position = UDim2.new(1, -44, 0.5, 0),
 	anchorPoint = Vector2.new(1, 0.5),
 	bgColor = COL_SLATE_PILL,
 	hoverColor = COL_SLATE_PILL_HOVER,
 	textColor = COL_TEXT_MAIN,
 	borderColor = COL_STEEL_BORDER,
-	textSize = 18,
-	cornerRadius = 9,
+	textSize = 17,
+	cornerRadius = 10,
 	zIndex = 33,
 	parent = settingsHeader,
 	onClick = function()
@@ -694,26 +791,7 @@ inviteFriendsBtn, inviteFriendsLbl = makeLargePillButton({
 	end,
 })
 
-makeLargePillButton({
-	name = "CloseSettingsBtn",
-	label = "CLOSE [X]",
-	size = UDim2.fromOffset(158, 44),
-	position = UDim2.new(1, -10, 0.5, 0),
-	anchorPoint = Vector2.new(1, 0.5),
-	bgColor = COL_CLOSE_CRIMSON,
-	hoverColor = COL_CLOSE_CRIMSON_HOVER,
-	textColor = COL_TEXT_MAIN,
-	borderColor = COL_STEEL_BORDER,
-	textSize = 20,
-	cornerRadius = 9,
-	zIndex = 33,
-	parent = settingsHeader,
-	onClick = function()
-		setSettingsOpen(false)
-	end,
-})
-
--- Row 1: Prominent Quick Actions (`RETURN TO LOBBY`, `REPLAY INTRO MOVIE`, `FEEDBACK (+$500)`)
+-- Row 1: Prominent Quick Actions (`RETURN TO HANGAR`, `REPLAY TUTORIAL`, `REPLAY INTRO MOVIE`, `FEEDBACK (+$500)`)
 local quickActionsRow = Instance.new("Frame")
 quickActionsRow.Name = "QuickLobbyAndStoryActionsRow"
 quickActionsRow.Size = UDim2.new(1, -28, 0, 54)
@@ -724,21 +802,21 @@ quickActionsRow.Parent = settingsModal
 
 local quickActionsLayout = Instance.new("UIListLayout")
 quickActionsLayout.FillDirection = Enum.FillDirection.Horizontal
-quickActionsLayout.Padding = UDim.new(0, 12)
+quickActionsLayout.Padding = UDim.new(0, 10)
 quickActionsLayout.SortOrder = Enum.SortOrder.LayoutOrder
 quickActionsLayout.Parent = quickActionsRow
 
 makeLargePillButton({
 	name = "ReturnToLobbyBtn",
-	label = "RETURN TO LOBBY",
-	size = UDim2.fromOffset(296, 52),
+	label = "RETURN TO HANGAR",
+	size = UDim2.fromOffset(220, 50),
 	layoutOrder = 1,
 	bgColor = COL_ACCENT_AMBER,
 	hoverColor = COL_ACCENT_AMBER_HOVER,
-	textColor = Color3.fromRGB(11, 14, 20),
-	borderColor = COL_ACCENT_AMBER_HOVER,
-	textSize = 19,
-	cornerRadius = 10,
+	textColor = Color3.fromRGB(18, 24, 34),
+	borderColor = COL_DARK_OUTLINE,
+	textSize = 16,
+	cornerRadius = 12,
 	zIndex = 33,
 	parent = quickActionsRow,
 	onClick = function()
@@ -748,16 +826,35 @@ makeLargePillButton({
 })
 
 makeLargePillButton({
+	name = "ReplayInteractiveTutorialBtn",
+	label = "REPLAY TUTORIAL",
+	size = UDim2.fromOffset(214, 50),
+	layoutOrder = 2,
+	bgColor = COL_ACCENT_AMBER,
+	hoverColor = COL_ACCENT_AMBER_HOVER,
+	textColor = Color3.fromRGB(18, 24, 34),
+	borderColor = COL_DARK_OUTLINE,
+	textSize = 16,
+	cornerRadius = 12,
+	zIndex = 33,
+	parent = quickActionsRow,
+	onClick = function()
+		setSettingsOpen(false)
+		localPlayer:SetAttribute("InteractiveCoachReplayRequested", os.clock())
+	end,
+})
+
+makeLargePillButton({
 	name = "ReplayIntroMovieBtn",
 	label = "REPLAY INTRO MOVIE",
-	size = UDim2.fromOffset(292, 52),
-	layoutOrder = 2,
+	size = UDim2.fromOffset(222, 50),
+	layoutOrder = 3,
 	bgColor = COL_SLATE_PILL,
 	hoverColor = COL_SLATE_PILL_HOVER,
 	textColor = COL_TEXT_MAIN,
 	borderColor = COL_STEEL_BORDER,
-	textSize = 18,
-	cornerRadius = 10,
+	textSize = 16,
+	cornerRadius = 12,
 	zIndex = 33,
 	parent = quickActionsRow,
 	onClick = function()
@@ -768,14 +865,14 @@ makeLargePillButton({
 local openFeedbackFromSettingsBtn, openFeedbackFromSettingsLbl = makeLargePillButton({
 	name = "OpenFeedbackBtn",
 	label = if localPlayer:GetAttribute("FeedbackRewardClaimed") == true then "FEEDBACK" else "FEEDBACK (+$500)",
-	size = UDim2.fromOffset(280, 52),
-	layoutOrder = 3,
+	size = UDim2.fromOffset(206, 50),
+	layoutOrder = 4,
 	bgColor = COL_SLATE_PILL,
 	hoverColor = COL_SLATE_PILL_HOVER,
-	textColor = COL_ACCENT_AMBER,
+	textColor = COL_TEXT_GOLD,
 	borderColor = COL_STEEL_BORDER,
-	textSize = 18,
-	cornerRadius = 10,
+	textSize = 16,
+	cornerRadius = 12,
 	zIndex = 33,
 	parent = quickActionsRow,
 	onClick = function()
@@ -1387,23 +1484,20 @@ feedbackCard.Size = UDim2.fromOffset(780, 512)
 feedbackCard.Position = UDim2.fromScale(0.5, 0.5)
 feedbackCard.AnchorPoint = Vector2.new(0.5, 0.5)
 feedbackCard.BackgroundColor3 = COL_COMMAND_GLASS
-feedbackCard.BackgroundTransparency = 0.06
+feedbackCard.BackgroundTransparency = 0
 feedbackCard.BorderSizePixel = 0
 feedbackCard.Active = true
 feedbackCard.ZIndex = 43
 feedbackCard.Parent = feedbackBackdrop
-addCorner(feedbackCard, 14)
-addStroke(feedbackCard, COL_STEEL_BORDER, 1.4, 0.08)
+addCorner(feedbackCard, 18)
+addStroke(feedbackCard, COL_DARK_OUTLINE, 3.0, 0.0)
 
-local feedbackTopAccent = Instance.new("Frame")
-feedbackTopAccent.Name = "FeedbackAmberTopSpine"
-feedbackTopAccent.Size = UDim2.new(1, -28, 0, 3)
-feedbackTopAccent.Position = UDim2.fromOffset(14, 4)
-feedbackTopAccent.BackgroundColor3 = COL_ACCENT_AMBER
-feedbackTopAccent.BorderSizePixel = 0
-feedbackTopAccent.ZIndex = 45
-feedbackTopAccent.Parent = feedbackCard
-addCorner(feedbackTopAccent, 2)
+makeOverlappingRedCloseButton("CloseFeedbackBtn", 48, feedbackCard, function()
+	feedbackBackdrop.Visible = false
+end)
+feedbackBackdrop.Activated:Connect(function()
+	feedbackBackdrop.Visible = false
+end)
 
 local fbHeader = Instance.new("Frame")
 fbHeader.Size = UDim2.new(1, -28, 0, 56)
@@ -1412,38 +1506,22 @@ fbHeader.BackgroundColor3 = COL_SLATE_PANEL
 fbHeader.BorderSizePixel = 0
 fbHeader.ZIndex = 44
 fbHeader.Parent = feedbackCard
-addCorner(fbHeader, 10)
-addStroke(fbHeader, COL_STEEL_BORDER, 1.2, 0.22)
+addCorner(fbHeader, 12)
+addStroke(fbHeader, COL_STEEL_BORDER, 1.4, 0.20)
 
 local fbTitle = Instance.new("TextLabel")
-fbTitle.Size = UDim2.new(1, -162, 1, 0)
+fbTitle.Size = UDim2.new(1, -72, 1, 0)
 fbTitle.Position = UDim2.fromOffset(18, 0)
 fbTitle.BackgroundTransparency = 1
-fbTitle.Font = Enum.Font.GothamBlack
-fbTitle.Text = "PLAYER FEEDBACK  //  +$500 & +5 CORES"
-fbTitle.TextSize = 22
-fbTitle.TextColor3 = COL_TEXT_MAIN
+fbTitle.Font = Enum.Font.FredokaOne
+fbTitle.Text = "PLAYER FEEDBACK  -  +$500 & +5 CORES"
+fbTitle.TextSize = 24
+fbTitle.TextColor3 = COL_TEXT_GOLD
 fbTitle.TextTruncate = Enum.TextTruncate.AtEnd
 fbTitle.TextXAlignment = Enum.TextXAlignment.Left
 fbTitle.ZIndex = 45
 fbTitle.Parent = fbHeader
-
-local fbCloseBtn = Instance.new("TextButton")
-fbCloseBtn.Name = "CloseFeedbackBtn"
-fbCloseBtn.Size = UDim2.fromOffset(132, 42)
-fbCloseBtn.Position = UDim2.new(1, -142, 0.5, -21)
-fbCloseBtn.BackgroundColor3 = COL_CLOSE_CRIMSON
-fbCloseBtn.BorderSizePixel = 0
-fbCloseBtn.Font = Enum.Font.GothamBlack
-fbCloseBtn.Text = "CLOSE"
-fbCloseBtn.TextSize = 18
-fbCloseBtn.TextColor3 = COL_TEXT_MAIN
-fbCloseBtn.Active = true
-fbCloseBtn.Selectable = true
-fbCloseBtn.ZIndex = 45
-fbCloseBtn.Parent = fbHeader
-addCorner(fbCloseBtn, 8)
-addStroke(fbCloseBtn, COL_STEEL_BORDER, 1.3, 0.16)
+addTextOutline(fbTitle, 2.0)
 
 local selectedStars = 5
 local selectedTopic = "LOVE THE ACTION"
@@ -1623,14 +1701,6 @@ fbSubmitBtn.Parent = feedbackCard
 addCorner(fbSubmitBtn, 10)
 addStroke(fbSubmitBtn, COL_ACCENT_AMBER_HOVER, 1.4, 0.12)
 
-fbCloseBtn.Activated:Connect(function()
-	feedbackBackdrop.Visible = false
-end)
-feedbackBackdrop.Activated:Connect(function()
-	feedbackBackdrop.Visible = false
-end)
-
-local submittingFeedback = false
 fbSubmitBtn.Activated:Connect(function()
 	if submittingFeedback then
 		return
@@ -1658,7 +1728,7 @@ fbSubmitBtn.Activated:Connect(function()
 				if localPlayer:GetAttribute("FeedbackRewardClaimed") == true then
 					local _ = openFeedbackFromSettingsBtn
 					openFeedbackFromSettingsLbl.Text = "FEEDBACK"
-					fbTitle.Text = "PLAYER FEEDBACK  //  THANK YOU DEFENDER!"
+					fbTitle.Text = "PLAYER FEEDBACK  -  THANK YOU DEFENDER!"
 				end
 			end
 		else

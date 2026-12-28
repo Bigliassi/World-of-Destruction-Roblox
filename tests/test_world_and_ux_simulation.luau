@@ -44320,6 +44320,9 @@ type TutorialState = {
 	crateBySlot: { [number]: BasePart? },
 	connections: { RBXScriptConnection },
 	startedAt: number,
+	tutorialPaused: boolean,
+	pausedAnchoredParts: { BasePart },
+	pausedAlienSpeeds: { [Humanoid]: number },
 }
 
 local states: { [number]: TutorialState } = {}
@@ -44401,6 +44404,9 @@ local function getState(player: Player): TutorialState
 		crateBySlot = {},
 		connections = {},
 		startedAt = 0,
+		tutorialPaused = false,
+		pausedAnchoredParts = {},
+		pausedAlienSpeeds = {},
 	}
 	states[player.UserId] = st
 	return st
@@ -46184,7 +46190,7 @@ local function spawnFreedomEnergyCoins3DBurst(originPos: Vector3, coinCount: num
 	end
 end
 
-local function ragdollAndLaunchHiveLeader(rig: Model)
+local function ragdollAndLaunchHiveLeader(rig: Model, stArg: TutorialState?)
 	CollectionService:RemoveTag(rig, "AlienMonster")
 	CollectionService:RemoveTag(rig, "MissionBossTarget")
 	rig:SetAttribute("AlienRagdolled", true)
@@ -46217,9 +46223,9 @@ local function ragdollAndLaunchHiveLeader(rig: Model)
 		end)
 	end
 
-	if st.hiveAlignOri and st.hiveAlignOri.Parent then
-		st.hiveAlignOri.Enabled = false
-		st.hiveAlignOri:Destroy()
+	if stArg and stArg.hiveAlignOri and stArg.hiveAlignOri.Parent then
+		stArg.hiveAlignOri.Enabled = false
+		stArg.hiveAlignOri:Destroy()
 	end
 	for _, d in ipairs(rig:GetDescendants()) do
 		if d:IsA("AlignOrientation") or d:IsA("LinearVelocity") then
@@ -46363,7 +46369,7 @@ local function playChestOpenSpectacle(st: TutorialState)
 		st.hiveLeaderRig = nil
 		st.hiveLeaderRoot = nil
 		st.hiveLeaderHumanoid = nil
-		ragdollAndLaunchHiveLeader(rig)
+		ragdollAndLaunchHiveLeader(rig, st)
 	end
 
 	if st.eggPodMesh and st.eggPodMesh.Parent then
@@ -46746,9 +46752,11 @@ local function activateMission1Chest(player: Player, isFirstRun: boolean, isBoss
 	st.startedAt = os.clock()
 	st.claimedCardAcked = false
 
-	if isFirstRun then
+	if isFirstRun and player:GetAttribute("CoachV15Completed") ~= true then
 		player:SetAttribute("TutorialComplete", false)
 		player:SetAttribute("TutorialCompleted", false)
+		player:SetAttribute("TutorialActive", true)
+	elseif isFirstRun then
 		player:SetAttribute("TutorialActive", true)
 	end
 
@@ -46831,13 +46839,15 @@ AlienWeaponDamageBindable.Event:Connect(function(
 					st.slowUntil = math.max(st.slowUntil, now + 2.5)
 					st.slowMultiplier = math.min(st.slowMultiplier, 1.0 - math.clamp(slow, 0.05, 0.75))
 					st.slowTintActive = true
-					if st.hiveLeaderHumanoid and st.hiveLeaderHumanoid.Parent then
-						st.hiveLeaderHumanoid.WalkSpeed = HIVE_LEADER_BASE_SPEED * st.slowMultiplier
-					end
-					if st.hiveWalkTrack then
-						pcall(function()
-							st.hiveWalkTrack:AdjustSpeed(math.clamp((HIVE_LEADER_BASE_SPEED * st.slowMultiplier) / 14.0, 0.35, 1.5))
-						end)
+					if ownerPlayer:GetAttribute("TutorialPauseActive") ~= true then
+						if st.hiveLeaderHumanoid and st.hiveLeaderHumanoid.Parent then
+							st.hiveLeaderHumanoid.WalkSpeed = HIVE_LEADER_BASE_SPEED * st.slowMultiplier
+						end
+						if st.hiveWalkTrack then
+							pcall(function()
+								st.hiveWalkTrack:AdjustSpeed(math.clamp((HIVE_LEADER_BASE_SPEED * st.slowMultiplier) / 14.0, 0.35, 1.5))
+							end)
+						end
 					end
 				end
 
@@ -46971,11 +46981,135 @@ local function beginHivePreAttackTelegraph(st: TutorialState, hiveRoot: BasePart
 	end
 end
 
+local function releasePlayerTutorialPause(st: TutorialState)
+	for _, part in ipairs(st.pausedAnchoredParts) do
+		if part and part.Parent then
+			pcall(function()
+				part.Anchored = false
+			end)
+		end
+	end
+	table.clear(st.pausedAnchoredParts)
+
+	local now = os.clock()
+	local mult = if now < st.slowUntil then st.slowMultiplier else 1.0
+	local restoredSpeed = HIVE_LEADER_BASE_SPEED * mult
+	if st.hiveLeaderHumanoid and st.hiveLeaderHumanoid.Parent and not st.chestOpened then
+		st.hiveLeaderHumanoid.WalkSpeed = restoredSpeed
+	end
+	if st.hiveWalkTrack and not st.chestOpened then
+		pcall(function()
+			if not st.hiveWalkTrack.IsPlaying then
+				st.hiveWalkTrack:Play(0.15)
+			end
+			st.hiveWalkTrack:AdjustSpeed(math.clamp(restoredSpeed / 14.0, 0.35, 1.5))
+		end)
+	end
+
+	for hum, prevSpeed in pairs(st.pausedAlienSpeeds) do
+		if hum and hum.Parent then
+			pcall(function()
+				hum.WalkSpeed = prevSpeed
+			end)
+		end
+	end
+	table.clear(st.pausedAlienSpeeds)
+end
+
+local function setPlayerTutorialPause(player: Player, paused: boolean)
+	local st = getState(player)
+	local wantPause = (paused == true)
+	player:SetAttribute("TutorialPauseActive", wantPause)
+
+	if not wantPause then
+		st.tutorialPaused = false
+		releasePlayerTutorialPause(st)
+		return
+	end
+
+	local wasAlreadyPaused = st.tutorialPaused
+	st.tutorialPaused = true
+
+	-- Freeze Wave 1 AlienHiveLeader / GoldenLandingChest stalker and suppress MonsterLungeSlam
+	clearHiveTelegraphFX(st)
+	st.hiveKnockVel = Vector3.zero
+	st.hiveNextTelegraphAt = math.max(st.hiveNextTelegraphAt, os.clock() + 1.8)
+	if st.hiveLungeTrack and st.hiveLungeTrack.IsPlaying then
+		pcall(function()
+			st.hiveLungeTrack:Stop(0.05)
+		end)
+	end
+	if st.hiveWalkTrack then
+		pcall(function()
+			st.hiveWalkTrack:AdjustSpeed(0)
+		end)
+	end
+	if st.hiveLeaderHumanoid and st.hiveLeaderHumanoid.Parent then
+		st.hiveLeaderHumanoid.WalkSpeed = 0
+		if st.hiveLeaderRoot and st.hiveLeaderRoot.Parent then
+			local curPos = st.hiveLeaderRoot.Position
+			st.hiveLeaderRoot.AssemblyLinearVelocity = Vector3.zero
+			st.hiveLeaderRoot.AssemblyAngularVelocity = Vector3.zero
+			st.hiveLeaderHumanoid:MoveTo(curPos)
+		end
+	end
+
+	-- Freeze any player-owned (or solo-session) AlienMonster rigs so they cannot attack during pause
+	local soloServer = (#Players:GetPlayers() <= 1)
+	for _, alienInst in ipairs(CollectionService:GetTagged("AlienMonster")) do
+		if alienInst:IsA("Model") and alienInst ~= st.hiveLeaderRig and alienInst ~= st.chestModel then
+			local ownerId = tonumber(alienInst:GetAttribute("MissionSlotOwner"))
+			if ownerId == player.UserId or (soloServer and ownerId == nil) then
+				local aHum = alienInst:FindFirstChildOfClass("Humanoid")
+				local aRoot = (alienInst.PrimaryPart or alienInst:FindFirstChild("HumanoidRootPart")) :: BasePart?
+				if aHum and aHum.Parent then
+					if st.pausedAlienSpeeds[aHum] == nil and aHum.WalkSpeed > 0.05 then
+						st.pausedAlienSpeeds[aHum] = aHum.WalkSpeed
+					end
+					aHum.WalkSpeed = 0
+					if aRoot and aRoot:IsA("BasePart") then
+						aRoot.AssemblyLinearVelocity = Vector3.zero
+						aRoot.AssemblyAngularVelocity = Vector3.zero
+						aHum:MoveTo(aRoot.Position)
+					end
+				end
+			end
+		end
+	end
+
+	-- Zero character & active vehicle velocity on transition into pause so neither drifts into a wall
+	if not wasAlreadyPaused then
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			hrp.AssemblyLinearVelocity = Vector3.zero
+			hrp.AssemblyAngularVelocity = Vector3.zero
+		end
+		local veh = findPlayerVehicle(player)
+		if veh and veh.Parent then
+			for _, desc in ipairs(veh:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.AssemblyLinearVelocity = Vector3.zero
+					desc.AssemblyAngularVelocity = Vector3.zero
+				end
+			end
+			if hum and hum.SeatPart and hum.SeatPart:IsDescendantOf(veh) then
+				local chassis = (veh.PrimaryPart or veh:FindFirstChild("Chassis")) :: BasePart?
+				if chassis and chassis:IsA("BasePart") and not chassis.Anchored then
+					chassis.Anchored = true
+					table.insert(st.pausedAnchoredParts, chassis)
+				end
+			end
+		end
+	end
+end
+
 local spinClock = 0
 RunService.Heartbeat:Connect(function(dt: number)
 	local hasActiveTutorial = false
 	for _, stCheck in pairs(states) do
-		if stCheck.active then
+		if stCheck.active or stCheck.tutorialPaused then
 			hasActiveTutorial = true
 			break
 		end
@@ -46991,6 +47125,65 @@ RunService.Heartbeat:Connect(function(dt: number)
 		and (ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil)
 
 	for userId, st in pairs(states) do
+		local player = Players:GetPlayerByUserId(userId)
+		local attrPaused = (player ~= nil and player.Parent ~= nil and player:GetAttribute("TutorialPauseActive") == true)
+		if st.tutorialPaused and not attrPaused then
+			st.tutorialPaused = false
+			releasePlayerTutorialPause(st)
+		elseif attrPaused and not st.tutorialPaused and player ~= nil then
+			setPlayerTutorialPause(player, true)
+		end
+
+		if attrPaused and player ~= nil and player.Parent ~= nil then
+			-- Hold Wave 1 AlienHiveLeader & player/vehicle stationary with 0 attacks and 0 damage while paused
+			if st.hiveWindupEndsAt > 0 then
+				clearHiveTelegraphFX(st)
+			end
+			st.hiveNextTelegraphAt = math.max(st.hiveNextTelegraphAt, now + 1.5)
+			st.hiveKnockVel = Vector3.zero
+			if st.hiveLungeTrack and st.hiveLungeTrack.IsPlaying then
+				pcall(function()
+					st.hiveLungeTrack:Stop(0.05)
+				end)
+			end
+			if st.hiveWalkTrack then
+				pcall(function()
+					st.hiveWalkTrack:AdjustSpeed(0)
+				end)
+			end
+			if st.hiveLeaderHumanoid and st.hiveLeaderHumanoid.Parent then
+				st.hiveLeaderHumanoid.WalkSpeed = 0
+				if st.hiveLeaderRoot and st.hiveLeaderRoot.Parent then
+					local curPos = st.hiveLeaderRoot.Position
+					st.hiveLeaderRoot.AssemblyLinearVelocity = Vector3.zero
+					st.hiveLeaderRoot.AssemblyAngularVelocity = Vector3.zero
+					st.hiveLeaderHumanoid:MoveTo(curPos)
+				end
+			end
+			for aHum, _ in pairs(st.pausedAlienSpeeds) do
+				if aHum and aHum.Parent then
+					aHum.WalkSpeed = 0
+				end
+			end
+
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local veh = findPlayerVehicle(player)
+			if veh and veh.Parent and hum and hum.SeatPart and hum.SeatPart:IsDescendantOf(veh) then
+				local chassis = (veh.PrimaryPart or veh:FindFirstChild("Chassis")) :: BasePart?
+				if chassis and chassis:IsA("BasePart") then
+					chassis.AssemblyLinearVelocity = Vector3.zero
+					chassis.AssemblyAngularVelocity = Vector3.zero
+				end
+			elseif hrp and hrp:IsA("BasePart") and player:GetAttribute("InCommandLobby") ~= true then
+				local v = hrp.AssemblyLinearVelocity
+				hrp.AssemblyLinearVelocity = Vector3.new(0, math.min(0, v.Y), 0)
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+			continue
+		end
+
 		if st.active then
 			local player = Players:GetPlayerByUserId(userId)
 			if isMissionAuthoritative and player and player.Parent then
@@ -47321,6 +47514,39 @@ TutorialRemote.OnServerEvent:Connect(function(player: Player, action: any, arg: 
 		if n and Workspace:GetAttribute("MissionServiceAuthoritative") ~= true then
 			player:SetAttribute("TutorialStep", math.clamp(math.floor(n), 0, 5))
 		end
+	elseif action == "SetTutorialPause" then
+		setPlayerTutorialPause(player, arg == true)
+	elseif action == "CoachV15Complete" then
+		setPlayerTutorialPause(player, false)
+		player:SetAttribute("CoachV15Completed", true)
+		player:SetAttribute("TutorialComplete", true)
+		player:SetAttribute("TutorialCompleted", true)
+		local updateEv = getBindable("UpdatePlayerDataEvent")
+		if updateEv then
+			pcall(function()
+				updateEv:Fire(player, {
+					TutorialComplete = true,
+					CoachV15Completed = true,
+				})
+			end)
+		end
+		local saveEv = getBindable("SavePlayerDataEvent")
+		if saveEv then
+			pcall(function()
+				saveEv:Fire(player)
+			end)
+		end
+	elseif action == "ResetCoachV15" then
+		setPlayerTutorialPause(player, false)
+		player:SetAttribute("CoachV15Completed", false)
+		local updateEv = getBindable("UpdatePlayerDataEvent")
+		if updateEv then
+			pcall(function()
+				updateEv:Fire(player, {
+					CoachV15Completed = false,
+				})
+			end)
+		end
 	end
 end)
 
@@ -47349,12 +47575,24 @@ local function onPlayerAdded(player: Player)
 
 	player.CharacterAdded:Connect(function()
 		local cur = states[player.UserId]
-		if cur and cur.active and cur.isFirstRunOnboarding then
-			task.delay(0.7, function()
-				if cur.active and cur.isFirstRunOnboarding then
-					faceCarAtTarget(player)
+		if cur then
+			if #cur.pausedAnchoredParts > 0 then
+				for _, part in ipairs(cur.pausedAnchoredParts) do
+					if part and part.Parent then
+						pcall(function()
+							part.Anchored = false
+						end)
+					end
 				end
-			end)
+				table.clear(cur.pausedAnchoredParts)
+			end
+			if cur.active and cur.isFirstRunOnboarding then
+				task.delay(0.7, function()
+					if cur.active and cur.isFirstRunOnboarding then
+						faceCarAtTarget(player)
+					end
+				end)
+			end
 		end
 	end)
 end
@@ -47369,6 +47607,8 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	local st = states[uid]
 	if st then
 		st.active = false
+		st.tutorialPaused = false
+		releasePlayerTutorialPause(st)
 		destroyCluster(uid, st)
 		states[uid] = nil
 	end

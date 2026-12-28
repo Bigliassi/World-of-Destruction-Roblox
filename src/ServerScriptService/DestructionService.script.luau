@@ -295,6 +295,32 @@ end)
 --------------------------------------------------------------------------------
 -- DEPLOYED CITY PLAYER & PROXIMITY SCOPING HELPERS (LOBBY & SPACESHIP ISOLATION)
 --------------------------------------------------------------------------------
+local function isPlayerInTutorialPause(plr: Player?): boolean
+	return plr ~= nil and plr:GetAttribute("TutorialPauseActive") == true
+end
+
+local function isAnyNearbyPlayerInTutorialPause(worldPos: Vector3, radius: number): boolean
+	local rSq = radius * radius
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Parent and isPlayerInTutorialPause(plr) and plr:GetAttribute("InCommandLobby") ~= true then
+			local char = plr.Character
+			if char then
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				local refPart: BasePart? = if hum and hum.SeatPart
+					then hum.SeatPart
+					else (char:FindFirstChild("HumanoidRootPart") :: BasePart?)
+				if refPart then
+					local d = refPart.Position - worldPos
+					if (d.X * d.X + d.Y * d.Y + d.Z * d.Z) <= rSq then
+						return true
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
 local function isPlayerDeployedInCity(plr: Player?): boolean
 	if not plr or not plr.Parent then
 		return false
@@ -3919,6 +3945,9 @@ local function isPlayerProtectedOrDead(player: Player?): boolean
 	if not player or not player.Parent then
 		return true
 	end
+	if isPlayerInTutorialPause(player) then
+		return true
+	end
 	if player:GetAttribute("InCutscene") == true
 		or player:GetAttribute("StoryStageActive") == true
 		or player:GetAttribute("InCommandLobby") == true
@@ -7536,7 +7565,7 @@ local function applyTacticalPatrolDamageToPlayer(targetPlayer: Player?, fromWorl
 	if not targetPlayer or not targetPlayer.Parent then
 		return
 	end
-	if isPlayerProtectedOrDead(targetPlayer) then
+	if isPlayerInTutorialPause(targetPlayer) or isPlayerProtectedOrDead(targetPlayer) then
 		return
 	end
 	if isPlayerEvadeDodgeImmune(targetPlayer) then
@@ -7640,9 +7669,16 @@ local function stepActivePatrolProjectiles(dt: number, playerTargets: { PatrolPl
 	for i = #activePatrolProjectiles, 1, -1 do
 		local proj = activePatrolProjectiles[i]
 		local part = proj.Part
+		if not part or not part.Parent then
+			table.remove(activePatrolProjectiles, i)
+			continue
+		end
+		if isAnyNearbyPlayerInTutorialPause(proj.Pos, 110.0) then
+			continue
+		end
 		proj.Age += dt
-		if not part or not part.Parent or proj.Age >= proj.MaxAge then
-			if part and part.Parent then
+		if proj.Age >= proj.MaxAge then
+			if part.Parent then
 				part:Destroy()
 			end
 			table.remove(activePatrolProjectiles, i)
@@ -7658,7 +7694,7 @@ local function stepActivePatrolProjectiles(dt: number, playerTargets: { PatrolPl
 		local hitTarget: Player? = nil
 		if not hitSomething then
 			for _, pt in ipairs(playerTargets) do
-				if (pt.Pos - nextPos).Magnitude <= 3.8 then
+				if not isPlayerInTutorialPause(pt.Player) and (pt.Pos - nextPos).Magnitude <= 3.8 then
 					hitSomething = true
 					hitTarget = pt.Player
 					break
@@ -8302,7 +8338,7 @@ local function isPlayerEligibleForUFOBeam(
 	allowCurrentlyAbductedByCaller: boolean,
 	now: number
 ): (boolean, Model?, Humanoid?, BasePart?)
-	if not player.Parent then
+	if not player.Parent or isPlayerInTutorialPause(player) then
 		return false, nil, nil, nil
 	end
 	if player:GetAttribute("InCommandLobby") == true
@@ -8399,6 +8435,9 @@ local function beginPlayerUFOLevitation(
 	hrp: BasePart,
 	now: number
 )
+	if isPlayerInTutorialPause(player) then
+		return
+	end
 	cleanupPlayerUFOAbduction(player, nil)
 
 	local lockedHoverY = math.max(slot.GroundY + 14.8, ufoPos.Y)
@@ -9085,6 +9124,9 @@ local function beginMassiveMothershipPlayerAbduction(
 	hrp: BasePart,
 	now: number
 )
+	if isPlayerInTutorialPause(player) then
+		return
+	end
 	cleanupPlayerUFOAbduction(player, nil)
 	cleanupMassivePlayerAbduction(player, nil, nil, nil)
 
@@ -9333,6 +9375,10 @@ local function stepMassiveMothershipBeamAbduction(dt: number, now: number)
 	end
 
 	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerInTutorialPause(plr) then
+			massiveBeamDwellByPlayer[plr] = nil
+			continue
+		end
 		if activeMassiveUFOAbductions[plr] ~= nil or activeUFOAbductions[plr] ~= nil then
 			continue
 		end
@@ -11715,7 +11761,7 @@ end
 	end)
 
 	local function applySpaceshipEnemyDamageToPlayer(targetPlayer: Player, fromPos: Vector3, rawDamage: number)
-		if not targetPlayer or not targetPlayer.Parent then
+		if not targetPlayer or not targetPlayer.Parent or isPlayerInTutorialPause(targetPlayer) then
 			return
 		end
 		local sess = activeSpaceshipSessions[targetPlayer]
@@ -14042,6 +14088,9 @@ end
 		sourceKind: string?,
 		explicitTier: number?
 	)
+		if isPlayerInTutorialPause(plr) then
+			return
+		end
 		local tier = if explicitTier ~= nil
 			then math.clamp(math.floor(tonumber(explicitTier) or 1), 1, 3)
 			else computeAbductionDifficultyTier(plr, sourceKind)
@@ -14317,6 +14366,41 @@ end
 	end
 
 	local function stepSpaceshipEnemiesAndProjectiles(dt: number, now: number)
+		local anySpaceshipPlayerPaused = false
+		for plr, sess in pairs(activeSpaceshipSessions) do
+			if plr.Parent and sess.Stage ~= "DROPPING" and isPlayerInTutorialPause(plr) then
+				anySpaceshipPlayerPaused = true
+				break
+			end
+		end
+		if not anySpaceshipPlayerPaused then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr.Parent
+					and (plr:GetAttribute("InsideAlienSpaceship") == true or plr:GetAttribute("AbductedInSpaceship") == true)
+					and isPlayerInTutorialPause(plr)
+				then
+					anySpaceshipPlayerPaused = true
+					break
+				end
+			end
+		end
+		if anySpaceshipPlayerPaused then
+			for _, enemy in ipairs(spaceshipEnemies) do
+				if enemy.Alive then
+					if enemy.TelegraphKind ~= "" and enemy.TelegraphUntil > 0 then
+						enemy.TelegraphUntil += dt
+					end
+					if enemy.NextAttackAt > 0 then
+						enemy.NextAttackAt += dt
+					end
+					if enemy.NextSpecialSlamAt > 0 then
+						enemy.NextSpecialSlamAt += dt
+					end
+				end
+			end
+			return
+		end
+
 		-- Collect active on-foot players currently fighting inside the Dreadnought
 		local activePlayersInShip: { { Player: Player, Pos: Vector3, Session: SpaceshipEscapeSession } } = {}
 		for plr, sess in pairs(activeSpaceshipSessions) do
@@ -14871,7 +14955,7 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 				end
 				if pPos then
 					table.insert(allPlayerPositionsForRespawn, pPos)
-					if not isPlayerProtectedOrDead(plr) then
+					if not isPlayerInTutorialPause(plr) and not isPlayerProtectedOrDead(plr) then
 						table.insert(patrolPlayerTargets, {
 							Player = plr,
 							Pos = pPos,
@@ -14957,6 +15041,40 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 			p.AssemblyLinearVelocity = Vector3.zero
 			curPos = p.Position
 			cancelSlotAggroAndReturnHome(slot, m)
+		end
+
+		-- Cloud v15 Bullet-Time Tutorial Freeze: pause patrol locomotion & attack timers within 110 studs of any paused player!
+		if isAnyNearbyPlayerInTutorialPause(curPos, 110.0) then
+			if slot.AbductionState ~= "None" and slot.AbductionState ~= "Cooldown" then
+				abortSlotUFOAbduction(slot, false)
+			end
+			if slot.AttackPhase ~= "None" and slot.AttackPhaseUntil > 0 then
+				slot.AttackPhaseUntil += dt
+			end
+			if slot.NextAttackAt > 0 then
+				slot.NextAttackAt += dt
+			end
+			if slot.NextHopAt > 0 then
+				slot.NextHopAt += dt
+			end
+			if slot.SlowUntil > now then
+				slot.SlowUntil += dt
+			end
+			slot.SmoothedVel = Vector3.zero
+			p.AssemblyLinearVelocity = Vector3.zero
+			if slot.LinearVel and slot.LinearVel.Parent then
+				slot.LinearVel.VectorVelocity = Vector3.zero
+			end
+			if slot.Humanoid and slot.Humanoid.Parent then
+				slot.Humanoid.WalkSpeed = 0
+				slot.Humanoid:Move(Vector3.zero, false)
+			end
+			if slot.WalkTrack and slot.WalkTrack.IsPlaying then
+				pcall(function()
+					slot.WalkTrack:AdjustSpeed(0)
+				end)
+			end
+			continue
 		end
 
 		-- Tablet/Mobile CPU Optimization after 16.0s boot grace (so Studio AutomatedSelfTest verifies all >= 10 bots moving first!):

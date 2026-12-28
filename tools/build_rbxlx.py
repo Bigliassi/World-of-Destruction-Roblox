@@ -1274,7 +1274,7 @@ def build_spawn_runway_gauntlet_preview(ref: RefGen, indent: int = 4) -> List[st
         )
     )
 
-    # 4 Off-Road HQ Dealership Turntables ("VehicleShowcasePad")
+    # 2 Off-Road HQ Dealership Turntables ("VehicleShowcasePad") for compact EditPreview
     items.append(
         build_vehicle_showcase_pad_preview(
             ref, (28.0, 0.30, -60.0), -38.0, (236, 242, 250), (42, 134, 238), "VehicleShowcasePad_Sedan", indent=indent
@@ -1283,16 +1283,6 @@ def build_spawn_runway_gauntlet_preview(ref: RefGen, indent: int = 4) -> List[st
     items.append(
         build_vehicle_showcase_pad_preview(
             ref, (-28.0, 0.30, -60.0), 38.0, (38, 210, 238), (234, 114, 32), "VehicleShowcasePad_Muscle", indent=indent
-        )
-    )
-    items.append(
-        build_vehicle_showcase_pad_preview(
-            ref, (48.0, 0.30, 4.0), -90.0, (24, 178, 118), (242, 184, 42), "VehicleShowcasePad_SUV", indent=indent
-        )
-    )
-    items.append(
-        build_vehicle_showcase_pad_preview(
-            ref, (-48.0, 0.30, 4.0), 90.0, (92, 232, 58), (238, 108, 38), "VehicleShowcasePad_MonsterTruck", indent=indent
         )
     )
     return items
@@ -1587,10 +1577,10 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     )
                     dash_x += 64.0
 
-    # Crosswalks around central HQ Plaza & LeoTower intersections
-    for rx in (-90.0, 0.0, 90.0):
+    # Crosswalks around central HQ Plaza intersection
+    for rx in (0.0,):
         for rz in (-90.0, 90.0):
-            for s in (-2, -1, 1, 2):
+            for s in (-1, 1):
                 roads_items.append(
                     make_part_xml(
                         ref,
@@ -1623,14 +1613,13 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
         )
     )
 
-    # Sculpted Ironhaven Triumphal Arch in Emerald Monument Commons (-180, 0.34, 146) + 3 Central Mission Archways
+    # Sculpted Ironhaven Triumphal Arch in Emerald Monument Commons (-180, 0.34, 146) + Central Mission Archway
     landmarks_items.append(build_triumphal_arch_preview(ref, (-180.0, 0.34, 146.0), indent=4))
-    for z_pos, z_yaw, z_title, z_sub, z_rgb in (
-        ((0.0, 0.0, -114.0), 0.0, "MISSION 2  |  NEON ARCADE", "TIER 1+  |  FOLLOW GOLD ARROW", (52, 214, 118)),
-        ((114.0, 0.0, 0.0), 90.0, "MISSION 3  |  GOLD BANK HEIST", "TIER 2 CAR  |  SMASH VAULT & ESCAPE", (48, 138, 248)),
-        ((-114.0, 0.0, 180.0), -90.0, "MISSION 4  |  SCRAPYARD FOUNDRY", "TIER 2+ CAR  |  FOUNDRY SMELTER", (244, 184, 38)),
-    ):
-        zones_items.append(build_zone_archway_preview(ref, z_pos, z_yaw, z_title, z_sub, z_rgb, indent=4))
+    zones_items.append(
+        build_zone_archway_preview(
+            ref, (0.0, 0.0, -114.0), 0.0, "MISSION 2  |  NEON ARCADE", "TIER 1+  |  FOLLOW GOLD ARROW", (52, 214, 118), indent=4
+        )
+    )
 
     # 3x3 central preview city blocks, HQ plaza, landmarks, parks, and 4-sided cold-overcast skyscrapers
     for bx in range(-grid_radius, grid_radius + 1):
@@ -1716,27 +1705,13 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     build_mechanic_bay_preview(ref, (ox - 52.0, 0.0, oz - 28.0), 90.0, "PlazaMechanicRepairBay", indent=4)
                 )
             elif bx == 1 and bz == 0:
-                zones_items.append(build_speed_shop_preview(ref, (ox, 0.0, oz - 24.0), -90.0, "SpeedShop", indent=4))
                 buildings_items.append(
                     build_skyscraper_preview(
                         ref,
-                        (ox - 36.0, 0.3, oz + 34.0),
-                        34.0,
-                        34.0,
-                        195.0,
-                        (222, 214, 198),
-                        "ApexAveEastTowerA",
-                        facade_material=MAT_LIMESTONE,
-                        indent=4,
-                    )
-                )
-                buildings_items.append(
-                    build_skyscraper_preview(
-                        ref,
-                        (ox + 36.0, 0.3, oz + 34.0),
-                        34.0,
-                        34.0,
-                        235.0,
+                        (ox, 0.3, oz + 24.0),
+                        38.0,
+                        38.0,
+                        215.0,
                         (44, 86, 138),
                         "ApexAveEastTowerB",
                         facade_material=MAT_GLASS,
@@ -1757,9 +1732,6 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                             indent=4,
                         )
                     )
-                    zones_items.append(
-                        build_mechanic_bay_preview(ref, (ox + 38.0, 0.0, oz - 36.0), 90.0, "MechanicRepairBay", indent=4)
-                    )
                 else:
                     ground_items.append(
                         make_part_xml(
@@ -1774,12 +1746,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                             indent=4,
                         )
                     )
-                    zones_items.append(
-                        build_stunt_ramp_preview(
-                            ref, (ox - 14.0, 0.36, oz + 24.0), 180.0, 26.0, 6.2, 38.0, "EmeraldLakeMegaJump", indent=4
-                        )
-                    )
-                for tx_off, tz_off, th in ((-34.0, 32.0, 22.0), (28.0, -26.0, 24.0), (-42.0, -24.0, 20.0)):
+                for tx_off, tz_off, th in ((-30.0, 28.0, 22.0), (26.0, -24.0, 24.0)):
                     landmarks_items.append(
                         build_park_tree_preview(ref, (ox + tx_off, 0.34, oz + tz_off), height=th, indent=4)
                     )
@@ -1788,14 +1755,12 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                 seed = abs(bz * 19)
                 h_nw = 310.0 if is_leo_block else float(185 + (seed % 95))
                 h_ne = 265.0 if is_leo_block else float(170 + ((seed + 37) % 105))
-                h_sw = 240.0 if is_leo_block else float(160 + ((seed + 61) % 110))
-                h_se = 280.0 if is_leo_block else float(195 + ((seed + 83) % 95))
                 buildings_items.append(
                     build_skyscraper_preview(
                         ref,
-                        (ox - 44.0, 0.3, oz - 32.0),
-                        36.0,
-                        36.0,
+                        (ox - 44.0, 0.3, oz - 16.0),
+                        38.0,
+                        38.0,
                         h_nw,
                         (228, 222, 208) if is_leo_block else (216, 208, 194),
                         "LeoTower" if is_leo_block else "ApexAveTowerNW",
@@ -1804,55 +1769,17 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                         indent=4,
                     )
                 )
-                buildings_items.append(
-                    build_skyscraper_preview(
-                        ref,
-                        (ox + 44.0, 0.3, oz - 32.0),
-                        36.0,
-                        36.0,
-                        h_ne,
-                        (42, 84, 136),
-                        "ApexAveTowerNE",
-                        facade_material=MAT_GLASS,
-                        indent=4,
-                    )
-                )
-                buildings_items.append(
-                    build_skyscraper_preview(
-                        ref,
-                        (ox - 44.0, 0.3, oz + 32.0),
-                        36.0,
-                        36.0,
-                        h_sw,
-                        (172, 74, 56),
-                        "ApexAveTowerSW",
-                        facade_material=MAT_BRICK,
-                        indent=4,
-                    )
-                )
-                buildings_items.append(
-                    build_skyscraper_preview(
-                        ref,
-                        (ox + 44.0, 0.3, oz + 32.0),
-                        36.0,
-                        36.0,
-                        h_se,
-                        (58, 66, 78),
-                        "ApexAveTowerSE",
-                        facade_material=MAT_GRANITE,
-                        indent=4,
-                    )
-                )
                 if is_leo_block:
-                    zones_items.append(
-                        build_stunt_ramp_preview(
+                    buildings_items.append(
+                        build_skyscraper_preview(
                             ref,
-                            (ox - 44.0, 0.3 + h_nw, oz - 32.0 - 36.0 * 0.3),
-                            0.0,
-                            26.0,
-                            6.5,
+                            (ox + 44.0, 0.3, oz + 16.0),
                             38.0,
-                            "RooftopMegaJump",
+                            38.0,
+                            h_ne,
+                            (42, 84, 136),
+                            "ApexAveTowerNE",
+                            facade_material=MAT_GLASS,
                             indent=4,
                         )
                     )
@@ -1868,20 +1795,6 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                         indent=4,
                     )
                 )
-                ground_items.append(
-                    make_part_xml(
-                        ref,
-                        "HarborBoardwalkDeck",
-                        (26.0, 0.24, usable),
-                        (ox - 26.0, 0.34, oz),
-                        (124, 92, 66),
-                        MAT_WOOD_PLANKS,
-                        indent=4,
-                    )
-                )
-                zones_items.append(
-                    build_stunt_ramp_preview(ref, (ox + 8.0, 0.36, oz), 0.0, 26.0, 6.5, 38.0, "HarborPierStuntJump", indent=4)
-                )
             else:
                 seed = abs(bx * 5 + bz * 11)
                 high_contrast_palettes = (
@@ -1891,26 +1804,20 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     ((62, 68, 80), MAT_GRANITE),
                 )
                 p0 = high_contrast_palettes[seed % 4]
-                p2 = high_contrast_palettes[(seed + 2) % 4]
-                quads = [
-                    (-26.0, -24.0, 40.0, 40.0, 165.0 + float((seed * 13) % 75), p0[0], p0[1]),
-                    (26.0, 24.0, 40.0, 40.0, 205.0 + float((seed * 29) % 70), p2[0], p2[1]),
-                ]
-                for q_idx, (qx, qz, qw, qd, qh, qtint, qmat) in enumerate(quads, start=1):
-                    buildings_items.append(
-                        build_skyscraper_preview(
-                            ref,
-                            (ox + qx, 0.3, oz + qz),
-                            qw,
-                            qd,
-                            qh,
-                            qtint,
-                            f"IronhavenTower_{q_idx}",
-                            is_leo_tower=False,
-                            facade_material=qmat,
-                            indent=4,
-                        )
+                buildings_items.append(
+                    build_skyscraper_preview(
+                        ref,
+                        (ox, 0.3, oz),
+                        42.0,
+                        42.0,
+                        185.0 + float((seed * 13) % 75),
+                        p0[0],
+                        "IronhavenTower_1",
+                        is_leo_tower=False,
+                        facade_material=p0[1],
+                        indent=4,
                     )
+                )
 
     subfolders = [
         make_folder_item(ref, "Ground", ground_items, indent=3),

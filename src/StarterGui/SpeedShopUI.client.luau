@@ -19,6 +19,7 @@
 local ContentProvider = game:GetService("ContentProvider")
 local GuiService = game:GetService("GuiService")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -59,57 +60,74 @@ do
 end
 
 --------------------------------------------------------------------------------
--- AAA High-Contrast Tactical Armory Palette (100% Pure ASCII)
+-- Tactile Rounded Slate-Navy & Toy-Sharp Visual Shop Palette (100% Pure ASCII)
 --------------------------------------------------------------------------------
 local SEMANTIC = {
-	Cyan = Color3.fromRGB(226, 232, 240), -- #E2E8F0 Neutral Platinum (replaces garish neon cyan)
-	Gold = Color3.fromRGB(245, 158, 11), -- #F59E0B Warm-Gold Primary Action / Active / Selection
-	Emerald = Color3.fromRGB(16, 185, 129), -- #10B981 Equipped / Positive Stat Delta
-	Crimson = Color3.fromRGB(239, 68, 68), -- #EF4444 Close Hover / Insufficient Funds
+	Cyan = Color3.fromRGB(226, 232, 240), -- #E2E8F0 Crisp Platinum
+	Gold = Color3.fromRGB(246, 196, 56), -- #F6C438 Warm Golden-Yellow Selection / Active
+	Emerald = Color3.fromRGB(16, 185, 129), -- #10B981 Equipped / Persistent Positive Stat Delta
+	Crimson = Color3.fromRGB(238, 86, 78), -- #EE564E Coral-Red Insufficient Funds / Alert
 }
 
 local THEME = {
-	Backdrop = Color3.fromRGB(4, 6, 10),
-	ModalBg = Color3.fromRGB(11, 14, 20), -- #0B0E14
-	ModalBorder = Color3.fromRGB(46, 56, 72), -- #2E3848
-	HeaderBg = Color3.fromRGB(17, 22, 32), -- #111620
-	WalletBg = Color3.fromRGB(24, 32, 46), -- #18202E
-	WalletBorder = Color3.fromRGB(46, 58, 78), -- #2E3A4E
-	TabIdle = Color3.fromRGB(20, 26, 36), -- #141A24
-	TabActive = Color3.fromRGB(30, 39, 56), -- #1E2738
-	FilterIdle = Color3.fromRGB(21, 27, 38), -- #151B26
-	Surface = Color3.fromRGB(20, 26, 36), -- #141A24
-	SurfaceHover = Color3.fromRGB(28, 37, 54), -- #1C2536
-	SurfaceRecessed = Color3.fromRGB(13, 17, 24), -- #0D1118
-	SurfaceElevated = Color3.fromRGB(28, 37, 54), -- #1C2536
-	ShowroomBg = Color3.fromRGB(19, 24, 34), -- #131822
-	StatTrack = Color3.fromRGB(31, 39, 53), -- #1F2735
-	BtnMuted = Color3.fromRGB(30, 38, 54), -- #1E2636
-	BorderHairline = Color3.fromRGB(46, 58, 78), -- #2E3A4E
-	BorderMuted = Color3.fromRGB(37, 47, 63), -- #252F3F
-	ThumbBorder = Color3.fromRGB(36, 46, 62), -- #242E3E
-	TacticalCyan = Color3.fromRGB(248, 250, 252), -- #F8FAFC Clean Pure White for stat bars
-	TacticalCyanBright = Color3.fromRGB(203, 213, 225), -- #CBD5E1 Cool Silver
-	TacticalCyanDark = Color3.fromRGB(24, 32, 46),
-	TacticalCyanSoft = Color3.fromRGB(30, 39, 56),
+	Backdrop = Color3.fromRGB(14, 20, 32), -- Soft translucent slate over WODHangarModalBlur
+	ModalBg = Color3.fromRGB(45, 60, 82), -- #2D3C52 Rounded Slate-Navy Shell
+	ModalBorder = Color3.fromRGB(28, 38, 54), -- #1C2636 Crisp Dark Navy Stroke
+	HeaderBg = Color3.fromRGB(45, 60, 82), -- #2D3C52
+	HeaderGold = Color3.fromRGB(250, 204, 21), -- #FACC15 Warm Golden SHOP / INVENTORY Title
+	WalletBg = Color3.fromRGB(32, 44, 62), -- #202C3E Floating Wallet Pill
+	WalletBorder = Color3.fromRGB(20, 28, 42), -- #141C2A Dark Pill Stroke
+	RailTileIdle = Color3.fromRGB(58, 76, 102), -- #3A4C66 Left Category Tile Idle
+	RailTileActive = Color3.fromRGB(246, 196, 56), -- #F6C438 Left Category Tile Active
+	RailTileRing = Color3.fromRGB(254, 240, 138), -- #FEF08A 3px Cream-Gold Active Border
+	TabIdle = Color3.fromRGB(58, 76, 102), -- #3A4C66
+	TabActive = Color3.fromRGB(246, 196, 56), -- #F6C438
+	FilterIdle = Color3.fromRGB(45, 60, 82), -- #2D3C52
+	Surface = Color3.fromRGB(53, 70, 94), -- #35465E Tactile Card Surface
+	SurfaceAlt = Color3.fromRGB(45, 60, 82), -- #2D3C52 Container Slate
+	SurfaceHover = Color3.fromRGB(64, 85, 114), -- #405572 Selected / Hover Card Surface
+	SurfaceRecessed = Color3.fromRGB(30, 41, 58), -- #1E293A Viewport / Recessed Slot
+	SurfaceElevated = Color3.fromRGB(64, 85, 114), -- #405572
+	ShowroomBg = Color3.fromRGB(45, 60, 82), -- #2D3C52 Showroom Card
+	StatTrack = Color3.fromRGB(28, 38, 54), -- #1C2636 Stat Bar Track
+	ActionLime = Color3.fromRGB(118, 224, 52), -- #76E034 Chunky Lime-Green EQUIP / BUY
+	ActionLimeBorder = Color3.fromRGB(62, 142, 20), -- Deep Lime Outline
+	ActionCoral = Color3.fromRGB(238, 86, 78), -- #EE564E Coral-Red Unaffordable Cash Box Button
+	ActionCoralBorder = Color3.fromRGB(162, 42, 36),
+	ActionRobux = Color3.fromRGB(118, 92, 248), -- #765CF8 Royal-Purple Robux Button
+	ActionRobuxBorder = Color3.fromRGB(68, 48, 178),
+	BtnMuted = Color3.fromRGB(71, 85, 105), -- #475569 Locked Slate Pill
+	CashSage = Color3.fromRGB(93, 143, 99), -- #5D8F63 Cash Vault Sunburst Card
+	CashSageDark = Color3.fromRGB(68, 112, 74),
+	GodlyCrimson = Color3.fromRGB(226, 66, 74), -- #E2424A Godly Showcase Stage
+	GodlyCrimsonDark = Color3.fromRGB(142, 32, 40),
+	BorderHairline = Color3.fromRGB(76, 98, 128),
+	BorderMuted = Color3.fromRGB(28, 38, 54), -- #1C2636 2.5px Crisp Dark Navy Card Stroke
+	ThumbBorder = Color3.fromRGB(24, 33, 48),
+	TacticalCyan = Color3.fromRGB(248, 250, 252),
+	TacticalCyanBright = Color3.fromRGB(226, 232, 240),
+	TacticalCyanDark = Color3.fromRGB(30, 41, 58),
+	TacticalCyanSoft = Color3.fromRGB(45, 60, 82),
 	CoreTeal = SEMANTIC.Emerald,
-	CoreTealBright = Color3.fromRGB(148, 163, 184), -- #94A3B8 Cool Silver
-	CoreTealDark = Color3.fromRGB(15, 38, 30),
+	CoreTealBright = Color3.fromRGB(167, 243, 208),
+	CoreTealDark = Color3.fromRGB(15, 48, 38),
 	ExoticGold = SEMANTIC.Gold,
-	ExoticGoldBright = Color3.fromRGB(251, 191, 36), -- #FBBF24
-	ExoticGoldDark = Color3.fromRGB(42, 31, 14),
-	MythicViolet = SEMANTIC.Gold,
-	MythicVioletDark = Color3.fromRGB(42, 31, 14),
+	ExoticGoldBright = Color3.fromRGB(254, 240, 138),
+	ExoticGoldDark = Color3.fromRGB(58, 44, 18),
+	MythicViolet = Color3.fromRGB(168, 85, 247),
+	MythicVioletDark = Color3.fromRGB(54, 28, 88),
 	CrimsonDanger = SEMANTIC.Crimson,
-	CloseSurface = Color3.fromRGB(31, 41, 55), -- #1F2937
-	CloseBorder = Color3.fromRGB(55, 65, 81), -- #374151
-	CloseIcon = Color3.fromRGB(248, 250, 252),
-	EyebrowSteel = Color3.fromRGB(148, 163, 184), -- #94A3B8
-	TextPrimary = Color3.fromRGB(248, 250, 252), -- #F8FAFC
-	TextOwned = Color3.fromRGB(203, 213, 225), -- #CBD5E1
-	TextSecondary = Color3.fromRGB(148, 163, 184), -- #94A3B8
-	TextMuted = Color3.fromRGB(100, 116, 139), -- #64748B
-	DarkInk = Color3.fromRGB(11, 14, 20), -- #0B0E14
+	CloseSurface = Color3.fromRGB(242, 95, 95), -- Playful Red Square [X]
+	CloseHover = Color3.fromRGB(252, 118, 118),
+	CloseBorder = Color3.fromRGB(28, 38, 54),
+	CloseIcon = Color3.fromRGB(255, 255, 255),
+	EyebrowSteel = Color3.fromRGB(203, 213, 225),
+	TextPrimary = Color3.fromRGB(255, 255, 255),
+	TextOwned = Color3.fromRGB(226, 232, 240),
+	TextSecondary = Color3.fromRGB(203, 213, 225),
+	TextMuted = Color3.fromRGB(148, 163, 184),
+	DarkInk = Color3.fromRGB(22, 30, 44), -- #161E2C Dark Ink on #F6C438 Active Gold
+	StrokeInk = Color3.fromRGB(20, 28, 42), -- Crisp Text UIStroke Outline
 }
 
 local function sanitizeAscii(raw: any): string
@@ -155,6 +173,17 @@ local function addStroke(parent: Instance, color: Color3, thickness: number, tra
 	return s
 end
 
+local function addTextStroke(parent: Instance, thickness: number?, color: Color3?, transparency: number?): UIStroke
+	local s = Instance.new("UIStroke")
+	s.Name = "WODTextOutline"
+	s.Color = color or THEME.StrokeInk
+	s.Thickness = thickness or 1.8
+	s.Transparency = transparency or 0.0
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	s.Parent = parent
+	return s
+end
+
 export type TacticalPanelOptions = {
 	cornerRadius: number?,
 	transparency: number?,
@@ -187,11 +216,11 @@ local function styleTacticalPanel(
 ): TacticalPanelHandle
 	local opts: TacticalPanelOptions = options or {}
 	local currentAccent = accentColor or SEMANTIC.Gold
-	local radius = opts.cornerRadius or 8
+	local radius = opts.cornerRadius or 14
 	local idleBg = opts.bgColor or THEME.Surface
 	local idleBorder = opts.borderColor or THEME.BorderMuted
-	local idleThick = opts.borderThickness or 1.0
-	local baseTrans = if opts.transparency ~= nil then math.clamp(opts.transparency, 0.0, 0.20) else 0.0
+	local idleThick = opts.borderThickness or 2.2
+	local baseTrans = if opts.transparency ~= nil then math.clamp(opts.transparency, 0.0, 0.25) else 0.0
 
 	frame.BackgroundColor3 = idleBg
 	frame.BackgroundTransparency = baseTrans
@@ -1603,9 +1632,9 @@ if type(GameConfig.Gadgets) == "table" then
 end
 
 --------------------------------------------------------------------------------
--- 5. 24 Visually & Mechanically Unique 3D Weapons + Categorized VIP Store Items
+-- 5. 24 Visually & Mechanically Unique 3D Weapons + Visual Shop Catalogs
 --------------------------------------------------------------------------------
-type TabId = "Weapons" | "Vests" | "Upgrades" | "Vehicles" | "Customize" | "VIP"
+type TabId = "Boxes" | "Premium" | "Cash" | "Weapons" | "Vests" | "Upgrades" | "Vehicles" | "Customize" | "VIP"
 type WeaponFilterId = "ALL" | "MY_GEAR" | "CAN_BUY"
 type VestFilterId = "ALL" | "MY_GEAR" | "CAN_BUY"
 type UpgradeFilterId = "ALL" | "WEAPON_CRIT" | "VEST_DASH" | "VEHICLE"
@@ -1655,6 +1684,8 @@ type VipCardInfo = {
 	categoryGroup: "EXOTIC_CARS" | "MYTHIC_GEAR" | "PASSES_VAULTS",
 	categoryHeader: string,
 	productKey: string,
+	heroTitle: string,
+	cashBonusTag: string,
 	title: string,
 	subtitle: string,
 	priceRobux: number,
@@ -1666,6 +1697,30 @@ type VipCardInfo = {
 	isPass: boolean,
 	accentColor: Color3,
 	benefitBars: { VipStatBarRow }?,
+}
+
+type SupplyBoxOddItem = {
+	id: string,
+	title: string,
+	rarity: "GODLY" | "EPIC" | "RARE" | "COMMON",
+	oddsText: string,
+	cardBg: Color3,
+	cardBorder: Color3,
+	previewKind: "Vehicle" | "Weapon",
+	vehicleId: string?,
+	weaponId: string?,
+}
+
+type CashVaultPackInfo = {
+	index: number,
+	id: string,
+	amountLabel: string,
+	bonusTag: string?,
+	priceRobux: number,
+	productKey: string,
+	title: string,
+	artTier: number,
+	isWide: boolean,
 }
 
 local WEAPON_ITEMS: { WeaponCardInfo } = {}
@@ -1917,151 +1972,168 @@ do
 	end
 end
 
--- Categorized VIP / Robux Store Items (6 VIP Exotic Vehicles + Apex War-Rig + 3 Mythic Guns + 3 Passes + 2 Vaults = 15!)
+-- Godly Premium Showcase Items (Tall Side-by-Side Godly Cards for Exotic Vehicles, Mythic Weapons, War-Rig & Passes)
 local VIP_ITEMS: { VipCardInfo } = {
-	-- Category 1: 6 Exclusive VIP Combat Vehicles
 	{
 		index = 1,
 		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
-		productKey = "ExoticCyberHover",
-		title = "CYBER HOVER-INTERCEPTOR",
-		subtitle = "Tier 5 Mag-Lev Hover Car  |  104 MPH & +25% Roof Turret Rate",
-		priceRobux = 249,
-		previewKind = "Vehicle",
-		previewVehicleId = "CyberHover",
-		isPass = true,
-		accentColor = Color3.fromRGB(45, 232, 255),
-	},
-	{
-		index = 2,
-		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
+		categoryHeader = "GODLY COMBAT VEHICLES",
 		productKey = "ExoticPhantomBuggy",
-		title = "PHANTOM STEALTH STRIKER",
+		heroTitle = "Nightglass",
+		cashBonusTag = "x2 Cash",
+		title = "NIGHTGLASS STEALTH STRIKER",
 		subtitle = "Tier 5 Carbon Stealth Raid Striker  |  110 MPH & +30% Crit",
-		priceRobux = 349,
+		priceRobux = 799,
 		previewKind = "Vehicle",
 		previewVehicleId = "PhantomBuggy",
 		isPass = true,
 		accentColor = Color3.fromRGB(168, 72, 255),
 	},
 	{
-		index = 3,
+		index = 2,
 		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
-		productKey = "ExoticGoldenDozer",
-		title = "SOVEREIGN 24K SIEGE DOZER",
-		subtitle = "Tier 6 24K Gold Siege Crawler  |  980 HP & 1.5X Ram Loot",
-		priceRobux = 499,
-		previewKind = "Vehicle",
-		previewVehicleId = "GoldenDozer",
-		isPass = true,
-		accentColor = THEME.ExoticGold,
-	},
-	{
-		index = 4,
-		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
-		productKey = "NebulaHypercar",
-		title = "NEBULA MACH-X HYPERCAR",
-		subtitle = "Tier 6 Plasma Warp Hypercar  |  118 MPH & +35% Turret Rate",
-		priceRobux = 599,
-		previewKind = "Vehicle",
-		previewVehicleId = "NebulaHypercar",
-		isPass = true,
-		accentColor = Color3.fromRGB(92, 224, 255),
-	},
-	{
-		index = 5,
-		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
+		categoryHeader = "GODLY COMBAT VEHICLES",
 		productKey = "ExoticAlienMechAPC",
-		title = "XENO-TECH DREADNOUGHT APC",
+		heroTitle = "Cyber Hovertank",
+		cashBonusTag = "x2.5 Cash",
+		title = "XENO-TECH HOVERTANK APC",
 		subtitle = "Tier 6 Mothership 8x8 Plasma APC  |  1,250 HP & +40% Turret DMG",
-		priceRobux = 799,
+		priceRobux = 1299,
 		previewKind = "Vehicle",
 		previewVehicleId = "AlienMechAPC",
 		isPass = true,
 		accentColor = Color3.fromRGB(72, 255, 196),
 	},
 	{
-		index = 6,
+		index = 3,
 		categoryGroup = "EXOTIC_CARS",
-		categoryHeader = "CATEGORY 1: EXCLUSIVE VIP COMBAT VEHICLES (6)",
+		categoryHeader = "GODLY COMBAT VEHICLES",
 		productKey = "OverlordCrawler",
-		title = "OVERLORD SIEGE CRAWLER",
-		subtitle = "Tier 6 Hex-Track Siege Crawler  |  1,500 HP & 1.6X Smash Loot",
-		priceRobux = 899,
+		heroTitle = "Colossus",
+		cashBonusTag = "x3 Cash",
+		title = "OVERLORD COLOSSUS CRAWLER",
+		subtitle = "Tier 6 Hex-Track Siege Fortress  |  1,500 HP & 3X Smash Loot",
+		priceRobux = 1799,
 		previewKind = "Vehicle",
 		previewVehicleId = "OverlordCrawler",
 		isPass = true,
 		accentColor = Color3.fromRGB(196, 88, 255),
 	},
-
-	-- Category 2: Apex War-Rig Armor & Mythic 3D Weapons
 	{
-		index = 7,
-		categoryGroup = "MYTHIC_GEAR",
-		categoryHeader = "CATEGORY 2: APEX EXO-ARMOR & MYTHIC 3D WEAPONS (4)",
-		productKey = "ApexCommanderExo",
-		title = "APEX COMMANDER WAR-RIG",
-		subtitle = "Tier 10 Sovereign Exo-Reactor Vest  |  +320 Shield & -54% DMG",
-		priceRobux = 449,
-		previewKind = "Vest",
-		previewVestId = "ApexCommanderExo",
+		index = 4,
+		categoryGroup = "EXOTIC_CARS",
+		categoryHeader = "GODLY COMBAT VEHICLES",
+		productKey = "ExoticGoldenDozer",
+		heroTitle = "Golden Titan Dozer",
+		cashBonusTag = "x2 Cash",
+		title = "GOLDEN TITAN SIEGE DOZER",
+		subtitle = "Tier 6 24K Gold Siege Crawler  |  980 HP & 2X Ram Loot",
+		priceRobux = 799,
+		previewKind = "Vehicle",
+		previewVehicleId = "GoldenDozer",
 		isPass = true,
 		accentColor = THEME.ExoticGold,
 	},
 	{
-		index = 8,
+		index = 5,
 		categoryGroup = "MYTHIC_GEAR",
-		categoryHeader = "CATEGORY 2: APEX EXO-ARMOR & MYTHIC 3D WEAPONS (4)",
-		productKey = "VoidSingularityPass",
-		title = "VOID SINGULARITY RIFLE PASS",
-		subtitle = "Xeno Singularity Rifle  |  1,650 DMG, 16m Implosion & 50% Slow",
-		priceRobux = 199,
-		previewKind = "Weapon",
-		previewWeaponId = "VoidSingularityRifle",
-		isPass = true,
-		accentColor = THEME.MythicViolet,
-	},
-	{
-		index = 9,
-		categoryGroup = "MYTHIC_GEAR",
-		categoryHeader = "CATEGORY 2: APEX EXO-ARMOR & MYTHIC 3D WEAPONS (4)",
+		categoryHeader = "GODLY MYTHIC WEAPONS & WAR-RIG",
 		productKey = "SolarAnnihilatorPass",
-		title = "SOLAR ANNIHILATOR PASS",
+		heroTitle = "Solar Annihilator",
+		cashBonusTag = "x2 Cash",
+		title = "SOLAR ANNIHILATOR CANNON",
 		subtitle = "24K Gold Fusion Cannon  |  2,050 DMG & 20m Solar Burn Flare",
-		priceRobux = 299,
+		priceRobux = 799,
 		previewKind = "Weapon",
 		previewWeaponId = "SolarAnnihilator",
 		isPass = true,
 		accentColor = THEME.ExoticGold,
 	},
 	{
-		index = 10,
+		index = 6,
 		categoryGroup = "MYTHIC_GEAR",
-		categoryHeader = "CATEGORY 2: APEX EXO-ARMOR & MYTHIC 3D WEAPONS (4)",
+		categoryHeader = "GODLY MYTHIC WEAPONS & WAR-RIG",
+		productKey = "VoidSingularityPass",
+		heroTitle = "Void Singularity",
+		cashBonusTag = "+50% Slow",
+		title = "VOID SINGULARITY RIFLE",
+		subtitle = "Xeno Singularity Rifle  |  1,650 DMG, 16m Implosion & 50% Slow",
+		priceRobux = 499,
+		previewKind = "Weapon",
+		previewWeaponId = "VoidSingularityRifle",
+		isPass = true,
+		accentColor = THEME.MythicViolet,
+	},
+	{
+		index = 7,
+		categoryGroup = "MYTHIC_GEAR",
+		categoryHeader = "GODLY MYTHIC WEAPONS & WAR-RIG",
 		productKey = "OmegaDisruptorPass",
-		title = "OMEGA DISRUPTOR APEX PASS",
+		heroTitle = "Omega Disruptor",
+		cashBonusTag = "4x Chain",
+		title = "OMEGA APEX DISRUPTOR",
 		subtitle = "Crowned Apex Disruptor  |  2,450 DMG & 4-Target Chain",
-		priceRobux = 399,
+		priceRobux = 899,
 		previewKind = "Weapon",
 		previewWeaponId = "OmegaDisruptor",
 		isPass = true,
 		accentColor = Color3.fromRGB(95, 255, 240),
 	},
-
-	-- Category 3: Permanent Commander Game Passes
+	{
+		index = 8,
+		categoryGroup = "MYTHIC_GEAR",
+		categoryHeader = "GODLY MYTHIC WEAPONS & WAR-RIG",
+		productKey = "ApexCommanderExo",
+		heroTitle = "Apex War-Rig",
+		cashBonusTag = "+320 Shield",
+		title = "APEX COMMANDER WAR-RIG",
+		subtitle = "Tier 10 Sovereign Exo-Reactor Vest  |  +320 Shield & -54% DMG",
+		priceRobux = 699,
+		previewKind = "Vest",
+		previewVestId = "ApexCommanderExo",
+		isPass = true,
+		accentColor = THEME.ExoticGold,
+	},
+	{
+		index = 9,
+		categoryGroup = "EXOTIC_CARS",
+		categoryHeader = "GODLY COMBAT VEHICLES",
+		productKey = "NebulaHypercar",
+		heroTitle = "Nebula Mach-X",
+		cashBonusTag = "x2 Cash",
+		title = "NEBULA MACH-X HYPERCAR",
+		subtitle = "Tier 6 Plasma Warp Hypercar  |  118 MPH & +35% Turret Rate",
+		priceRobux = 799,
+		previewKind = "Vehicle",
+		previewVehicleId = "NebulaHypercar",
+		isPass = true,
+		accentColor = Color3.fromRGB(92, 224, 255),
+	},
+	{
+		index = 10,
+		categoryGroup = "EXOTIC_CARS",
+		categoryHeader = "GODLY COMBAT VEHICLES",
+		productKey = "ExoticCyberHover",
+		heroTitle = "Skimmer Hover",
+		cashBonusTag = "+25% Rate",
+		title = "CYBER HOVER-INTERCEPTOR",
+		subtitle = "Tier 5 Mag-Lev Hover Car  |  104 MPH & +25% Roof Turret Rate",
+		priceRobux = 499,
+		previewKind = "Vehicle",
+		previewVehicleId = "CyberHover",
+		isPass = true,
+		accentColor = Color3.fromRGB(45, 232, 255),
+	},
 	{
 		index = 11,
 		categoryGroup = "PASSES_VAULTS",
-		categoryHeader = "CATEGORY 3: PERMANENT COMMANDER GAME PASSES (3)",
+		categoryHeader = "COMMANDER GAME PASSES",
 		productKey = "DoubleCash",
+		heroTitle = "2x Cash Pass",
+		cashBonusTag = "x2 Cash",
 		title = "2X EXTRACTOR MULTIPLIER",
 		subtitle = "Permanent 2.0X Cash & 2.0X Alien Cores From All Waves & Missions",
-		priceRobux = 149,
+		priceRobux = 299,
 		previewKind = "Diorama",
 		dioramaId = "DoubleExtractorReactor",
 		isPass = true,
@@ -2076,30 +2148,13 @@ local VIP_ITEMS: { VipCardInfo } = {
 	{
 		index = 12,
 		categoryGroup = "PASSES_VAULTS",
-		categoryHeader = "CATEGORY 3: PERMANENT COMMANDER GAME PASSES (3)",
-		productKey = "TurretOverdrive",
-		title = "AUTO-TURRET OVERDRIVE PASS",
-		subtitle = "Auto-Unlocks Roof Turret  |  +50% Fire Rate & +35% Range on 24 Cars",
-		priceRobux = 179,
-		previewKind = "Diorama",
-		dioramaId = "AutoTurretGimbal",
-		isPass = true,
-		accentColor = THEME.TacticalCyan,
-		benefitBars = {
-			{ label = "ROOF TURRET", valueText = "AUTO-UNLOCKED", fillNorm = 1.00 },
-			{ label = "TURRET FIRE RATE", valueText = "+50% OVERDRIVE", fillNorm = 0.92 },
-			{ label = "TARGET RANGE", valueText = "+35% LOCK RANGE", fillNorm = 0.88 },
-			{ label = "FLEET SUPPORT", valueText = "ALL 24 VEHICLES", fillNorm = 1.00 },
-		},
-	},
-	{
-		index = 13,
-		categoryGroup = "PASSES_VAULTS",
-		categoryHeader = "CATEGORY 3: PERMANENT COMMANDER GAME PASSES (3)",
+		categoryHeader = "COMMANDER GAME PASSES",
 		productKey = "VIPBundle",
+		heroTitle = "VIP Commander",
+		cashBonusTag = "x2 XP + VIP",
 		title = "VIP COMMANDER STARTER BUNDLE",
 		subtitle = "+30% XP Speed, +100 Max Exo-Shield, +$35K & +80 Cores + Gold VIP Tag",
-		priceRobux = 299,
+		priceRobux = 499,
 		previewKind = "Diorama",
 		dioramaId = "VIPCommanderArmoryCrate",
 		isPass = true,
@@ -2111,45 +2166,193 @@ local VIP_ITEMS: { VipCardInfo } = {
 			{ label = "COMMANDER TAG", valueText = "GOLD VIP FLAIR", fillNorm = 1.00 },
 		},
 	},
-
-	-- Category 4: Instant Supply Vaults
 	{
-		index = 14,
+		index = 13,
 		categoryGroup = "PASSES_VAULTS",
-		categoryHeader = "CATEGORY 4: INSTANT SUPPLY VAULTS (2)",
-		productKey = "TacticalSupplyCache",
-		title = "TACTICAL SUPPLY CACHE",
-		subtitle = "+$25,000 Instant Cash, +75 Alien Cores & Full Shield/Armor Refill",
-		priceRobux = 99,
+		categoryHeader = "COMMANDER GAME PASSES",
+		productKey = "TurretOverdrive",
+		heroTitle = "Turret Overdrive",
+		cashBonusTag = "+50% Turret",
+		title = "AUTO-TURRET OVERDRIVE PASS",
+		subtitle = "Auto-Unlocks Roof Turret  |  +50% Fire Rate & +35% Range on 24 Cars",
+		priceRobux = 249,
 		previewKind = "Diorama",
-		dioramaId = "TacticalSupplyCacheCrate",
-		isPass = false,
-		accentColor = THEME.CoreTeal,
+		dioramaId = "AutoTurretGimbal",
+		isPass = true,
+		accentColor = THEME.TacticalCyan,
 		benefitBars = {
-			{ label = "INSTANT CASH", valueText = "+$25,000", fillNorm = 0.65 },
-			{ label = "ALIEN CORES", valueText = "+75 CORES", fillNorm = 0.72 },
-			{ label = "COMBAT REFILL", valueText = "FULL SHIELD & HP", fillNorm = 1.00 },
-			{ label = "VAULT TYPE", valueText = "REPEATABLE BOOST", fillNorm = 1.00 },
+			{ label = "ROOF TURRET", valueText = "AUTO-UNLOCKED", fillNorm = 1.00 },
+			{ label = "TURRET FIRE RATE", valueText = "+50% OVERDRIVE", fillNorm = 0.92 },
+			{ label = "TARGET RANGE", valueText = "+35% LOCK RANGE", fillNorm = 0.88 },
+			{ label = "FLEET SUPPORT", valueText = "ALL 24 VEHICLES", fillNorm = 1.00 },
 		},
 	},
+}
+
+local SUPPLY_BOX_ODDS_ITEMS: { SupplyBoxOddItem } = {
 	{
-		index = 15,
-		categoryGroup = "PASSES_VAULTS",
-		categoryHeader = "CATEGORY 4: INSTANT SUPPLY VAULTS (2)",
+		id = "Odd_AlienMechAPC",
+		title = "Hovertank",
+		rarity = "GODLY",
+		oddsText = "4%",
+		cardBg = Color3.fromRGB(244, 192, 46),
+		cardBorder = Color3.fromRGB(168, 118, 14),
+		previewKind = "Vehicle",
+		vehicleId = "AlienMechAPC",
+	},
+	{
+		id = "Odd_SolarAnnihilator",
+		title = "Solar Gun",
+		rarity = "GODLY",
+		oddsText = "4%",
+		cardBg = Color3.fromRGB(244, 192, 46),
+		cardBorder = Color3.fromRGB(168, 118, 14),
+		previewKind = "Weapon",
+		weaponId = "SolarAnnihilator",
+	},
+	{
+		id = "Odd_RailgunTank",
+		title = "Rail Tank",
+		rarity = "GODLY",
+		oddsText = "4%",
+		cardBg = Color3.fromRGB(244, 192, 46),
+		cardBorder = Color3.fromRGB(168, 118, 14),
+		previewKind = "Vehicle",
+		vehicleId = "RailgunTank",
+	},
+	{
+		id = "Odd_DumpTruck",
+		title = "Titan Rig",
+		rarity = "EPIC",
+		oddsText = "11%",
+		cardBg = Color3.fromRGB(152, 74, 238),
+		cardBorder = Color3.fromRGB(92, 36, 162),
+		previewKind = "Vehicle",
+		vehicleId = "DumpTruck",
+	},
+	{
+		id = "Odd_TeslaCaster",
+		title = "Tesla Arc",
+		rarity = "EPIC",
+		oddsText = "11%",
+		cardBg = Color3.fromRGB(152, 74, 238),
+		cardBorder = Color3.fromRGB(92, 36, 162),
+		previewKind = "Weapon",
+		weaponId = "TeslaCaster",
+	},
+	{
+		id = "Odd_MonsterTruck",
+		title = "Glacier XL",
+		rarity = "EPIC",
+		oddsText = "11%",
+		cardBg = Color3.fromRGB(152, 74, 238),
+		cardBorder = Color3.fromRGB(92, 36, 162),
+		previewKind = "Vehicle",
+		vehicleId = "MonsterTruck",
+	},
+	{
+		id = "Odd_Sports",
+		title = "Vortex GT",
+		rarity = "RARE",
+		oddsText = "27%",
+		cardBg = Color3.fromRGB(48, 146, 246),
+		cardBorder = Color3.fromRGB(24, 88, 168),
+		previewKind = "Vehicle",
+		vehicleId = "Sports",
+	},
+	{
+		id = "Odd_CryoFreezeCannon",
+		title = "Cryo Gun",
+		rarity = "RARE",
+		oddsText = "27%",
+		cardBg = Color3.fromRGB(48, 146, 246),
+		cardBorder = Color3.fromRGB(24, 88, 168),
+		previewKind = "Weapon",
+		weaponId = "CryoFreezeCannon",
+	},
+	{
+		id = "Odd_Sedan",
+		title = "Bruiser V6",
+		rarity = "COMMON",
+		oddsText = "58%",
+		cardBg = Color3.fromRGB(92, 114, 142),
+		cardBorder = Color3.fromRGB(52, 66, 86),
+		previewKind = "Vehicle",
+		vehicleId = "Sedan",
+	},
+	{
+		id = "Odd_PulseRifle",
+		title = "Pulse AR",
+		rarity = "COMMON",
+		oddsText = "58%",
+		cardBg = Color3.fromRGB(92, 114, 142),
+		cardBorder = Color3.fromRGB(52, 66, 86),
+		previewKind = "Weapon",
+		weaponId = "PulseRifle",
+	},
+}
+
+local SUPPLY_BOX_PACKS: { { count: number, title: string, cashCost: number, robuxPrice: number, productKey: string } } = {
+	{ count = 10, title = "10 BOXES", cashCost = 3900, robuxPrice = 299, productKey = "WarlordMegaVault" },
+	{ count = 3, title = "3 BOXES", cashCost = 1250, robuxPrice = 99, productKey = "TacticalSupplyCache" },
+	{ count = 1, title = "1 BOX", cashCost = 450, robuxPrice = 39, productKey = "AlienCorePack50" },
+}
+
+local CASH_VAULT_PACKS: { CashVaultPackInfo } = {
+	{
+		index = 1,
+		id = "CashVault_15K",
+		amountLabel = "$15K",
+		bonusTag = nil,
+		priceRobux = 19,
+		productKey = "CashPackStarter",
+		title = "$15,000 CASH PACK",
+		artTier = 1,
+		isWide = false,
+	},
+	{
+		index = 2,
+		id = "CashVault_35K",
+		amountLabel = "$35K",
+		bonusTag = "+14%\nMORE",
+		priceRobux = 39,
+		productKey = "TacticalSupplyCache",
+		title = "$35,000 CASH PACK",
+		artTier = 2,
+		isWide = false,
+	},
+	{
+		index = 3,
+		id = "CashVault_90K",
+		amountLabel = "$90K",
+		bonusTag = "+44%\nMORE",
+		priceRobux = 79,
+		productKey = "CashPackPro",
+		title = "$90,000 CASH PACK",
+		artTier = 3,
+		isWide = false,
+	},
+	{
+		index = 4,
+		id = "CashVault_225K",
+		amountLabel = "$225K",
+		bonusTag = "+59%\nMORE",
+		priceRobux = 179,
+		productKey = "CashPackTycoon",
+		title = "$225,000 CASH VAULT",
+		artTier = 4,
+		isWide = true,
+	},
+	{
+		index = 5,
+		id = "CashVault_600K",
+		amountLabel = "$600K",
+		bonusTag = "+154%\nMORE",
+		priceRobux = 299,
 		productKey = "WarlordMegaVault",
-		title = "WARLORD MEGA-VAULT",
-		subtitle = "+$200,000 Instant Cash, +400 Alien Cores & +2 Commander Ranks",
-		priceRobux = 399,
-		previewKind = "Diorama",
-		dioramaId = "WarlordMegaVaultSafe",
-		isPass = false,
-		accentColor = THEME.ExoticGold,
-		benefitBars = {
-			{ label = "INSTANT CASH", valueText = "+$200,000", fillNorm = 1.00 },
-			{ label = "ALIEN CORES", valueText = "+400 CORES", fillNorm = 1.00 },
-			{ label = "RANK BOOST", valueText = "+2 RANKS INSTANT", fillNorm = 1.00 },
-			{ label = "VAULT TIER", valueText = "BEST VALUE VAULT", fillNorm = 1.00 },
-		},
+		title = "$600,000 MEGA TREASURE VAULT",
+		artTier = 5,
+		isWide = true,
 	},
 }
 
@@ -2182,7 +2385,6 @@ local activeWeaponFilter: WeaponFilterId = "ALL"
 local activeVestFilter: VestFilterId = "ALL"
 local activeUpgradeFilter: UpgradeFilterId = "ALL"
 local activeVehicleFilter: VehicleFilterId = "ALL"
-local activeVipFilter: VipFilterId = "ALL"
 local previewTrackHighlight: string? = "WeaponOverclock"
 
 type SelectedCustomItem = {
@@ -2672,43 +2874,44 @@ end
 
 local lockedBoothScope: TabId? = nil
 local BoothScopeUI = {
-	tabBar = nil :: Frame?,
+	tabBar = nil :: GuiObject?,
 	banner = nil :: Frame?,
 	refreshChrome = nil :: (() -> ())?,
 }
 
 local BOOTH_SCOPE_SPECS: { [string]: { accent: Color3, badgeBg: Color3, headerTitle: string, bannerText: string } } = {
 	Weapons = {
-		accent = Color3.fromRGB(34, 211, 238), -- Cyan #22D3EE
-		badgeBg = Color3.fromRGB(10, 44, 56),
+		accent = Color3.fromRGB(56, 218, 245),
+		badgeBg = Color3.fromRGB(22, 54, 72),
 		headerTitle = "WEAPONS ARMORY",
 		bannerText = "HANDHELD WEAPONS BOOTH  //  UNLOCK & EQUIP FIREARMS",
 	},
 	Vests = {
-		accent = Color3.fromRGB(16, 185, 129), -- Emerald #10B981
-		badgeBg = Color3.fromRGB(10, 46, 36),
+		accent = Color3.fromRGB(52, 211, 153),
+		badgeBg = Color3.fromRGB(20, 58, 46),
 		headerTitle = "BODY ARMOR BOOTH",
 		bannerText = "TACTICAL ARMOR VESTS  //  BOOST MAX SHIELD & DEFENSE",
 	},
 	Upgrades = {
-		accent = Color3.fromRGB(245, 158, 11), -- Amber #F59E0B
-		badgeBg = Color3.fromRGB(48, 32, 10),
+		accent = Color3.fromRGB(246, 196, 56),
+		badgeBg = Color3.fromRGB(62, 46, 18),
 		headerTitle = "TECH UPGRADES LAB",
 		bannerText = "ENGINEERING UPGRADES  //  BOOST POWER, TURRETS & ENGINES",
 	},
 	Vehicles = {
-		accent = Color3.fromRGB(239, 68, 68), -- Crimson #EF4444
-		badgeBg = Color3.fromRGB(52, 18, 22),
+		accent = Color3.fromRGB(242, 95, 95),
+		badgeBg = Color3.fromRGB(66, 28, 34),
 		headerTitle = "VEHICLE SHOWROOM",
 		bannerText = "VEHICLE DEALERSHIP  //  UNLOCK CARS, TRUCKS & CUSTOM PAINT",
 	},
-	VIP = {
-		accent = Color3.fromRGB(251, 191, 36), -- Royal Gold #FBBF24
-		badgeBg = Color3.fromRGB(50, 38, 12),
-		headerTitle = "VIP & EXOTICS STORE",
-		bannerText = "SPECIAL EXOTICS & PASSES  //  ROBUX MECHS, VIP & BOOSTS",
+	Premium = {
+		accent = Color3.fromRGB(250, 204, 21),
+		badgeBg = Color3.fromRGB(64, 48, 18),
+		headerTitle = "GODLY VIP SHOWCASE",
+		bannerText = "GODLY EXOTICS & PASSES  //  EXOTIC VEHICLES, MYTHIC WEAPONS & BOOSTS",
 	},
 }
+BOOTH_SCOPE_SPECS.VIP = BOOTH_SCOPE_SPECS.Premium
 
 local function parseRequestedShopTarget(rawTab: any): (TabId?, boolean)
 	if type(rawTab) ~= "string" or rawTab == "" then
@@ -2734,7 +2937,13 @@ local function parseRequestedShopTarget(rawTab: any): (TabId?, boolean)
 		cleanKey = string.sub(cleanKey, 6)
 	end
 
-	if cleanKey == "weapons" or cleanKey == "weapon" or cleanKey == "guns" or cleanKey == "gun" or cleanKey == "armory" or key == "weaponarmorybooth" then
+	if cleanKey == "boxes" or cleanKey == "box" or cleanKey == "crates" or cleanKey == "crate" or cleanKey == "supplybox" or cleanKey == "supplyboxes" or cleanKey == "tankboxes" or cleanKey == "shop" then
+		return "Boxes", false
+	elseif cleanKey == "cash" or cleanKey == "coins" or cleanKey == "money" or cleanKey == "cashpack" or cleanKey == "cashpacks" or cleanKey == "cashvault" or cleanKey == "addcash" or cleanKey == "pluscash" then
+		return "Cash", false
+	elseif cleanKey == "premium" or cleanKey == "godly" or cleanKey == "deal" or cleanKey == "deals" or cleanKey == "vip" or cleanKey == "robux" or cleanKey == "robuxvip" or cleanKey == "store" or key == "vipsupplybooth" then
+		return "Premium", isBoothKey
+	elseif cleanKey == "weapons" or cleanKey == "weapon" or cleanKey == "guns" or cleanKey == "gun" or cleanKey == "armory" or cleanKey == "inventory" or cleanKey == "loadout" or cleanKey == "gear" or key == "weaponarmorybooth" then
 		return "Weapons", isBoothKey
 	elseif cleanKey == "vests" or cleanKey == "vest" or cleanKey == "armor" or cleanKey == "armorvest" or cleanKey == "armorvests" or key == "vestarmorybooth" or key == "armorbooth" then
 		return "Vests", isBoothKey
@@ -2744,8 +2953,6 @@ local function parseRequestedShopTarget(rawTab: any): (TabId?, boolean)
 		return "Vehicles", isBoothKey
 	elseif cleanKey == "customize" or cleanKey == "style" or cleanKey == "paint" or cleanKey == "rims" then
 		return "Customize", isBoothKey
-	elseif cleanKey == "vip" or cleanKey == "robux" or cleanKey == "robuxvip" or cleanKey == "store" or key == "vipsupplybooth" then
-		return "VIP", isBoothKey
 	end
 	return nil, false
 end
@@ -2832,12 +3039,48 @@ local function callRemote(names: { string }, ...: any): (boolean, any)
 end
 
 --------------------------------------------------------------------------------
--- 6. Modal Shell, High-Contrast Header, Category Tabs, Filter Bars & 3D Showroom
+-- 6. Soft Blurred Hangar Shell, Frameless Floating Header & Left Category Rail
 --------------------------------------------------------------------------------
-local MODAL_W = 1120
-local MODAL_H = 680
-local LEFT_W = 648
-local RIGHT_W = 428
+local LAYOUT = {
+	MODAL_W = 1140,
+	MODAL_H = 680,
+	RAIL_X = 14,
+	RAIL_Y = 72,
+	RAIL_W = 116,
+	RAIL_H = 594,
+	STAGE_X = 142,
+	STAGE_Y = 72,
+	STAGE_W = 984,
+	STAGE_H = 594,
+	LEFT_W = 558,
+	RIGHT_W = 412,
+}
+
+local function syncHangarModalBlur(isOpen: boolean)
+	local blur = Lighting:FindFirstChild("WODHangarModalBlur")
+	if not blur or not blur:IsA("BlurEffect") then
+		if not isOpen then
+			return
+		end
+		local created = Instance.new("BlurEffect")
+		created.Name = "WODHangarModalBlur"
+		created.Size = 18
+		created.Enabled = true
+		created.Parent = Lighting
+		return
+	end
+	if isOpen then
+		if blur.Size < 12 then
+			blur.Size = 18
+		end
+		blur.Enabled = true
+	else
+		local curModal = tostring(player:GetAttribute("ActiveModal") or "")
+		if curModal == "" or curModal == "Garage" or curModal == "Weapons" or curModal == "Armory" or curModal == "SpeedShop" then
+			blur.Enabled = false
+		end
+	end
+end
 
 local RobuxState = {
 	catalogPassIds = {
@@ -3013,9 +3256,24 @@ local function wireInteractiveHighlight(
 end
 
 local function buildVectorCrossIcon(parent: GuiObject, barColor: Color3, barLen: number?, barThick: number?)
-	local len = barLen or 16
-	local thick = barThick or 2.5
+	local len = barLen or 20
+	local thick = barThick or 4.5
 	for _, angle in ipairs({ 45, -45 }) do
+		local shadow = Instance.new("Frame")
+		shadow.Name = "CrossBarShadow"
+		shadow.Size = UDim2.fromOffset(len + 2, thick + 2)
+		shadow.Position = UDim2.new(0.5, 0, 0.5, 1)
+		shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+		shadow.Rotation = angle
+		shadow.BackgroundColor3 = Color3.fromRGB(112, 24, 28)
+		shadow.BackgroundTransparency = 0.35
+		shadow.BorderSizePixel = 0
+		shadow.Active = false
+		shadow.Selectable = false
+		shadow.ZIndex = parent.ZIndex + 1
+		shadow.Parent = parent
+		addCorner(shadow, 3)
+
 		local bar = Instance.new("Frame")
 		bar.Name = "CrossBar"
 		bar.Size = UDim2.fromOffset(len, thick)
@@ -3026,74 +3284,255 @@ local function buildVectorCrossIcon(parent: GuiObject, barColor: Color3, barLen:
 		bar.BorderSizePixel = 0
 		bar.Active = false
 		bar.Selectable = false
-		bar.ZIndex = parent.ZIndex + 1
+		bar.ZIndex = parent.ZIndex + 2
 		bar.Parent = parent
-		addCorner(bar, 2)
+		addCorner(bar, 3)
 	end
 end
 
-local function buildTabVectorIcon(parent: GuiObject, kind: string, iconColor: Color3): { Frame }
-	local parts: { Frame } = {}
+-- Crisp Green/Gold Robux Hexagon Badge for Royal-Purple Robux Buttons
+local function buildRobuxHexBadge(parent: GuiObject, xOffset: number?, sizePx: number?): Frame
+	local sz = sizePx or 24
 	local holder = Instance.new("Frame")
-	holder.Name = "TabVectorIcon"
-	holder.Size = UDim2.fromOffset(22, 22)
-	holder.Position = UDim2.new(0, 14, 0.5, -11)
-	holder.BackgroundTransparency = 1
+	holder.Name = "RobuxHexBadge"
+	holder.Size = UDim2.fromOffset(sz, sz)
+	if xOffset ~= nil then
+		holder.Position = UDim2.new(0, xOffset, 0.5, -math.floor(sz * 0.5))
+	end
+	holder.BackgroundColor3 = Color3.fromRGB(74, 222, 128)
+	holder.BorderSizePixel = 0
 	holder.Active = false
 	holder.ZIndex = parent.ZIndex + 2
 	holder.Parent = parent
+	addCorner(holder, math.max(5, math.floor(sz * 0.28)))
+	addStroke(holder, Color3.fromRGB(20, 83, 45), 2.0, 0.0)
 
-	local function addPiece(sz: Vector2, pos: Vector2, rot: number?, radius: number?)
+	local inner = Instance.new("Frame")
+	inner.Name = "HexCore"
+	inner.Size = UDim2.fromOffset(math.max(8, math.floor(sz * 0.44)), math.max(8, math.floor(sz * 0.44)))
+	inner.AnchorPoint = Vector2.new(0.5, 0.5)
+	inner.Position = UDim2.fromScale(0.5, 0.5)
+	inner.BackgroundColor3 = Color3.fromRGB(20, 83, 45)
+	inner.BorderSizePixel = 0
+	inner.Active = false
+	inner.ZIndex = holder.ZIndex + 1
+	inner.Parent = holder
+	addCorner(inner, 3)
+
+	local centerDot = Instance.new("Frame")
+	centerDot.Size = UDim2.fromOffset(math.max(4, math.floor(sz * 0.20)), math.max(4, math.floor(sz * 0.20)))
+	centerDot.AnchorPoint = Vector2.new(0.5, 0.5)
+	centerDot.Position = UDim2.fromScale(0.5, 0.5)
+	centerDot.BackgroundColor3 = Color3.fromRGB(240, 253, 244)
+	centerDot.BorderSizePixel = 0
+	centerDot.Active = false
+	centerDot.ZIndex = inner.ZIndex + 1
+	centerDot.Parent = inner
+	addCorner(centerDot, 2)
+
+	return holder
+end
+
+-- Tilted Green Cash Bill Mini Icon (matches Cash Pill & Cash Box Buttons in IMG_1951 & IMG_1953)
+local function buildCashBillMiniIcon(parent: GuiObject, widthPx: number?, heightPx: number?, tiltDeg: number?): Frame
+	local w = widthPx or 28
+	local h = heightPx or 19
+	local bill = Instance.new("Frame")
+	bill.Name = "CashBillIcon"
+	bill.Size = UDim2.fromOffset(w, h)
+	bill.Rotation = if tiltDeg ~= nil then tiltDeg else -10
+	bill.BackgroundColor3 = Color3.fromRGB(118, 232, 72)
+	bill.BorderSizePixel = 0
+	bill.Active = false
+	bill.ZIndex = parent.ZIndex + 2
+	bill.Parent = parent
+	addCorner(bill, 4)
+	addStroke(bill, Color3.fromRGB(20, 83, 35), 2.0, 0.0)
+
+	local innerRim = Instance.new("Frame")
+	innerRim.Size = UDim2.new(1, -6, 1, -6)
+	innerRim.Position = UDim2.fromOffset(3, 3)
+	innerRim.BackgroundColor3 = Color3.fromRGB(74, 198, 48)
+	innerRim.BorderSizePixel = 0
+	innerRim.Active = false
+	innerRim.ZIndex = bill.ZIndex + 1
+	innerRim.Parent = bill
+	addCorner(innerRim, 2)
+
+	local sLbl = Instance.new("TextLabel")
+	sLbl.Size = UDim2.fromScale(1, 1)
+	sLbl.BackgroundTransparency = 1
+	sLbl.Font = Enum.Font.FredokaOne
+	sLbl.Text = "$"
+	sLbl.TextSize = math.max(11, h - 5)
+	sLbl.TextColor3 = Color3.fromRGB(236, 253, 245)
+	sLbl.ZIndex = innerRim.ZIndex + 1
+	sLbl.Parent = innerRim
+	addTextStroke(sLbl, 1.2, Color3.fromRGB(20, 83, 35))
+
+	return bill
+end
+
+-- Radial Sunburst Rays Holder (used on BOXES Hero Banner, CASH Sunburst Cards & Supply Box Reveal!)
+local function buildRadialSunburstRays(
+	parent: GuiObject,
+	centerScale: Vector2,
+	rayLen: number,
+	rayWidth: number,
+	rayColor: Color3,
+	rayTransparency: number,
+	rayCount: number?
+): Frame
+	local holder = Instance.new("Frame")
+	holder.Name = "RadialSunburstHolder"
+	holder.Size = UDim2.fromOffset(rayLen, rayLen)
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromScale(centerScale.X, centerScale.Y)
+	holder.BackgroundTransparency = 1
+	holder.BorderSizePixel = 0
+	holder.Active = false
+	holder.ZIndex = parent.ZIndex + 1
+	holder.Parent = parent
+
+	local count = rayCount or 8
+	for i = 1, count do
+		local ray = Instance.new("Frame")
+		ray.Name = "SunRay_" .. tostring(i)
+		ray.Size = UDim2.fromOffset(rayLen, rayWidth)
+		ray.AnchorPoint = Vector2.new(0.5, 0.5)
+		ray.Position = UDim2.fromScale(0.5, 0.5)
+		ray.Rotation = (i - 1) * (180 / count)
+		ray.BackgroundColor3 = rayColor
+		ray.BackgroundTransparency = rayTransparency
+		ray.BorderSizePixel = 0
+		ray.Active = false
+		ray.ZIndex = holder.ZIndex
+		ray.Parent = holder
+
+		local grad = Instance.new("UIGradient")
+		grad.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0.0, 1.0),
+			NumberSequenceKeypoint.new(0.28, 0.15),
+			NumberSequenceKeypoint.new(0.5, 0.0),
+			NumberSequenceKeypoint.new(0.72, 0.15),
+			NumberSequenceKeypoint.new(1.0, 1.0),
+		})
+		grad.Parent = ray
+	end
+
+	return holder
+end
+
+-- Illustrated Toy-Sharp Multi-Part Artwork for the 7 Left Category Square Tiles
+local function buildCategoryTileArtwork(parent: GuiObject, kind: string): Frame
+	local art = Instance.new("Frame")
+	art.Name = "TileArtwork"
+	art.Size = UDim2.fromOffset(58, 44)
+	art.AnchorPoint = Vector2.new(0.5, 0)
+	art.Position = UDim2.new(0.5, 0, 0, 6)
+	art.BackgroundTransparency = 1
+	art.Active = false
+	art.ZIndex = parent.ZIndex + 2
+	art.Parent = parent
+
+	local function box(name: string, x: number, y: number, w: number, h: number, col: Color3, rad: number?, rot: number?, zPlus: number?, strokeCol: Color3?, strokeThick: number?): Frame
 		local f = Instance.new("Frame")
-		f.Size = UDim2.fromOffset(sz.X, sz.Y)
-		f.Position = UDim2.fromOffset(pos.X, pos.Y)
-		if rot then
+		f.Name = name
+		f.Size = UDim2.fromOffset(w, h)
+		f.Position = UDim2.fromOffset(x, y)
+		if rot and rot ~= 0 then
 			f.Rotation = rot
 		end
-		f.BackgroundColor3 = iconColor
+		f.BackgroundColor3 = col
 		f.BorderSizePixel = 0
 		f.Active = false
-		f.ZIndex = holder.ZIndex + 1
-		f.Parent = holder
-		if radius and radius > 0 then
-			addCorner(f, radius)
+		f.ZIndex = art.ZIndex + (zPlus or 1)
+		f.Parent = art
+		if rad and rad > 0 then
+			addCorner(f, rad)
 		end
-		table.insert(parts, f)
+		if strokeCol then
+			addStroke(f, strokeCol, strokeThick or 1.6, 0.0)
+		end
+		return f
 	end
 
-	if kind == "Weapons" then
-		addPiece(Vector2.new(14, 5), Vector2.new(2, 7), 0, 2)
-		addPiece(Vector2.new(6, 2), Vector2.new(15, 8), 0, 1)
-		addPiece(Vector2.new(4, 7), Vector2.new(5, 11), -16, 2)
-		addPiece(Vector2.new(5, 2), Vector2.new(6, 4), 0, 1)
+	local ink = Color3.fromRGB(24, 32, 46)
+
+	if kind == "Boxes" then
+		-- Golden Supply Crate (IMG_1953)
+		box("CrateShadow", 9, 35, 40, 6, Color3.fromRGB(20, 28, 40), 3, 0, 1)
+		box("CrateBody", 10, 13, 38, 25, Color3.fromRGB(234, 168, 36), 5, 0, 2, ink, 2.0)
+		box("CrateRightShade", 33, 14, 14, 23, Color3.fromRGB(196, 132, 20), 4, 0, 3)
+		box("CrateLid", 8, 7, 42, 9, Color3.fromRGB(252, 211, 77), 4, 0, 4, ink, 2.0)
+		box("CrateLatch", 24, 14, 10, 6, Color3.fromRGB(71, 85, 105), 2, 0, 5, ink, 1.4)
+		for i = 0, 2 do
+			box("AmmoStripe_" .. tostring(i), 17 + i * 7, 23, 4, 10, Color3.fromRGB(68, 44, 14), 2, 0, 5)
+		end
+	elseif kind == "Premium" then
+		-- Exotic Stealth & Crimson Hovertank (IMG_1952)
+		box("TankTrackL", 7, 25, 44, 11, Color3.fromRGB(36, 44, 58), 5, -4, 2, ink, 1.8)
+		box("TankHull", 10, 17, 38, 13, Color3.fromRGB(64, 76, 96), 4, -4, 3, ink, 1.8)
+		box("CrimsonTrim", 12, 22, 34, 4, Color3.fromRGB(239, 68, 68), 2, -4, 4)
+		box("TurretDome", 18, 10, 20, 10, Color3.fromRGB(48, 58, 76), 4, -4, 5, ink, 1.8)
+		box("CannonBarrel", 35, 12, 17, 4, Color3.fromRGB(239, 68, 68), 2, -6, 4, ink, 1.4)
+		box("OpticVisor", 29, 13, 7, 3, Color3.fromRGB(250, 204, 21), 2, -4, 6)
+	elseif kind == "Cash" then
+		-- 3D Stacked Green Cash Bundles (IMG_1951)
+		box("StackBase", 11, 23, 36, 15, Color3.fromRGB(22, 138, 62), 5, -6, 2, ink, 1.8)
+		box("StackMid", 11, 16, 36, 14, Color3.fromRGB(34, 197, 94), 5, -6, 3, ink, 1.8)
+		local topBill = box("StackTop", 11, 9, 36, 15, Color3.fromRGB(118, 236, 76), 5, -6, 4, ink, 2.0)
+		box("CashBand", 24, 9, 10, 29, Color3.fromRGB(254, 249, 195), 2, -6, 5, ink, 1.5)
+		local s = Instance.new("TextLabel")
+		s.Size = UDim2.fromScale(1, 1)
+		s.BackgroundTransparency = 1
+		s.Font = Enum.Font.FredokaOne
+		s.Text = "$   $"
+		s.TextSize = 11
+		s.TextColor3 = Color3.fromRGB(20, 83, 45)
+		s.ZIndex = topBill.ZIndex + 2
+		s.Parent = topBill
+	elseif kind == "Weapons" then
+		-- Sci-Fi Plasma Blaster
+		box("Stock", 6, 18, 11, 9, Color3.fromRGB(51, 65, 85), 3, 0, 2, ink, 1.6)
+		box("Grip", 18, 24, 7, 13, Color3.fromRGB(30, 41, 59), 3, -16, 2, ink, 1.6)
+		box("Receiver", 14, 15, 27, 11, Color3.fromRGB(100, 116, 139), 4, 0, 3, ink, 1.8)
+		box("PlasmaCore", 19, 18, 17, 4, Color3.fromRGB(56, 224, 255), 2, 0, 4)
+		box("Barrel", 39, 17, 13, 6, Color3.fromRGB(56, 224, 255), 3, 0, 2, ink, 1.6)
+		box("Scope", 21, 10, 12, 5, Color3.fromRGB(51, 65, 85), 2, 0, 4, ink, 1.4)
 	elseif kind == "Vehicles" then
-		addPiece(Vector2.new(18, 5), Vector2.new(2, 10), 0, 2)
-		addPiece(Vector2.new(11, 4), Vector2.new(5, 6), 0, 2)
-		addPiece(Vector2.new(4, 4), Vector2.new(4, 14), 0, 2)
-		addPiece(Vector2.new(4, 4), Vector2.new(14, 14), 0, 2)
+		-- Sporty Armored Brawler Car
+		box("CarRoof", 16, 10, 24, 11, Color3.fromRGB(59, 130, 246), 5, 0, 2, ink, 1.8)
+		box("Windshield", 28, 12, 10, 7, Color3.fromRGB(186, 230, 253), 3, 0, 3)
+		box("CarBody", 7, 18, 44, 13, Color3.fromRGB(37, 99, 235), 5, 0, 3, ink, 2.0)
+		box("Headlight", 45, 20, 5, 4, Color3.fromRGB(253, 224, 71), 2, 0, 4)
+		box("WheelL", 12, 26, 11, 11, Color3.fromRGB(30, 41, 59), 6, 0, 5, ink, 1.8)
+		box("HubL", 15, 29, 5, 5, Color3.fromRGB(226, 232, 240), 3, 0, 6)
+		box("WheelR", 35, 26, 11, 11, Color3.fromRGB(30, 41, 59), 6, 0, 5, ink, 1.8)
+		box("HubR", 38, 29, 5, 5, Color3.fromRGB(226, 232, 240), 3, 0, 6)
 	elseif kind == "Vests" then
-		addPiece(Vector2.new(5, 5), Vector2.new(3, 3), 0, 2)
-		addPiece(Vector2.new(5, 5), Vector2.new(14, 3), 0, 2)
-		addPiece(Vector2.new(16, 11), Vector2.new(3, 7), 0, 3)
-	elseif kind == "Upgrades" then
-		addPiece(Vector2.new(5, 10), Vector2.new(8, 9), 0, 2)
-		addPiece(Vector2.new(9, 3), Vector2.new(4, 6), -38, 2)
-		addPiece(Vector2.new(9, 3), Vector2.new(9, 6), 38, 2)
+		-- Tactical Emerald Shield Vest
+		box("StrapL", 14, 7, 8, 10, Color3.fromRGB(16, 185, 129), 3, 0, 2, ink, 1.6)
+		box("StrapR", 36, 7, 8, 10, Color3.fromRGB(16, 185, 129), 3, 0, 2, ink, 1.6)
+		box("VestTorso", 12, 14, 34, 24, Color3.fromRGB(5, 150, 105), 6, 0, 3, ink, 2.0)
+		box("TraumaPlate", 18, 18, 22, 15, Color3.fromRGB(52, 211, 153), 4, 0, 4, ink, 1.4)
+		box("ReactorCore", 25, 21, 8, 8, Color3.fromRGB(167, 243, 208), 4, 45, 5)
 	else
-		addPiece(Vector2.new(16, 4), Vector2.new(3, 14), 0, 2)
-		addPiece(Vector2.new(3, 8), Vector2.new(4, 7), -14, 2)
-		addPiece(Vector2.new(3, 10), Vector2.new(9, 5), 0, 2)
-		addPiece(Vector2.new(3, 8), Vector2.new(15, 7), 14, 2)
+		-- Crossed Wrench & Golden Power Bolt (UPGRADES)
+		box("WrenchShaft", 12, 20, 34, 7, Color3.fromRGB(148, 163, 184), 3, -36, 2, ink, 1.8)
+		box("WrenchHead", 34, 8, 12, 12, Color3.fromRGB(203, 213, 225), 6, 0, 3, ink, 1.8)
+		box("BoltTop", 22, 7, 13, 16, Color3.fromRGB(250, 204, 21), 3, 18, 4, ink, 1.8)
+		box("BoltBot", 25, 19, 11, 17, Color3.fromRGB(253, 224, 71), 3, 18, 5, ink, 1.8)
 	end
 
-	return parts
+	return art
 end
 
 local backdrop = Instance.new("Frame")
 backdrop.Name = "GarageBackdrop"
 backdrop.Size = UDim2.fromScale(1, 1)
-backdrop.BackgroundColor3 = Color3.fromRGB(4, 6, 10)
-backdrop.BackgroundTransparency = 0.28
+backdrop.BackgroundColor3 = Color3.fromRGB(14, 20, 32)
+backdrop.BackgroundTransparency = 0.42
 backdrop.BorderSizePixel = 0
 backdrop.Active = true
 backdrop.Visible = false
@@ -3112,28 +3551,22 @@ outsideCloseCatcher.Visible = false
 outsideCloseCatcher.ZIndex = 1
 outsideCloseCatcher.Parent = backdrop
 
--- Parented directly to `WorldOfDestructionShopGui` so CrossPlatformController `gui:FindFirstChild("SpeedShopModal")` resolves 100%!
+-- Frameless Floating Container (`SpeedShopModal`) over softly blurred Hangar world!
 local modal = Instance.new("Frame")
 modal.Name = "SpeedShopModal"
-modal.Size = UDim2.fromOffset(MODAL_W, MODAL_H)
+modal.Size = UDim2.fromOffset(LAYOUT.MODAL_W, LAYOUT.MODAL_H)
 modal.AnchorPoint = Vector2.new(0.5, 0.5)
-modal.Position = UDim2.new(0.5, 0, 0.5, 10)
+modal.Position = UDim2.new(0.5, 0, 0.5, 6)
+modal.BackgroundColor3 = THEME.ModalBg
+modal.BackgroundTransparency = 1.0
+modal.BorderSizePixel = 0
 modal.Active = true
 modal.Visible = false
 modal.ZIndex = 4
 modal.Parent = gui
-styleTacticalPanel(modal, THEME.ModalBorder, {
-	cornerRadius = 12,
-	transparency = 0.02,
-	spine = false,
-	corners = false,
-	bgColor = THEME.ModalBg,
-	borderColor = THEME.ModalBorder,
-	borderThickness = 1.5,
-})
 
 -- High-Contrast Centered Robux Pending Notice Modal (for live servers before Creator Hub IDs are published)
-do
+;(function()
 	local noticeScrim = Instance.new("TextButton")
 	noticeScrim.Name = "RobuxSetupPendingScrim"
 	noticeScrim.Size = UDim2.fromScale(1, 1)
@@ -3248,11 +3681,11 @@ do
 
 	okBtn.Activated:Connect(RobuxState.dismissPendingNotice)
 	noticeScrim.Activated:Connect(RobuxState.dismissPendingNotice)
-end
+end)()
 
 local updateModalScale: () -> ()
 local refreshBumperHintsVisibility: (() -> ())? = nil
-do
+;(function()
 	local modalScale = Instance.new("UIScale")
 	modalScale.Name = "ResponsiveScale"
 	modalScale.Parent = modal
@@ -3285,13 +3718,13 @@ do
 		end)
 
 		if isConsoleOrTablet then
-			local rawFit = math.min((vp.X - 36) / MODAL_W, (vp.Y - math.max(64, topInset + 20)) / MODAL_H)
+			local rawFit = math.min((vp.X - 36) / LAYOUT.MODAL_W, (vp.Y - math.max(64, topInset + 20)) / LAYOUT.MODAL_H)
 			modalScale.Scale = math.clamp(rawFit * 0.96, 0.54, 1.85)
 			modal.Position = UDim2.new(0.5, 0, 0.5, math.floor(topInset * 0.22))
 		else
 			local availW = math.max(360, vp.X - 44)
 			local availH = math.max(260, vp.Y - math.max(72, topInset + 26))
-			modalScale.Scale = math.clamp(math.min(availW / MODAL_W, availH / MODAL_H) * 0.95, 0.54, 1.35)
+			modalScale.Scale = math.clamp(math.min(availW / LAYOUT.MODAL_W, availH / LAYOUT.MODAL_H) * 0.95, 0.54, 1.35)
 			modal.Position = UDim2.new(0.5, 0, 0.5, math.floor(topInset * 0.28))
 		end
 
@@ -3312,179 +3745,249 @@ do
 	end)
 	player:GetAttributeChangedSignal("ActiveDeviceProfile"):Connect(updateModalScale)
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(updateModalScale)
-end
+end)()
 
 local titleLabel: TextLabel
 local subtitleHeaderLbl: TextLabel
 local cashLabel: TextLabel
 local coresLabel: TextLabel
 local closeBtn: TextButton
+local cashPlusBtn: TextButton
 local lastExplicitToastAt = -10.0
 local setToast: (string, Color3?) -> ()
 local setAmbientBannerHint: (string, Color3?) -> ()
-do
+;(function()
 	local statusDot: Frame
+	local toastPill: Frame
 	local currentAmbientMsg = ""
+
+	-- Frameless Floating Top Header (matches IMG_1951, IMG_1952, IMG_1953)
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, -32, 0, 58)
-	header.Position = UDim2.fromOffset(16, 12)
+	header.Size = UDim2.new(1, -28, 0, 54)
+	header.Position = UDim2.fromOffset(14, 8)
+	header.BackgroundTransparency = 1
+	header.BorderSizePixel = 0
 	header.ZIndex = 5
 	header.Parent = modal
-	styleTacticalPanel(header, THEME.BorderMuted, {
-		cornerRadius = 8,
-		transparency = 0.0,
-		spine = false,
-		corners = false,
-		bgColor = THEME.HeaderBg,
-		borderColor = THEME.BorderMuted,
-		borderThickness = 1.0,
-	})
 
 	titleLabel = Instance.new("TextLabel")
 	titleLabel.Name = "HeaderTitle"
-	titleLabel.Size = UDim2.fromOffset(580, 26)
-	titleLabel.Position = UDim2.fromOffset(16, 7)
+	titleLabel.Size = UDim2.fromOffset(290, 46)
+	titleLabel.Position = UDim2.fromOffset(4, 4)
 	titleLabel.BackgroundTransparency = 1
-	titleLabel.Font = Enum.Font.GothamBlack
-	titleLabel.Text = "ARMORY"
-	titleLabel.TextSize = 22
+	titleLabel.Font = Enum.Font.FredokaOne
+	titleLabel.Text = "SHOP"
+	titleLabel.TextSize = 36
 	titleLabel.TextTruncate = Enum.TextTruncate.AtEnd
-	titleLabel.TextColor3 = THEME.TextPrimary
+	titleLabel.TextColor3 = THEME.HeaderGold
 	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
 	titleLabel.ZIndex = 7
 	titleLabel.Parent = header
+	addTextStroke(titleLabel, 2.8, THEME.StrokeInk)
+
+	toastPill = Instance.new("Frame")
+	toastPill.Name = "HeaderToastPill"
+	toastPill.Size = UDim2.fromOffset(386, 32)
+	toastPill.Position = UDim2.fromOffset(252, 11)
+	toastPill.BackgroundColor3 = THEME.WalletBg
+	toastPill.BackgroundTransparency = 0.35
+	toastPill.BorderSizePixel = 0
+	toastPill.ZIndex = 6
+	toastPill.Parent = header
+	addCorner(toastPill, 16)
+	local toastPillStroke = addStroke(toastPill, THEME.WalletBorder, 1.8, 0.35)
 
 	statusDot = Instance.new("Frame")
 	statusDot.Name = "HeaderStatusDot"
-	statusDot.Size = UDim2.fromOffset(6, 6)
-	statusDot.Position = UDim2.fromOffset(17, 40)
-	statusDot.BackgroundColor3 = THEME.TextMuted
+	statusDot.Size = UDim2.fromOffset(8, 8)
+	statusDot.Position = UDim2.fromOffset(12, 12)
+	statusDot.BackgroundColor3 = SEMANTIC.Gold
 	statusDot.BorderSizePixel = 0
 	statusDot.ZIndex = 7
-	statusDot.Parent = header
-	addCorner(statusDot, 3)
+	statusDot.Parent = toastPill
+	addCorner(statusDot, 4)
 
 	subtitleHeaderLbl = Instance.new("TextLabel")
 	subtitleHeaderLbl.Name = "HeaderSubtitle"
-	subtitleHeaderLbl.Size = UDim2.fromOffset(580, 18)
-	subtitleHeaderLbl.Position = UDim2.fromOffset(29, 34)
+	subtitleHeaderLbl.Size = UDim2.new(1, -34, 1, 0)
+	subtitleHeaderLbl.Position = UDim2.fromOffset(26, 0)
 	subtitleHeaderLbl.BackgroundTransparency = 1
-	subtitleHeaderLbl.Font = Enum.Font.GothamBold
-	subtitleHeaderLbl.Text = "SELECT LOADOUT OR UNLOCK TACTICAL EQUIPMENT"
+	subtitleHeaderLbl.Font = Enum.Font.GothamBlack
+	subtitleHeaderLbl.Text = "SUPPLY BOXES, GODLY EXOTICS & LOADOUT"
 	subtitleHeaderLbl.TextSize = 12
 	subtitleHeaderLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	subtitleHeaderLbl.TextColor3 = THEME.TextSecondary
 	subtitleHeaderLbl.TextXAlignment = Enum.TextXAlignment.Left
 	subtitleHeaderLbl.ZIndex = 7
-	subtitleHeaderLbl.Parent = header
+	subtitleHeaderLbl.Parent = toastPill
+	addTextStroke(subtitleHeaderLbl, 1.2, THEME.StrokeInk)
 
-	local cashPill = Instance.new("Frame")
-	cashPill.Name = "CashBalancePill"
-	cashPill.Size = UDim2.fromOffset(186, 40)
-	cashPill.Position = UDim2.new(1, -438, 0.5, -20)
-	cashPill.BackgroundColor3 = THEME.WalletBg
-	cashPill.BorderSizePixel = 0
-	cashPill.ZIndex = 6
-	cashPill.Parent = header
-	addCorner(cashPill, 7)
-	addStroke(cashPill, THEME.WalletBorder, 1.0, 0.0)
-
-	local cashPrefix = Instance.new("TextLabel")
-	cashPrefix.Size = UDim2.fromOffset(20, 40)
-	cashPrefix.Position = UDim2.fromOffset(10, 0)
-	cashPrefix.BackgroundTransparency = 1
-	cashPrefix.Font = Enum.Font.GothamBlack
-	cashPrefix.Text = "$"
-	cashPrefix.TextSize = 18
-	cashPrefix.TextColor3 = SEMANTIC.Emerald
-	cashPrefix.ZIndex = 8
-	cashPrefix.Parent = cashPill
-
-	cashLabel = Instance.new("TextLabel")
-	cashLabel.Size = UDim2.new(1, -36, 1, 0)
-	cashLabel.Position = UDim2.fromOffset(30, 0)
-	cashLabel.BackgroundTransparency = 1
-	cashLabel.Font = Enum.Font.GothamBlack
-	cashLabel.Text = "350"
-	cashLabel.TextSize = 18
-	cashLabel.TextScaled = true
-	cashLabel.TextColor3 = THEME.TextPrimary
-	cashLabel.TextXAlignment = Enum.TextXAlignment.Left
-	cashLabel.ZIndex = 8
-	cashLabel.Parent = cashPill
-	do
-		local cLim = Instance.new("UITextSizeConstraint")
-		cLim.MinTextSize = 13
-		cLim.MaxTextSize = 18
-		cLim.Parent = cashLabel
-	end
-
+	-- Floating Alien Cores Pill
 	local coresPill = Instance.new("Frame")
 	coresPill.Name = "AlienCoresBalancePill"
-	coresPill.Size = UDim2.fromOffset(182, 40)
-	coresPill.Position = UDim2.new(1, -244, 0.5, -20)
+	coresPill.Size = UDim2.fromOffset(156, 46)
+	coresPill.Position = UDim2.new(1, -438, 0.5, -23)
 	coresPill.BackgroundColor3 = THEME.WalletBg
 	coresPill.BorderSizePixel = 0
 	coresPill.ZIndex = 6
 	coresPill.Parent = header
-	addCorner(coresPill, 7)
-	addStroke(coresPill, THEME.WalletBorder, 1.0, 0.0)
+	addCorner(coresPill, 23)
+	addStroke(coresPill, THEME.WalletBorder, 2.5, 0.0)
 
 	local crystalDiamond = Instance.new("Frame")
 	crystalDiamond.Name = "CoreDiamondIcon"
-	crystalDiamond.Size = UDim2.fromOffset(10, 10)
-	crystalDiamond.Position = UDim2.fromOffset(16, 20)
+	crystalDiamond.Size = UDim2.fromOffset(14, 14)
+	crystalDiamond.Position = UDim2.fromOffset(20, 23)
 	crystalDiamond.AnchorPoint = Vector2.new(0.5, 0.5)
 	crystalDiamond.Rotation = 45
-	crystalDiamond.BackgroundColor3 = SEMANTIC.Gold
+	crystalDiamond.BackgroundColor3 = Color3.fromRGB(56, 224, 255)
 	crystalDiamond.BorderSizePixel = 0
 	crystalDiamond.ZIndex = 8
 	crystalDiamond.Parent = coresPill
-	addCorner(crystalDiamond, 2)
+	addCorner(crystalDiamond, 3)
+	addStroke(crystalDiamond, THEME.StrokeInk, 1.6, 0.0)
 
 	coresLabel = Instance.new("TextLabel")
 	coresLabel.Name = "AlienCoresText"
-	coresLabel.Size = UDim2.new(1, -36, 1, 0)
-	coresLabel.Position = UDim2.fromOffset(29, 0)
+	coresLabel.Size = UDim2.new(1, -42, 1, 0)
+	coresLabel.Position = UDim2.fromOffset(34, 0)
 	coresLabel.BackgroundTransparency = 1
-	coresLabel.Font = Enum.Font.GothamBlack
+	coresLabel.Font = Enum.Font.FredokaOne
 	coresLabel.Text = "0 CORES"
 	coresLabel.TextSize = 17
 	coresLabel.TextScaled = true
-	coresLabel.TextColor3 = THEME.TextPrimary
+	coresLabel.TextColor3 = Color3.fromRGB(165, 243, 252)
 	coresLabel.TextXAlignment = Enum.TextXAlignment.Left
 	coresLabel.ZIndex = 8
 	coresLabel.Parent = coresPill
+	addTextStroke(coresLabel, 1.6, THEME.StrokeInk)
 	do
 		local coreLim = Instance.new("UITextSizeConstraint")
-		coreLim.MinTextSize = 13
+		coreLim.MinTextSize = 12
 		coreLim.MaxTextSize = 17
 		coreLim.Parent = coresLabel
 	end
 
+	-- Floating Cash Pill (Tilted Green Cash-Bill Icon + Bright Lime-Yellow $ Amount + Green Circular `+` Button)
+	local cashPill = Instance.new("Frame")
+	cashPill.Name = "CashBalancePill"
+	cashPill.Size = UDim2.fromOffset(212, 46)
+	cashPill.Position = UDim2.new(1, -274, 0.5, -23)
+	cashPill.BackgroundColor3 = THEME.WalletBg
+	cashPill.BorderSizePixel = 0
+	cashPill.ZIndex = 6
+	cashPill.Parent = header
+	addCorner(cashPill, 23)
+	addStroke(cashPill, THEME.WalletBorder, 2.5, 0.0)
+
+	local headerBill = buildCashBillMiniIcon(cashPill, 28, 19, -12)
+	headerBill.Position = UDim2.new(0, 12, 0.5, -9)
+
+	cashLabel = Instance.new("TextLabel")
+	cashLabel.Size = UDim2.new(1, -92, 1, 0)
+	cashLabel.Position = UDim2.fromOffset(47, 0)
+	cashLabel.BackgroundTransparency = 1
+	cashLabel.Font = Enum.Font.FredokaOne
+	cashLabel.Text = "$350"
+	cashLabel.TextSize = 21
+	cashLabel.TextScaled = true
+	cashLabel.TextColor3 = Color3.fromRGB(250, 232, 76)
+	cashLabel.TextXAlignment = Enum.TextXAlignment.Left
+	cashLabel.ZIndex = 8
+	cashLabel.Parent = cashPill
+	addTextStroke(cashLabel, 1.9, THEME.StrokeInk)
+	do
+		local cLim = Instance.new("UITextSizeConstraint")
+		cLim.MinTextSize = 14
+		cLim.MaxTextSize = 22
+		cLim.Parent = cashLabel
+	end
+
+	cashPlusBtn = Instance.new("TextButton")
+	cashPlusBtn.Name = "CashPlusBtn"
+	cashPlusBtn.Size = UDim2.fromOffset(32, 32)
+	cashPlusBtn.Position = UDim2.new(1, -39, 0.5, -16)
+	cashPlusBtn.BackgroundColor3 = THEME.ActionLime
+	cashPlusBtn.AutoButtonColor = true
+	cashPlusBtn.Text = ""
+	cashPlusBtn.ZIndex = 8
+	cashPlusBtn.Parent = cashPill
+	addCorner(cashPlusBtn, 16)
+	local plusStroke = addStroke(cashPlusBtn, THEME.ActionLimeBorder, 2.0, 0.0)
+	wireInteractiveHighlight(cashPlusBtn, plusStroke, Color3.fromRGB(255, 255, 255), nil, nil)
+	for _, isVert in ipairs({ false, true }) do
+		local pBar = Instance.new("Frame")
+		pBar.Size = if isVert then UDim2.fromOffset(4, 16) else UDim2.fromOffset(16, 4)
+		pBar.AnchorPoint = Vector2.new(0.5, 0.5)
+		pBar.Position = UDim2.fromScale(0.5, 0.5)
+		pBar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		pBar.BorderSizePixel = 0
+		pBar.Active = false
+		pBar.ZIndex = 9
+		pBar.Parent = cashPlusBtn
+		addCorner(pBar, 2)
+	end
+
+	-- Playful Red Square [X] Close Button (48x48px, RGB(242, 95, 95), rounded 12px, thick white vector X + (B) badge)
 	closeBtn = Instance.new("TextButton")
 	closeBtn.Name = "CloseBtn"
-	closeBtn.Size = UDim2.fromOffset(42, 40)
-	closeBtn.Position = UDim2.new(1, -52, 0.5, -20)
-	closeBtn.BackgroundColor3 = THEME.CloseSurface
+	closeBtn.Size = UDim2.fromOffset(48, 48)
+	closeBtn.Position = UDim2.new(1, -50, 0.5, -24)
+	closeBtn.BackgroundColor3 = Color3.fromRGB(242, 95, 95)
 	closeBtn.Text = ""
 	closeBtn.AutoButtonColor = false
-	closeBtn.ZIndex = 7
+	closeBtn.ZIndex = 8
 	closeBtn.Parent = header
-	addCorner(closeBtn, 8)
-	local closeStroke = addStroke(closeBtn, THEME.CloseBorder, 1.0, 0.0)
-	buildVectorCrossIcon(closeBtn, THEME.CloseIcon, 16, 2.4)
+	addCorner(closeBtn, 12)
+	local closeStroke = addStroke(closeBtn, THEME.CloseBorder, 2.5, 0.0)
+	do
+		local topGloss = Instance.new("Frame")
+		topGloss.Name = "TopGloss"
+		topGloss.Size = UDim2.new(1, -10, 0, 5)
+		topGloss.Position = UDim2.fromOffset(5, 4)
+		topGloss.BackgroundColor3 = Color3.fromRGB(255, 178, 178)
+		topGloss.BackgroundTransparency = 0.55
+		topGloss.BorderSizePixel = 0
+		topGloss.Active = false
+		topGloss.ZIndex = 9
+		topGloss.Parent = closeBtn
+		addCorner(topGloss, 3)
+	end
+	buildVectorCrossIcon(closeBtn, THEME.CloseIcon, 22, 4.6)
+
+	local consoleCloseBadge = Instance.new("Frame")
+	consoleCloseBadge.Name = "ConsoleCloseBadge"
+	consoleCloseBadge.Size = UDim2.fromOffset(20, 20)
+	consoleCloseBadge.Position = UDim2.new(0, -5, 1, -14)
+	consoleCloseBadge.BackgroundColor3 = Color3.fromRGB(30, 41, 58)
+	consoleCloseBadge.BorderSizePixel = 0
+	consoleCloseBadge.Active = false
+	consoleCloseBadge.ZIndex = 11
+	consoleCloseBadge.Parent = closeBtn
+	addCorner(consoleCloseBadge, 10)
+	addStroke(consoleCloseBadge, Color3.fromRGB(226, 232, 240), 1.6, 0.0)
+
+	local consoleCloseLbl = Instance.new("TextLabel")
+	consoleCloseLbl.Size = UDim2.fromScale(1, 1)
+	consoleCloseLbl.BackgroundTransparency = 1
+	consoleCloseLbl.Font = Enum.Font.GothamBlack
+	consoleCloseLbl.Text = "B"
+	consoleCloseLbl.TextSize = 11
+	consoleCloseLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+	consoleCloseLbl.ZIndex = 12
+	consoleCloseLbl.Parent = consoleCloseBadge
+
 	closeBtn.MouseEnter:Connect(function()
-		closeBtn.BackgroundColor3 = SEMANTIC.Crimson
-		closeStroke.Color = SEMANTIC.Crimson
+		closeBtn.BackgroundColor3 = THEME.CloseHover
+		closeStroke.Color = Color3.fromRGB(255, 255, 255)
 	end)
 	closeBtn.MouseLeave:Connect(function()
 		closeBtn.BackgroundColor3 = THEME.CloseSurface
 		closeStroke.Color = THEME.CloseBorder
 	end)
 	closeBtn.SelectionGained:Connect(function()
-		closeBtn.BackgroundColor3 = SEMANTIC.Crimson
+		closeBtn.BackgroundColor3 = THEME.CloseHover
 		closeStroke.Color = SEMANTIC.Gold
 	end)
 	closeBtn.SelectionLost:Connect(function()
@@ -3495,23 +3998,28 @@ do
 	closeBtn.Selectable = true
 	closeBtn.SelectionImageObject = blankSelectionCursor
 
-	-- Clean integrated header status readout (replaces the loud middle instruction banner to reclaim 44px vertical space!)
 	setToast = function(msg: string, color: Color3?)
 		if type(msg) == "string" and msg ~= "" then
 			local stamp = os.clock()
 			lastExplicitToastAt = stamp
 			local tone = color or SEMANTIC.Gold
+			toastPill.BackgroundTransparency = 0.08
+			toastPillStroke.Color = tone
+			toastPillStroke.Transparency = 0.0
 			subtitleHeaderLbl.Text = string.upper(sanitizeAscii(msg))
 			subtitleHeaderLbl.TextColor3 = if tone == SEMANTIC.Crimson
-				then Color3.fromRGB(252, 165, 165)
-				elseif tone == SEMANTIC.Emerald then SEMANTIC.Emerald
-				else SEMANTIC.Gold
+				then Color3.fromRGB(254, 202, 202)
+				elseif tone == SEMANTIC.Emerald then Color3.fromRGB(110, 231, 183)
+				else Color3.fromRGB(254, 240, 138)
 			statusDot.BackgroundColor3 = tone
 			task.delay(3.8, function()
 				if math.abs(lastExplicitToastAt - stamp) < 0.02 and currentAmbientMsg ~= "" then
+					toastPill.BackgroundTransparency = 0.42
+					toastPillStroke.Color = THEME.WalletBorder
+					toastPillStroke.Transparency = 0.35
 					subtitleHeaderLbl.Text = currentAmbientMsg
 					subtitleHeaderLbl.TextColor3 = THEME.TextSecondary
-					statusDot.BackgroundColor3 = THEME.TextMuted
+					statusDot.BackgroundColor3 = SEMANTIC.Gold
 				end
 			end)
 		end
@@ -3521,59 +4029,189 @@ do
 		if type(msg) == "string" and msg ~= "" then
 			currentAmbientMsg = string.upper(sanitizeAscii(msg))
 			if (os.clock() - lastExplicitToastAt) >= 3.8 then
+				toastPill.BackgroundTransparency = 0.42
+				toastPillStroke.Color = THEME.WalletBorder
+				toastPillStroke.Transparency = 0.35
 				subtitleHeaderLbl.Text = currentAmbientMsg
 				subtitleHeaderLbl.TextColor3 = THEME.TextSecondary
-				statusDot.BackgroundColor3 = THEME.TextMuted
+				statusDot.BackgroundColor3 = SEMANTIC.Gold
 			end
 		end
 	end
-end
+end)()
 
 --------------------------------------------------------------------------------
--- 7. 5 Top Category Tabs (WEAPONS | CARS | ARMOR | UPGRADES | VIP)
+-- 7. Left Vertical Square-Icon Category Rail (BOXES | PREMIUM | CASH | WEAPONS | VEHICLES | ARMOR | UPGRADES)
 --------------------------------------------------------------------------------
-type TabBtnRefs = {
+type CategoryTileRefs = {
 	btn: TextButton,
-	panel: TacticalPanelHandle,
+	outerStroke: UIStroke,
+	activeRing: Frame,
+	label: TextLabel,
+	labelStroke: UIStroke,
 	highlight: InteractiveHighlightHandle,
-	iconParts: { Frame },
-	line: Frame,
 	dot: Frame,
-	accent: Color3,
 }
 
-local tabRefs: { [TabId]: TabBtnRefs } = {} :: any
+local tabRefs: { [TabId]: CategoryTileRefs } = {} :: any
 local bumperL1Btn: TextButton
 local bumperR1Btn: TextButton
-do
-	local tabBar = Instance.new("Frame")
-	tabBar.Name = "TabBar"
-	tabBar.Size = UDim2.new(1, -32, 0, 44)
-	tabBar.Position = UDim2.fromOffset(16, 78)
-	tabBar.BackgroundTransparency = 1
-	tabBar.ZIndex = 5
-	tabBar.Parent = modal
-	BoothScopeUI.tabBar = tabBar
+local categoryRail: ScrollingFrame
+;(function()
+	categoryRail = Instance.new("ScrollingFrame")
+	categoryRail.Name = "CategoryRail"
+	categoryRail.Size = UDim2.fromOffset(LAYOUT.RAIL_W, LAYOUT.RAIL_H)
+	categoryRail.Position = UDim2.fromOffset(LAYOUT.RAIL_X, LAYOUT.RAIL_Y)
+	categoryRail.BackgroundTransparency = 1
+	categoryRail.BorderSizePixel = 0
+	categoryRail.ScrollBarThickness = 0
+	categoryRail.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	categoryRail.CanvasSize = UDim2.fromOffset(0, 0)
+	categoryRail.ClipsDescendants = false
+	categoryRail.Selectable = false
+	categoryRail.ZIndex = 5
+	categoryRail.Parent = modal
+	BoothScopeUI.tabBar = categoryRail
 
-	-- Dedicated Specialist Booth Identity Banner (`44px` tall at `Y = 78`, visible ONLY when `lockedBoothScope ~= nil`)
+	local railList = Instance.new("UIListLayout")
+	railList.FillDirection = Enum.FillDirection.Vertical
+	railList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	railList.Padding = UDim.new(0, 7)
+	railList.SortOrder = Enum.SortOrder.LayoutOrder
+	railList.Parent = categoryRail
+
+	local railPad = Instance.new("UIPadding")
+	railPad.PaddingTop = UDim.new(0, 3)
+	railPad.PaddingBottom = UDim.new(0, 3)
+	railPad.Parent = categoryRail
+
+	local function makeRailBumperBtn(name: string, label: string, order: number): (TextButton, UIStroke)
+		local b = Instance.new("TextButton")
+		b.Name = name
+		b.LayoutOrder = order
+		b.Size = UDim2.fromOffset(112, 24)
+		b.BackgroundColor3 = THEME.WalletBg
+		b.AutoButtonColor = true
+		b.Font = Enum.Font.GothamBlack
+		b.Text = label
+		b.TextSize = 12
+		b.TextColor3 = THEME.TextOwned
+		b.Visible = false
+		b.ZIndex = 6
+		b.Parent = categoryRail
+		addCorner(b, 8)
+		local st = addStroke(b, THEME.WalletBorder, 1.8, 0.0)
+		wireInteractiveHighlight(b, st, SEMANTIC.Gold, nil, nil)
+		return b, st
+	end
+
+	bumperL1Btn = makeRailBumperBtn("ConsoleBumperL1Btn", "[L1] PREV", 0)
+	bumperR1Btn = makeRailBumperBtn("ConsoleBumperR1Btn", "[R1] NEXT", 99)
+
+	local TILE_DEFS: { { id: TabId, name: string, label: string, artKind: string } } = {
+		{ id = "Boxes", name = "CategoryTile_Boxes", label = "BOXES", artKind = "Boxes" },
+		{ id = "Premium", name = "CategoryTile_Premium", label = "PREMIUM", artKind = "Premium" },
+		{ id = "Cash", name = "CategoryTile_Cash", label = "CASH", artKind = "Cash" },
+		{ id = "Weapons", name = "CategoryTile_Weapons", label = "WEAPONS", artKind = "Weapons" },
+		{ id = "Vehicles", name = "CategoryTile_Vehicles", label = "VEHICLES", artKind = "Vehicles" },
+		{ id = "Vests", name = "CategoryTile_Vests", label = "ARMOR", artKind = "Vests" },
+		{ id = "Upgrades", name = "CategoryTile_Upgrades", label = "UPGRADES", artKind = "Upgrades" },
+	}
+
+	for index, def in ipairs(TILE_DEFS) do
+		local btn = Instance.new("TextButton")
+		btn.Name = def.name
+		btn.LayoutOrder = index
+		btn.Size = UDim2.fromOffset(112, 77)
+		btn.BackgroundColor3 = THEME.RailTileIdle
+		btn.AutoButtonColor = false
+		btn.Text = ""
+		btn.ZIndex = 6
+		btn.Parent = categoryRail
+		addCorner(btn, 14)
+		local outerStroke = addStroke(btn, THEME.ModalBorder, 2.4, 0.0)
+
+		-- Outer 3px cream-gold glow ring when active (matches IMG_1951, IMG_1952, IMG_1953!)
+		local activeRing = Instance.new("Frame")
+		activeRing.Name = "ActiveGoldRing"
+		activeRing.Size = UDim2.new(1, 6, 1, 6)
+		activeRing.Position = UDim2.fromOffset(-3, -3)
+		activeRing.BackgroundTransparency = 1
+		activeRing.BorderSizePixel = 0
+		activeRing.Active = false
+		activeRing.Visible = false
+		activeRing.ZIndex = 7
+		activeRing.Parent = btn
+		addCorner(activeRing, 16)
+		addStroke(activeRing, THEME.RailTileRing, 3.0, 0.0)
+
+		buildCategoryTileArtwork(btn, def.artKind)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "TileLabel"
+		lbl.Size = UDim2.new(1, -8, 0, 20)
+		lbl.Position = UDim2.new(0, 4, 1, -22)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.FredokaOne
+		lbl.Text = def.label
+		lbl.TextSize = 14
+		lbl.TextScaled = true
+		lbl.TextColor3 = THEME.TextPrimary
+		lbl.ZIndex = 8
+		lbl.Parent = btn
+		local lblStroke = addTextStroke(lbl, 1.7, THEME.StrokeInk)
+		do
+			local tLim = Instance.new("UITextSizeConstraint")
+			tLim.MinTextSize = 11
+			tLim.MaxTextSize = 14
+			tLim.Parent = lbl
+		end
+
+		local notifDot = Instance.new("Frame")
+		notifDot.Name = "AffordableNotifDot"
+		notifDot.Size = UDim2.fromOffset(10, 10)
+		notifDot.Position = UDim2.new(1, -10, 0, 10)
+		notifDot.AnchorPoint = Vector2.new(0.5, 0.5)
+		notifDot.BackgroundColor3 = THEME.ActionLime
+		notifDot.BorderSizePixel = 0
+		notifDot.Visible = false
+		notifDot.ZIndex = 9
+		notifDot.Parent = btn
+		addCorner(notifDot, 5)
+		addStroke(notifDot, THEME.StrokeInk, 1.4, 0.0)
+
+		local hl = wireInteractiveHighlight(btn, outerStroke, THEME.RailTileRing, nil, nil)
+		tabRefs[def.id] = {
+			btn = btn,
+			outerStroke = outerStroke,
+			activeRing = activeRing,
+			label = lbl,
+			labelStroke = lblStroke,
+			highlight = hl,
+			dot = notifDot,
+		}
+	end
+	tabRefs.VIP = tabRefs.Premium
+
+	-- Dedicated Specialist Booth Identity Banner (`42px` tall at `Y = 68`, visible ONLY when `lockedBoothScope ~= nil`)
 	local boothBanner = Instance.new("Frame")
 	boothBanner.Name = "BoothScopeBanner"
-	boothBanner.Size = UDim2.new(1, -32, 0, 44)
-	boothBanner.Position = UDim2.fromOffset(16, 78)
-	boothBanner.BackgroundColor3 = Color3.fromRGB(14, 19, 28)
+	boothBanner.Size = UDim2.new(1, -28, 0, 42)
+	boothBanner.Position = UDim2.fromOffset(14, 68)
+	boothBanner.BackgroundColor3 = THEME.ModalBg
 	boothBanner.BorderSizePixel = 0
 	boothBanner.Visible = false
 	boothBanner.ZIndex = 5
 	boothBanner.Parent = modal
-	addCorner(boothBanner, 8)
-	local boothBannerStroke = addStroke(boothBanner, Color3.fromRGB(34, 211, 238), 1.4, 0.08)
+	addCorner(boothBanner, 12)
+	local boothBannerStroke = addStroke(boothBanner, Color3.fromRGB(56, 218, 245), 2.2, 0.0)
 	BoothScopeUI.banner = boothBanner
 
 	local boothAccentSpine = Instance.new("Frame")
 	boothAccentSpine.Name = "BoothAccentSpine"
-	boothAccentSpine.Size = UDim2.fromOffset(4, 28)
+	boothAccentSpine.Size = UDim2.fromOffset(4, 26)
 	boothAccentSpine.Position = UDim2.fromOffset(10, 8)
-	boothAccentSpine.BackgroundColor3 = Color3.fromRGB(34, 211, 238)
+	boothAccentSpine.BackgroundColor3 = Color3.fromRGB(56, 218, 245)
 	boothAccentSpine.BorderSizePixel = 0
 	boothAccentSpine.ZIndex = 6
 	boothAccentSpine.Parent = boothBanner
@@ -3581,14 +4219,14 @@ do
 
 	local boothTagPill = Instance.new("Frame")
 	boothTagPill.Name = "BoothModeTagPill"
-	boothTagPill.Size = UDim2.fromOffset(132, 26)
-	boothTagPill.Position = UDim2.fromOffset(22, 9)
-	boothTagPill.BackgroundColor3 = Color3.fromRGB(10, 44, 56)
+	boothTagPill.Size = UDim2.fromOffset(136, 26)
+	boothTagPill.Position = UDim2.fromOffset(22, 8)
+	boothTagPill.BackgroundColor3 = Color3.fromRGB(22, 54, 72)
 	boothTagPill.BorderSizePixel = 0
 	boothTagPill.ZIndex = 6
 	boothTagPill.Parent = boothBanner
-	addCorner(boothTagPill, 6)
-	local boothTagStroke = addStroke(boothTagPill, Color3.fromRGB(34, 211, 238), 1.0, 0.20)
+	addCorner(boothTagPill, 8)
+	local boothTagStroke = addStroke(boothTagPill, Color3.fromRGB(56, 218, 245), 1.4, 0.15)
 
 	local boothTagLbl = Instance.new("TextLabel")
 	boothTagLbl.Name = "BoothModeTagLabel"
@@ -3597,15 +4235,15 @@ do
 	boothTagLbl.Font = Enum.Font.GothamBlack
 	boothTagLbl.Text = "SPECIALIST BOOTH"
 	boothTagLbl.TextSize = 11
-	boothTagLbl.TextColor3 = Color3.fromRGB(34, 211, 238)
+	boothTagLbl.TextColor3 = Color3.fromRGB(56, 218, 245)
 	boothTagLbl.TextXAlignment = Enum.TextXAlignment.Center
 	boothTagLbl.ZIndex = 7
 	boothTagLbl.Parent = boothTagPill
 
 	local boothBannerLbl = Instance.new("TextLabel")
 	boothBannerLbl.Name = "BoothScopeBannerLabel"
-	boothBannerLbl.Size = UDim2.new(1, -176, 1, 0)
-	boothBannerLbl.Position = UDim2.fromOffset(166, 0)
+	boothBannerLbl.Size = UDim2.new(1, -180, 1, 0)
+	boothBannerLbl.Position = UDim2.fromOffset(168, 0)
 	boothBannerLbl.BackgroundTransparency = 1
 	boothBannerLbl.Font = Enum.Font.GothamBlack
 	boothBannerLbl.Text = "HANDHELD WEAPONS BOOTH  //  UNLOCK & EQUIP FIREARMS"
@@ -3615,13 +4253,14 @@ do
 	boothBannerLbl.TextXAlignment = Enum.TextXAlignment.Left
 	boothBannerLbl.ZIndex = 6
 	boothBannerLbl.Parent = boothBanner
+	addTextStroke(boothBannerLbl, 1.4, THEME.StrokeInk)
 
 	local boothCustomizePillBtn = Instance.new("TextButton")
 	boothCustomizePillBtn.Name = "BoothCustomizeToggleBtn"
 	boothCustomizePillBtn.Size = UDim2.fromOffset(148, 30)
 	boothCustomizePillBtn.AnchorPoint = Vector2.new(1, 0.5)
 	boothCustomizePillBtn.Position = UDim2.new(1, -10, 0.5, 0)
-	boothCustomizePillBtn.BackgroundColor3 = Color3.fromRGB(28, 36, 50)
+	boothCustomizePillBtn.BackgroundColor3 = THEME.Surface
 	boothCustomizePillBtn.AutoButtonColor = false
 	boothCustomizePillBtn.Font = Enum.Font.GothamBlack
 	boothCustomizePillBtn.Text = "PAINT & RIMS"
@@ -3630,8 +4269,8 @@ do
 	boothCustomizePillBtn.Visible = false
 	boothCustomizePillBtn.ZIndex = 7
 	boothCustomizePillBtn.Parent = boothBanner
-	addCorner(boothCustomizePillBtn, 7)
-	local boothCustomizeStroke = addStroke(boothCustomizePillBtn, Color3.fromRGB(239, 68, 68), 1.3, 0.0)
+	addCorner(boothCustomizePillBtn, 8)
+	local boothCustomizeStroke = addStroke(boothCustomizePillBtn, Color3.fromRGB(242, 95, 95), 1.8, 0.0)
 	local boothCustomizeHl = wireInteractiveHighlight(boothCustomizePillBtn, boothCustomizeStroke, SEMANTIC.Gold, nil, nil)
 	boothCustomizePillBtn.Activated:Connect(function()
 		if lockedBoothScope == "Vehicles" and switchTabRef then
@@ -3642,7 +4281,7 @@ do
 	BoothScopeUI.refreshChrome = function()
 		local scope = lockedBoothScope
 		local isBoothLocked = (scope ~= nil)
-		tabBar.Visible = not isBoothLocked
+		categoryRail.Visible = not isBoothLocked
 		boothBanner.Visible = isBoothLocked
 		if not isBoothLocked or not scope then
 			boothCustomizePillBtn.Visible = false
@@ -3668,145 +4307,26 @@ do
 			local onCustomize = (activeTab == "Customize")
 			boothCustomizePillBtn.Text = if onCustomize then "< VEHICLES" else "PAINT & RIMS"
 			boothCustomizePillBtn.TextColor3 = if onCustomize then SEMANTIC.Gold else THEME.TextPrimary
-			boothCustomizeHl.refreshBase(if onCustomize then SEMANTIC.Gold else spec.accent, 1.3, 0.0)
+			boothCustomizeHl.refreshBase(if onCustomize then SEMANTIC.Gold else spec.accent, 1.8, 0.0)
 		else
-			boothBannerLbl.Size = UDim2.new(1, -176, 1, 0)
+			boothBannerLbl.Size = UDim2.new(1, -180, 1, 0)
 		end
-	end
-
-	local TOTAL_BAR_W = MODAL_W - 32
-	local BUMPER_W = 54
-	local TAB_GAP = 6
-
-	local function makeBumperBtn(name: string, label: string, xPos: number): (TextButton, UIStroke)
-		local b = Instance.new("TextButton")
-		b.Name = name
-		b.Size = UDim2.fromOffset(BUMPER_W, 44)
-		b.Position = UDim2.fromOffset(xPos, 0)
-		b.BackgroundColor3 = THEME.TabIdle
-		b.AutoButtonColor = true
-		b.Font = Enum.Font.GothamBlack
-		b.Text = label
-		b.TextSize = 14
-		b.TextColor3 = THEME.TextOwned
-		b.ZIndex = 6
-		b.Parent = tabBar
-		addCorner(b, 8)
-		local st = addStroke(b, THEME.BorderMuted, 1.0, 0.0)
-		wireInteractiveHighlight(b, st, SEMANTIC.Gold, nil, nil)
-		return b, st
-	end
-
-	local l1Stroke: UIStroke
-	local r1Stroke: UIStroke
-	bumperL1Btn, l1Stroke = makeBumperBtn("ConsoleBumperL1Btn", "[L1]", 0)
-	bumperR1Btn, r1Stroke = makeBumperBtn("ConsoleBumperR1Btn", "[R1]", TOTAL_BAR_W - BUMPER_W)
-
-	local MAIN_TABS_START_X = BUMPER_W + TAB_GAP
-	local MAIN_TABS_AVAIL_W = TOTAL_BAR_W - (BUMPER_W * 2) - (TAB_GAP * 2)
-
-	local TAB_DEFS: { { id: TabId, name: string, label: string, accent: Color3 } } = {
-		{ id = "Weapons", name = "WeaponsTabBtn", label = "WEAPONS", accent = SEMANTIC.Gold },
-		{ id = "Vehicles", name = "VehiclesTabBtn", label = "CARS", accent = SEMANTIC.Gold },
-		{ id = "Vests", name = "VestsTabBtn", label = "ARMOR", accent = SEMANTIC.Gold },
-		{ id = "Upgrades", name = "UpgradesTabBtn", label = "UPGRADES", accent = SEMANTIC.Gold },
-		{ id = "VIP", name = "VipTabBtn", label = "VIP", accent = SEMANTIC.Gold },
-	}
-
-	local TAB_BTN_W = math.floor((MAIN_TABS_AVAIL_W - (#TAB_DEFS - 1) * TAB_GAP) / #TAB_DEFS)
-
-	for index, def in ipairs(TAB_DEFS) do
-		local xOffset = MAIN_TABS_START_X + (index - 1) * (TAB_BTN_W + TAB_GAP)
-		local btnW = if index == #TAB_DEFS then (TOTAL_BAR_W - BUMPER_W - TAB_GAP - xOffset) else TAB_BTN_W
-
-		local btn = Instance.new("TextButton")
-		btn.Name = def.name
-		btn.Size = UDim2.fromOffset(btnW, 44)
-		btn.Position = UDim2.fromOffset(xOffset, 0)
-		btn.AutoButtonColor = false
-		btn.Font = Enum.Font.GothamBlack
-		btn.Text = "    " .. def.label
-		btn.TextSize = 15
-		btn.TextColor3 = THEME.TextSecondary
-		btn.ZIndex = 6
-		btn.Parent = tabBar
-		local pStyle = styleTacticalPanel(btn, def.accent, {
-			cornerRadius = 8,
-			transparency = 0.0,
-			spine = false,
-			corners = false,
-			bgColor = THEME.TabIdle,
-			borderColor = THEME.BorderMuted,
-			borderThickness = 1.0,
-		})
-		local hl = wireInteractiveHighlight(btn, pStyle.stroke, SEMANTIC.Gold, nil, nil)
-		local iconParts = buildTabVectorIcon(btn, def.id, THEME.TextSecondary)
-
-		local bottomBar = Instance.new("Frame")
-		bottomBar.Size = UDim2.new(1, -24, 0, 3)
-		bottomBar.Position = UDim2.new(0, 12, 1, -4)
-		bottomBar.BackgroundColor3 = SEMANTIC.Gold
-		bottomBar.BorderSizePixel = 0
-		bottomBar.Visible = false
-		bottomBar.ZIndex = 8
-		bottomBar.Parent = btn
-		addCorner(bottomBar, 2)
-
-		local notifDot = Instance.new("Frame")
-		notifDot.Name = "AffordableNotifDot"
-		notifDot.Size = UDim2.fromOffset(8, 8)
-		notifDot.Position = UDim2.new(1, -12, 0, 10)
-		notifDot.AnchorPoint = Vector2.new(0.5, 0.5)
-		notifDot.BackgroundColor3 = SEMANTIC.Gold
-		notifDot.BorderSizePixel = 0
-		notifDot.Visible = false
-		notifDot.ZIndex = 9
-		notifDot.Parent = btn
-		addCorner(notifDot, 4)
-
-		tabRefs[def.id] = {
-			btn = btn,
-			panel = pStyle,
-			highlight = hl,
-			iconParts = iconParts,
-			line = bottomBar,
-			dot = notifDot,
-			accent = def.accent,
-		}
 	end
 
 	refreshBumperHintsVisibility = function()
 		local inputPlatform = tostring(player:GetAttribute("ActiveInputPlatform") or "")
 		local isConsole = (inputPlatform == "Console") or (UserInputService.PreferredInput == Enum.PreferredInput.Gamepad)
-
 		bumperL1Btn.Visible = isConsole
 		bumperR1Btn.Visible = isConsole
 		bumperL1Btn.Active = isConsole
 		bumperR1Btn.Active = isConsole
 		bumperL1Btn.Selectable = isConsole
 		bumperR1Btn.Selectable = isConsole
-
-		if isConsole then
-			bumperL1Btn.BackgroundColor3 = THEME.WalletBg
-			bumperR1Btn.BackgroundColor3 = THEME.WalletBg
-			bumperL1Btn.TextColor3 = THEME.TextOwned
-			bumperR1Btn.TextColor3 = THEME.TextOwned
-			l1Stroke.Color = THEME.WalletBorder
-			r1Stroke.Color = THEME.WalletBorder
-		end
-
-		local tabsStartX = if isConsole then (BUMPER_W + TAB_GAP) else 0
-		local tabsAvailW = if isConsole then (TOTAL_BAR_W - (BUMPER_W * 2) - (TAB_GAP * 2)) else TOTAL_BAR_W
-		local rightLimitX = if isConsole then (TOTAL_BAR_W - BUMPER_W - TAB_GAP) else TOTAL_BAR_W
-		local dynBtnW = math.floor((tabsAvailW - (#TAB_DEFS - 1) * TAB_GAP) / #TAB_DEFS)
-
-		for index, def in ipairs(TAB_DEFS) do
+		local tileH = if isConsole then 69 else 77
+		for _, def in ipairs(TILE_DEFS) do
 			local ref = tabRefs[def.id]
 			if ref then
-				local xOffset = tabsStartX + (index - 1) * (dynBtnW + TAB_GAP)
-				local btnW = if index == #TAB_DEFS then (rightLimitX - xOffset) else dynBtnW
-				ref.btn.Size = UDim2.fromOffset(btnW, 44)
-				ref.btn.Position = UDim2.fromOffset(xOffset, 0)
+				ref.btn.Size = UDim2.fromOffset(112, tileH)
 			end
 		end
 	end
@@ -3821,11 +4341,21 @@ do
 		end
 	end)
 	refreshBumperHintsVisibility()
-end
+end)()
 
 local function refreshTabNotificationDots()
 	local cash = getPlayerCash()
 	local cores = getPlayerCores()
+
+	if tabRefs.Boxes then
+		tabRefs.Boxes.dot.Visible = (cash >= 450)
+	end
+	if tabRefs.Premium then
+		tabRefs.Premium.dot.Visible = false
+	end
+	if tabRefs.Cash then
+		tabRefs.Cash.dot.Visible = false
+	end
 
 	local canBuyWeapon = false
 	for _, w in ipairs(WEAPON_ITEMS) do
@@ -3867,10 +4397,6 @@ local function refreshTabNotificationDots()
 	if tabRefs.Vehicles then
 		tabRefs.Vehicles.dot.Visible = canBuyVehicle
 	end
-
-	if tabRefs.VIP then
-		tabRefs.VIP.dot.Visible = false
-	end
 end
 
 local FilterBars: {
@@ -3881,47 +4407,87 @@ local FilterBars: {
 	customize: Frame,
 	vip: Frame,
 } = {} :: any
+local boxesPage: Frame
+local premiumPage: ScrollingFrame
+local cashPage: Frame
 local weaponsPage: ScrollingFrame
 local vestsPage: ScrollingFrame
 local upgradesPage: ScrollingFrame
 local vehiclesPage: ScrollingFrame
 local customizePage: ScrollingFrame
 local vipPage: ScrollingFrame
-do
-	local PAGE_TOP = 174
-	local PAGE_H = 492
-	local function makeScrollPage(name: string, visible: boolean, topOffset: number?, heightOverride: number?): ScrollingFrame
+local showroomCardRef: Frame
+local updateStageGeometryForScope: () -> ()
+;(function()
+	local function makeScrollPage(name: string, visible: boolean): ScrollingFrame
 		local sf = Instance.new("ScrollingFrame")
 		sf.Name = name
-		sf.Size = UDim2.fromOffset(LEFT_W, heightOverride or PAGE_H)
-		sf.Position = UDim2.fromOffset(16, topOffset or PAGE_TOP)
-		sf.BackgroundColor3 = Color3.fromRGB(14, 18, 26)
-		sf.BackgroundTransparency = 0.0
+		sf.Size = UDim2.fromOffset(LAYOUT.LEFT_W, LAYOUT.STAGE_H - 46)
+		sf.Position = UDim2.fromOffset(LAYOUT.STAGE_X, LAYOUT.STAGE_Y + 46)
+		sf.BackgroundColor3 = THEME.ModalBg
+		sf.BackgroundTransparency = 0.08
 		sf.BorderSizePixel = 0
-		sf.ScrollBarThickness = 5
-		sf.ScrollBarImageColor3 = Color3.fromRGB(82, 98, 122)
+		sf.ScrollBarThickness = 6
+		sf.ScrollBarImageColor3 = Color3.fromRGB(148, 163, 184)
 		sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
 		sf.CanvasSize = UDim2.fromOffset(0, 0)
 		sf.Selectable = false
 		sf.Visible = visible
 		sf.ZIndex = 5
 		sf.Parent = modal
-		addCorner(sf, 9)
-		addStroke(sf, THEME.BorderMuted, 1.0, 0.0)
+		addCorner(sf, 16)
+		addStroke(sf, THEME.BorderMuted, 2.5, 0.0)
 		return sf
 	end
 
 	local function makeFilterBarContainer(name: string, visible: boolean): Frame
 		local bar = Instance.new("Frame")
 		bar.Name = name
-		bar.Size = UDim2.fromOffset(LEFT_W, 34)
-		bar.Position = UDim2.fromOffset(16, 132)
+		bar.Size = UDim2.fromOffset(LAYOUT.LEFT_W, 38)
+		bar.Position = UDim2.fromOffset(LAYOUT.STAGE_X, LAYOUT.STAGE_Y)
 		bar.BackgroundTransparency = 1
 		bar.Visible = visible
 		bar.ZIndex = 6
 		bar.Parent = modal
 		return bar
 	end
+
+	-- Full-Stage Visual Shop Pages (BOXES, PREMIUM, CASH)
+	boxesPage = Instance.new("Frame")
+	boxesPage.Name = "BoxesPage"
+	boxesPage.Size = UDim2.fromOffset(LAYOUT.STAGE_W, LAYOUT.STAGE_H)
+	boxesPage.Position = UDim2.fromOffset(LAYOUT.STAGE_X, LAYOUT.STAGE_Y)
+	boxesPage.BackgroundTransparency = 1
+	boxesPage.BorderSizePixel = 0
+	boxesPage.Visible = false
+	boxesPage.ZIndex = 5
+	boxesPage.Parent = modal
+
+	premiumPage = Instance.new("ScrollingFrame")
+	premiumPage.Name = "PremiumPage"
+	premiumPage.Size = UDim2.fromOffset(LAYOUT.STAGE_W, LAYOUT.STAGE_H)
+	premiumPage.Position = UDim2.fromOffset(LAYOUT.STAGE_X, LAYOUT.STAGE_Y)
+	premiumPage.BackgroundTransparency = 1
+	premiumPage.BorderSizePixel = 0
+	premiumPage.ScrollingDirection = Enum.ScrollingDirection.X
+	premiumPage.AutomaticCanvasSize = Enum.AutomaticSize.X
+	premiumPage.CanvasSize = UDim2.fromOffset(0, 0)
+	premiumPage.ScrollBarThickness = 6
+	premiumPage.ScrollBarImageColor3 = Color3.fromRGB(246, 196, 56)
+	premiumPage.Selectable = false
+	premiumPage.Visible = false
+	premiumPage.ZIndex = 5
+	premiumPage.Parent = modal
+
+	cashPage = Instance.new("Frame")
+	cashPage.Name = "CashPage"
+	cashPage.Size = UDim2.fromOffset(LAYOUT.STAGE_W, LAYOUT.STAGE_H)
+	cashPage.Position = UDim2.fromOffset(LAYOUT.STAGE_X, LAYOUT.STAGE_Y)
+	cashPage.BackgroundTransparency = 1
+	cashPage.BorderSizePixel = 0
+	cashPage.Visible = false
+	cashPage.ZIndex = 5
+	cashPage.Parent = modal
 
 	FilterBars.weapons = makeFilterBarContainer("WeaponsFilterBar", true)
 	FilterBars.vests = makeFilterBarContainer("VestsFilterBar", false)
@@ -3936,10 +4502,10 @@ do
 	vehiclesPage = makeScrollPage("VehiclesPage", false)
 	customizePage = makeScrollPage("CustomizePage", false)
 	vipPage = makeScrollPage("VipPage", false)
-end
+end)()
 
 --------------------------------------------------------------------------------
--- 8. Right Panel: High-Contrast 3D Showroom + Stat Inspector + Full-Width CTA
+-- 8. Right Panel: Tactile 3D Showroom + Persistent Green Delta Stat Bars + CTA
 --------------------------------------------------------------------------------
 type StatGraphRow = {
 	nameLabel: TextLabel,
@@ -3959,38 +4525,72 @@ local previewItemTitle: TextLabel
 local previewRoleSubtitle: TextLabel
 local actionBtn: TextButton
 local actionBtnHighlight: InteractiveHighlightHandle
-do
+;(function()
 	local studioLightRig: Model
 	local previewCategoryPill: Frame
 	local showroomCard = Instance.new("Frame")
 	showroomCard.Name = "Showroom3DCard"
-	showroomCard.Size = UDim2.fromOffset(RIGHT_W, 534)
-	showroomCard.Position = UDim2.fromOffset(676, 132)
+	showroomCard.Size = UDim2.fromOffset(LAYOUT.RIGHT_W, LAYOUT.STAGE_H)
+	showroomCard.Position = UDim2.fromOffset(LAYOUT.STAGE_X + LAYOUT.LEFT_W + 14, LAYOUT.STAGE_Y)
 	showroomCard.ZIndex = 5
 	showroomCard.Parent = modal
+	showroomCardRef = showroomCard
 	styleTacticalPanel(showroomCard, THEME.BorderMuted, {
-		cornerRadius = 10,
+		cornerRadius = 16,
 		transparency = 0.0,
 		spine = false,
 		corners = false,
 		bgColor = THEME.ShowroomBg,
-		borderColor = Color3.fromRGB(38, 49, 66),
-		borderThickness = 1.0,
+		borderColor = THEME.BorderMuted,
+		borderThickness = 2.5,
 	})
+
+	updateStageGeometryForScope = function()
+		local isBooth = (lockedBoothScope ~= nil)
+		local sX = if isBooth then 14 else LAYOUT.STAGE_X
+		local sY = if isBooth then 118 else LAYOUT.STAGE_Y
+		local sW = if isBooth then (LAYOUT.MODAL_W - 28) else LAYOUT.STAGE_W
+		local sH = if isBooth then 548 else LAYOUT.STAGE_H
+
+		boxesPage.Position = UDim2.fromOffset(sX, sY)
+		boxesPage.Size = UDim2.fromOffset(sW, sH)
+		premiumPage.Position = UDim2.fromOffset(sX, sY)
+		premiumPage.Size = UDim2.fromOffset(sW, sH)
+		cashPage.Position = UDim2.fromOffset(sX, sY)
+		cashPage.Size = UDim2.fromOffset(sW, sH)
+
+		local listW = if isBooth then 662 else LAYOUT.LEFT_W
+		local showW = if isBooth then 436 else LAYOUT.RIGHT_W
+		local showX = sX + listW + 14
+
+		for _, fb in pairs(FilterBars) do
+			fb.Position = UDim2.fromOffset(sX, sY)
+			fb.Size = UDim2.fromOffset(listW, 38)
+		end
+		for _, pg in ipairs({ weaponsPage, vestsPage, upgradesPage, vehiclesPage, customizePage, vipPage }) do
+			pg.Position = UDim2.fromOffset(sX, sY + 46)
+			pg.Size = UDim2.fromOffset(listW, sH - 46)
+		end
+
+		showroomCard.Position = UDim2.fromOffset(showX, sY)
+		showroomCard.Size = UDim2.fromOffset(showW, sH)
+		local isFullStageTab = (activeTab == "Boxes" or activeTab == "Premium" or activeTab == "Cash" or activeTab == "VIP")
+		showroomCard.Visible = not isFullStageTab
+	end
 
 	viewport = Instance.new("ViewportFrame")
 	viewport.Name = "Vehicle3DViewport"
-	viewport.Size = UDim2.new(1, -24, 0, 232)
+	viewport.Size = UDim2.new(1, -24, 1, -314)
 	viewport.Position = UDim2.fromOffset(12, 12)
-	viewport.BackgroundColor3 = Color3.fromRGB(12, 16, 23)
-	viewport.Ambient = Color3.fromRGB(170, 178, 192)
-	viewport.LightColor = Color3.fromRGB(250, 252, 255)
+	viewport.BackgroundColor3 = THEME.SurfaceRecessed
+	viewport.Ambient = Color3.fromRGB(178, 188, 204)
+	viewport.LightColor = Color3.fromRGB(252, 253, 255)
 	viewport.LightDirection = Vector3.new(-0.55, -0.90, -0.65)
 	viewport.Active = true
 	viewport.ZIndex = 6
 	viewport.Parent = showroomCard
-	addCorner(viewport, 8)
-	addStroke(viewport, THEME.ThumbBorder, 1.0, 0.0)
+	addCorner(viewport, 12)
+	addStroke(viewport, THEME.BorderMuted, 2.0, 0.0)
 
 	vpCam = Instance.new("Camera")
 	vpCam.FieldOfView = 35
@@ -4023,32 +4623,32 @@ do
 			pl.Shadows = false
 			pl.Parent = node
 		end
-		addStudioEmitter("StudioKeyLight", Vector3.new(10, 12, -10), Color3.fromRGB(255, 251, 246), 2.10, 48)
-		addStudioEmitter("StudioFillLight", Vector3.new(-12, 6, -8), Color3.fromRGB(224, 232, 246), 1.35, 42)
-		addStudioEmitter("StudioRimLight", Vector3.new(0, 10, 14), Color3.fromRGB(238, 244, 255), 1.50, 44)
+		addStudioEmitter("StudioKeyLight", Vector3.new(10, 12, -10), Color3.fromRGB(255, 251, 246), 2.15, 48)
+		addStudioEmitter("StudioFillLight", Vector3.new(-12, 6, -8), Color3.fromRGB(224, 232, 246), 1.40, 42)
+		addStudioEmitter("StudioRimLight", Vector3.new(0, 10, 14), Color3.fromRGB(238, 244, 255), 1.55, 44)
 	end
 
 	previewCategoryPill = Instance.new("Frame")
 	previewCategoryPill.Name = "PreviewCategoryPill"
-	previewCategoryPill.Size = UDim2.fromOffset(0, 22)
+	previewCategoryPill.Size = UDim2.fromOffset(0, 24)
 	previewCategoryPill.AutomaticSize = Enum.AutomaticSize.X
 	previewCategoryPill.Position = UDim2.fromOffset(10, 10)
-	previewCategoryPill.BackgroundColor3 = THEME.HeaderBg
-	previewCategoryPill.BackgroundTransparency = 0.08
+	previewCategoryPill.BackgroundColor3 = THEME.WalletBg
+	previewCategoryPill.BackgroundTransparency = 0.06
 	previewCategoryPill.BorderSizePixel = 0
 	previewCategoryPill.ZIndex = 9
 	previewCategoryPill.Parent = viewport
-	addCorner(previewCategoryPill, 5)
-	previewCategoryStroke = addStroke(previewCategoryPill, THEME.WalletBorder, 1.0, 0.0)
+	addCorner(previewCategoryPill, 8)
+	previewCategoryStroke = addStroke(previewCategoryPill, THEME.WalletBorder, 1.8, 0.0)
 	do
 		local pcPad = Instance.new("UIPadding")
-		pcPad.PaddingLeft = UDim.new(0, 8)
-		pcPad.PaddingRight = UDim.new(0, 8)
+		pcPad.PaddingLeft = UDim.new(0, 10)
+		pcPad.PaddingRight = UDim.new(0, 10)
 		pcPad.Parent = previewCategoryPill
 	end
 
 	previewCategoryLbl = Instance.new("TextLabel")
-	previewCategoryLbl.Size = UDim2.fromOffset(0, 22)
+	previewCategoryLbl.Size = UDim2.fromOffset(0, 24)
 	previewCategoryLbl.AutomaticSize = Enum.AutomaticSize.X
 	previewCategoryLbl.BackgroundTransparency = 1
 	previewCategoryLbl.Font = Enum.Font.GothamBlack
@@ -4060,10 +4660,10 @@ do
 
 	local dragHintLbl = Instance.new("TextLabel")
 	dragHintLbl.Name = "Spin3DHintPill"
-	dragHintLbl.Size = UDim2.fromOffset(78, 20)
-	dragHintLbl.Position = UDim2.new(1, -88, 1, -28)
-	dragHintLbl.BackgroundColor3 = THEME.HeaderBg
-	dragHintLbl.BackgroundTransparency = 0.14
+	dragHintLbl.Size = UDim2.fromOffset(82, 22)
+	dragHintLbl.Position = UDim2.new(1, -92, 1, -30)
+	dragHintLbl.BackgroundColor3 = THEME.WalletBg
+	dragHintLbl.BackgroundTransparency = 0.12
 	dragHintLbl.BorderSizePixel = 0
 	dragHintLbl.Font = Enum.Font.GothamBold
 	dragHintLbl.Text = "DRAG 3D"
@@ -4071,27 +4671,28 @@ do
 	dragHintLbl.TextColor3 = THEME.TextSecondary
 	dragHintLbl.ZIndex = 9
 	dragHintLbl.Parent = viewport
-	addCorner(dragHintLbl, 4)
-	addStroke(dragHintLbl, THEME.BorderMuted, 1.0, 0.25)
+	addCorner(dragHintLbl, 6)
+	addStroke(dragHintLbl, THEME.BorderMuted, 1.4, 0.15)
 
 	previewItemTitle = Instance.new("TextLabel")
 	previewItemTitle.Name = "PreviewCarTitle"
-	previewItemTitle.Size = UDim2.new(1, -28, 0, 24)
-	previewItemTitle.Position = UDim2.fromOffset(14, 254)
+	previewItemTitle.Size = UDim2.new(1, -28, 0, 26)
+	previewItemTitle.Position = UDim2.new(0, 14, 1, -292)
 	previewItemTitle.BackgroundTransparency = 1
-	previewItemTitle.Font = Enum.Font.GothamBlack
+	previewItemTitle.Font = Enum.Font.FredokaOne
 	previewItemTitle.Text = "DEFENDER TACTICAL PISTOL"
-	previewItemTitle.TextSize = 19
+	previewItemTitle.TextSize = 20
 	previewItemTitle.TextTruncate = Enum.TextTruncate.AtEnd
 	previewItemTitle.TextColor3 = THEME.TextPrimary
 	previewItemTitle.TextXAlignment = Enum.TextXAlignment.Left
 	previewItemTitle.ZIndex = 6
 	previewItemTitle.Parent = showroomCard
+	addTextStroke(previewItemTitle, 1.8, THEME.StrokeInk)
 
 	previewRoleSubtitle = Instance.new("TextLabel")
 	previewRoleSubtitle.Name = "PreviewRoleSubtitle"
 	previewRoleSubtitle.Size = UDim2.new(1, -28, 0, 34)
-	previewRoleSubtitle.Position = UDim2.fromOffset(14, 279)
+	previewRoleSubtitle.Position = UDim2.new(0, 14, 1, -264)
 	previewRoleSubtitle.BackgroundTransparency = 1
 	previewRoleSubtitle.Font = Enum.Font.GothamMedium
 	previewRoleSubtitle.Text = "Pinpoint zero-recoil starter blaster"
@@ -4105,8 +4706,8 @@ do
 	previewRoleSubtitle.Parent = showroomCard
 
 	local divider = Instance.new("Frame")
-	divider.Size = UDim2.new(1, -28, 0, 1)
-	divider.Position = UDim2.fromOffset(14, 319)
+	divider.Size = UDim2.new(1, -28, 0, 2)
+	divider.Position = UDim2.new(0, 14, 1, -225)
 	divider.BackgroundColor3 = THEME.BorderMuted
 	divider.BackgroundTransparency = 0.0
 	divider.BorderSizePixel = 0
@@ -4115,13 +4716,13 @@ do
 
 	local DEFAULT_STAT_LABELS = { "DAMAGE", "FIRE SPEED", "RANGE", "HANDLING" }
 	for idx = 1, 4 do
-		local yPos = 327 + (idx - 1) * 33
+		local bottomOff = -216 + (idx - 1) * 35
 
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.fromOffset(150, 16)
-		lbl.Position = UDim2.fromOffset(14, yPos)
+		lbl.Size = UDim2.fromOffset(154, 16)
+		lbl.Position = UDim2.new(0, 14, 1, bottomOff)
 		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamBold
+		lbl.Font = Enum.Font.GothamBlack
 		lbl.Text = DEFAULT_STAT_LABELS[idx]
 		lbl.TextSize = 12
 		lbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -4131,8 +4732,8 @@ do
 		lbl.Parent = showroomCard
 
 		local valLbl = Instance.new("TextLabel")
-		valLbl.Size = UDim2.fromOffset(244, 16)
-		valLbl.Position = UDim2.new(1, -258, 0, yPos)
+		valLbl.Size = UDim2.fromOffset(224, 16)
+		valLbl.Position = UDim2.new(1, -238, 1, bottomOff)
 		valLbl.BackgroundTransparency = 1
 		valLbl.Font = Enum.Font.GothamBlack
 		valLbl.Text = ""
@@ -4142,26 +4743,27 @@ do
 		valLbl.TextXAlignment = Enum.TextXAlignment.Right
 		valLbl.ZIndex = 6
 		valLbl.Parent = showroomCard
+		addTextStroke(valLbl, 1.2, THEME.StrokeInk)
 
 		local trackBg = Instance.new("Frame")
-		trackBg.Size = UDim2.new(1, -28, 0, 7)
-		trackBg.Position = UDim2.fromOffset(14, yPos + 18)
+		trackBg.Size = UDim2.new(1, -28, 0, 9)
+		trackBg.Position = UDim2.new(0, 14, 1, bottomOff + 18)
 		trackBg.BackgroundColor3 = THEME.StatTrack
 		trackBg.BorderSizePixel = 0
 		trackBg.ClipsDescendants = true
 		trackBg.ZIndex = 6
 		trackBg.Parent = showroomCard
-		addCorner(trackBg, 4)
+		addCorner(trackBg, 5)
 
 		local compareFill = Instance.new("Frame")
 		compareFill.Name = "EquippedBaselineFill"
 		compareFill.Size = UDim2.fromScale(0.0, 1)
-		compareFill.BackgroundColor3 = Color3.fromRGB(71, 85, 105)
-		compareFill.BackgroundTransparency = 0.40
+		compareFill.BackgroundColor3 = Color3.fromRGB(94, 112, 138)
+		compareFill.BackgroundTransparency = 0.35
 		compareFill.BorderSizePixel = 0
 		compareFill.ZIndex = 7
 		compareFill.Parent = trackBg
-		addCorner(compareFill, 4)
+		addCorner(compareFill, 5)
 
 		local deltaFill = Instance.new("Frame")
 		deltaFill.Name = "UpgradeDeltaFill"
@@ -4170,7 +4772,7 @@ do
 		deltaFill.BorderSizePixel = 0
 		deltaFill.ZIndex = 8
 		deltaFill.Parent = trackBg
-		addCorner(deltaFill, 4)
+		addCorner(deltaFill, 5)
 
 		local baseFill = Instance.new("Frame")
 		baseFill.Name = "BaseStatFill"
@@ -4179,7 +4781,7 @@ do
 		baseFill.BorderSizePixel = 0
 		baseFill.ZIndex = 9
 		baseFill.Parent = trackBg
-		addCorner(baseFill, 4)
+		addCorner(baseFill, 5)
 
 		statGraphs[idx] = {
 			nameLabel = lbl,
@@ -4192,23 +4794,24 @@ do
 
 	actionBtn = Instance.new("TextButton")
 	actionBtn.Name = "ActionBtn"
-	actionBtn.Size = UDim2.new(1, -24, 0, 52)
-	actionBtn.Position = UDim2.new(0, 12, 1, -64)
-	actionBtn.BackgroundColor3 = SEMANTIC.Gold
+	actionBtn.Size = UDim2.new(1, -24, 0, 54)
+	actionBtn.Position = UDim2.new(0, 12, 1, -66)
+	actionBtn.BackgroundColor3 = THEME.ActionLime
 	actionBtn.AutoButtonColor = true
-	actionBtn.Font = Enum.Font.GothamBlack
+	actionBtn.Font = Enum.Font.FredokaOne
 	actionBtn.Text = "EQUIP WEAPON"
-	actionBtn.TextSize = 17
+	actionBtn.TextSize = 19
 	actionBtn.TextScaled = true
 	actionBtn.TextWrapped = false
-	actionBtn.TextColor3 = THEME.DarkInk
+	actionBtn.TextColor3 = THEME.TextPrimary
 	actionBtn.ZIndex = 7
 	actionBtn.Parent = showroomCard
-	addCorner(actionBtn, 8)
+	addCorner(actionBtn, 12)
+	addTextStroke(actionBtn, 2.0, THEME.StrokeInk)
 	do
 		local actConstraint = Instance.new("UITextSizeConstraint")
-		actConstraint.MinTextSize = 13
-		actConstraint.MaxTextSize = 18
+		actConstraint.MinTextSize = 14
+		actConstraint.MaxTextSize = 20
 		actConstraint.Parent = actionBtn
 		local actPad = Instance.new("UIPadding")
 		actPad.PaddingLeft = UDim.new(0, 12)
@@ -4217,9 +4820,9 @@ do
 		actPad.PaddingBottom = UDim.new(0, 10)
 		actPad.Parent = actionBtn
 	end
-	local actionBtnStroke = addStroke(actionBtn, THEME.ExoticGoldBright, 1.5, 0.0)
-	actionBtnHighlight = wireInteractiveHighlight(actionBtn, actionBtnStroke, THEME.TextPrimary, nil, nil)
-end
+	local actionBtnStroke = addStroke(actionBtn, THEME.ActionLimeBorder, 2.4, 0.0)
+	actionBtnHighlight = wireInteractiveHighlight(actionBtn, actionBtnStroke, THEME.RailTileRing, nil, nil)
+end)()
 
 --------------------------------------------------------------------------------
 -- 9. 3D Showroom Builders:
@@ -4265,6 +4868,7 @@ local cachedVehicleRowThumbTemplates: { [string]: Model } = {}
 local cachedVehicleRowThumbExtents: { [string]: Vector3 } = {}
 local applyCustomizationToPreviewModel: (Model) -> ()
 local refreshShowroomPanel: () -> ()
+local clearAllShowroomAndMeshCaches: () -> ()
 local switchTabRef: ((TabId) -> ())? = nil
 local closeGarageModalRef: (() -> ())? = nil
 
@@ -4302,7 +4906,7 @@ local THUMBNAIL_SIGNATURE_COLORS: { [string]: Color3 } = {
 	OverlordCrawler = Color3.fromRGB(34, 24, 52),
 }
 
-do
+;(function()
 local BUILD_FALLBACK_ARCHETYPES: { [string]: string } = {
 	Rally = "Compact",
 	Van = "SUV",
@@ -4403,7 +5007,7 @@ local MAX_SHOWROOM_POOL_ENTRIES = 32
 local cachedShowroomPool: { [string]: CachedShowroomEntry } = {}
 local cachedShowroomCount = 0
 
-local function clearAllShowroomAndMeshCaches()
+clearAllShowroomAndMeshCaches = function()
 	for _, proto in pairs(sanitizedMeshTemplateCache) do
 		proto:Destroy()
 	end
@@ -5011,6 +5615,42 @@ build3DDioramaShowcaseModel = function(dioramaId: string, includePedestal: boole
 		spawnGoldBullionStack(Vector3.new(0, 0.20, -1.25), 0, 2)
 		spawnEnergyCoreCrystal(Vector3.new(-1.45, 1.35, 0.55), 1.1, coreGreen)
 		spawnEnergyCoreCrystal(Vector3.new(1.45, 1.35, 0.55), 1.1, cyanGlow)
+	elseif dioramaId == "GoldenSupplyBoxCrate" then
+		pedRingCol = gold24K
+		local warmGold = Color3.fromRGB(238, 176, 36)
+		local brightGold = Color3.fromRGB(253, 216, 76)
+		local bronzeDark = Color3.fromRGB(76, 52, 18)
+		makeAnchoredPreviewPart(mdl, "CrateMainHull", Vector3.new(2.48, 1.72, 2.08), CFrame.new(0, 0.98, 0), warmGold, Enum.Material.Metal, nil, 0.26)
+		makeAnchoredPreviewPart(mdl, "CrateTopLid", Vector3.new(2.64, 0.44, 2.24), CFrame.new(0, 1.98, 0), brightGold, Enum.Material.Metal, nil, 0.32)
+		makeAnchoredPreviewPart(mdl, "CrateGlowSeam", Vector3.new(2.54, 0.08, 2.14), CFrame.new(0, 1.75, 0), Color3.fromRGB(255, 245, 158), Enum.Material.Neon)
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -1, 1 }) do
+				makeAnchoredPreviewPart(
+					mdl,
+					"CrateCornerPillar",
+					Vector3.new(0.28, 1.82, 0.28),
+					CFrame.new(sx * 1.16, 0.98, sz * 0.96),
+					slate,
+					Enum.Material.Metal,
+					nil,
+					0.20
+				)
+			end
+		end
+		makeAnchoredPreviewPart(mdl, "CrateFrontPlate", Vector3.new(1.36, 1.06, 0.10), CFrame.new(0, 0.94, -1.04), brightGold, Enum.Material.Metal, nil, 0.22)
+		makeAnchoredPreviewPart(mdl, "CrateFrontLatch", Vector3.new(0.56, 0.34, 0.16), CFrame.new(0, 1.66, -1.08), slate, Enum.Material.Metal, nil, 0.24)
+		for sIdx = -1, 1 do
+			makeAnchoredPreviewPart(
+				mdl,
+				"CrateAmmoGlyph_" .. tostring(sIdx + 2),
+				Vector3.new(0.22, 0.62, 0.14),
+				CFrame.new(sIdx * 0.34, 0.90, -1.07),
+				bronzeDark,
+				Enum.Material.Metal,
+				nil,
+				0.12
+			)
+		end
 	else
 		pedRingCol = cyanGlow
 		makeAnchoredPreviewPart(mdl, "ExoShieldEmitterBase", Vector3.new(0.35, 2.4, 2.4), CFrame.new(0, 0.28, 0) * CFrame.Angles(0, 0, math.rad(90)), obsidian, Enum.Material.Metal, Enum.PartType.Cylinder, 0.22)
@@ -5922,34 +6562,33 @@ local function rebuild3DShowroomModel()
 end
 
 --------------------------------------------------------------------------------
--- 10. Right Showroom High-Contrast Stat Inspector & Full-Width Primary CTA
+-- 10. Right Showroom Tactile Stat Inspector & Full-Width Primary CTA
 --------------------------------------------------------------------------------
 local function stylePrimaryCTA(mode: "Active" | "Equipped" | "BuyReady" | "Locked" | "Robux" | "Milestone", labelText: string)
 	actionBtn.Text = labelText
-	local bgCol = SEMANTIC.Gold
-	local txtCol = THEME.DarkInk
-	local stCol = THEME.ExoticGoldBright
-	local stThick = 1.5
+	local bgCol = THEME.ActionLime
+	local txtCol = THEME.TextPrimary
+	local stCol = THEME.ActionLimeBorder
+	local stThick = 2.4
 	local stTrans = 0.0
 
 	if mode == "Equipped" then
 		bgCol = SEMANTIC.Emerald
-		txtCol = Color3.fromRGB(6, 19, 14)
+		txtCol = THEME.TextPrimary
 		stCol = Color3.fromRGB(52, 211, 153)
-		stThick = 1.5
-		stTrans = 0.0
-	elseif mode == "BuyReady" or mode == "Robux" or mode == "Active" or mode == "Milestone" then
-		bgCol = SEMANTIC.Gold
-		txtCol = THEME.DarkInk
-		stCol = THEME.ExoticGoldBright
-		stThick = 1.5
-		stTrans = 0.0
+	elseif mode == "Robux" then
+		bgCol = THEME.ActionRobux
+		txtCol = THEME.TextPrimary
+		stCol = THEME.ActionRobuxBorder
+	elseif mode == "BuyReady" or mode == "Active" or mode == "Milestone" then
+		bgCol = THEME.ActionLime
+		txtCol = THEME.TextPrimary
+		stCol = THEME.ActionLimeBorder
 	else
 		bgCol = THEME.BtnMuted
 		txtCol = THEME.TextSecondary
-		stCol = THEME.WalletBorder
-		stThick = 1.0
-		stTrans = 0.0
+		stCol = THEME.BorderMuted
+		stThick = 2.0
 	end
 
 	actionBtn.BackgroundColor3 = bgCol
@@ -5960,7 +6599,7 @@ end
 local function setCategoryBadge(text: string, tone: "Equipped" | "Gold" | "Neutral")
 	previewCategoryLbl.Text = string.upper(text)
 	if tone == "Equipped" then
-		previewCategoryLbl.TextColor3 = SEMANTIC.Emerald
+		previewCategoryLbl.TextColor3 = Color3.fromRGB(110, 231, 183)
 		previewCategoryStroke.Color = SEMANTIC.Emerald
 	elseif tone == "Gold" then
 		previewCategoryLbl.TextColor3 = SEMANTIC.Gold
@@ -5975,41 +6614,56 @@ refreshShowroomPanel = function()
 	local cash = getPlayerCash()
 	local cores = getPlayerCores()
 	local playerLvl = getPlayerLevel()
-	cashLabel.Text = formatNumber(cash)
+	cashLabel.Text = "$" .. formatNumber(cash)
 	coresLabel.Text = formatNumber(cores) .. " CORES"
 
 	local boothSpec = if lockedBoothScope then BOOTH_SCOPE_SPECS[lockedBoothScope] else nil
 
-	if activeTab == "Weapons" then
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "ARMORY"
+	if activeTab == "Boxes" then
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "SHOP"
+		setAmbientBannerHint("SUPPLY BOXES  |  WIN GODLY VEHICLES & WEAPONS!")
+	elseif activeTab == "Premium" or activeTab == "VIP" then
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "SHOP"
+		setAmbientBannerHint("GODLY SHOWCASE  |  EXOTIC VEHICLES, MYTHIC WEAPONS & PASSES")
+	elseif activeTab == "Cash" then
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "SHOP"
+		setAmbientBannerHint("CASH VAULT  |  INSTANT CASH BUNDLES UP TO +154% BONUS")
+	elseif activeTab == "Weapons" then
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "INVENTORY"
 		local eqName = (WEAPON_BY_ID[equippedWeaponId] or WEAPON_ITEMS[1]).displayName
-		setAmbientBannerHint(string.format("24 TACTICAL WEAPONS  |  EQUIPPED: %s", eqName))
+		setAmbientBannerHint(string.format("WEAPONS  |  EQUIPPED: %s", eqName))
 	elseif activeTab == "Vehicles" then
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VEHICLE SHOWROOM"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "INVENTORY"
 		local eqCarName = (VEHICLE_BY_ID[equippedVehicleId] or VEHICLE_CLASSES[1]).name
-		setAmbientBannerHint(string.format("24 COMBAT VEHICLES  |  ACTIVE: %s", eqCarName))
+		setAmbientBannerHint(string.format("VEHICLES  |  ACTIVE: %s", eqCarName))
 	elseif activeTab == "Vests" then
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "TACTICAL ARMOR"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "INVENTORY"
 		local eqVestObj = ARMOR_VEST_BY_ID[equippedVestId] or ARMOR_VEST_ITEMS[1]
-		setAmbientBannerHint(string.format("10 ARMOR RIGS  |  EQUIPPED: %s (+%d SHIELD)", eqVestObj.name, eqVestObj.bonusShield))
+		setAmbientBannerHint(string.format("ARMOR  |  EQUIPPED: %s (+%d SHIELD)", eqVestObj.name, eqVestObj.bonusShield))
 	elseif activeTab == "Upgrades" then
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "TECH UPGRADES"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "INVENTORY"
 		local recTrackId = computeRecommendedUpgradeTrackId()
 		local recTrack = if recTrackId then UPGRADE_TRACK_BY_ID[recTrackId] else nil
 		if recTrack then
-			setAmbientBannerHint(string.format("16 UPGRADE TRACKS  |  RECOMMENDED: %s", recTrack.title))
+			setAmbientBannerHint(string.format("UPGRADES  |  RECOMMENDED: %s", recTrack.title))
 		else
 			setAmbientBannerHint("16 WEAPON, ARMOR & VEHICLE UPGRADE TRACKS")
 		end
-	elseif activeTab == "Customize" then
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VEHICLE CUSTOMIZATION"
-		setAmbientBannerHint("PAINTS, 3D ROOF KITS, RIMS & UNDERGLOW")
 	else
-		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VIP STORE"
-		setAmbientBannerHint("EXOTIC VEHICLES, MYTHIC WEAPONS, PASSES & SUPPLY VAULTS")
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "INVENTORY"
+		setAmbientBannerHint("CUSTOMIZE  |  PAINTS, 3D ROOF KITS, RIMS & UNDERGLOW")
 	end
+
 	if BoothScopeUI.refreshChrome then
 		BoothScopeUI.refreshChrome()
+	end
+	if updateStageGeometryForScope then
+		updateStageGeometryForScope()
+	end
+
+	-- Full-stage Shop Views (`Boxes`, `Premium`, `Cash`) hide `Showroom3DCard` so skip 3D showroom work!
+	if activeTab == "Boxes" or activeTab == "Premium" or activeTab == "Cash" or activeTab == "VIP" then
+		return
 	end
 
 	local function setStatRow(idx: number, rowTitle: string, baseNorm: number, totalNorm: number, compareNorm: number, textVal: string, useGoldFill: boolean?, isBetter: boolean?)
@@ -6657,7 +7311,7 @@ refreshShowroomPanel = function()
 
 	rebuild3DShowroomModel()
 end
-end
+end)()
 
 --------------------------------------------------------------------------------
 -- 11. Large Quick-Filter Bars (40px, 15px-16px) & Color-Coded 90px Item Cards
@@ -6687,10 +7341,18 @@ local Rows: any = {
 	vehicleRowUIs = {} :: { [string]: CleanListRowUI },
 	vipRowUIs = {} :: { [string]: CleanListRowUI },
 	vipSectionHeaders = {} :: { [string]: Frame },
+	premiumCardUIs = {} :: { [string]: any },
+	boxOddsUIs = {} :: { [string]: ViewportFrame },
+	boxHeroViewport = nil :: ViewportFrame?,
+	boxSunburstRays = nil :: Frame?,
+	boxBuyCards = {} :: { [number]: any },
 	builtWeaponThumbs = {} :: { [string]: boolean },
 	builtVestThumbs = {} :: { [string]: boolean },
 	builtVehicleThumbs = {} :: { [string]: boolean },
 	builtVipThumbs = {} :: { [string]: boolean },
+	builtPremiumCardThumbs = {} :: { [string]: boolean },
+	builtBoxOddsThumbs = {} :: { [string]: boolean },
+	builtBoxHeroCrate = false,
 	allMiniThumbsComplete = false,
 	isAmortizedThumbWorkerRunning = false,
 	refreshWeaponsFilterChips = nil :: (() -> ())?,
@@ -6712,19 +7374,37 @@ local Rows: any = {
 	applyWeaponAndVestPayload = nil :: ((any) -> ())?,
 	computeBestAffordableWeaponId = nil :: ((number, number) -> string?)?,
 	computeBestAffordableVehicleId = nil :: ((number, number) -> string?)?,
+	lastUserSelectionClock = -10.0,
+	revealSunburstHolder = nil :: Frame?,
+	SupplyRevealState = {
+		isOpen = function(): boolean
+			return false
+		end,
+		close = function() end,
+		show = function(_rarity: string, _headline: string, _detailText: string, _vehId: string?, _wepId: string?) end,
+	},
+	GodlyPreviewState = {
+		isOpen = function(): boolean
+			return false
+		end,
+		close = function() end,
+		open = function(_vip: VipCardInfo) end,
+		stepSpin = function(_dt: number) end,
+	},
 }
 
-do
+;(function()
 local function buildFilterChipsBar(
 	parentBar: Frame,
 	chips: { { id: string, label: string, nameOverride: string?, gold: boolean?, emerald: boolean?, isAction: boolean?, hideWhenBoothLocked: boolean? } },
 	getCurrent: () -> string,
 	onSelect: (string) -> ()
 ): () -> ()
-	local refs: { { id: string, btn: TextButton, lbl: TextLabel, stroke: UIStroke, highlight: InteractiveHighlightHandle, isAction: boolean, isGoldAction: boolean, weight: number, hideWhenBoothLocked: boolean } } = {}
+	local refs: { { id: string, btn: TextButton, lbl: TextLabel, lblStroke: UIStroke, stroke: UIStroke, highlight: InteractiveHighlightHandle, isAction: boolean, isGoldAction: boolean, weight: number, hideWhenBoothLocked: boolean } } = {}
 	local count = #chips
-	local gap = 6
-	local totalAvailW = LEFT_W - (count - 1) * gap
+	local gap = 8
+	local initBarW = math.max(320, parentBar.Size.X.Offset)
+	local totalAvailW = initBarW - (count - 1) * gap
 
 	local weights: { number } = {}
 	local totalWeight = 0
@@ -6738,46 +7418,48 @@ local function buildFilterChipsBar(
 	for idx, ch in ipairs(chips) do
 		local xPos = runningX
 		local w = if idx == count
-			then (LEFT_W - xPos)
-			else math.max(76, math.floor((totalAvailW * weights[idx]) / math.max(1, totalWeight) + 0.5))
+			then (initBarW - xPos)
+			else math.max(68, math.floor((totalAvailW * weights[idx]) / math.max(1, totalWeight) + 0.5))
 		runningX += w + gap
 
 		local btn = Instance.new("TextButton")
 		btn.Name = ch.nameOverride or ("FilterChip_" .. ch.id)
-		btn.Size = UDim2.fromOffset(w, 34)
+		btn.Size = UDim2.fromOffset(w, 36)
 		btn.Position = UDim2.fromOffset(xPos, 0)
 		btn.BackgroundColor3 = THEME.FilterIdle
 		btn.AutoButtonColor = false
 		btn.Text = ""
 		btn.ZIndex = 7
 		btn.Parent = parentBar
-		addCorner(btn, 6)
-		local st = addStroke(btn, THEME.BorderMuted, 1.0, 0.0)
+		addCorner(btn, 10)
+		local st = addStroke(btn, THEME.BorderMuted, 2.2, 0.0)
 
 		local lbl = Instance.new("TextLabel")
 		lbl.Name = "ChipLabel"
-		lbl.Size = UDim2.new(1, -14, 0, 18)
-		lbl.Position = UDim2.new(0, 7, 0.5, -9)
+		lbl.Size = UDim2.new(1, -14, 0, 20)
+		lbl.Position = UDim2.new(0, 7, 0.5, -10)
 		lbl.BackgroundTransparency = 1
-		lbl.Font = Enum.Font.GothamBlack
+		lbl.Font = Enum.Font.FredokaOne
 		lbl.Text = ch.label
-		lbl.TextSize = 12
+		lbl.TextSize = 13
 		lbl.TextScaled = true
 		lbl.TextWrapped = false
 		lbl.TextColor3 = THEME.TextSecondary
 		lbl.ZIndex = 8
 		lbl.Parent = btn
+		local lblStroke = addTextStroke(lbl, 1.4, THEME.StrokeInk)
 		do
 			local fc = Instance.new("UITextSizeConstraint")
 			fc.MinTextSize = 10
-			fc.MaxTextSize = 13
+			fc.MaxTextSize = 14
 			fc.Parent = lbl
 		end
-		local hl = wireInteractiveHighlight(btn, st, SEMANTIC.Gold, nil, nil)
+		local hl = wireInteractiveHighlight(btn, st, THEME.RailTileRing, nil, nil)
 		table.insert(refs, {
 			id = ch.id,
 			btn = btn,
 			lbl = lbl,
+			lblStroke = lblStroke,
 			stroke = st,
 			highlight = hl,
 			isAction = ch.isAction == true,
@@ -6787,6 +7469,7 @@ local function buildFilterChipsBar(
 		})
 
 		btn.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			onSelect(ch.id)
 		end)
 	end
@@ -6794,6 +7477,7 @@ local function buildFilterChipsBar(
 	return function()
 		local cur = getCurrent()
 		local boothLocked = (lockedBoothScope ~= nil)
+		local barW = math.max(320, parentBar.Size.X.Offset)
 		local visibleRefs: { typeof(refs[1]) } = {}
 		local visWeight = 0
 		for _, r in ipairs(refs) do
@@ -6808,27 +7492,29 @@ local function buildFilterChipsBar(
 		end
 
 		local visCount = #visibleRefs
-		local availW = LEFT_W - math.max(0, visCount - 1) * gap
+		local availW = barW - math.max(0, visCount - 1) * gap
 		local dynX = 0
 		for idx, r in ipairs(visibleRefs) do
 			local w = if idx == visCount
-				then math.max(76, LEFT_W - dynX)
-				else math.max(76, math.floor((availW * r.weight) / math.max(1, visWeight) + 0.5))
+				then math.max(68, barW - dynX)
+				else math.max(68, math.floor((availW * r.weight) / math.max(1, visWeight) + 0.5))
 			r.btn.Position = UDim2.fromOffset(dynX, 0)
-			r.btn.Size = UDim2.fromOffset(w, 34)
+			r.btn.Size = UDim2.fromOffset(w, 36)
 			dynX += w + gap
 
 			if r.isAction then
-				r.btn.BackgroundColor3 = THEME.SurfaceHover
+				r.btn.BackgroundColor3 = THEME.Surface
 				r.lbl.TextColor3 = if r.isGoldAction then SEMANTIC.Gold else THEME.TextPrimary
-				r.highlight.refreshBase(THEME.WalletBorder, 1.0, 0.0)
+				r.lblStroke.Transparency = 0.0
+				r.highlight.refreshBase(THEME.BorderMuted, 2.2, 0.0)
 			else
 				local active = (r.id == cur)
 				r.btn.BackgroundColor3 = if active then SEMANTIC.Gold else THEME.FilterIdle
-				r.lbl.TextColor3 = if active then THEME.DarkInk else THEME.TextSecondary
+				r.lbl.TextColor3 = if active then THEME.DarkInk else THEME.TextPrimary
+				r.lblStroke.Transparency = if active then 1.0 else 0.0
 				r.highlight.refreshBase(
-					if active then THEME.ExoticGoldBright else THEME.BorderMuted,
-					1.0,
+					if active then THEME.RailTileRing else THEME.BorderMuted,
+					if active then 2.6 else 2.2,
 					0.0
 				)
 			end
@@ -6851,12 +7537,10 @@ local function styleSelfExplanatoryCard(
 	ui.statBadgeLbl.Text = statBadgeText
 	ui.statBadgeLbl.TextColor3 = statBadgeColor
 
-	-- Card Surface & Selection Hierarchy:
-	-- Idle: Matte #141A24 + 1px #252F3F border
-	-- Selected: Elevated #1C2536 + crisp 2px #F59E0B warm-gold border + 4px left gold accent spine
+	-- Clean Rounded #35465E Slate Card + #F6C438 Golden Selection Border:
 	local cardBg = if isSelected then THEME.SurfaceHover else THEME.Surface
 	local cardBorderCol = if isSelected then SEMANTIC.Gold else THEME.BorderMuted
-	local cardBorderThick = if isSelected then 2.0 else 1.0
+	local cardBorderThick = if isSelected then 2.8 else 2.2
 	local cardBorderTrans = 0.0
 
 	if ui.panel.spine then
@@ -6866,7 +7550,7 @@ local function styleSelfExplanatoryCard(
 		elseif state == "Equipped" then
 			ui.panel.spine.BackgroundColor3 = SEMANTIC.Emerald
 			ui.panel.spine.BackgroundTransparency = 0.0
-			cardBorderCol = Color3.fromRGB(24, 92, 68)
+			cardBorderCol = Color3.fromRGB(52, 211, 153)
 		else
 			ui.panel.spine.BackgroundTransparency = 1.0
 		end
@@ -6875,61 +7559,62 @@ local function styleSelfExplanatoryCard(
 	ui.row.BackgroundColor3 = cardBg
 	ui.thumbStroke.Color = THEME.ThumbBorder
 
-	local pillBorderCol = THEME.WalletBorder
-	local pillBorderThick = 1.0
+	local pillBorderCol = THEME.BorderMuted
+	local pillBorderThick = 2.0
 	local pillBorderTrans = 0.0
 
-	-- Status Tag & Right Action Button (Strict 3-State High-Contrast Palette):
-	-- #10B981 emerald for EQUIPPED / IN USE
-	-- #F59E0B warm-gold with dark #0B0E14 bold text for USE / SELECT / affordable BUY / R$ Robux unlock
-	-- #1E2636 muted slate with #94A3B8 text when unaffordable / locked
+	-- Tactile Action Pills:
+	-- #10B981 Emerald for EQUIPPED
+	-- #76E034 Lime-Green for Owned EQUIP / USE / Affordable BUY
+	-- #765CF8 Royal-Purple for Robux R$
+	-- #475569 Slate when Locked
 	if state == "Equipped" then
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(15, 41, 34)
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(16, 62, 50)
 		ui.stateStroke.Color = SEMANTIC.Emerald
-		ui.stateLbl.TextColor3 = SEMANTIC.Emerald
+		ui.stateLbl.TextColor3 = Color3.fromRGB(110, 231, 183)
 
 		ui.pillBtn.BackgroundColor3 = SEMANTIC.Emerald
 		pillBorderCol = Color3.fromRGB(52, 211, 153)
-		ui.pillLbl.TextColor3 = Color3.fromRGB(6, 19, 14)
+		ui.pillLbl.TextColor3 = THEME.TextPrimary
 	elseif state == "Unlocked" then
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(28, 36, 51)
-		ui.stateStroke.Color = Color3.fromRGB(56, 70, 94)
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(34, 52, 72)
+		ui.stateStroke.Color = Color3.fromRGB(94, 122, 158)
 		ui.stateLbl.TextColor3 = THEME.TextOwned
 
-		ui.pillBtn.BackgroundColor3 = SEMANTIC.Gold
-		pillBorderCol = THEME.ExoticGoldBright
-		ui.pillLbl.TextColor3 = THEME.DarkInk
+		ui.pillBtn.BackgroundColor3 = THEME.ActionLime
+		pillBorderCol = THEME.ActionLimeBorder
+		ui.pillLbl.TextColor3 = THEME.TextPrimary
 	elseif state == "Affordable" then
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(43, 33, 16)
-		ui.stateStroke.Color = SEMANTIC.Gold
-		ui.stateLbl.TextColor3 = SEMANTIC.Gold
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(48, 72, 34)
+		ui.stateStroke.Color = THEME.ActionLime
+		ui.stateLbl.TextColor3 = Color3.fromRGB(190, 242, 100)
 
-		ui.pillBtn.BackgroundColor3 = SEMANTIC.Gold
-		pillBorderCol = THEME.ExoticGoldBright
-		ui.pillLbl.TextColor3 = THEME.DarkInk
+		ui.pillBtn.BackgroundColor3 = THEME.ActionLime
+		pillBorderCol = THEME.ActionLimeBorder
+		ui.pillLbl.TextColor3 = THEME.TextPrimary
 	elseif state == "Robux" then
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(43, 33, 16)
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(58, 42, 118)
+		ui.stateStroke.Color = THEME.ActionRobux
+		ui.stateLbl.TextColor3 = Color3.fromRGB(221, 214, 254)
+
+		ui.pillBtn.BackgroundColor3 = THEME.ActionRobux
+		pillBorderCol = THEME.ActionRobuxBorder
+		ui.pillLbl.TextColor3 = THEME.TextPrimary
+	elseif state == "Milestone" then
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(42, 54, 74)
 		ui.stateStroke.Color = SEMANTIC.Gold
 		ui.stateLbl.TextColor3 = SEMANTIC.Gold
-
-		ui.pillBtn.BackgroundColor3 = SEMANTIC.Gold
-		pillBorderCol = THEME.ExoticGoldBright
-		ui.pillLbl.TextColor3 = THEME.DarkInk
-	elseif state == "Milestone" then
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(26, 33, 46)
-		ui.stateStroke.Color = THEME.WalletBorder
-		ui.stateLbl.TextColor3 = THEME.TextOwned
 
 		ui.pillBtn.BackgroundColor3 = THEME.BtnMuted
-		pillBorderCol = THEME.WalletBorder
+		pillBorderCol = THEME.BorderMuted
 		ui.pillLbl.TextColor3 = THEME.TextSecondary
 	else
-		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(24, 31, 44)
+		ui.stateBadge.BackgroundColor3 = Color3.fromRGB(34, 45, 62)
 		ui.stateStroke.Color = THEME.BorderMuted
 		ui.stateLbl.TextColor3 = THEME.TextSecondary
 
 		ui.pillBtn.BackgroundColor3 = THEME.BtnMuted
-		pillBorderCol = THEME.WalletBorder
+		pillBorderCol = THEME.BorderMuted
 		ui.pillLbl.TextColor3 = THEME.TextSecondary
 	end
 
@@ -6949,7 +7634,7 @@ local function createSelfExplanatoryItemCard(
 	local row = Instance.new("TextButton")
 	row.Name = rowName
 	row.LayoutOrder = orderIdx
-	row.Size = UDim2.new(1, 0, 0, 86)
+	row.Size = UDim2.new(1, 0, 0, 88)
 	row.AutoButtonColor = false
 	row.Selectable = false
 	row.Active = true
@@ -6958,13 +7643,13 @@ local function createSelfExplanatoryItemCard(
 	row.ZIndex = 6
 	row.Parent = parentPage
 	local panelStyle = styleTacticalPanel(row, SEMANTIC.Gold, {
-		cornerRadius = 8,
+		cornerRadius = 14,
 		transparency = 0.0,
 		spine = true,
 		corners = false,
 		bgColor = THEME.Surface,
 		borderColor = THEME.BorderMuted,
-		borderThickness = 1.0,
+		borderThickness = 2.2,
 	})
 
 	local thumbVp = Instance.new("ViewportFrame")
@@ -6972,39 +7657,39 @@ local function createSelfExplanatoryItemCard(
 		then "MiniWeapon3DThumb"
 		elseif string.sub(rowName, 1, 8) == "VestCard" then "MiniVest3DThumb"
 		else "MiniCar3DThumb"
-	thumbVp.Size = UDim2.fromOffset(106, 66)
+	thumbVp.Size = UDim2.fromOffset(104, 68)
 	thumbVp.Position = UDim2.fromOffset(12, 10)
-	thumbVp.BackgroundColor3 = Color3.fromRGB(13, 17, 24)
-	thumbVp.Ambient = Color3.fromRGB(170, 178, 192)
-	thumbVp.LightColor = Color3.fromRGB(248, 250, 255)
+	thumbVp.BackgroundColor3 = THEME.SurfaceRecessed
+	thumbVp.Ambient = Color3.fromRGB(178, 188, 204)
+	thumbVp.LightColor = Color3.fromRGB(250, 252, 255)
 	thumbVp.LightDirection = Vector3.new(-0.50, -0.90, -0.68)
 	thumbVp.BorderSizePixel = 0
 	thumbVp.Active = false
 	thumbVp.ZIndex = 7
 	thumbVp.Parent = row
-	addCorner(thumbVp, 6)
-	local thumbStroke = addStroke(thumbVp, THEME.ThumbBorder, 1.0, 0.0)
+	addCorner(thumbVp, 10)
+	local thumbStroke = addStroke(thumbVp, THEME.ThumbBorder, 1.8, 0.0)
 
 	local stateBadge = Instance.new("Frame")
 	stateBadge.Name = "VisualStateBadge"
 	stateBadge.Size = UDim2.fromOffset(0, 18)
 	stateBadge.AutomaticSize = Enum.AutomaticSize.X
-	stateBadge.Position = UDim2.fromOffset(130, 10)
-	stateBadge.BackgroundColor3 = Color3.fromRGB(24, 31, 44)
+	stateBadge.Position = UDim2.fromOffset(126, 10)
+	stateBadge.BackgroundColor3 = Color3.fromRGB(34, 45, 62)
 	stateBadge.BorderSizePixel = 0
 	stateBadge.Active = false
 	stateBadge.ZIndex = 7
 	stateBadge.Parent = row
-	addCorner(stateBadge, 4)
-	local stateStroke = addStroke(stateBadge, THEME.BorderMuted, 1.0, 0.0)
+	addCorner(stateBadge, 6)
+	local stateStroke = addStroke(stateBadge, THEME.BorderMuted, 1.4, 0.0)
 	do
 		local sbPad = Instance.new("UIPadding")
-		sbPad.PaddingLeft = UDim.new(0, 6)
-		sbPad.PaddingRight = UDim.new(0, 6)
+		sbPad.PaddingLeft = UDim.new(0, 7)
+		sbPad.PaddingRight = UDim.new(0, 7)
 		sbPad.Parent = stateBadge
 		local sbLim = Instance.new("UISizeConstraint")
 		sbLim.MinSize = Vector2.new(48, 18)
-		sbLim.MaxSize = Vector2.new(240, 18)
+		sbLim.MaxSize = Vector2.new(220, 18)
 		sbLim.Parent = stateBadge
 	end
 
@@ -7024,10 +7709,10 @@ local function createSelfExplanatoryItemCard(
 
 	local nameLbl = Instance.new("TextLabel")
 	nameLbl.Name = "ItemNameLabel"
-	nameLbl.Size = UDim2.new(1, -298, 0, 22)
-	nameLbl.Position = UDim2.fromOffset(130, 32)
+	nameLbl.Size = UDim2.new(1, -280, 0, 23)
+	nameLbl.Position = UDim2.fromOffset(126, 32)
 	nameLbl.BackgroundTransparency = 1
-	nameLbl.Font = Enum.Font.GothamBlack
+	nameLbl.Font = Enum.Font.FredokaOne
 	nameLbl.Text = titleText
 	nameLbl.TextSize = 16
 	nameLbl.TextTruncate = Enum.TextTruncate.AtEnd
@@ -7035,66 +7720,70 @@ local function createSelfExplanatoryItemCard(
 	nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 	nameLbl.ZIndex = 7
 	nameLbl.Parent = row
+	addTextStroke(nameLbl, 1.6, THEME.StrokeInk)
 
 	local statBadgeLbl = Instance.new("TextLabel")
 	statBadgeLbl.Name = "KeyStatBadgeLabel"
-	statBadgeLbl.Size = UDim2.new(1, -298, 0, 18)
-	statBadgeLbl.Position = UDim2.fromOffset(130, 56)
+	statBadgeLbl.Size = UDim2.new(1, -280, 0, 18)
+	statBadgeLbl.Position = UDim2.fromOffset(126, 57)
 	statBadgeLbl.BackgroundTransparency = 1
-	statBadgeLbl.Font = Enum.Font.GothamBold
+	statBadgeLbl.Font = Enum.Font.GothamBlack
 	statBadgeLbl.Text = statSummaryText
-	statBadgeLbl.TextSize = 13
+	statBadgeLbl.TextSize = 12
 	statBadgeLbl.TextTruncate = Enum.TextTruncate.AtEnd
 	statBadgeLbl.TextColor3 = THEME.TextSecondary
 	statBadgeLbl.TextXAlignment = Enum.TextXAlignment.Left
 	statBadgeLbl.ZIndex = 7
 	statBadgeLbl.Parent = row
+	addTextStroke(statBadgeLbl, 1.1, THEME.StrokeInk)
 
 	local pillBtn = Instance.new("TextButton")
 	pillBtn.Name = pillBtnName
-	pillBtn.Size = UDim2.fromOffset(146, 50)
+	pillBtn.Size = UDim2.fromOffset(136, 52)
 	pillBtn.Position = UDim2.new(1, -12, 0.5, 0)
 	pillBtn.AnchorPoint = Vector2.new(1, 0.5)
-	pillBtn.BackgroundColor3 = SEMANTIC.Gold
+	pillBtn.BackgroundColor3 = THEME.ActionLime
 	pillBtn.AutoButtonColor = true
 	pillBtn.Text = ""
 	pillBtn.ZIndex = 8
 	pillBtn.Parent = row
-	addCorner(pillBtn, 7)
-	local pillStroke = addStroke(pillBtn, THEME.ExoticGoldBright, 1.0, 0.0)
+	addCorner(pillBtn, 11)
+	local pillStroke = addStroke(pillBtn, THEME.ActionLimeBorder, 2.0, 0.0)
 
 	local pillLbl = Instance.new("TextLabel")
 	pillLbl.Size = UDim2.new(1, -14, 1, -8)
 	pillLbl.Position = UDim2.fromOffset(7, 4)
 	pillLbl.BackgroundTransparency = 1
-	pillLbl.Font = Enum.Font.GothamBlack
-	pillLbl.Text = "USE"
-	pillLbl.TextSize = 14
+	pillLbl.Font = Enum.Font.FredokaOne
+	pillLbl.Text = "EQUIP"
+	pillLbl.TextSize = 15
 	pillLbl.TextWrapped = true
 	pillLbl.TextScaled = true
-	pillLbl.TextColor3 = THEME.DarkInk
+	pillLbl.TextColor3 = THEME.TextPrimary
 	pillLbl.ZIndex = 9
 	pillLbl.Parent = pillBtn
+	addTextStroke(pillLbl, 1.7, THEME.StrokeInk)
 	do
 		local pLim = Instance.new("UITextSizeConstraint")
 		pLim.MinTextSize = 11
-		pLim.MaxTextSize = 15
+		pLim.MaxTextSize = 16
 		pLim.Parent = pillLbl
 	end
 
 	local uiRecord: CleanListRowUI = nil :: any
 
-	local function handleHoverPreview()
+	local function handleGamepadSelectPreview()
 		if uiRecord then
 			uiRecord.lastFocusedAt = os.clock()
 		end
 		onFocusPreview()
 	end
 
-	local pillHighlight = wireInteractiveHighlight(pillBtn, pillStroke, THEME.TextPrimary, handleHoverPreview, panelStyle.stroke)
+	-- Zero mouse-hover focus theft: `handleGamepadSelectPreview` ONLY runs on genuine D-pad navigation without virtual cursor!
+	local pillHighlight = wireInteractiveHighlight(pillBtn, pillStroke, THEME.RailTileRing, handleGamepadSelectPreview, panelStyle.stroke)
 	row.MouseEnter:Connect(function()
 		panelStyle.stroke.Color = SEMANTIC.Gold
-		panelStyle.stroke.Thickness = 2.0
+		panelStyle.stroke.Thickness = 2.6
 		panelStyle.stroke.Transparency = 0.0
 	end)
 	row.MouseLeave:Connect(function()
@@ -7259,6 +7948,82 @@ local function populateMiniVipThumbnail(vp: ViewportFrame, vip: VipCardInfo): bo
 	return true
 end
 
+local function populateBoxHeroCrateViewport(vp: ViewportFrame): boolean
+	if Rows.builtBoxHeroCrate or not backdrop.Visible or not gui.Enabled or gui.Parent == nil then
+		return false
+	end
+	local cam, wm = setupMiniViewportCameraAndWorld(vp)
+	cam.FieldOfView = 38
+	local crateMdl = build3DDioramaShowcaseModel("GoldenSupplyBoxCrate", false)
+	crateMdl.Parent = wm
+	local bboxCF, ext = crateMdl:GetBoundingBox()
+	local dist = math.clamp(math.max(ext.X, ext.Y, ext.Z, 2.4) * 2.15, 6.2, 13.5)
+	local rad = math.rad(34)
+	cam.CFrame = CFrame.lookAt(
+		bboxCF.Position + Vector3.new(math.sin(rad) * dist, ext.Y * 0.46 + 0.85, -math.cos(rad) * dist),
+		bboxCF.Position + Vector3.new(0, 0.04, 0)
+	)
+	Rows.builtBoxHeroCrate = true
+	return true
+end
+
+local function populateBoxOddThumbnail(vp: ViewportFrame, odd: SupplyBoxOddItem): boolean
+	if Rows.builtBoxOddsThumbs[odd.id] or not backdrop.Visible or not gui.Enabled or gui.Parent == nil then
+		return false
+	end
+	if odd.previewKind == "Vehicle" and odd.vehicleId and VEHICLE_BY_ID[odd.vehicleId] then
+		mountCachedVehicleThumbClone(vp, VEHICLE_BY_ID[odd.vehicleId])
+	elseif odd.previewKind == "Weapon" and odd.weaponId and WEAPON_BY_ID[odd.weaponId] then
+		local w = WEAPON_BY_ID[odd.weaponId]
+		local cam, wm = setupMiniViewportCameraAndWorld(vp)
+		local wModel = build3DWeaponShowcaseModel(w, false)
+		wModel.Parent = wm
+		local bboxCF, ext = wModel:GetBoundingBox()
+		local dist = math.clamp(math.max(ext.X, ext.Z, 1.8) * 1.32, 3.0, 7.4)
+		local rad = math.rad(if ext.Z >= ext.X then 72 else 18)
+		cam.CFrame = CFrame.lookAt(bboxCF.Position + Vector3.new(math.sin(rad) * dist, 0.48, -math.cos(rad) * dist), bboxCF.Position)
+	end
+	Rows.builtBoxOddsThumbs[odd.id] = true
+	return true
+end
+
+local function populateGodlyCardViewport(vp: ViewportFrame, vip: VipCardInfo): boolean
+	if Rows.builtPremiumCardThumbs[vip.productKey] or not backdrop.Visible or not gui.Enabled or gui.Parent == nil then
+		return false
+	end
+	if vip.previewKind == "Vehicle" and vip.previewVehicleId and VEHICLE_BY_ID[vip.previewVehicleId] then
+		mountCachedVehicleThumbClone(vp, VEHICLE_BY_ID[vip.previewVehicleId])
+	elseif vip.previewKind == "Vest" and vip.previewVestId and ARMOR_VEST_BY_ID[vip.previewVestId] then
+		local av = ARMOR_VEST_BY_ID[vip.previewVestId]
+		local cam, wm = setupMiniViewportCameraAndWorld(vp)
+		local vestModel = build3DArmorVestShowcaseModel(av, false)
+		vestModel.Parent = wm
+		local bboxCF, ext = vestModel:GetBoundingBox()
+		local dist = math.clamp(math.max(ext.X, ext.Z, 2.0) * 1.48, 3.5, 6.6)
+		local rad = math.rad(28)
+		cam.CFrame = CFrame.lookAt(bboxCF.Position + Vector3.new(math.sin(rad) * dist, 0.55, -math.cos(rad) * dist), bboxCF.Position)
+	elseif vip.previewKind == "Weapon" and vip.previewWeaponId and WEAPON_BY_ID[vip.previewWeaponId] then
+		local w = WEAPON_BY_ID[vip.previewWeaponId]
+		local cam, wm = setupMiniViewportCameraAndWorld(vp)
+		local wModel = build3DWeaponShowcaseModel(w, false)
+		wModel.Parent = wm
+		local bboxCF, ext = wModel:GetBoundingBox()
+		local dist = math.clamp(math.max(ext.X, ext.Z, 2.0) * 1.28, 3.1, 7.4)
+		local rad = math.rad(if ext.Z >= ext.X then 72 else 18)
+		cam.CFrame = CFrame.lookAt(bboxCF.Position + Vector3.new(math.sin(rad) * dist, 0.52, -math.cos(rad) * dist), bboxCF.Position)
+	else
+		local cam, wm = setupMiniViewportCameraAndWorld(vp)
+		local dModel = build3DDioramaShowcaseModel(vip.dioramaId or "DoubleExtractorReactor", false)
+		dModel.Parent = wm
+		local bboxCF, ext = dModel:GetBoundingBox()
+		local dist = math.clamp(math.max(ext.X, ext.Z, 2.6) * 1.42, 4.2, 8.6)
+		local rad = math.rad(36)
+		cam.CFrame = CFrame.lookAt(bboxCF.Position + Vector3.new(math.sin(rad) * dist, ext.Y * 0.45 + 0.85, -math.cos(rad) * dist), bboxCF.Position)
+	end
+	Rows.builtPremiumCardThumbs[vip.productKey] = true
+	return true
+end
+
 ensureMiniThumbnailsBuilt = function()
 	if Rows.allMiniThumbsComplete or Rows.isAmortizedThumbWorkerRunning then
 		return
@@ -7269,6 +8034,33 @@ ensureMiniThumbnailsBuilt = function()
 	Rows.isAmortizedThumbWorkerRunning = true
 
 	task.spawn(function()
+		local function tryNextBoxes(): boolean
+			if not Rows.builtBoxHeroCrate and Rows.boxHeroViewport then
+				return populateBoxHeroCrateViewport(Rows.boxHeroViewport)
+			end
+			for _, odd in ipairs(SUPPLY_BOX_ODDS_ITEMS) do
+				if not Rows.builtBoxOddsThumbs[odd.id] then
+					local vp = Rows.boxOddsUIs[odd.id]
+					if vp then
+						return populateBoxOddThumbnail(vp, odd)
+					end
+					Rows.builtBoxOddsThumbs[odd.id] = true
+				end
+			end
+			return false
+		end
+		local function tryNextPremium(): boolean
+			for _, vip in ipairs(VIP_ITEMS) do
+				if not Rows.builtPremiumCardThumbs[vip.productKey] then
+					local ui = Rows.premiumCardUIs[vip.productKey]
+					if ui and ui.viewport then
+						return populateGodlyCardViewport(ui.viewport, vip)
+					end
+					Rows.builtPremiumCardThumbs[vip.productKey] = true
+				end
+			end
+			return false
+		end
 		local function tryNextWep(): boolean
 			for _, w in ipairs(WEAPON_ITEMS) do
 				if not Rows.builtWeaponThumbs[w.id] then
@@ -7322,14 +8114,16 @@ ensureMiniThumbnailsBuilt = function()
 			local builtCount = 0
 			for _ = 1, 4 do
 				local builtOne = false
-				if activeTab == "Vests" then
-					builtOne = tryNextVest() or tryNextWep() or tryNextVeh() or tryNextVip()
+				if activeTab == "Boxes" then
+					builtOne = tryNextBoxes() or tryNextPremium() or tryNextWep() or tryNextVeh() or tryNextVest() or tryNextVip()
+				elseif activeTab == "Premium" or activeTab == "VIP" then
+					builtOne = tryNextPremium() or tryNextBoxes() or tryNextWep() or tryNextVeh() or tryNextVest() or tryNextVip()
+				elseif activeTab == "Vests" then
+					builtOne = tryNextVest() or tryNextWep() or tryNextVeh() or tryNextBoxes() or tryNextPremium() or tryNextVip()
 				elseif activeTab == "Vehicles" then
-					builtOne = tryNextVeh() or tryNextVest() or tryNextWep() or tryNextVip()
-				elseif activeTab == "VIP" then
-					builtOne = tryNextVip() or tryNextVest() or tryNextWep() or tryNextVeh()
+					builtOne = tryNextVeh() or tryNextWep() or tryNextVest() or tryNextBoxes() or tryNextPremium() or tryNextVip()
 				else
-					builtOne = tryNextWep() or tryNextVest() or tryNextVeh() or tryNextVip()
+					builtOne = tryNextWep() or tryNextBoxes() or tryNextPremium() or tryNextVest() or tryNextVeh() or tryNextVip()
 				end
 				if not builtOne then
 					break
@@ -7358,6 +8152,9 @@ ReplicatedStorage.ChildAdded:Connect(function(child: Instance)
 		table.clear(Rows.builtVestThumbs)
 		table.clear(Rows.builtVehicleThumbs)
 		table.clear(Rows.builtVipThumbs)
+		table.clear(Rows.builtPremiumCardThumbs)
+		table.clear(Rows.builtBoxOddsThumbs)
+		Rows.builtBoxHeroCrate = false
 		Rows.allMiniThumbsComplete = false
 		activePreviewSignature = ""
 		if backdrop.Visible then
@@ -7791,11 +8588,13 @@ do
 		Rows.weaponRowUIs[w.id] = ui
 
 		ui.row.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			focusedWeapon = w
 			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			triggerPurchaseOrEquipWeapon(w, w.robuxPassKey ~= nil and w.cost <= 0)
 		end)
 	end
@@ -8035,11 +8834,13 @@ do
 		Rows.vestRowUIs[v.id] = ui
 
 		ui.row.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			focusedVest = v
 			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			triggerPurchaseOrEquipArmorVest(v, v.gamePassKey ~= nil and v.cost <= 0)
 		end)
 	end
@@ -8372,11 +9173,13 @@ do
 		Rows.vehicleRowUIs[v.id] = ui
 
 		ui.row.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			focusedVehicle = v
 			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
+			Rows.lastUserSelectionClock = os.clock()
 			triggerQuickUnlockOrEquipVehicle(v, true)
 		end)
 	end
@@ -8517,30 +9320,30 @@ local function refreshUpgradesTab()
 		ui.progFill.BackgroundColor3 = if lvl >= MAX_UPGRADE_LEVEL then SEMANTIC.Emerald else SEMANTIC.Gold
 
 		local cardBorderCol = if isSelected then SEMANTIC.Gold else THEME.BorderMuted
-		local cardBorderThick = if isSelected then 2.0 else 1.0
+		local cardBorderThick = if isSelected then 2.8 else 2.2
 
 		if not nextCost or lvl >= MAX_UPGRADE_LEVEL then
 			ui.buyBtn.BackgroundColor3 = SEMANTIC.Emerald
 			ui.buyTitleLbl.Text = "MAXED"
 			ui.buyTitleLbl.Position = UDim2.fromOffset(6, 17)
 			ui.buyTitleLbl.Size = UDim2.new(1, -12, 0, 26)
-			ui.buyTitleLbl.TextColor3 = Color3.fromRGB(6, 19, 14)
+			ui.buyTitleLbl.TextColor3 = THEME.TextPrimary
 			ui.buyCostLbl.Visible = false
-			ui.buyHighlight.refreshBase(Color3.fromRGB(52, 211, 153), 1.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
+			ui.buyHighlight.refreshBase(Color3.fromRGB(52, 211, 153), 2.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
 		else
 			local costBadgeText = if nextCoreCost > 0
 				then string.format("%s + %dC", formatCompactPrice(nextCost), nextCoreCost)
 				else formatCompactPrice(nextCost)
 			if isAffordable then
-				ui.buyBtn.BackgroundColor3 = SEMANTIC.Gold
+				ui.buyBtn.BackgroundColor3 = THEME.ActionLime
 				ui.buyTitleLbl.Text = "UPGRADE"
 				ui.buyTitleLbl.Position = UDim2.fromOffset(6, 8)
 				ui.buyTitleLbl.Size = UDim2.new(1, -12, 0, 18)
-				ui.buyTitleLbl.TextColor3 = THEME.DarkInk
+				ui.buyTitleLbl.TextColor3 = THEME.TextPrimary
 				ui.buyCostLbl.Visible = true
 				ui.buyCostLbl.Text = costBadgeText
-				ui.buyCostLbl.TextColor3 = THEME.DarkInk
-				ui.buyHighlight.refreshBase(THEME.ExoticGoldBright, 1.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
+				ui.buyCostLbl.TextColor3 = THEME.TextPrimary
+				ui.buyHighlight.refreshBase(THEME.ActionLimeBorder, 2.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
 			else
 				ui.buyBtn.BackgroundColor3 = THEME.BtnMuted
 				ui.buyTitleLbl.Text = "UPGRADE"
@@ -8550,7 +9353,7 @@ local function refreshUpgradesTab()
 				ui.buyCostLbl.Visible = true
 				ui.buyCostLbl.Text = costBadgeText
 				ui.buyCostLbl.TextColor3 = THEME.TextSecondary
-				ui.buyHighlight.refreshBase(THEME.WalletBorder, 1.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
+				ui.buyHighlight.refreshBase(THEME.BorderMuted, 2.0, 0.0, cardBorderCol, cardBorderThick, 0.0)
 			end
 		end
 	end
@@ -8637,20 +9440,20 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	card.ZIndex = 6
 	card.Parent = upgradesPage
 	local panel = styleTacticalPanel(card, SEMANTIC.Gold, {
-		cornerRadius = 8,
+		cornerRadius = 14,
 		transparency = 0.0,
 		spine = true,
 		corners = false,
 		bgColor = THEME.Surface,
 		borderColor = THEME.BorderMuted,
-		borderThickness = 1.0,
+		borderThickness = 2.2,
 	})
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.fromOffset(252, 20)
+	title.Size = UDim2.new(1, -264, 0, 20)
 	title.Position = UDim2.fromOffset(14, 9)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.Font = Enum.Font.FredokaOne
 	title.Text = track.title
 	title.TextSize = 15
 	title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -8658,32 +9461,33 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.ZIndex = 7
 	title.Parent = card
+	addTextStroke(title, 1.5, THEME.StrokeInk)
 
 	local recBadge = Instance.new("Frame")
 	recBadge.Name = "RecommendedNextBadge"
-	recBadge.Size = UDim2.fromOffset(96, 18)
-	recBadge.Position = UDim2.fromOffset(270, 10)
-	recBadge.BackgroundColor3 = Color3.fromRGB(43, 33, 16)
+	recBadge.Size = UDim2.fromOffset(88, 18)
+	recBadge.Position = UDim2.new(1, -338, 0, 10)
+	recBadge.BackgroundColor3 = Color3.fromRGB(48, 72, 34)
 	recBadge.BorderSizePixel = 0
 	recBadge.Visible = false
 	recBadge.ZIndex = 8
 	recBadge.Parent = card
-	addCorner(recBadge, 4)
-	addStroke(recBadge, SEMANTIC.Gold, 1.0, 0.0)
+	addCorner(recBadge, 5)
+	addStroke(recBadge, THEME.ActionLime, 1.4, 0.0)
 
 	local recLbl = Instance.new("TextLabel")
 	recLbl.Size = UDim2.fromScale(1, 1)
 	recLbl.BackgroundTransparency = 1
 	recLbl.Font = Enum.Font.GothamBlack
-	recLbl.Text = "RECOMMENDED"
+	recLbl.Text = "BEST NEXT"
 	recLbl.TextSize = 10
-	recLbl.TextColor3 = SEMANTIC.Gold
+	recLbl.TextColor3 = Color3.fromRGB(190, 242, 100)
 	recLbl.ZIndex = 9
 	recLbl.Parent = recBadge
 
 	local lvlLbl = Instance.new("TextLabel")
-	lvlLbl.Size = UDim2.fromOffset(92, 18)
-	lvlLbl.Position = UDim2.fromOffset(368, 10)
+	lvlLbl.Size = UDim2.fromOffset(84, 18)
+	lvlLbl.Position = UDim2.new(1, -244, 0, 10)
 	lvlLbl.BackgroundTransparency = 1
 	lvlLbl.Font = Enum.Font.GothamBlack
 	lvlLbl.Text = string.format("LV. 1 / %d", MAX_UPGRADE_LEVEL)
@@ -8694,7 +9498,7 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	lvlLbl.Parent = card
 
 	local beforeAfterLbl = Instance.new("TextLabel")
-	beforeAfterLbl.Size = UDim2.fromOffset(446, 18)
+	beforeAfterLbl.Size = UDim2.new(1, -168, 0, 18)
 	beforeAfterLbl.Position = UDim2.fromOffset(14, 32)
 	beforeAfterLbl.BackgroundTransparency = 1
 	beforeAfterLbl.Font = Enum.Font.GothamBold
@@ -8707,7 +9511,7 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	beforeAfterLbl.Parent = card
 
 	local howHelpsLbl = Instance.new("TextLabel")
-	howHelpsLbl.Size = UDim2.fromOffset(446, 17)
+	howHelpsLbl.Size = UDim2.new(1, -168, 0, 17)
 	howHelpsLbl.Position = UDim2.fromOffset(14, 52)
 	howHelpsLbl.BackgroundTransparency = 1
 	howHelpsLbl.Font = Enum.Font.GothamMedium
@@ -8720,7 +9524,7 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	howHelpsLbl.Parent = card
 
 	local progTrack = Instance.new("Frame")
-	progTrack.Size = UDim2.fromOffset(446, 7)
+	progTrack.Size = UDim2.new(1, -168, 0, 8)
 	progTrack.Position = UDim2.fromOffset(14, 76)
 	progTrack.BackgroundColor3 = THEME.StatTrack
 	progTrack.BorderSizePixel = 0
@@ -8731,7 +9535,7 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 
 	local progFill = Instance.new("Frame")
 	progFill.Size = UDim2.fromScale(0.05, 1)
-	progFill.BackgroundColor3 = SEMANTIC.Gold
+	progFill.BackgroundColor3 = THEME.ActionLime
 	progFill.BorderSizePixel = 0
 	progFill.ZIndex = 8
 	progFill.Parent = progTrack
@@ -8739,48 +9543,50 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 
 	local buyBtn = Instance.new("TextButton")
 	buyBtn.Name = "UpgradeBtn"
-	buyBtn.Size = UDim2.fromOffset(146, 60)
+	buyBtn.Size = UDim2.fromOffset(136, 62)
 	buyBtn.Position = UDim2.new(1, -12, 0.5, 0)
 	buyBtn.AnchorPoint = Vector2.new(1, 0.5)
-	buyBtn.BackgroundColor3 = SEMANTIC.Gold
+	buyBtn.BackgroundColor3 = THEME.ActionLime
 	buyBtn.AutoButtonColor = true
 	buyBtn.Text = ""
 	buyBtn.ZIndex = 8
 	buyBtn.Parent = card
-	addCorner(buyBtn, 7)
-	local buyStroke = addStroke(buyBtn, THEME.ExoticGoldBright, 1.0, 0.0)
+	addCorner(buyBtn, 11)
+	local buyStroke = addStroke(buyBtn, THEME.ActionLimeBorder, 2.0, 0.0)
 
 	local buyTitleLbl = Instance.new("TextLabel")
 	buyTitleLbl.Size = UDim2.new(1, -12, 0, 18)
 	buyTitleLbl.Position = UDim2.fromOffset(6, 8)
 	buyTitleLbl.BackgroundTransparency = 1
-	buyTitleLbl.Font = Enum.Font.GothamBlack
+	buyTitleLbl.Font = Enum.Font.FredokaOne
 	buyTitleLbl.Text = "UPGRADE"
-	buyTitleLbl.TextSize = 13
+	buyTitleLbl.TextSize = 14
 	buyTitleLbl.TextScaled = true
 	buyTitleLbl.TextWrapped = false
-	buyTitleLbl.TextColor3 = THEME.DarkInk
+	buyTitleLbl.TextColor3 = THEME.TextPrimary
 	buyTitleLbl.ZIndex = 9
 	buyTitleLbl.Parent = buyBtn
+	addTextStroke(buyTitleLbl, 1.5, THEME.StrokeInk)
 	do
 		local btLim = Instance.new("UITextSizeConstraint")
 		btLim.MinTextSize = 10
-		btLim.MaxTextSize = 14
+		btLim.MaxTextSize = 15
 		btLim.Parent = buyTitleLbl
 	end
 
 	local buyCostLbl = Instance.new("TextLabel")
 	buyCostLbl.Size = UDim2.new(1, -12, 0, 20)
-	buyCostLbl.Position = UDim2.fromOffset(6, 30)
+	buyCostLbl.Position = UDim2.fromOffset(6, 31)
 	buyCostLbl.BackgroundTransparency = 1
 	buyCostLbl.Font = Enum.Font.GothamBlack
 	buyCostLbl.Text = "$350"
 	buyCostLbl.TextSize = 13
 	buyCostLbl.TextScaled = true
 	buyCostLbl.TextWrapped = false
-	buyCostLbl.TextColor3 = THEME.DarkInk
+	buyCostLbl.TextColor3 = THEME.TextPrimary
 	buyCostLbl.ZIndex = 9
 	buyCostLbl.Parent = buyBtn
+	addTextStroke(buyCostLbl, 1.3, THEME.StrokeInk)
 	do
 		local bcLim = Instance.new("UITextSizeConstraint")
 		bcLim.MinTextSize = 10
@@ -8795,7 +9601,7 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 		end
 	end
 
-	local buyHighlight = wireInteractiveHighlight(buyBtn, buyStroke, THEME.TextPrimary, previewTrackOnly, panel.stroke)
+	local buyHighlight = wireInteractiveHighlight(buyBtn, buyStroke, THEME.RailTileRing, previewTrackOnly, panel.stroke)
 
 	Rows.upgradeRows[track.id] = {
 		card = card,
@@ -8813,10 +9619,12 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	}
 
 	card.Activated:Connect(function()
+		Rows.lastUserSelectionClock = os.clock()
 		previewTrackHighlight = track.id
 		refreshAllTabs()
 	end)
 	buyBtn.Activated:Connect(function()
+		Rows.lastUserSelectionClock = os.clock()
 		triggerPurchaseUpgradeTrack(track)
 	end)
 end
@@ -8857,24 +9665,24 @@ local function refreshGadgetsTab()
 
 		if isEq then
 			ui.btn.BackgroundColor3 = SEMANTIC.Emerald
-			ui.btnLbl.TextColor3 = Color3.fromRGB(6, 19, 14)
+			ui.btnLbl.TextColor3 = THEME.TextPrimary
 			ui.btnLbl.Text = "EQUIPPED"
-			ui.btnHighlight.refreshBase(Color3.fromRGB(52, 211, 153), 1.0, 0.0, Color3.fromRGB(24, 92, 68), 1.0, 0.0)
+			ui.btnHighlight.refreshBase(Color3.fromRGB(52, 211, 153), 2.0, 0.0, Color3.fromRGB(52, 211, 153), 2.2, 0.0)
 		elseif owned then
-			ui.btn.BackgroundColor3 = SEMANTIC.Gold
-			ui.btnLbl.TextColor3 = THEME.DarkInk
+			ui.btn.BackgroundColor3 = THEME.ActionLime
+			ui.btnLbl.TextColor3 = THEME.TextPrimary
 			ui.btnLbl.Text = "EQUIP"
-			ui.btnHighlight.refreshBase(THEME.ExoticGoldBright, 1.0, 0.0, THEME.BorderMuted, 1.0, 0.0)
+			ui.btnHighlight.refreshBase(THEME.ActionLimeBorder, 2.0, 0.0, THEME.BorderMuted, 2.2, 0.0)
 		elseif affordable then
-			ui.btn.BackgroundColor3 = SEMANTIC.Gold
-			ui.btnLbl.TextColor3 = THEME.DarkInk
+			ui.btn.BackgroundColor3 = THEME.ActionLime
+			ui.btnLbl.TextColor3 = THEME.TextPrimary
 			ui.btnLbl.Text = "BUY " .. formatCompactPrice(g.price)
-			ui.btnHighlight.refreshBase(THEME.ExoticGoldBright, 1.0, 0.0, THEME.BorderMuted, 1.0, 0.0)
+			ui.btnHighlight.refreshBase(THEME.ActionLimeBorder, 2.0, 0.0, THEME.BorderMuted, 2.2, 0.0)
 		else
 			ui.btn.BackgroundColor3 = THEME.BtnMuted
 			ui.btnLbl.TextColor3 = THEME.TextSecondary
 			ui.btnLbl.Text = formatCompactPrice(g.price)
-			ui.btnHighlight.refreshBase(THEME.WalletBorder, 1.0, 0.0, THEME.BorderMuted, 1.0, 0.0)
+			ui.btnHighlight.refreshBase(THEME.BorderMuted, 2.0, 0.0, THEME.BorderMuted, 2.2, 0.0)
 		end
 	end
 end
@@ -8887,19 +9695,19 @@ for idx, g in ipairs(GADGET_ITEMS) do
 	card.ZIndex = 6
 	card.Parent = upgradesPage
 	local gPanel = styleTacticalPanel(card, SEMANTIC.Gold, {
-		cornerRadius = 8,
+		cornerRadius = 14,
 		transparency = 0.0,
 		spine = true,
 		corners = false,
 		bgColor = THEME.Surface,
 		borderColor = THEME.BorderMuted,
-		borderThickness = 1.0,
+		borderThickness = 2.2,
 	})
 
 	local keyPill = Instance.new("TextLabel")
 	keyPill.Size = UDim2.fromOffset(92, 18)
 	keyPill.Position = UDim2.fromOffset(14, 11)
-	keyPill.BackgroundColor3 = Color3.fromRGB(28, 36, 51)
+	keyPill.BackgroundColor3 = THEME.WalletBg
 	keyPill.BorderSizePixel = 0
 	keyPill.Font = Enum.Font.GothamBlack
 	keyPill.Text = g.keybind
@@ -8907,14 +9715,14 @@ for idx, g in ipairs(GADGET_ITEMS) do
 	keyPill.TextColor3 = SEMANTIC.Gold
 	keyPill.ZIndex = 7
 	keyPill.Parent = card
-	addCorner(keyPill, 4)
-	addStroke(keyPill, THEME.WalletBorder, 1.0, 0.0)
+	addCorner(keyPill, 6)
+	addStroke(keyPill, THEME.WalletBorder, 1.4, 0.0)
 
 	local title = Instance.new("TextLabel")
-	title.Size = UDim2.fromOffset(338, 20)
+	title.Size = UDim2.new(1, -270, 0, 20)
 	title.Position = UDim2.fromOffset(114, 10)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.Font = Enum.Font.FredokaOne
 	title.Text = g.name
 	title.TextSize = 15
 	title.TextTruncate = Enum.TextTruncate.AtEnd
@@ -8922,9 +9730,10 @@ for idx, g in ipairs(GADGET_ITEMS) do
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.ZIndex = 7
 	title.Parent = card
+	addTextStroke(title, 1.5, THEME.StrokeInk)
 
 	local sub = Instance.new("TextLabel")
-	sub.Size = UDim2.fromOffset(446, 18)
+	sub.Size = UDim2.new(1, -168, 0, 18)
 	sub.Position = UDim2.fromOffset(14, 43)
 	sub.BackgroundTransparency = 1
 	sub.Font = Enum.Font.GothamMedium
@@ -8937,7 +9746,7 @@ for idx, g in ipairs(GADGET_ITEMS) do
 	sub.Parent = card
 
 	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.fromOffset(146, 48)
+	btn.Size = UDim2.fromOffset(136, 50)
 	btn.Position = UDim2.new(1, -12, 0.5, 0)
 	btn.AnchorPoint = Vector2.new(1, 0.5)
 	btn.BackgroundColor3 = THEME.BtnMuted
@@ -8945,20 +9754,21 @@ for idx, g in ipairs(GADGET_ITEMS) do
 	btn.Text = ""
 	btn.ZIndex = 8
 	btn.Parent = card
-	addCorner(btn, 7)
-	local btnStroke = addStroke(btn, THEME.WalletBorder, 1.0, 0.0)
-	local btnHighlight = wireInteractiveHighlight(btn, btnStroke, THEME.TextPrimary, nil, gPanel.stroke)
+	addCorner(btn, 11)
+	local btnStroke = addStroke(btn, THEME.BorderMuted, 2.0, 0.0)
+	local btnHighlight = wireInteractiveHighlight(btn, btnStroke, THEME.RailTileRing, nil, gPanel.stroke)
 
 	local btnLbl = Instance.new("TextLabel")
 	btnLbl.Size = UDim2.new(1, -12, 1, 0)
 	btnLbl.Position = UDim2.fromOffset(6, 0)
 	btnLbl.BackgroundTransparency = 1
-	btnLbl.Font = Enum.Font.GothamBlack
+	btnLbl.Font = Enum.Font.FredokaOne
 	btnLbl.TextSize = 14
 	btnLbl.TextScaled = true
 	btnLbl.TextColor3 = THEME.TextPrimary
 	btnLbl.ZIndex = 9
 	btnLbl.Parent = btn
+	addTextStroke(btnLbl, 1.5, THEME.StrokeInk)
 	do
 		local gl = Instance.new("UITextSizeConstraint")
 		gl.MinTextSize = 11
@@ -9017,11 +9827,10 @@ local function createCustomizeSectionCard(
 	titleText: string,
 	itemCount: number,
 	cols: number,
-	cellW: number,
+	_cellW: number,
 	cellH: number
 ): (Frame, TextLabel, Frame, number)
 	local rows = math.max(1, math.ceil(itemCount / cols))
-	local gapX = 8
 	local gapY = 8
 	local gridH = rows * cellH + (rows - 1) * gapY
 	local totalCardH = 40 + gridH + 14
@@ -9033,24 +9842,28 @@ local function createCustomizeSectionCard(
 	section.ClipsDescendants = true
 	section.ZIndex = 6
 	section.Parent = customizePage
-	styleTacticalPanel(section, SEMANTIC.Cyan, {
-		cornerRadius = 10,
-		transparency = 0.09,
+	styleTacticalPanel(section, SEMANTIC.Gold, {
+		cornerRadius = 14,
+		transparency = 0.0,
 		spine = true,
 		corners = false,
+		bgColor = THEME.Surface,
+		borderColor = THEME.BorderMuted,
+		borderThickness = 2.2,
 	})
 
 	local hdrLbl = Instance.new("TextLabel")
 	hdrLbl.Size = UDim2.new(1, -24, 0, 26)
 	hdrLbl.Position = UDim2.fromOffset(16, 7)
 	hdrLbl.BackgroundTransparency = 1
-	hdrLbl.Font = Enum.Font.GothamBlack
+	hdrLbl.Font = Enum.Font.FredokaOne
 	hdrLbl.Text = titleText
 	hdrLbl.TextSize = 16
-	hdrLbl.TextColor3 = THEME.TacticalCyan
+	hdrLbl.TextColor3 = THEME.HeaderGold
 	hdrLbl.TextXAlignment = Enum.TextXAlignment.Left
 	hdrLbl.ZIndex = 7
 	hdrLbl.Parent = section
+	addTextStroke(hdrLbl, 1.5, THEME.StrokeInk)
 
 	local gridHolder = Instance.new("Frame")
 	gridHolder.Size = UDim2.new(1, -24, 0, gridH)
@@ -9059,9 +9872,11 @@ local function createCustomizeSectionCard(
 	gridHolder.ZIndex = 7
 	gridHolder.Parent = section
 
+	local cellScaleX = if cols >= 3 then 0.32 else 0.488
+	local padScaleX = if cols >= 3 then 0.02 else 0.024
 	local grid = Instance.new("UIGridLayout")
-	grid.CellSize = UDim2.fromOffset(cellW, cellH)
-	grid.CellPadding = UDim2.fromOffset(gapX, gapY)
+	grid.CellSize = UDim2.new(cellScaleX, 0, 0, cellH)
+	grid.CellPadding = UDim2.new(padScaleX, 0, 0, gapY)
 	grid.SortOrder = Enum.SortOrder.LayoutOrder
 	grid.Parent = gridHolder
 
@@ -9414,8 +10229,14 @@ end
 end
 
 --------------------------------------------------------------------------------
--- 15. VIP STORE TAB (15 Categorized 3D Items + Direct Client+Server Robux Checkout)
+-- 15. Visual Shop Views:
+--     A) BOXES (`IMG_1953` - 3D Supply Crate, Odds Strip, 10/3/1 Cash & Robux Boxes + Sunburst Reveal)
+--     B) PREMIUM (`IMG_1952` - Tall Vertical Godly Showcase Cards, 18-Seg Bars, 3D Preview & Robux)
+--     C) CASH (`IMG_1951` - 3 Top + 2 Wide Bottom Sage-Emerald Sunburst Cash Vault Grid)
 --------------------------------------------------------------------------------
+local SupplyRevealState = Rows.SupplyRevealState
+local GodlyPreviewState = Rows.GodlyPreviewState
+
 local function triggerVipPurchase(vip: VipCardInfo)
 	focusedVipItem = vip
 	if isVipItemOwned(vip) then
@@ -9433,139 +10254,1729 @@ local function triggerVipPurchase(vip: VipCardInfo)
 	triggerRobuxPurchase(vip.productKey, vip.isPass, vip.title, vip.priceRobux)
 end
 
-local function refreshVipTab()
-	if Rows.refreshVipFilterChips then
-		Rows.refreshVipFilterChips()
+-- Interactive 3D Godly Turntable Preview Overlay (opened via `PREVIEW` pill on Tall Godly Cards!)
+do
+	local previewScrim = Instance.new("TextButton")
+	previewScrim.Name = "Godly3DPreviewScrim"
+	previewScrim.Size = UDim2.fromScale(1, 1)
+	previewScrim.BackgroundColor3 = Color3.fromRGB(10, 15, 24)
+	previewScrim.BackgroundTransparency = 0.35
+	previewScrim.BorderSizePixel = 0
+	previewScrim.Text = ""
+	previewScrim.AutoButtonColor = false
+	previewScrim.Selectable = false
+	previewScrim.Visible = false
+	previewScrim.ZIndex = 36
+	previewScrim.Parent = gui
+
+	local card = Instance.new("Frame")
+	card.Name = "Godly3DPreviewDialog"
+	card.Size = UDim2.fromOffset(510, 446)
+	card.AnchorPoint = Vector2.new(0.5, 0.5)
+	card.Position = UDim2.fromScale(0.5, 0.5)
+	card.BackgroundColor3 = THEME.ModalBg
+	card.BorderSizePixel = 0
+	card.Active = true
+	card.ZIndex = 37
+	card.Parent = previewScrim
+	addCorner(card, 18)
+	addStroke(card, SEMANTIC.Gold, 3.0, 0.0)
+
+	local pTitle = Instance.new("TextLabel")
+	pTitle.Size = UDim2.new(1, -86, 0, 34)
+	pTitle.Position = UDim2.fromOffset(20, 14)
+	pTitle.BackgroundTransparency = 1
+	pTitle.Font = Enum.Font.FredokaOne
+	pTitle.Text = "NIGHTGLASS"
+	pTitle.TextSize = 26
+	pTitle.TextTruncate = Enum.TextTruncate.AtEnd
+	pTitle.TextColor3 = THEME.TextPrimary
+	pTitle.TextXAlignment = Enum.TextXAlignment.Left
+	pTitle.ZIndex = 38
+	pTitle.Parent = card
+	addTextStroke(pTitle, 2.2, THEME.StrokeInk)
+
+	local pClose = Instance.new("TextButton")
+	pClose.Name = "PreviewCloseBtn"
+	pClose.Size = UDim2.fromOffset(42, 42)
+	pClose.Position = UDim2.new(1, -54, 0, 10)
+	pClose.BackgroundColor3 = THEME.CloseSurface
+	pClose.AutoButtonColor = false
+	pClose.Text = ""
+	pClose.ZIndex = 39
+	pClose.Parent = card
+	addCorner(pClose, 11)
+	local pCloseSt = addStroke(pClose, THEME.CloseBorder, 2.2, 0.0)
+	wireInteractiveHighlight(pClose, pCloseSt, Color3.fromRGB(255, 255, 255), nil, nil)
+	buildVectorCrossIcon(pClose, THEME.CloseIcon, 18, 4.0)
+
+	local stageFrame = Instance.new("Frame")
+	stageFrame.Size = UDim2.new(1, -32, 0, 254)
+	stageFrame.Position = UDim2.fromOffset(16, 56)
+	stageFrame.BackgroundColor3 = THEME.GodlyCrimson
+	stageFrame.BorderSizePixel = 0
+	stageFrame.ClipsDescendants = true
+	stageFrame.ZIndex = 38
+	stageFrame.Parent = card
+	addCorner(stageFrame, 14)
+	addStroke(stageFrame, THEME.BorderMuted, 2.2, 0.0)
+	do
+		local stGrad = Instance.new("UIGradient")
+		stGrad.Rotation = 90
+		stGrad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0.0, Color3.fromRGB(252, 116, 120)),
+			ColorSequenceKeypoint.new(1.0, Color3.fromRGB(190, 36, 46)),
+		})
+		stGrad.Parent = stageFrame
 	end
 
-	local visibleByHeader: { [string]: boolean } = {}
-	for _, vip in ipairs(VIP_ITEMS) do
-		local ui = Rows.vipRowUIs[vip.productKey]
-		if not ui then
-			continue
+	local godlyTag = Instance.new("TextLabel")
+	godlyTag.Size = UDim2.fromOffset(110, 26)
+	godlyTag.Position = UDim2.fromOffset(12, 10)
+	godlyTag.BackgroundTransparency = 1
+	godlyTag.Font = Enum.Font.FredokaOne
+	godlyTag.Text = "GODLY"
+	godlyTag.TextSize = 20
+	godlyTag.TextColor3 = THEME.TextPrimary
+	godlyTag.TextXAlignment = Enum.TextXAlignment.Left
+	godlyTag.ZIndex = 40
+	godlyTag.Parent = stageFrame
+	addTextStroke(godlyTag, 2.0, THEME.StrokeInk)
+
+	local perkPill = Instance.new("Frame")
+	perkPill.Size = UDim2.fromOffset(104, 26)
+	perkPill.AnchorPoint = Vector2.new(1, 0)
+	perkPill.Position = UDim2.new(1, -12, 0, 10)
+	perkPill.BackgroundColor3 = Color3.fromRGB(78, 18, 24)
+	perkPill.BorderSizePixel = 0
+	perkPill.ZIndex = 40
+	perkPill.Parent = stageFrame
+	addCorner(perkPill, 13)
+	addStroke(perkPill, Color3.fromRGB(254, 202, 202), 1.4, 0.25)
+
+	local perkLbl = Instance.new("TextLabel")
+	perkLbl.Size = UDim2.fromScale(1, 1)
+	perkLbl.BackgroundTransparency = 1
+	perkLbl.Font = Enum.Font.FredokaOne
+	perkLbl.Text = "x2 Cash"
+	perkLbl.TextSize = 14
+	perkLbl.TextColor3 = Color3.fromRGB(254, 240, 138)
+	perkLbl.ZIndex = 41
+	perkLbl.Parent = perkPill
+	addTextStroke(perkLbl, 1.4, THEME.StrokeInk)
+
+	local pVp = Instance.new("ViewportFrame")
+	pVp.Name = "GodlyInteractiveViewport"
+	pVp.Size = UDim2.fromScale(1, 1)
+	pVp.BackgroundTransparency = 1
+	pVp.Ambient = Color3.fromRGB(186, 196, 212)
+	pVp.LightColor = Color3.fromRGB(255, 255, 255)
+	pVp.LightDirection = Vector3.new(-0.5, -0.9, -0.6)
+	pVp.Active = true
+	pVp.ZIndex = 39
+	pVp.Parent = stageFrame
+
+	local pCam = Instance.new("Camera")
+	pCam.FieldOfView = 34
+	pCam.Parent = pVp
+	pVp.CurrentCamera = pCam
+
+	local pWorld = Instance.new("WorldModel")
+	pWorld.Parent = pVp
+
+	local spinHint = Instance.new("TextLabel")
+	spinHint.Size = UDim2.fromOffset(124, 22)
+	spinHint.AnchorPoint = Vector2.new(0.5, 1)
+	spinHint.Position = UDim2.new(0.5, 0, 1, -8)
+	spinHint.BackgroundColor3 = Color3.fromRGB(24, 32, 46)
+	spinHint.BackgroundTransparency = 0.15
+	spinHint.Font = Enum.Font.GothamBlack
+	spinHint.Text = "DRAG TO SPIN 3D"
+	spinHint.TextSize = 11
+	spinHint.TextColor3 = SEMANTIC.Gold
+	spinHint.ZIndex = 40
+	spinHint.Parent = stageFrame
+	addCorner(spinHint, 11)
+
+	local pSub = Instance.new("TextLabel")
+	pSub.Size = UDim2.new(1, -36, 0, 42)
+	pSub.Position = UDim2.fromOffset(18, 320)
+	pSub.BackgroundTransparency = 1
+	pSub.Font = Enum.Font.GothamBold
+	pSub.Text = ""
+	pSub.TextSize = 14
+	pSub.TextWrapped = true
+	pSub.TextColor3 = THEME.TextOwned
+	pSub.TextXAlignment = Enum.TextXAlignment.Center
+	pSub.ZIndex = 38
+	pSub.Parent = card
+
+	local pBuyBtn = Instance.new("TextButton")
+	pBuyBtn.Name = "GodlyPreviewBuyBtn"
+	pBuyBtn.Size = UDim2.new(1, -32, 0, 56)
+	pBuyBtn.Position = UDim2.new(0, 16, 1, -72)
+	pBuyBtn.BackgroundColor3 = THEME.ActionRobux
+	pBuyBtn.AutoButtonColor = true
+	pBuyBtn.Text = ""
+	pBuyBtn.ZIndex = 39
+	pBuyBtn.Parent = card
+	addCorner(pBuyBtn, 14)
+	local pBuyStroke = addStroke(pBuyBtn, THEME.ActionRobuxBorder, 2.5, 0.0)
+	wireInteractiveHighlight(pBuyBtn, pBuyStroke, THEME.RailTileRing, nil, nil)
+
+	local pHex = buildRobuxHexBadge(pBuyBtn, nil, 26)
+	pHex.AnchorPoint = Vector2.new(1, 0.5)
+	pHex.Position = UDim2.new(0.5, -24, 0.5, 0)
+
+	local pBuyLbl = Instance.new("TextLabel")
+	pBuyLbl.Size = UDim2.new(1, -24, 1, 0)
+	pBuyLbl.Position = UDim2.fromOffset(18, 0)
+	pBuyLbl.BackgroundTransparency = 1
+	pBuyLbl.Font = Enum.Font.FredokaOne
+	pBuyLbl.Text = "799"
+	pBuyLbl.TextSize = 24
+	pBuyLbl.TextColor3 = THEME.TextPrimary
+	pBuyLbl.ZIndex = 41
+	pBuyLbl.Parent = pBuyBtn
+	addTextStroke(pBuyLbl, 2.0, THEME.StrokeInk)
+
+	local activeGodlyVip: VipCardInfo? = nil
+	local activeGodlyMdl: Model? = nil
+	local godlyLook = Vector3.zero
+	local godlyDist = 18.0
+	local godlyHeight = 5.0
+	local godlyYaw = 42.0
+	local draggingGodly = false
+	local lastGodlyX = 0
+
+	pVp.InputBegan:Connect(function(inp: InputObject)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			draggingGodly = true
+			lastGodlyX = inp.Position.X
 		end
-		local visible = (activeVipFilter == "ALL") or (vip.categoryGroup == activeVipFilter)
-		ui.row.Visible = visible
-		if visible then
-			visibleByHeader[vip.categoryHeader] = true
+	end)
+	UserInputService.InputEnded:Connect(function(inp: InputObject)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			draggingGodly = false
 		end
+	end)
+	UserInputService.InputChanged:Connect(function(inp: InputObject)
+		if draggingGodly and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			local dx = inp.Position.X - lastGodlyX
+			lastGodlyX = inp.Position.X
+			godlyYaw = (godlyYaw - dx * 0.6) % 360
+		end
+	end)
+
+	GodlyPreviewState.isOpen = function(): boolean
+		return previewScrim.Visible
+	end
+
+	GodlyPreviewState.close = function()
+		draggingGodly = false
+		previewScrim.Visible = false
+		if activeGodlyMdl then
+			activeGodlyMdl:Destroy()
+			activeGodlyMdl = nil
+		end
+	end
+
+	GodlyPreviewState.stepSpin = function(dt: number)
+		if not previewScrim.Visible or not activeGodlyMdl then
+			return
+		end
+		if not draggingGodly then
+			godlyYaw = (godlyYaw + dt * 26) % 360
+		end
+		local rad = math.rad(godlyYaw)
+		local camPos = Vector3.new(
+			godlyLook.X + math.sin(rad) * godlyDist,
+			godlyHeight,
+			godlyLook.Z - math.cos(rad) * godlyDist
+		)
+		pCam.CFrame = CFrame.lookAt(camPos, godlyLook)
+	end
+
+	GodlyPreviewState.open = function(vip: VipCardInfo)
+		activeGodlyVip = vip
+		if activeGodlyMdl then
+			activeGodlyMdl:Destroy()
+			activeGodlyMdl = nil
+		end
+		pTitle.Text = string.upper(vip.heroTitle)
+		perkLbl.Text = vip.cashBonusTag
+		pSub.Text = vip.subtitle
 
 		local owned = isVipItemOwned(vip)
-		local isSelected = (focusedVipItem.productKey == vip.productKey)
-
 		if owned then
-			if vip.previewVehicleId then
-				local isEq = (equippedVehicleId == vip.previewVehicleId)
-				styleSelfExplanatoryCard(ui, if isEq then "Equipped" else "Unlocked", if isEq then "EQUIPPED" else "OWNED", if isEq then "SPAWN" else "DRIVE", vip.subtitle, THEME.TextSecondary, isSelected, false)
-			elseif vip.previewVestId then
-				local isEq = (equippedVestId == vip.previewVestId)
-				styleSelfExplanatoryCard(ui, if isEq then "Equipped" else "Unlocked", if isEq then "EQUIPPED" else "OWNED", if isEq then "EQUIPPED" else "EQUIP", vip.subtitle, THEME.TextSecondary, isSelected, false)
-			elseif vip.previewWeaponId then
-				local isEq = (equippedWeaponId == vip.previewWeaponId)
-				styleSelfExplanatoryCard(ui, if isEq then "Equipped" else "Unlocked", if isEq then "EQUIPPED" else "OWNED", if isEq then "EQUIPPED" else "USE", vip.subtitle, THEME.TextSecondary, isSelected, false)
-			else
-				styleSelfExplanatoryCard(ui, "Equipped", "ACTIVE", "ACTIVE", vip.subtitle, THEME.TextSecondary, isSelected, false)
-			end
+			pBuyBtn.BackgroundColor3 = THEME.ActionLime
+			pBuyStroke.Color = THEME.ActionLimeBorder
+			pHex.Visible = false
+			pBuyLbl.Position = UDim2.fromOffset(12, 0)
+			pBuyLbl.Text = "EQUIP NOW"
 		else
-			local hdrTag = if vip.previewVehicleId
-				then "VIP VEHICLE"
-				elseif vip.previewVestId then "VIP ARMOR"
-				elseif vip.previewWeaponId then "VIP WEAPON"
-				elseif vip.isPass then "GAME PASS"
-				else "SUPPLY VAULT"
-			styleSelfExplanatoryCard(ui, "Robux", hdrTag, string.format("R$ %d", vip.priceRobux), vip.subtitle, THEME.TextSecondary, isSelected, false)
+			pBuyBtn.BackgroundColor3 = THEME.ActionRobux
+			pBuyStroke.Color = THEME.ActionRobuxBorder
+			pHex.Visible = true
+			pBuyLbl.Position = UDim2.fromOffset(18, 0)
+			pBuyLbl.Text = formatNumber(vip.priceRobux)
+		end
+
+		local mdl: Model? = nil
+		if vip.previewKind == "Vehicle" and vip.previewVehicleId and VEHICLE_BY_ID[vip.previewVehicleId] then
+			local tpl = getOrBuildCachedVehicleRowThumbTemplate(VEHICLE_BY_ID[vip.previewVehicleId])
+			if tpl then
+				mdl = tpl:Clone()
+			end
+		elseif vip.previewKind == "Weapon" and vip.previewWeaponId and WEAPON_BY_ID[vip.previewWeaponId] then
+			mdl = build3DWeaponShowcaseModel(WEAPON_BY_ID[vip.previewWeaponId], true)
+		elseif vip.previewKind == "Vest" and vip.previewVestId and ARMOR_VEST_BY_ID[vip.previewVestId] then
+			mdl = build3DArmorVestShowcaseModel(ARMOR_VEST_BY_ID[vip.previewVestId], true)
+		else
+			mdl = build3DDioramaShowcaseModel(vip.dioramaId or "DoubleExtractorReactor", true)
+		end
+
+		if mdl then
+			mdl.Parent = pWorld
+			activeGodlyMdl = mdl
+			local bboxCF, ext = mdl:GetBoundingBox()
+			godlyLook = bboxCF.Position + Vector3.new(0, ext.Y * 0.05, 0)
+			local span = math.max(ext.X, ext.Z, 2.5)
+			godlyDist = if vip.previewKind == "Vehicle" then math.clamp(span * 1.15, 14.0, 26.0) else math.clamp(span * 1.38, 4.2, 9.2)
+			godlyHeight = godlyLook.Y + math.clamp(ext.Y * 0.45 + (if vip.previewKind == "Vehicle" then 1.8 else 0.6), 1.1, 8.5)
+			godlyYaw = 38.0
+			GodlyPreviewState.stepSpin(0)
+		end
+
+		previewScrim.Visible = true
+		if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+			GuiService.SelectedObject = pBuyBtn
 		end
 	end
 
-	for hdrName, hdrFrame in pairs(Rows.vipSectionHeaders) do
-		hdrFrame.Visible = (visibleByHeader[hdrName] == true)
-	end
+	pClose.Activated:Connect(GodlyPreviewState.close)
+	previewScrim.Activated:Connect(GodlyPreviewState.close)
+	pBuyBtn.Activated:Connect(function()
+		local target = activeGodlyVip
+		GodlyPreviewState.close()
+		if target then
+			triggerVipPurchase(target)
+		end
+	end)
 end
 
-do
-	Rows.refreshVipFilterChips = buildFilterChipsBar(
-		FilterBars.vip,
-		{
-			{ id = "ALL", label = "ALL" },
-			{ id = "EXOTIC_CARS", label = "VEHICLES" },
-			{ id = "MYTHIC_GEAR", label = "WEAPONS & RIG" },
-			{ id = "PASSES_VAULTS", label = "PASSES & VAULTS" },
-		},
-		function()
-			return activeVipFilter
-		end,
-		function(nextFilter: string)
-			activeVipFilter = nextFilter :: VipFilterId
-			vipPage.CanvasPosition = Vector2.new(0, 0)
-			if activeVipFilter ~= "ALL" and focusedVipItem.categoryGroup ~= activeVipFilter then
-				for _, vip in ipairs(VIP_ITEMS) do
-					if vip.categoryGroup == activeVipFilter then
-						focusedVipItem = vip
-						break
+-- Exciting Radial-Sunburst Supply Box Prize Reveal Overlay!
+;(function()
+	local revealScrim = Instance.new("TextButton")
+	revealScrim.Name = "SupplyBoxRevealScrim"
+	revealScrim.Size = UDim2.fromScale(1, 1)
+	revealScrim.BackgroundColor3 = Color3.fromRGB(10, 15, 24)
+	revealScrim.BackgroundTransparency = 0.32
+	revealScrim.BorderSizePixel = 0
+	revealScrim.Text = ""
+	revealScrim.AutoButtonColor = false
+	revealScrim.Selectable = false
+	revealScrim.Visible = false
+	revealScrim.ZIndex = 44
+	revealScrim.Parent = gui
+
+	local rCard = Instance.new("Frame")
+	rCard.Name = "SupplyBoxRevealCard"
+	rCard.Size = UDim2.fromOffset(476, 404)
+	rCard.AnchorPoint = Vector2.new(0.5, 0.5)
+	rCard.Position = UDim2.fromScale(0.5, 0.5)
+	rCard.BackgroundColor3 = THEME.ModalBg
+	rCard.BorderSizePixel = 0
+	rCard.ClipsDescendants = true
+	rCard.Active = true
+	rCard.ZIndex = 45
+	rCard.Parent = revealScrim
+	addCorner(rCard, 18)
+	local rCardStroke = addStroke(rCard, SEMANTIC.Gold, 3.2, 0.0)
+
+	Rows.revealSunburstHolder = buildRadialSunburstRays(
+		rCard,
+		Vector2.new(0.5, 0.44),
+		430,
+		34,
+		Color3.fromRGB(254, 240, 138),
+		0.72,
+		10
+	)
+
+	local rBadge = Instance.new("TextLabel")
+	rBadge.Size = UDim2.new(1, -32, 0, 26)
+	rBadge.Position = UDim2.fromOffset(16, 14)
+	rBadge.BackgroundTransparency = 1
+	rBadge.Font = Enum.Font.FredokaOne
+	rBadge.Text = "SUPPLY BOX UNBOXED!"
+	rBadge.TextSize = 18
+	rBadge.TextColor3 = SEMANTIC.Gold
+	rBadge.ZIndex = 47
+	rBadge.Parent = rCard
+	addTextStroke(rBadge, 1.8, THEME.StrokeInk)
+
+	local rHeadline = Instance.new("TextLabel")
+	rHeadline.Size = UDim2.new(1, -32, 0, 34)
+	rHeadline.Position = UDim2.fromOffset(16, 40)
+	rHeadline.BackgroundTransparency = 1
+	rHeadline.Font = Enum.Font.FredokaOne
+	rHeadline.Text = "NEW REWARD!"
+	rHeadline.TextSize = 26
+	rHeadline.TextTruncate = Enum.TextTruncate.AtEnd
+	rHeadline.TextColor3 = THEME.TextPrimary
+	rHeadline.ZIndex = 47
+	rHeadline.Parent = rCard
+	addTextStroke(rHeadline, 2.2, THEME.StrokeInk)
+
+	local rVp = Instance.new("ViewportFrame")
+	rVp.Name = "RevealPrizeViewport"
+	rVp.Size = UDim2.fromOffset(320, 192)
+	rVp.AnchorPoint = Vector2.new(0.5, 0)
+	rVp.Position = UDim2.new(0.5, 0, 0, 78)
+	rVp.BackgroundTransparency = 1
+	rVp.Ambient = Color3.fromRGB(186, 196, 212)
+	rVp.LightColor = Color3.fromRGB(255, 255, 255)
+	rVp.LightDirection = Vector3.new(-0.5, -0.9, -0.6)
+	rVp.ZIndex = 47
+	rVp.Parent = rCard
+
+	local rCam = Instance.new("Camera")
+	rCam.FieldOfView = 34
+	rCam.Parent = rVp
+	rVp.CurrentCamera = rCam
+
+	local rWorld = Instance.new("WorldModel")
+	rWorld.Parent = rVp
+
+	local rDetail = Instance.new("TextLabel")
+	rDetail.Size = UDim2.new(1, -40, 0, 44)
+	rDetail.Position = UDim2.fromOffset(20, 274)
+	rDetail.BackgroundTransparency = 1
+	rDetail.Font = Enum.Font.GothamBlack
+	rDetail.Text = ""
+	rDetail.TextSize = 14
+	rDetail.TextWrapped = true
+	rDetail.TextColor3 = THEME.TextOwned
+	rDetail.ZIndex = 47
+	rDetail.Parent = rCard
+	addTextStroke(rDetail, 1.3, THEME.StrokeInk)
+
+	local rOkBtn = Instance.new("TextButton")
+	rOkBtn.Name = "RevealAwesomeBtn"
+	rOkBtn.Size = UDim2.fromOffset(220, 52)
+	rOkBtn.AnchorPoint = Vector2.new(0.5, 1)
+	rOkBtn.Position = UDim2.new(0.5, 0, 1, -18)
+	rOkBtn.BackgroundColor3 = THEME.ActionLime
+	rOkBtn.AutoButtonColor = true
+	rOkBtn.Font = Enum.Font.FredokaOne
+	rOkBtn.Text = "AWESOME!"
+	rOkBtn.TextSize = 22
+	rOkBtn.TextColor3 = THEME.TextPrimary
+	rOkBtn.ZIndex = 48
+	rOkBtn.Parent = rCard
+	addCorner(rOkBtn, 13)
+	addTextStroke(rOkBtn, 2.0, THEME.StrokeInk)
+	local rOkSt = addStroke(rOkBtn, THEME.ActionLimeBorder, 2.4, 0.0)
+	wireInteractiveHighlight(rOkBtn, rOkSt, THEME.RailTileRing, nil, nil)
+
+	local activeRevealMdl: Model? = nil
+
+	SupplyRevealState.isOpen = function(): boolean
+		return revealScrim.Visible
+	end
+
+	SupplyRevealState.close = function()
+		revealScrim.Visible = false
+		if activeRevealMdl then
+			activeRevealMdl:Destroy()
+			activeRevealMdl = nil
+		end
+	end
+
+	SupplyRevealState.show = function(rarity: string, headline: string, detailText: string, vehId: string?, wepId: string?)
+		if activeRevealMdl then
+			activeRevealMdl:Destroy()
+			activeRevealMdl = nil
+		end
+		local upperRar = string.upper(sanitizeAscii(rarity))
+		local accent = if upperRar == "GODLY"
+			then SEMANTIC.Gold
+			elseif upperRar == "EPIC" then Color3.fromRGB(192, 132, 252)
+			elseif upperRar == "RARE" then Color3.fromRGB(96, 165, 250)
+			else THEME.ActionLime
+		rCardStroke.Color = accent
+		rBadge.TextColor3 = accent
+		rBadge.Text = if upperRar ~= "" then (upperRar .. " SUPPLY DROP!") else "SUPPLY BOX UNBOXED!"
+		rHeadline.Text = string.upper(sanitizeAscii(headline))
+		rDetail.Text = sanitizeAscii(detailText)
+
+		local mdl: Model? = nil
+		local isCar = false
+		if vehId and VEHICLE_BY_ID[vehId] then
+			local tpl = getOrBuildCachedVehicleRowThumbTemplate(VEHICLE_BY_ID[vehId])
+			if tpl then
+				mdl = tpl:Clone()
+				isCar = true
+			end
+		elseif wepId and WEAPON_BY_ID[wepId] then
+			mdl = build3DWeaponShowcaseModel(WEAPON_BY_ID[wepId], false)
+		else
+			mdl = build3DDioramaShowcaseModel("GoldenSupplyBoxCrate", false)
+		end
+
+		if mdl then
+			mdl.Parent = rWorld
+			activeRevealMdl = mdl
+			local bboxCF, ext = mdl:GetBoundingBox()
+			if isCar then
+				local maxDim = math.max(ext.X, ext.Y, ext.Z, 4)
+				rCam.CFrame = CFrame.lookAt(
+					Vector3.new(maxDim * 0.82, maxDim * 0.44, -maxDim * 0.92),
+					Vector3.new(0, ext.Y * 0.06, 0)
+				)
+			else
+				local dist = math.clamp(math.max(ext.X, ext.Z, 2.2) * 1.38, 3.4, 7.6)
+				local rad = math.rad(if ext.Z >= ext.X then 68 else 32)
+				rCam.CFrame = CFrame.lookAt(
+					bboxCF.Position + Vector3.new(math.sin(rad) * dist, ext.Y * 0.35 + 0.55, -math.cos(rad) * dist),
+					bboxCF.Position
+				)
+			end
+		end
+
+		revealScrim.Visible = true
+		if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+			GuiService.SelectedObject = rOkBtn
+		end
+	end
+
+	rOkBtn.Activated:Connect(SupplyRevealState.close)
+	revealScrim.Activated:Connect(SupplyRevealState.close)
+end)()
+
+-- VIEW A: `BOXES` (`IMG_1953.HEIC` - Supply Boxes / Vehicle & Weapon Crates!)
+local refreshBoxesTab: () -> ()
+;(function()
+	local heroCard = Instance.new("Frame")
+	heroCard.Name = "BoxesHeroBanner"
+	heroCard.Size = UDim2.new(1, 0, 0, 242)
+	heroCard.Position = UDim2.fromOffset(0, 0)
+	heroCard.BackgroundColor3 = THEME.ModalBg
+	heroCard.BorderSizePixel = 0
+	heroCard.ClipsDescendants = true
+	heroCard.ZIndex = 6
+	heroCard.Parent = boxesPage
+	addCorner(heroCard, 16)
+	addStroke(heroCard, THEME.BorderMuted, 2.5, 0.0)
+
+	local crateStage = Instance.new("Frame")
+	crateStage.Name = "HeroCrateStage"
+	crateStage.Size = UDim2.fromOffset(258, 242)
+	crateStage.Position = UDim2.fromOffset(0, 0)
+	crateStage.BackgroundColor3 = Color3.fromRGB(36, 50, 70)
+	crateStage.BorderSizePixel = 0
+	crateStage.ClipsDescendants = true
+	crateStage.ZIndex = 7
+	crateStage.Parent = heroCard
+	addCorner(crateStage, 16)
+
+	Rows.boxSunburstRays = buildRadialSunburstRays(
+		crateStage,
+		Vector2.new(0.5, 0.5),
+		310,
+		26,
+		Color3.fromRGB(224, 242, 254),
+		0.74,
+		8
+	)
+
+	local heroVp = Instance.new("ViewportFrame")
+	heroVp.Name = "HeroSupplyCrateViewport"
+	heroVp.Size = UDim2.new(1, -12, 1, -12)
+	heroVp.Position = UDim2.fromOffset(6, 6)
+	heroVp.BackgroundTransparency = 1
+	heroVp.Ambient = Color3.fromRGB(188, 196, 212)
+	heroVp.LightColor = Color3.fromRGB(255, 252, 240)
+	heroVp.LightDirection = Vector3.new(-0.45, -0.85, -0.65)
+	heroVp.ZIndex = 9
+	heroVp.Parent = crateStage
+	Rows.boxHeroViewport = heroVp
+
+	local heroHeading = Instance.new("TextLabel")
+	heroHeading.Name = "BoxesHeroHeading"
+	heroHeading.Size = UDim2.new(1, -404, 0, 32)
+	heroHeading.Position = UDim2.fromOffset(274, 12)
+	heroHeading.BackgroundTransparency = 1
+	heroHeading.Font = Enum.Font.FredokaOne
+	heroHeading.Text = "Every box holds 1 random vehicle or weapon!"
+	heroHeading.TextSize = 20
+	heroHeading.TextScaled = true
+	heroHeading.TextColor3 = Color3.fromRGB(253, 224, 71)
+	heroHeading.TextXAlignment = Enum.TextXAlignment.Left
+	heroHeading.ZIndex = 8
+	heroHeading.Parent = heroCard
+	addTextStroke(heroHeading, 2.0, THEME.StrokeInk)
+	do
+		local hhLim = Instance.new("UITextSizeConstraint")
+		hhLim.MinTextSize = 14
+		hhLim.MaxTextSize = 21
+		hhLim.Parent = heroHeading
+	end
+
+	local oddsStrip = Instance.new("ScrollingFrame")
+	oddsStrip.Name = "OddsStripScroll"
+	oddsStrip.Size = UDim2.new(1, -286, 0, 178)
+	oddsStrip.Position = UDim2.fromOffset(274, 52)
+	oddsStrip.BackgroundTransparency = 1
+	oddsStrip.BorderSizePixel = 0
+	oddsStrip.ScrollingDirection = Enum.ScrollingDirection.X
+	oddsStrip.AutomaticCanvasSize = Enum.AutomaticSize.X
+	oddsStrip.CanvasSize = UDim2.fromOffset(0, 0)
+	oddsStrip.ScrollBarThickness = 5
+	oddsStrip.ScrollBarImageColor3 = SEMANTIC.Gold
+	oddsStrip.Selectable = false
+	oddsStrip.ZIndex = 8
+	oddsStrip.Parent = heroCard
+
+	local oddsList = Instance.new("UIListLayout")
+	oddsList.FillDirection = Enum.FillDirection.Horizontal
+	oddsList.Padding = UDim.new(0, 8)
+	oddsList.SortOrder = Enum.SortOrder.LayoutOrder
+	oddsList.VerticalAlignment = Enum.VerticalAlignment.Center
+	oddsList.Parent = oddsStrip
+
+	local viewOddsBtn = Instance.new("TextButton")
+	viewOddsBtn.Name = "ViewOddsBtn"
+	viewOddsBtn.Size = UDim2.fromOffset(112, 30)
+	viewOddsBtn.AnchorPoint = Vector2.new(1, 0)
+	viewOddsBtn.Position = UDim2.new(1, -14, 0, 13)
+	viewOddsBtn.BackgroundColor3 = Color3.fromRGB(20, 28, 42)
+	viewOddsBtn.AutoButtonColor = true
+	viewOddsBtn.Font = Enum.Font.FredokaOne
+	viewOddsBtn.Text = "VIEW ODDS"
+	viewOddsBtn.TextSize = 13
+	viewOddsBtn.TextColor3 = THEME.TextPrimary
+	viewOddsBtn.ZIndex = 9
+	viewOddsBtn.Parent = heroCard
+	addCorner(viewOddsBtn, 9)
+	local voStroke = addStroke(viewOddsBtn, THEME.BorderHairline, 1.6, 0.0)
+	wireInteractiveHighlight(viewOddsBtn, voStroke, SEMANTIC.Gold, nil, nil)
+	viewOddsBtn.Activated:Connect(function()
+		local maxScroll = math.max(0, oddsStrip.AbsoluteCanvasSize.X - oddsStrip.AbsoluteWindowSize.X)
+		if oddsStrip.CanvasPosition.X < maxScroll * 0.5 then
+			oddsStrip.CanvasPosition = Vector2.new(maxScroll, 0)
+		else
+			oddsStrip.CanvasPosition = Vector2.new(0, 0)
+		end
+		setToast("DROP ODDS: GODLY 4%  |  EPIC 11%  |  RARE 27%  |  COMMON 58%", SEMANTIC.Gold)
+	end)
+
+	for idx, odd in ipairs(SUPPLY_BOX_ODDS_ITEMS) do
+		local oCard = Instance.new("Frame")
+		oCard.Name = "OddsCard_" .. odd.id
+		oCard.LayoutOrder = idx
+		oCard.Size = UDim2.fromOffset(102, 166)
+		oCard.BackgroundColor3 = odd.cardBg
+		oCard.BorderSizePixel = 0
+		oCard.ZIndex = 9
+		oCard.Parent = oddsStrip
+		addCorner(oCard, 12)
+		addStroke(oCard, THEME.BorderMuted, 2.0, 0.0)
+
+		local nameLbl = Instance.new("TextLabel")
+		nameLbl.Size = UDim2.new(1, -8, 0, 20)
+		nameLbl.Position = UDim2.fromOffset(4, 6)
+		nameLbl.BackgroundTransparency = 1
+		nameLbl.Font = Enum.Font.FredokaOne
+		nameLbl.Text = odd.title
+		nameLbl.TextSize = 13
+		nameLbl.TextScaled = true
+		nameLbl.TextColor3 = THEME.TextPrimary
+		nameLbl.ZIndex = 10
+		nameLbl.Parent = oCard
+		addTextStroke(nameLbl, 1.5, THEME.StrokeInk)
+
+		local rarPill = Instance.new("TextLabel")
+		rarPill.Size = UDim2.new(1, -16, 0, 16)
+		rarPill.Position = UDim2.fromOffset(8, 27)
+		rarPill.BackgroundColor3 = odd.cardBorder
+		rarPill.BackgroundTransparency = 0.20
+		rarPill.Font = Enum.Font.GothamBlack
+		rarPill.Text = odd.rarity
+		rarPill.TextSize = 10
+		rarPill.TextColor3 = THEME.TextPrimary
+		rarPill.ZIndex = 10
+		rarPill.Parent = oCard
+		addCorner(rarPill, 5)
+
+		local oVp = Instance.new("ViewportFrame")
+		oVp.Name = "OddMini3DThumb"
+		oVp.Size = UDim2.new(1, -10, 0, 84)
+		oVp.Position = UDim2.fromOffset(5, 47)
+		oVp.BackgroundTransparency = 1
+		oVp.Ambient = Color3.fromRGB(184, 194, 210)
+		oVp.LightColor = Color3.fromRGB(255, 255, 255)
+		oVp.LightDirection = Vector3.new(-0.5, -0.9, -0.6)
+		oVp.ZIndex = 10
+		oVp.Parent = oCard
+		Rows.boxOddsUIs[odd.id] = oVp
+
+		local pctLbl = Instance.new("TextLabel")
+		pctLbl.Size = UDim2.new(1, -8, 0, 26)
+		pctLbl.Position = UDim2.new(0, 4, 1, -30)
+		pctLbl.BackgroundTransparency = 1
+		pctLbl.Font = Enum.Font.FredokaOne
+		pctLbl.Text = odd.oddsText
+		pctLbl.TextSize = 19
+		pctLbl.TextColor3 = THEME.TextPrimary
+		pctLbl.ZIndex = 10
+		pctLbl.Parent = oCard
+		addTextStroke(pctLbl, 1.9, THEME.StrokeInk)
+	end
+
+	-- Bottom 3 Side-by-Side Supply Box Purchase Cards (10 BOXES, 3 BOXES, 1 BOX)
+	local bottomRow = Instance.new("Frame")
+	bottomRow.Name = "BoxesPurchaseRow"
+	bottomRow.Size = UDim2.new(1, 0, 1, -256)
+	bottomRow.Position = UDim2.fromOffset(0, 256)
+	bottomRow.BackgroundTransparency = 1
+	bottomRow.ZIndex = 6
+	bottomRow.Parent = boxesPage
+
+	local bList = Instance.new("UIListLayout")
+	bList.FillDirection = Enum.FillDirection.Horizontal
+	bList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	bList.Padding = UDim.new(0.017, 0)
+	bList.SortOrder = Enum.SortOrder.LayoutOrder
+	bList.Parent = bottomRow
+
+	local function buildMiniCrateClusterIcon(parent: GuiObject, crateCount: number)
+		local holder = Instance.new("Frame")
+		holder.Name = "MiniCrateCluster"
+		holder.Size = UDim2.fromOffset(44, 34)
+		holder.BackgroundTransparency = 1
+		holder.Active = false
+		holder.ZIndex = parent.ZIndex + 1
+		holder.Parent = parent
+
+		local function miniCrate(x: number, y: number, sz: number, zOff: number)
+			local c = Instance.new("Frame")
+			c.Size = UDim2.fromOffset(sz, math.floor(sz * 0.82))
+			c.Position = UDim2.fromOffset(x, y)
+			c.BackgroundColor3 = Color3.fromRGB(238, 174, 36)
+			c.BorderSizePixel = 0
+			c.Active = false
+			c.ZIndex = holder.ZIndex + zOff
+			c.Parent = holder
+			addCorner(c, 4)
+			addStroke(c, THEME.StrokeInk, 1.6, 0.0)
+
+			local lid = Instance.new("Frame")
+			lid.Size = UDim2.new(1, 2, 0, 5)
+			lid.Position = UDim2.fromOffset(-1, -2)
+			lid.BackgroundColor3 = Color3.fromRGB(253, 224, 71)
+			lid.BorderSizePixel = 0
+			lid.Active = false
+			lid.ZIndex = c.ZIndex + 1
+			lid.Parent = c
+			addCorner(lid, 3)
+			addStroke(lid, THEME.StrokeInk, 1.3, 0.0)
+		end
+
+		if crateCount >= 10 then
+			miniCrate(2, 13, 20, 1)
+			miniCrate(20, 13, 20, 2)
+			miniCrate(11, 3, 21, 3)
+		elseif crateCount >= 3 then
+			miniCrate(4, 11, 21, 1)
+			miniCrate(18, 7, 22, 2)
+		else
+			miniCrate(10, 7, 24, 1)
+		end
+		return holder
+	end
+
+	local isOpeningSupplyBox = false
+
+	local function openSupplyBoxWithCash(pack: typeof(SUPPLY_BOX_PACKS[1]))
+		if isOpeningSupplyBox then
+			return
+		end
+		local cash = getPlayerCash()
+		if cash < pack.cashCost then
+			setToast(
+				string.format("NEED $%s MORE CASH FOR %s!", formatNumber(pack.cashCost - cash), pack.title),
+				SEMANTIC.Crimson
+			)
+			refreshBoxesTab()
+			return
+		end
+
+		isOpeningSupplyBox = true
+		local ok, res = pcall(function()
+			local fn = Remotes:GetFunction("ClaimPlaytimeGift")
+			return fn:InvokeServer("OpenSupplyBox", pack.count)
+		end)
+		isOpeningSupplyBox = false
+
+		if not ok then
+			setToast("SUPPLY BOX SERVER BUSY - TRY AGAIN!", SEMANTIC.Crimson)
+			refreshAllTabs()
+			return
+		end
+
+		if type(res) == "table" then
+			applyWeaponAndVestPayload(res)
+			if res.Success == false or res.Ok == false then
+				local errMsg = tostring(res.Message or res.Error or "INSUFFICIENT CASH FOR SUPPLY BOX")
+				setToast(errMsg, SEMANTIC.Crimson)
+				refreshAllTabs()
+				return
+			end
+
+			-- Extract best prize & summary across 1, 3, or 10 unboxed drops!
+			local bestRarity = tostring(res.Rarity or res.Tier or "")
+			local bestHeadline = tostring(res.RewardName or res.DisplayName or res.ItemName or res.PrizeName or "")
+			local bestVehId: string? = if type(res.VehicleId) == "string" and VEHICLE_BY_ID[res.VehicleId] then res.VehicleId else nil
+			local bestWepId: string? = if type(res.WeaponId) == "string" and WEAPON_BY_ID[res.WeaponId] then res.WeaponId else nil
+			if bestVehId then
+				unlockedVehicles[bestVehId] = true
+			end
+			if bestWepId then
+				unlockedWeapons[bestWepId] = true
+			end
+
+			local dropsList = res.Rewards or res.Items or res.Prizes or res.Drops
+			local summaryParts: { string } = {}
+			local rarRank: { [string]: number } = { COMMON = 1, RARE = 2, EPIC = 3, GODLY = 4 }
+			local bestScore = rarRank[string.upper(bestRarity)] or 0
+
+			if type(dropsList) == "table" and #dropsList > 0 then
+				for _, d in ipairs(dropsList) do
+					if type(d) == "table" then
+						local dVid = if type(d.VehicleId or d.Id) == "string" and VEHICLE_BY_ID[tostring(d.VehicleId or d.Id)] then tostring(d.VehicleId or d.Id) else nil
+						local dWid = if type(d.WeaponId or d.Id) == "string" and WEAPON_BY_ID[tostring(d.WeaponId or d.Id)] then tostring(d.WeaponId or d.Id) else nil
+						if dVid then
+							unlockedVehicles[dVid] = true
+						end
+						if dWid then
+							unlockedWeapons[dWid] = true
+						end
+						local dName = tostring(
+							d.DisplayName
+								or d.Name
+								or (if dVid then VEHICLE_BY_ID[dVid].shortName elseif dWid then WEAPON_BY_ID[dWid].displayName else "Supply Drop")
+						)
+						local dRar = string.upper(tostring(d.Rarity or d.Tier or "COMMON"))
+						local sc = rarRank[dRar] or 1
+						if sc >= bestScore then
+							bestScore = sc
+							bestRarity = dRar
+							bestHeadline = dName
+							if dVid then
+								bestVehId = dVid
+								bestWepId = nil
+							elseif dWid then
+								bestWepId = dWid
+								bestVehId = nil
+							end
+						end
+						if #summaryParts < 4 then
+							table.insert(summaryParts, dName)
+						end
+					end
+				end
+				if #dropsList > 4 then
+					table.insert(summaryParts, string.format("+%d MORE!", #dropsList - 4))
+				end
+			end
+
+			if bestHeadline == "" then
+				if bestVehId then
+					bestHeadline = VEHICLE_BY_ID[bestVehId].name
+				elseif bestWepId then
+					bestHeadline = WEAPON_BY_ID[bestWepId].displayName
+				else
+					bestHeadline = string.format("OPENED %s!", pack.title)
+				end
+			end
+
+			local detailMsg = if type(res.Message) == "string" and res.Message ~= ""
+				then res.Message
+				elseif #summaryParts > 1 then ("UNBOXED: " .. table.concat(summaryParts, "  |  "))
+				else "ADDED DIRECTLY TO YOUR INVENTORY LOADOUT!"
+
+			setToast("UNBOXED: " .. bestHeadline, SEMANTIC.Emerald)
+			SupplyRevealState.show(if bestRarity ~= "" then bestRarity else "RARE", bestHeadline, detailMsg, bestVehId, bestWepId)
+		else
+			local fallbackPick = SUPPLY_BOX_ODDS_ITEMS[((math.floor(os.clock() * 100)) % #SUPPLY_BOX_ODDS_ITEMS) + 1]
+			SupplyRevealState.show(
+				fallbackPick.rarity,
+				fallbackPick.title,
+				string.format("OPENED %s!", pack.title),
+				fallbackPick.vehicleId,
+				fallbackPick.weaponId
+			)
+			setToast(string.format("OPENED %s!", pack.title), SEMANTIC.Emerald)
+		end
+
+		refreshAllTabs()
+	end
+
+	for idx, pack in ipairs(SUPPLY_BOX_PACKS) do
+		local pCard = Instance.new("Frame")
+		pCard.Name = string.format("SupplyBoxCard_%d", pack.count)
+		pCard.LayoutOrder = idx
+		pCard.Size = UDim2.new(0.322, 0, 1, 0)
+		pCard.BackgroundColor3 = THEME.ModalBg
+		pCard.BorderSizePixel = 0
+		pCard.ZIndex = 7
+		pCard.Parent = bottomRow
+		addCorner(pCard, 16)
+		addStroke(pCard, THEME.BorderMuted, 2.5, 0.0)
+
+		local hdrHolder = Instance.new("Frame")
+		hdrHolder.Size = UDim2.new(1, -24, 0, 44)
+		hdrHolder.Position = UDim2.fromOffset(12, 10)
+		hdrHolder.BackgroundTransparency = 1
+		hdrHolder.ZIndex = 8
+		hdrHolder.Parent = pCard
+
+		local hdrLayout = Instance.new("UIListLayout")
+		hdrLayout.FillDirection = Enum.FillDirection.Horizontal
+		hdrLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		hdrLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		hdrLayout.Padding = UDim.new(0, 8)
+		hdrLayout.Parent = hdrHolder
+
+		buildMiniCrateClusterIcon(hdrHolder, pack.count)
+
+		local pTitle = Instance.new("TextLabel")
+		pTitle.Size = UDim2.fromOffset(130, 34)
+		pTitle.AutomaticSize = Enum.AutomaticSize.X
+		pTitle.BackgroundTransparency = 1
+		pTitle.Font = Enum.Font.FredokaOne
+		pTitle.Text = pack.title
+		pTitle.TextSize = 23
+		pTitle.TextColor3 = THEME.TextPrimary
+		pTitle.ZIndex = 9
+		pTitle.Parent = hdrHolder
+		addTextStroke(pTitle, 2.0, THEME.StrokeInk)
+
+		-- Chunky Cash Purchase Button (Lime-Green #76E034 when cash >= cost, Coral-Red #EE564E when cash < cost!)
+		local cashBtn = Instance.new("TextButton")
+		cashBtn.Name = string.format("BuyBoxCashBtn_%d", pack.count)
+		cashBtn.Size = UDim2.new(1, -28, 0.40, 0)
+		cashBtn.Position = UDim2.new(0, 14, 0, 62)
+		cashBtn.BackgroundColor3 = THEME.ActionLime
+		cashBtn.AutoButtonColor = true
+		cashBtn.Text = ""
+		cashBtn.ZIndex = 8
+		cashBtn.Parent = pCard
+		addCorner(cashBtn, 14)
+		local cashStroke = addStroke(cashBtn, THEME.ActionLimeBorder, 2.4, 0.0)
+		local cashHl = wireInteractiveHighlight(cashBtn, cashStroke, THEME.RailTileRing, nil, nil)
+
+		local cashContent = Instance.new("Frame")
+		cashContent.Size = UDim2.fromScale(1, 1)
+		cashContent.BackgroundTransparency = 1
+		cashContent.Active = false
+		cashContent.ZIndex = 9
+		cashContent.Parent = cashBtn
+
+		local cashRowLayout = Instance.new("UIListLayout")
+		cashRowLayout.FillDirection = Enum.FillDirection.Horizontal
+		cashRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		cashRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		cashRowLayout.Padding = UDim.new(0, 10)
+		cashRowLayout.Parent = cashContent
+
+		buildCashBillMiniIcon(cashContent, 32, 22, -10)
+
+		local cashCostLbl = Instance.new("TextLabel")
+		cashCostLbl.Size = UDim2.fromOffset(0, 36)
+		cashCostLbl.AutomaticSize = Enum.AutomaticSize.X
+		cashCostLbl.BackgroundTransparency = 1
+		cashCostLbl.Font = Enum.Font.FredokaOne
+		cashCostLbl.Text = "$" .. formatNumber(pack.cashCost)
+		cashCostLbl.TextSize = 26
+		cashCostLbl.TextColor3 = THEME.TextPrimary
+		cashCostLbl.ZIndex = 10
+		cashCostLbl.Parent = cashContent
+		addTextStroke(cashCostLbl, 2.2, THEME.StrokeInk)
+
+		-- Chunky Royal-Purple Robux Purchase Button
+		local rbxBtn = Instance.new("TextButton")
+		rbxBtn.Name = string.format("BuyBoxRobuxBtn_%d", pack.count)
+		rbxBtn.Size = UDim2.new(1, -28, 0.36, 0)
+		rbxBtn.AnchorPoint = Vector2.new(0, 1)
+		rbxBtn.Position = UDim2.new(0, 14, 1, -14)
+		rbxBtn.BackgroundColor3 = THEME.ActionRobux
+		rbxBtn.AutoButtonColor = true
+		rbxBtn.Text = ""
+		rbxBtn.ZIndex = 8
+		rbxBtn.Parent = pCard
+		addCorner(rbxBtn, 14)
+		local rbxStroke = addStroke(rbxBtn, THEME.ActionRobuxBorder, 2.4, 0.0)
+		wireInteractiveHighlight(rbxBtn, rbxStroke, THEME.RailTileRing, nil, nil)
+
+		local rbxContent = Instance.new("Frame")
+		rbxContent.Size = UDim2.fromScale(1, 1)
+		rbxContent.BackgroundTransparency = 1
+		rbxContent.Active = false
+		rbxContent.ZIndex = 9
+		rbxContent.Parent = rbxBtn
+
+		local rbxRowLayout = Instance.new("UIListLayout")
+		rbxRowLayout.FillDirection = Enum.FillDirection.Horizontal
+		rbxRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		rbxRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		rbxRowLayout.Padding = UDim.new(0, 10)
+		rbxRowLayout.Parent = rbxContent
+
+		buildRobuxHexBadge(rbxContent, nil, 26)
+
+		local rbxCostLbl = Instance.new("TextLabel")
+		rbxCostLbl.Size = UDim2.fromOffset(0, 36)
+		rbxCostLbl.AutomaticSize = Enum.AutomaticSize.X
+		rbxCostLbl.BackgroundTransparency = 1
+		rbxCostLbl.Font = Enum.Font.FredokaOne
+		rbxCostLbl.Text = formatNumber(pack.robuxPrice)
+		rbxCostLbl.TextSize = 26
+		rbxCostLbl.TextColor3 = THEME.TextPrimary
+		rbxCostLbl.ZIndex = 10
+		rbxCostLbl.Parent = rbxContent
+		addTextStroke(rbxCostLbl, 2.2, THEME.StrokeInk)
+
+		Rows.boxBuyCards[idx] = {
+			pack = pack,
+			cashBtn = cashBtn,
+			cashHl = cashHl,
+			rbxBtn = rbxBtn,
+		}
+
+		cashBtn.Activated:Connect(function()
+			openSupplyBoxWithCash(pack)
+		end)
+		rbxBtn.Activated:Connect(function()
+			triggerRobuxPurchase(pack.productKey, false, pack.title, pack.robuxPrice)
+		end)
+	end
+
+	refreshBoxesTab = function()
+		local cash = getPlayerCash()
+		for _, entry in ipairs(Rows.boxBuyCards) do
+			local canAfford = (cash >= entry.pack.cashCost)
+			entry.cashBtn.BackgroundColor3 = if canAfford then THEME.ActionLime else THEME.ActionCoral
+			entry.cashHl.refreshBase(
+				if canAfford then THEME.ActionLimeBorder else THEME.ActionCoralBorder,
+				2.4,
+				0.0
+			)
+		end
+	end
+end)()
+
+-- VIEW B: `PREMIUM` (`IMG_1952.HEIC` - Tall Side-by-Side Godly Showcase Cards with 18-Segment Stat Bars!)
+local refreshPremiumTab: () -> ()
+;(function()
+	local premPad = Instance.new("UIPadding")
+	premPad.PaddingLeft = UDim.new(0, 4)
+	premPad.PaddingRight = UDim.new(0, 14)
+	premPad.PaddingTop = UDim.new(0, 6)
+	premPad.PaddingBottom = UDim.new(0, 12)
+	premPad.Parent = premiumPage
+
+	local premList = Instance.new("UIListLayout")
+	premList.FillDirection = Enum.FillDirection.Horizontal
+	premList.VerticalAlignment = Enum.VerticalAlignment.Center
+	premList.Padding = UDim.new(0, 16)
+	premList.SortOrder = Enum.SortOrder.LayoutOrder
+	premList.Parent = premiumPage
+
+	local STAT_ROW_COLORS = {
+		Color3.fromRGB(74, 222, 128), -- Row 1: Shield Green
+		Color3.fromRGB(250, 204, 21), -- Row 2: Firepower Yellow
+		Color3.fromRGB(251, 146, 60), -- Row 3: Fire-Rate Orange
+		Color3.fromRGB(163, 230, 53), -- Row 4: Mobility Lime
+	}
+	local UNFILLED_SEG_COLOR = Color3.fromRGB(71, 88, 114)
+	local UPGRADE_SEG_COLOR = Color3.fromRGB(16, 225, 145)
+
+	local function buildMiniStatIcon(parent: GuiObject, rowIdx: number, col: Color3)
+		local ic = Instance.new("Frame")
+		ic.Name = "StatMiniIcon_" .. tostring(rowIdx)
+		ic.Size = UDim2.fromOffset(18, 18)
+		ic.Position = UDim2.fromOffset(0, 1)
+		ic.BackgroundTransparency = 1
+		ic.Active = false
+		ic.ZIndex = parent.ZIndex + 1
+		ic.Parent = parent
+
+		local function piece(x: number, y: number, w: number, h: number, rad: number?, rot: number?)
+			local f = Instance.new("Frame")
+			f.Size = UDim2.fromOffset(w, h)
+			f.Position = UDim2.fromOffset(x, y)
+			if rot then
+				f.Rotation = rot
+			end
+			f.BackgroundColor3 = col
+			f.BorderSizePixel = 0
+			f.Active = false
+			f.ZIndex = ic.ZIndex + 1
+			f.Parent = ic
+			if rad and rad > 0 then
+				addCorner(f, rad)
+			end
+			addStroke(f, THEME.StrokeInk, 1.1, 0.0)
+		end
+
+		if rowIdx == 1 then
+			-- Shield icon
+			piece(3, 2, 12, 14, 5, 0)
+		elseif rowIdx == 2 then
+			-- Twin shells / firepower icon
+			piece(3, 3, 4, 12, 2, 0)
+			piece(10, 3, 4, 12, 2, 0)
+		elseif rowIdx == 3 then
+			-- Rapid triple rounds / fire-rate icon
+			piece(2, 4, 3, 10, 1, 0)
+			piece(7, 2, 3, 12, 1, 0)
+			piece(12, 4, 3, 10, 1, 0)
+		else
+			-- Forward mobility chevrons
+			piece(3, 4, 5, 10, 2, 18)
+			piece(10, 4, 5, 10, 2, 18)
+		end
+	end
+
+	local function computeGodlyAndEquippedSegments(vip: VipCardInfo): ({ number }, { number })
+		local itemNorms = { 0.85, 0.85, 0.85, 0.85 }
+		local eqNorms = { 0.30, 0.30, 0.30, 0.30 }
+
+		if vip.previewKind == "Vehicle" and vip.previewVehicleId and VEHICLE_BY_ID[vip.previewVehicleId] then
+			local v = VEHICLE_BY_ID[vip.previewVehicleId]
+			local eqV = VEHICLE_BY_ID[equippedVehicleId] or VEHICLE_CLASSES[1]
+			itemNorms = {
+				math.clamp(v.maxHealth / 1500, 0.45, 1.0),
+				math.clamp(v.baseTier / 6, 0.55, 1.0),
+				math.clamp(v.accel / 58, 0.55, 1.0),
+				math.clamp(v.topSpeed / 120, 0.55, 1.0),
+			}
+			eqNorms = {
+				math.clamp(eqV.maxHealth / 1500, 0.12, 1.0),
+				math.clamp(eqV.baseTier / 6, 0.16, 1.0),
+				math.clamp(eqV.accel / 58, 0.16, 1.0),
+				math.clamp(eqV.topSpeed / 120, 0.16, 1.0),
+			}
+		elseif vip.previewKind == "Weapon" and vip.previewWeaponId and WEAPON_BY_ID[vip.previewWeaponId] then
+			local w = WEAPON_BY_ID[vip.previewWeaponId]
+			local eqW = WEAPON_BY_ID[equippedWeaponId] or WEAPON_ITEMS[1]
+			local wDmg = w.damage * math.max(1, w.pellets)
+			local eqDmg = eqW.damage * math.max(1, eqW.pellets)
+			local wRate = 1.0 / math.max(0.05, w.fireInterval)
+			local eqRate = 1.0 / math.max(0.05, eqW.fireInterval)
+			itemNorms = {
+				math.clamp(w.range / 320, 0.60, 1.0),
+				math.clamp((wDmg / 2650) ^ 0.45, 0.65, 1.0),
+				math.clamp(wRate / 12.0, 0.55, 1.0),
+				math.clamp(w.handlingScore / 100, 0.65, 1.0),
+			}
+			eqNorms = {
+				math.clamp(eqW.range / 320, 0.16, 1.0),
+				math.clamp((eqDmg / 2650) ^ 0.45, 0.12, 1.0),
+				math.clamp(eqRate / 12.0, 0.16, 1.0),
+				math.clamp(eqW.handlingScore / 100, 0.16, 1.0),
+			}
+		elseif vip.previewKind == "Vest" and vip.previewVestId and ARMOR_VEST_BY_ID[vip.previewVestId] then
+			local av = ARMOR_VEST_BY_ID[vip.previewVestId]
+			local eqAv = ARMOR_VEST_BY_ID[equippedVestId] or ARMOR_VEST_ITEMS[1]
+			itemNorms = {
+				math.clamp(av.bonusShield / 320, 0.65, 1.0),
+				math.clamp(av.overclockPct / 15, 0.65, 1.0),
+				math.clamp(av.damageReductionPct / 54, 0.65, 1.0),
+				math.clamp(av.moveSpeedPct / 15, 0.65, 1.0),
+			}
+			eqNorms = {
+				math.clamp(eqAv.bonusShield / 320, 0.06, 1.0),
+				math.clamp(eqAv.overclockPct / 15, 0.06, 1.0),
+				math.clamp(eqAv.damageReductionPct / 54, 0.10, 1.0),
+				math.clamp(eqAv.moveSpeedPct / 15, 0.06, 1.0),
+			}
+		elseif vip.benefitBars then
+			for r = 1, 4 do
+				local b = vip.benefitBars[r]
+				itemNorms[r] = if b then math.clamp(b.fillNorm, 0.75, 1.0) else 0.95
+				eqNorms[r] = 0.35
+			end
+		end
+
+		local itemSegs = { 16, 16, 16, 16 }
+		local eqSegs = { 5, 5, 5, 5 }
+		for r = 1, 4 do
+			itemSegs[r] = math.clamp(math.floor(itemNorms[r] * 18 + 0.5), 3, 18)
+			eqSegs[r] = math.clamp(math.floor(eqNorms[r] * 18 + 0.5), 1, 18)
+		end
+		return itemSegs, eqSegs
+	end
+
+	for idx, vip in ipairs(VIP_ITEMS) do
+		local gCard = Instance.new("Frame")
+		gCard.Name = "GodlyCard_" .. vip.productKey
+		gCard.LayoutOrder = idx
+		gCard.Size = UDim2.fromOffset(256, 468)
+		gCard.BackgroundColor3 = THEME.Surface
+		gCard.BorderSizePixel = 0
+		gCard.ZIndex = 7
+		gCard.Parent = premiumPage
+		addCorner(gCard, 16)
+		addStroke(gCard, THEME.BorderMuted, 2.5, 0.0)
+
+		local titleLbl = Instance.new("TextLabel")
+		titleLbl.Name = "GodlyHeroTitle"
+		titleLbl.Size = UDim2.new(1, -20, 0, 32)
+		titleLbl.Position = UDim2.fromOffset(10, 10)
+		titleLbl.BackgroundTransparency = 1
+		titleLbl.Font = Enum.Font.FredokaOne
+		titleLbl.Text = vip.heroTitle
+		titleLbl.TextSize = 23
+		titleLbl.TextScaled = true
+		titleLbl.TextColor3 = THEME.TextPrimary
+		titleLbl.ZIndex = 8
+		titleLbl.Parent = gCard
+		addTextStroke(titleLbl, 2.1, THEME.StrokeInk)
+		do
+			local gtLim = Instance.new("UITextSizeConstraint")
+			gtLim.MinTextSize = 16
+			gtLim.MaxTextSize = 24
+			gtLim.Parent = titleLbl
+		end
+
+		local crimsonBox = Instance.new("Frame")
+		crimsonBox.Name = "CrimsonGodlyStage"
+		crimsonBox.Size = UDim2.new(1, -24, 0, 188)
+		crimsonBox.Position = UDim2.fromOffset(12, 48)
+		crimsonBox.BackgroundColor3 = THEME.GodlyCrimson
+		crimsonBox.BorderSizePixel = 0
+		crimsonBox.ClipsDescendants = true
+		crimsonBox.ZIndex = 8
+		crimsonBox.Parent = gCard
+		addCorner(crimsonBox, 12)
+		addStroke(crimsonBox, THEME.BorderMuted, 2.0, 0.0)
+		do
+			local cg = Instance.new("UIGradient")
+			cg.Rotation = 90
+			cg.Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0.0, Color3.fromRGB(248, 113, 113)),
+				ColorSequenceKeypoint.new(1.0, Color3.fromRGB(196, 38, 48)),
+			})
+			cg.Parent = crimsonBox
+		end
+
+		local godlyLbl = Instance.new("TextLabel")
+		godlyLbl.Size = UDim2.fromOffset(92, 22)
+		godlyLbl.Position = UDim2.fromOffset(10, 7)
+		godlyLbl.BackgroundTransparency = 1
+		godlyLbl.Font = Enum.Font.FredokaOne
+		godlyLbl.Text = "GODLY"
+		godlyLbl.TextSize = 16
+		godlyLbl.TextColor3 = THEME.TextPrimary
+		godlyLbl.TextXAlignment = Enum.TextXAlignment.Left
+		godlyLbl.ZIndex = 10
+		godlyLbl.Parent = crimsonBox
+		addTextStroke(godlyLbl, 1.8, THEME.StrokeInk)
+
+		local cashTagPill = Instance.new("Frame")
+		cashTagPill.Size = UDim2.fromOffset(0, 22)
+		cashTagPill.AutomaticSize = Enum.AutomaticSize.X
+		cashTagPill.AnchorPoint = Vector2.new(1, 0)
+		cashTagPill.Position = UDim2.new(1, -8, 0, 7)
+		cashTagPill.BackgroundColor3 = Color3.fromRGB(82, 18, 26)
+		cashTagPill.BorderSizePixel = 0
+		cashTagPill.ZIndex = 10
+		cashTagPill.Parent = crimsonBox
+		addCorner(cashTagPill, 11)
+		do
+			local cpPad = Instance.new("UIPadding")
+			cpPad.PaddingLeft = UDim.new(0, 8)
+			cpPad.PaddingRight = UDim.new(0, 8)
+			cpPad.Parent = cashTagPill
+		end
+
+		local cashTagLbl = Instance.new("TextLabel")
+		cashTagLbl.Size = UDim2.fromOffset(0, 22)
+		cashTagLbl.AutomaticSize = Enum.AutomaticSize.X
+		cashTagLbl.BackgroundTransparency = 1
+		cashTagLbl.Font = Enum.Font.FredokaOne
+		cashTagLbl.Text = vip.cashBonusTag
+		cashTagLbl.TextSize = 12
+		cashTagLbl.TextColor3 = Color3.fromRGB(254, 240, 138)
+		cashTagLbl.ZIndex = 11
+		cashTagLbl.Parent = cashTagPill
+		addTextStroke(cashTagLbl, 1.3, THEME.StrokeInk)
+
+		local gVp = Instance.new("ViewportFrame")
+		gVp.Name = "Godly3DViewport"
+		gVp.Size = UDim2.new(1, -8, 1, -34)
+		gVp.Position = UDim2.fromOffset(4, 22)
+		gVp.BackgroundTransparency = 1
+		gVp.Ambient = Color3.fromRGB(186, 196, 212)
+		gVp.LightColor = Color3.fromRGB(255, 255, 255)
+		gVp.LightDirection = Vector3.new(-0.5, -0.9, -0.6)
+		gVp.Active = false
+		gVp.ZIndex = 9
+		gVp.Parent = crimsonBox
+
+		local previewBtn = Instance.new("TextButton")
+		previewBtn.Name = "PreviewBtn"
+		previewBtn.Size = UDim2.fromOffset(118, 28)
+		previewBtn.AnchorPoint = Vector2.new(0.5, 1)
+		previewBtn.Position = UDim2.new(0.5, 0, 1, -7)
+		previewBtn.BackgroundColor3 = Color3.fromRGB(26, 33, 46)
+		previewBtn.AutoButtonColor = true
+		previewBtn.Font = Enum.Font.FredokaOne
+		previewBtn.Text = "PREVIEW"
+		previewBtn.TextSize = 13
+		previewBtn.TextColor3 = SEMANTIC.Gold
+		previewBtn.ZIndex = 11
+		previewBtn.Parent = crimsonBox
+		addCorner(previewBtn, 14)
+		local prevStroke = addStroke(previewBtn, SEMANTIC.Gold, 1.8, 0.0)
+		wireInteractiveHighlight(previewBtn, prevStroke, THEME.TextPrimary, nil, nil)
+		previewBtn.Activated:Connect(function()
+			GodlyPreviewState.open(vip)
+		end)
+
+		-- 4 Rows of 18-Segment Color-Coded Stat Bars
+		local segRows: { { { frame: Frame, stroke: UIStroke } } } = {}
+		for r = 1, 4 do
+			local rowHolder = Instance.new("Frame")
+			rowHolder.Name = "StatSegRow_" .. tostring(r)
+			rowHolder.Size = UDim2.new(1, -24, 0, 22)
+			rowHolder.Position = UDim2.fromOffset(12, 248 + (r - 1) * 30)
+			rowHolder.BackgroundTransparency = 1
+			rowHolder.ZIndex = 8
+			rowHolder.Parent = gCard
+
+			buildMiniStatIcon(rowHolder, r, STAT_ROW_COLORS[r])
+
+			local segStrip = Instance.new("Frame")
+			segStrip.Size = UDim2.fromOffset(204, 18)
+			segStrip.Position = UDim2.fromOffset(24, 1)
+			segStrip.BackgroundTransparency = 1
+			segStrip.ZIndex = 8
+			segStrip.Parent = rowHolder
+
+			local segLayout = Instance.new("UIListLayout")
+			segLayout.FillDirection = Enum.FillDirection.Horizontal
+			segLayout.Padding = UDim.new(0, 2)
+			segLayout.SortOrder = Enum.SortOrder.LayoutOrder
+			segLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+			segLayout.Parent = segStrip
+
+			local rowSegs: { { frame: Frame, stroke: UIStroke } } = {}
+			for s = 1, 18 do
+				local seg = Instance.new("Frame")
+				seg.Name = "Seg_" .. tostring(s)
+				seg.LayoutOrder = s
+				seg.Size = UDim2.fromOffset(9, 17)
+				seg.BackgroundColor3 = UNFILLED_SEG_COLOR
+				seg.BorderSizePixel = 0
+				seg.ZIndex = 9
+				seg.Parent = segStrip
+				addCorner(seg, 2)
+				local segSt = addStroke(seg, THEME.StrokeInk, 1.0, 0.25)
+				rowSegs[s] = { frame = seg, stroke = segSt }
+			end
+			segRows[r] = rowSegs
+		end
+
+		-- Chunky Royal-Purple Robux Button at bottom of Tall Godly Card
+		local buyBtn = Instance.new("TextButton")
+		buyBtn.Name = "GodlyRobuxBuyBtn"
+		buyBtn.Size = UDim2.new(1, -24, 0, 56)
+		buyBtn.AnchorPoint = Vector2.new(0, 1)
+		buyBtn.Position = UDim2.new(0, 12, 1, -14)
+		buyBtn.BackgroundColor3 = THEME.ActionRobux
+		buyBtn.AutoButtonColor = true
+		buyBtn.Text = ""
+		buyBtn.ZIndex = 8
+		buyBtn.Parent = gCard
+		addCorner(buyBtn, 14)
+		local buySt = addStroke(buyBtn, THEME.ActionRobuxBorder, 2.4, 0.0)
+		local buyHl = wireInteractiveHighlight(buyBtn, buySt, THEME.RailTileRing, nil, nil)
+
+		local buyContent = Instance.new("Frame")
+		buyContent.Size = UDim2.fromScale(1, 1)
+		buyContent.BackgroundTransparency = 1
+		buyContent.Active = false
+		buyContent.ZIndex = 9
+		buyContent.Parent = buyBtn
+
+		local buyRowLayout = Instance.new("UIListLayout")
+		buyRowLayout.FillDirection = Enum.FillDirection.Horizontal
+		buyRowLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		buyRowLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		buyRowLayout.Padding = UDim.new(0, 9)
+		buyRowLayout.Parent = buyContent
+
+		local hexIcon = buildRobuxHexBadge(buyContent, nil, 24)
+
+		local priceLbl = Instance.new("TextLabel")
+		priceLbl.Size = UDim2.fromOffset(0, 34)
+		priceLbl.AutomaticSize = Enum.AutomaticSize.X
+		priceLbl.BackgroundTransparency = 1
+		priceLbl.Font = Enum.Font.FredokaOne
+		priceLbl.Text = formatNumber(vip.priceRobux)
+		priceLbl.TextSize = 23
+		priceLbl.TextColor3 = THEME.TextPrimary
+		priceLbl.ZIndex = 10
+		priceLbl.Parent = buyContent
+		addTextStroke(priceLbl, 2.0, THEME.StrokeInk)
+
+		buyBtn.Activated:Connect(function()
+			triggerVipPurchase(vip)
+		end)
+
+		Rows.premiumCardUIs[vip.productKey] = {
+			vip = vip,
+			card = gCard,
+			viewport = gVp,
+			segRows = segRows,
+			buyBtn = buyBtn,
+			buyHl = buyHl,
+			hexIcon = hexIcon,
+			priceLbl = priceLbl,
+		}
+	end
+
+	refreshPremiumTab = function()
+		for _, vip in ipairs(VIP_ITEMS) do
+			local ui = Rows.premiumCardUIs[vip.productKey]
+			if not ui then
+				continue
+			end
+			local itemSegs, eqSegs = computeGodlyAndEquippedSegments(vip)
+			for r = 1, 4 do
+				local baseCol = STAT_ROW_COLORS[r]
+				local iCount = itemSegs[r]
+				local eCount = eqSegs[r]
+				local rowSegs = ui.segRows[r]
+				for s = 1, 18 do
+					local cell = rowSegs[s]
+					if s <= iCount then
+						if s > eCount then
+							-- Highlight upgrade segments over currently equipped gear in bright emerald!
+							cell.frame.BackgroundColor3 = UPGRADE_SEG_COLOR
+							cell.stroke.Color = Color3.fromRGB(167, 243, 208)
+							cell.stroke.Transparency = 0.0
+						else
+							cell.frame.BackgroundColor3 = baseCol
+							cell.stroke.Color = THEME.StrokeInk
+							cell.stroke.Transparency = 0.25
+						end
+					else
+						cell.frame.BackgroundColor3 = UNFILLED_SEG_COLOR
+						cell.stroke.Color = THEME.StrokeInk
+						cell.stroke.Transparency = 0.45
 					end
 				end
 			end
-			refreshAllTabs()
+
+			local owned = isVipItemOwned(vip)
+			if owned then
+				local isEq = (vip.previewVehicleId ~= nil and equippedVehicleId == vip.previewVehicleId)
+					or (vip.previewWeaponId ~= nil and equippedWeaponId == vip.previewWeaponId)
+					or (vip.previewVestId ~= nil and equippedVestId == vip.previewVestId)
+					or (vip.previewKind == "Diorama")
+				ui.hexIcon.Visible = false
+				ui.buyBtn.BackgroundColor3 = if isEq then SEMANTIC.Emerald else THEME.ActionLime
+				ui.priceLbl.Text = if isEq
+					then (if vip.previewKind == "Diorama" then "ACTIVE" else "EQUIPPED")
+					else "EQUIP"
+				ui.buyHl.refreshBase(
+					if isEq then Color3.fromRGB(52, 211, 153) else THEME.ActionLimeBorder,
+					2.4,
+					0.0
+				)
+			else
+				ui.hexIcon.Visible = true
+				ui.buyBtn.BackgroundColor3 = THEME.ActionRobux
+				ui.priceLbl.Text = formatNumber(vip.priceRobux)
+				ui.buyHl.refreshBase(THEME.ActionRobuxBorder, 2.4, 0.0)
+			end
 		end
-	)
+	end
+end)()
 
-	local vipPad = Instance.new("UIPadding")
-	vipPad.PaddingTop = UDim.new(0, 8)
-	vipPad.PaddingBottom = UDim.new(0, 14)
-	vipPad.PaddingLeft = UDim.new(0, 8)
-	vipPad.PaddingRight = UDim.new(0, 12)
-	vipPad.Parent = vipPage
+-- VIEW C: `CASH` (`IMG_1951.HEIC` - 3 Top + 2 Wide Bottom Green Sunburst Cash Vault Grid!)
+;(function()
+	local topRow = Instance.new("Frame")
+	topRow.Name = "CashTopRow3"
+	topRow.Size = UDim2.new(1, 0, 0.486, 0)
+	topRow.Position = UDim2.fromOffset(0, 0)
+	topRow.BackgroundTransparency = 1
+	topRow.ZIndex = 6
+	topRow.Parent = cashPage
 
-	local vipList = Instance.new("UIListLayout")
-	vipList.Padding = UDim.new(0, 6)
-	vipList.SortOrder = Enum.SortOrder.LayoutOrder
-	vipList.Parent = vipPage
+	local topList = Instance.new("UIListLayout")
+	topList.FillDirection = Enum.FillDirection.Horizontal
+	topList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	topList.Padding = UDim.new(0.017, 0)
+	topList.SortOrder = Enum.SortOrder.LayoutOrder
+	topList.Parent = topRow
 
-	local seenHeaders: { [string]: boolean } = {}
-	local layoutCounter = 0
+	local botRow = Instance.new("Frame")
+	botRow.Name = "CashBottomRow2"
+	botRow.Size = UDim2.new(1, 0, 0.486, 0)
+	botRow.Position = UDim2.fromScale(0, 0.514)
+	botRow.BackgroundTransparency = 1
+	botRow.ZIndex = 6
+	botRow.Parent = cashPage
 
-	for _, vip in ipairs(VIP_ITEMS) do
-		if not seenHeaders[vip.categoryHeader] then
-			seenHeaders[vip.categoryHeader] = true
-			layoutCounter += 1
-			local cleanHeader = if vip.categoryGroup == "EXOTIC_CARS"
-				then "EXOTIC COMBAT VEHICLES (6)"
-				elseif vip.categoryGroup == "MYTHIC_GEAR" then "APEX ARMOR & MYTHIC WEAPONS (4)"
-				elseif vip.isPass then "PERMANENT COMMANDER PASSES"
-				else "INSTANT SUPPLY VAULTS"
-			local rightHint = if vip.isPass then "PERMANENT" else "INSTANT GRANT"
-			local hdr = createSectionHeader(vipPage, layoutCounter, cleanHeader, rightHint)
-			Rows.vipSectionHeaders[vip.categoryHeader] = hdr
-		end
+	local botList = Instance.new("UIListLayout")
+	botList.FillDirection = Enum.FillDirection.Horizontal
+	botList.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	botList.Padding = UDim.new(0.018, 0)
+	botList.SortOrder = Enum.SortOrder.LayoutOrder
+	botList.Parent = botRow
 
-		layoutCounter += 1
-		local ui = createSelfExplanatoryItemCard(
-			vipPage,
-			"VipCard_" .. vip.productKey,
-			layoutCounter,
-			vip.title,
-			vip.subtitle,
-			SEMANTIC.Gold,
-			"VipBuyBtn",
-			function()
-				if focusedVipItem.productKey ~= vip.productKey then
-					focusedVipItem = vip
-					refreshShowroomPanel()
+	local function buildCashVaultArtwork(parent: GuiObject, artTier: number)
+		local art = Instance.new("Frame")
+		art.Name = "CashStackArtwork"
+		art.Size = UDim2.fromOffset(146, 98)
+		art.AnchorPoint = Vector2.new(0.5, 0)
+		art.Position = UDim2.new(0.5, 0, 0, 22)
+		art.BackgroundTransparency = 1
+		art.Active = false
+		art.ZIndex = parent.ZIndex + 3
+		art.Parent = parent
+
+		local ink = Color3.fromRGB(20, 56, 28)
+
+		local function spawnBundle(x: number, y: number, w: number, h: number, layers: number, rot: number, zBase: number)
+			for l = 1, layers do
+				local ly = y - (l - 1) * 8
+				local isTop = (l == layers)
+				local bill = Instance.new("Frame")
+				bill.Size = UDim2.fromOffset(w, h)
+				bill.Position = UDim2.fromOffset(x, ly)
+				bill.Rotation = rot
+				bill.BackgroundColor3 = if isTop
+					then Color3.fromRGB(122, 238, 76)
+					elseif l % 2 == 0 then Color3.fromRGB(54, 204, 82)
+					else Color3.fromRGB(28, 158, 64)
+				bill.BorderSizePixel = 0
+				bill.Active = false
+				bill.ZIndex = art.ZIndex + zBase + l
+				bill.Parent = art
+				addCorner(bill, 6)
+				addStroke(bill, ink, 2.0, 0.0)
+
+				if isTop then
+					local band = Instance.new("Frame")
+					band.Size = UDim2.fromOffset(14, h)
+					band.AnchorPoint = Vector2.new(0.5, 0.5)
+					band.Position = UDim2.fromScale(0.5, 0.5)
+					band.BackgroundColor3 = Color3.fromRGB(254, 249, 195)
+					band.BorderSizePixel = 0
+					band.Active = false
+					band.ZIndex = bill.ZIndex + 1
+					band.Parent = bill
+					addStroke(band, ink, 1.5, 0.0)
+
+					local s = Instance.new("TextLabel")
+					s.Size = UDim2.fromScale(1, 1)
+					s.BackgroundTransparency = 1
+					s.Font = Enum.Font.FredokaOne
+					s.Text = "$     $"
+					s.TextSize = 14
+					s.TextColor3 = ink
+					s.ZIndex = bill.ZIndex + 2
+					s.Parent = bill
 				end
 			end
+		end
+
+		if artTier == 1 then
+			spawnBundle(36, 44, 74, 34, 2, -12, 1)
+		elseif artTier == 2 then
+			spawnBundle(35, 50, 76, 34, 3, -10, 1)
+		elseif artTier == 3 then
+			spawnBundle(34, 56, 78, 35, 4, -8, 1)
+		elseif artTier == 4 then
+			spawnBundle(14, 52, 68, 32, 3, -12, 1)
+			spawnBundle(62, 54, 68, 32, 4, 8, 6)
+		else
+			-- Tier 5 ($600K): Open Treasure Chest overflowing with Green Cash Bundles & Gold Coins!
+			local chestBack = Instance.new("Frame")
+			chestBack.Size = UDim2.fromOffset(92, 34)
+			chestBack.Position = UDim2.fromOffset(27, 12)
+			chestBack.Rotation = -4
+			chestBack.BackgroundColor3 = Color3.fromRGB(120, 66, 24)
+			chestBack.BorderSizePixel = 0
+			chestBack.Active = false
+			chestBack.ZIndex = art.ZIndex + 1
+			chestBack.Parent = art
+			addCorner(chestBack, 7)
+			addStroke(chestBack, THEME.StrokeInk, 2.2, 0.0)
+
+			spawnBundle(22, 34, 52, 24, 2, -14, 2)
+			spawnBundle(66, 34, 52, 24, 2, 12, 5)
+
+			for cIdx = 1, 4 do
+				local coin = Instance.new("Frame")
+				coin.Size = UDim2.fromOffset(14, 14)
+				coin.Position = UDim2.fromOffset(34 + (cIdx - 1) * 18, 28 + (cIdx % 2) * 5)
+				coin.BackgroundColor3 = Color3.fromRGB(250, 204, 21)
+				coin.BorderSizePixel = 0
+				coin.Active = false
+				coin.ZIndex = art.ZIndex + 8
+				coin.Parent = art
+				addCorner(coin, 7)
+				addStroke(coin, THEME.StrokeInk, 1.5, 0.0)
+			end
+
+			local chestFront = Instance.new("Frame")
+			chestFront.Size = UDim2.fromOffset(96, 40)
+			chestFront.Position = UDim2.fromOffset(25, 48)
+			chestFront.BackgroundColor3 = Color3.fromRGB(146, 82, 30)
+			chestFront.BorderSizePixel = 0
+			chestFront.Active = false
+			chestFront.ZIndex = art.ZIndex + 9
+			chestFront.Parent = art
+			addCorner(chestFront, 7)
+			addStroke(chestFront, THEME.StrokeInk, 2.2, 0.0)
+
+			local goldLock = Instance.new("Frame")
+			goldLock.Size = UDim2.fromOffset(16, 18)
+			goldLock.AnchorPoint = Vector2.new(0.5, 0)
+			goldLock.Position = UDim2.new(0.5, 0, 0, -4)
+			goldLock.BackgroundColor3 = Color3.fromRGB(250, 204, 21)
+			goldLock.BorderSizePixel = 0
+			goldLock.Active = false
+			goldLock.ZIndex = chestFront.ZIndex + 1
+			goldLock.Parent = chestFront
+			addCorner(goldLock, 4)
+			addStroke(goldLock, THEME.StrokeInk, 1.6, 0.0)
+		end
+	end
+
+	for _, pack in ipairs(CASH_VAULT_PACKS) do
+		local parentRow = if pack.isWide then botRow else topRow
+		local cCard = Instance.new("Frame")
+		cCard.Name = pack.id
+		cCard.LayoutOrder = pack.index
+		cCard.Size = if pack.isWide then UDim2.new(0.491, 0, 1, 0) else UDim2.new(0.322, 0, 1, 0)
+		cCard.BackgroundColor3 = THEME.CashSage
+		cCard.BorderSizePixel = 0
+		cCard.ClipsDescendants = true
+		cCard.ZIndex = 7
+		cCard.Parent = parentRow
+		addCorner(cCard, 16)
+		addStroke(cCard, THEME.BorderMuted, 2.5, 0.0)
+
+		buildRadialSunburstRays(
+			cCard,
+			Vector2.new(0.5, 0.40),
+			if pack.isWide then 390 else 310,
+			26,
+			Color3.fromRGB(236, 253, 245),
+			0.72,
+			8
 		)
-		Rows.vipRowUIs[vip.productKey] = ui
 
-		ui.row.Activated:Connect(function()
-			focusedVipItem = vip
-			refreshAllTabs()
-		end)
+		buildCashVaultArtwork(cCard, pack.artTier)
 
-		ui.pillBtn.Activated:Connect(function()
-			triggerVipPurchase(vip)
+		if pack.bonusTag then
+			local badge = Instance.new("Frame")
+			badge.Name = "BonusMoreBadge"
+			badge.Size = UDim2.fromOffset(66, 66)
+			badge.AnchorPoint = Vector2.new(1, 0)
+			badge.Position = UDim2.new(1, -12, 0, 10)
+			badge.Rotation = 9
+			badge.BackgroundColor3 = Color3.fromRGB(242, 86, 82)
+			badge.BorderSizePixel = 0
+			badge.ZIndex = 12
+			badge.Parent = cCard
+			addCorner(badge, 33)
+			addStroke(badge, Color3.fromRGB(254, 202, 202), 2.2, 0.0)
+
+			local bLbl = Instance.new("TextLabel")
+			bLbl.Size = UDim2.new(1, -8, 1, -8)
+			bLbl.Position = UDim2.fromOffset(4, 4)
+			bLbl.BackgroundTransparency = 1
+			bLbl.Font = Enum.Font.FredokaOne
+			bLbl.Text = pack.bonusTag
+			bLbl.TextSize = 15
+			bLbl.TextScaled = true
+			bLbl.TextColor3 = THEME.TextPrimary
+			bLbl.ZIndex = 13
+			bLbl.Parent = badge
+			addTextStroke(bLbl, 1.5, Color3.fromRGB(127, 29, 29))
+		end
+
+		local amtLbl = Instance.new("TextLabel")
+		amtLbl.Name = "CashAmountLabel"
+		amtLbl.Size = UDim2.new(1, -24, 0, 46)
+		amtLbl.Position = UDim2.new(0, 12, 1, -118)
+		amtLbl.BackgroundTransparency = 1
+		amtLbl.Font = Enum.Font.FredokaOne
+		amtLbl.Text = pack.amountLabel
+		amtLbl.TextSize = if pack.isWide then 42 else 38
+		amtLbl.TextColor3 = Color3.fromRGB(253, 224, 71)
+		amtLbl.ZIndex = 11
+		amtLbl.Parent = cCard
+		addTextStroke(amtLbl, 2.6, THEME.StrokeInk)
+
+		local buyBtn = Instance.new("TextButton")
+		buyBtn.Name = "CashRobuxBuyBtn"
+		buyBtn.Size = UDim2.new(1, -28, 0, 54)
+		buyBtn.AnchorPoint = Vector2.new(0, 1)
+		buyBtn.Position = UDim2.new(0, 14, 1, -14)
+		buyBtn.BackgroundColor3 = THEME.ActionRobux
+		buyBtn.AutoButtonColor = true
+		buyBtn.Text = ""
+		buyBtn.ZIndex = 11
+		buyBtn.Parent = cCard
+		addCorner(buyBtn, 13)
+		local buySt = addStroke(buyBtn, THEME.ActionRobuxBorder, 2.4, 0.0)
+		wireInteractiveHighlight(buyBtn, buySt, THEME.RailTileRing, nil, nil)
+
+		local buyContent = Instance.new("Frame")
+		buyContent.Size = UDim2.fromScale(1, 1)
+		buyContent.BackgroundTransparency = 1
+		buyContent.Active = false
+		buyContent.ZIndex = 12
+		buyContent.Parent = buyBtn
+
+		local buyLayout = Instance.new("UIListLayout")
+		buyLayout.FillDirection = Enum.FillDirection.Horizontal
+		buyLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		buyLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		buyLayout.Padding = UDim.new(0, 9)
+		buyLayout.Parent = buyContent
+
+		buildRobuxHexBadge(buyContent, nil, 24)
+
+		local pLbl = Instance.new("TextLabel")
+		pLbl.Size = UDim2.fromOffset(0, 34)
+		pLbl.AutomaticSize = Enum.AutomaticSize.X
+		pLbl.BackgroundTransparency = 1
+		pLbl.Font = Enum.Font.FredokaOne
+		pLbl.Text = formatNumber(pack.priceRobux)
+		pLbl.TextSize = 23
+		pLbl.TextColor3 = THEME.TextPrimary
+		pLbl.ZIndex = 13
+		pLbl.Parent = buyContent
+		addTextStroke(pLbl, 2.0, THEME.StrokeInk)
+
+		buyBtn.Activated:Connect(function()
+			triggerRobuxPurchase(pack.productKey, false, pack.title, pack.priceRobux)
 		end)
 	end
-end
+end)()
 
 --------------------------------------------------------------------------------
 -- 16. Primary Showroom 58px CTA Button Handler
@@ -9650,20 +12061,25 @@ local hasInitializedAllShopTabsOnce = false
 refreshAllTabs = function()
 	if not hasInitializedAllShopTabsOnce then
 		hasInitializedAllShopTabsOnce = true
+		refreshBoxesTab()
+		refreshPremiumTab()
 		refreshWeaponsTab()
 		refreshVestsTab()
 		refreshUpgradesTab()
 		refreshGadgetsTab()
 		refreshVehiclesTab()
 		refreshCustomizeTab()
-		refreshVipTab()
 		refreshShowroomPanel()
 		refreshTabNotificationDots()
 		return
 	end
 
-	-- Instant 0ms Active-Tab-Only Refresh: never mutate 6 hidden scrolling pages on tab switches or purchases!
-	if activeTab == "Weapons" then
+	-- Instant 0ms Active-Tab-Only Refresh: never mutate hidden scrolling pages on tab switches or purchases!
+	if activeTab == "Boxes" then
+		refreshBoxesTab()
+	elseif activeTab == "Premium" or activeTab == "VIP" then
+		refreshPremiumTab()
+	elseif activeTab == "Weapons" then
 		refreshWeaponsTab()
 	elseif activeTab == "Vests" then
 		refreshVestsTab()
@@ -9674,21 +12090,22 @@ refreshAllTabs = function()
 		refreshVehiclesTab()
 	elseif activeTab == "Customize" then
 		refreshCustomizeTab()
-	elseif activeTab == "VIP" then
-		refreshVipTab()
 	end
 	refreshShowroomPanel()
 	refreshTabNotificationDots()
 end
-end
+end)()
 
 --------------------------------------------------------------------------------
--- 17. 5-Tab Console L1/R1 Cycling, Seamless Lobby Booth Routing & Modal Lifecycle
+-- 17. 7-Tile Left Category Rail Cycling, Smart Context Routing & Modal Lifecycle
 --------------------------------------------------------------------------------
-do
-	-- Exact 5-Tab Console Cycle: WEAPONS -> CARS -> ARMOR -> UPGRADES -> VIP
-	local CONSOLE_5_TABS: { TabId } = { "Weapons", "Vehicles", "Vests", "Upgrades", "VIP" }
+;(function()
+	local SupplyRevealState = Rows.SupplyRevealState
+	local GodlyPreviewState = Rows.GodlyPreviewState
+	-- Exact 7-Tile Left Category Rail Cycle: BOXES -> PREMIUM -> CASH -> WEAPONS -> VEHICLES -> ARMOR -> UPGRADES
+	local CONSOLE_7_TABS: { TabId } = { "Boxes", "Premium", "Cash", "Weapons", "Vehicles", "Vests", "Upgrades" }
 	local REQUESTED_TAB_ATTRS = {
+		"ShopRequestedCategory",
 		"OpenGarageTab",
 		"ShopRequestedTab",
 		"ModalTarget",
@@ -9712,17 +12129,13 @@ do
 		if not ref then
 			return
 		end
-		ref.btn.BackgroundColor3 = if isActive then THEME.TabActive else THEME.TabIdle
-		ref.btn.TextColor3 = if isActive then Color3.fromRGB(255, 255, 255) else THEME.TextSecondary
-		ref.line.Visible = isActive
-		ref.line.BackgroundColor3 = SEMANTIC.Gold
-		local iconCol = if isActive then Color3.fromRGB(255, 255, 255) else THEME.TextSecondary
-		for _, piece in ipairs(ref.iconParts) do
-			piece.BackgroundColor3 = iconCol
-		end
+		ref.btn.BackgroundColor3 = if isActive then THEME.RailTileActive else THEME.RailTileIdle
+		ref.activeRing.Visible = isActive
+		ref.label.TextColor3 = if isActive then THEME.DarkInk else THEME.TextPrimary
+		ref.labelStroke.Transparency = if isActive then 1.0 else 0.0
 		ref.highlight.refreshBase(
-			if isActive then Color3.fromRGB(56, 70, 94) else THEME.BorderMuted,
-			1.0,
+			if isActive then THEME.ModalBorder else THEME.ModalBorder,
+			if isActive then 2.6 else 2.4,
 			0.0
 		)
 	end
@@ -9738,7 +12151,25 @@ do
 		end
 
 		local candidate: GuiObject? = nil
-		if activeTab == "Weapons" then
+		if activeTab == "Boxes" then
+			local entry = Rows.boxBuyCards[3] or Rows.boxBuyCards[1]
+			if entry then
+				candidate = entry.cashBtn
+			end
+		elseif activeTab == "Premium" or activeTab == "VIP" then
+			local firstVip = VIP_ITEMS[1]
+			local ui = if firstVip then Rows.premiumCardUIs[firstVip.productKey] else nil
+			if ui then
+				candidate = ui.buyBtn
+			end
+		elseif activeTab == "Cash" then
+			local firstCash = cashPage:FindFirstChild("CashTopRow3")
+			local firstCard = if firstCash then firstCash:FindFirstChild("CashVault_15K") else nil
+			local buyB = if firstCard then firstCard:FindFirstChild("CashRobuxBuyBtn") else nil
+			if buyB and buyB:IsA("GuiObject") then
+				candidate = buyB
+			end
+		elseif activeTab == "Weapons" then
 			local ui = Rows.weaponRowUIs[focusedWeapon.id]
 			if ui and ui.row.Visible then
 				candidate = ui.pillBtn
@@ -9759,29 +12190,30 @@ do
 			if ui and ui.card.Visible then
 				candidate = ui.buyBtn
 			end
-		elseif activeTab == "VIP" then
-			local ui = Rows.vipRowUIs[focusedVipItem.productKey]
-			if ui and ui.row.Visible then
-				candidate = ui.pillBtn
-			end
 		end
 
-		GuiService.SelectedObject = candidate or actionBtn
+		GuiService.SelectedObject = candidate or (if showroomCardRef.Visible then actionBtn else closeBtn)
 	end
 
 	local gamepadServiceRef = game:GetService("GamepadService")
 
+	local function canonicalizeTabId(rawTab: TabId): TabId
+		return if rawTab == "VIP" then "Premium" else rawTab
+	end
+
 	local function normalizeBoothScopeTab(tab: TabId): TabId
-		return if tab == "Customize" then "Vehicles" else tab
+		local c = canonicalizeTabId(tab)
+		return if c == "Customize" then "Vehicles" else c
 	end
 
 	local function clampTabToBoothScope(tab: TabId): TabId
+		local c = canonicalizeTabId(tab)
 		local scope = lockedBoothScope
 		if scope == nil then
-			return tab
+			return c
 		end
 		if scope == "Vehicles" then
-			return if tab == "Vehicles" or tab == "Customize" then tab else "Vehicles"
+			return if c == "Vehicles" or c == "Customize" then c else "Vehicles"
 		end
 		return scope
 	end
@@ -9789,6 +12221,10 @@ do
 	local function applyVisibleTabLayout(rawTab: TabId)
 		local tab = clampTabToBoothScope(rawTab)
 		activeTab = tab
+
+		boxesPage.Visible = (tab == "Boxes")
+		premiumPage.Visible = (tab == "Premium")
+		cashPage.Visible = (tab == "Cash")
 		FilterBars.weapons.Visible = (tab == "Weapons")
 		weaponsPage.Visible = (tab == "Weapons")
 		FilterBars.vests.Visible = (tab == "Vests")
@@ -9799,12 +12235,12 @@ do
 		vehiclesPage.Visible = (tab == "Vehicles")
 		FilterBars.customize.Visible = (tab == "Customize")
 		customizePage.Visible = (tab == "Customize")
-		FilterBars.vip.Visible = (tab == "VIP")
-		vipPage.Visible = (tab == "VIP")
+		FilterBars.vip.Visible = false
+		vipPage.Visible = false
 
-		local highlightTopTab: TabId = if tab == "Customize" then "Vehicles" else tab
-		for _, id in ipairs(CONSOLE_5_TABS) do
-			styleTab(id, id == highlightTopTab)
+		local highlightRailTab: TabId = if tab == "Customize" then "Vehicles" else tab
+		for _, id in ipairs(CONSOLE_7_TABS) do
+			styleTab(id, id == highlightRailTab)
 		end
 		if tab == "Upgrades" then
 			previewTrackHighlight = previewTrackHighlight or computeRecommendedUpgradeTrackId() or "WeaponOverclock"
@@ -9812,13 +12248,18 @@ do
 		if BoothScopeUI.refreshChrome then
 			BoothScopeUI.refreshChrome()
 		end
+		if updateStageGeometryForScope then
+			updateStageGeometryForScope()
+		end
 	end
 
 	local function switchTab(tab: TabId)
-		local allowedTab = clampTabToBoothScope(tab)
-		if lockedBoothScope ~= nil and allowedTab ~= tab then
+		local canonical = canonicalizeTabId(tab)
+		local allowedTab = clampTabToBoothScope(canonical)
+		if lockedBoothScope ~= nil and allowedTab ~= canonical then
 			return
 		end
+		Rows.lastUserSelectionClock = os.clock()
 		clearUnpurchasedPreviews()
 		lastExplicitToastAt = -10.0
 		applyVisibleTabLayout(allowedTab)
@@ -9830,26 +12271,32 @@ do
 	end
 	switchTabRef = switchTab
 
-	local function cycleMain5Tab(delta: number)
+	cashPlusBtn.Activated:Connect(function()
 		if lockedBoothScope ~= nil then
-			-- Dedicated Booth Kiosk Mode: disable cross-category L1/R1 switching
-			-- (Exception: inside Vehicle Showroom Booth, allow toggling ONLY between Vehicles and Customize!)
+			lockedBoothScope = nil
+			player:SetAttribute("LobbyBoothScope", "")
+		end
+		switchTab("Cash")
+	end)
+
+	local function cycleMain7Tab(delta: number)
+		if lockedBoothScope ~= nil then
 			if lockedBoothScope == "Vehicles" then
 				switchTab(if activeTab == "Customize" then "Vehicles" else "Customize")
 			end
 			return
 		end
-		local effectiveCur: TabId = if activeTab == "Customize" then "Vehicles" else activeTab
-		local curIdx = table.find(CONSOLE_5_TABS, effectiveCur) or 1
-		local nextIdx = ((curIdx - 1 + delta) % #CONSOLE_5_TABS) + 1
-		switchTab(CONSOLE_5_TABS[nextIdx])
+		local effectiveCur: TabId = if activeTab == "Customize" then "Vehicles" else canonicalizeTabId(activeTab)
+		local curIdx = table.find(CONSOLE_7_TABS, effectiveCur) or 1
+		local nextIdx = ((curIdx - 1 + delta) % #CONSOLE_7_TABS) + 1
+		switchTab(CONSOLE_7_TABS[nextIdx])
 	end
 
 	bumperL1Btn.Activated:Connect(function()
-		cycleMain5Tab(-1)
+		cycleMain7Tab(-1)
 	end)
 	bumperR1Btn.Activated:Connect(function()
-		cycleMain5Tab(1)
+		cycleMain7Tab(1)
 	end)
 
 	local isSyncingModalAttr = false
@@ -9882,11 +12329,6 @@ do
 		return resolved, sawBoothTarget
 	end
 
-	local function consumeRequestedShopTab(): TabId?
-		local tab, _ = consumeRequestedShopTabWithScope()
-		return tab
-	end
-
 	local function isPlayerSeatedInVehicle(): boolean
 		local char = player.Character
 		if not char then
@@ -9897,6 +12339,12 @@ do
 	end
 
 	local function getDefaultOpenTab(): TabId
+		local rawMode = string.lower(tostring(player:GetAttribute("ShopMode") or ""))
+		if rawMode == "shop" then
+			return "Boxes"
+		elseif rawMode == "inventory" then
+			return "Weapons"
+		end
 		return if isPlayerSeatedInVehicle() then "Vehicles" else "Weapons"
 	end
 
@@ -9930,6 +12378,7 @@ do
 					BoothScopeUI.refreshChrome()
 				end
 			end
+			syncHangarModalBlur(false)
 			return
 		end
 		isClosingGarageModal = true
@@ -9939,16 +12388,20 @@ do
 		lockedBoothScope = nil
 		clearUnpurchasedPreviews()
 		RobuxState.dismissPendingNotice()
+		GodlyPreviewState.close()
+		SupplyRevealState.close()
 
 		backdrop.Visible = false
 		modal.Visible = false
 		outsideCloseCatcher.Visible = false
 		outsideCloseCatcher.Modal = false
+		syncHangarModalBlur(false)
 		if BoothScopeUI.refreshChrome then
 			BoothScopeUI.refreshChrome()
 		end
 
 		player:SetAttribute("LobbyBoothScope", "")
+		player:SetAttribute("ShopMode", "")
 		player:SetAttribute("WODModalOpen_Garage", false)
 		player:SetAttribute("WODModalOpen_Weapons", false)
 		player:SetAttribute("WODModalOpen_Armory", false)
@@ -9978,7 +12431,6 @@ do
 	end
 	closeGarageModalRef = closeGarageModal
 
-	-- Immediately force-close shop modal when squad deploys out of Command Lobby (`InCommandLobby`: true -> false)
 	local lastInCommandLobby = (player:GetAttribute("InCommandLobby") == true)
 	player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 		local nowInCommandLobby = (player:GetAttribute("InCommandLobby") == true)
@@ -9992,37 +12444,46 @@ do
 		lastInCommandLobby = nowInCommandLobby
 	end)
 
-	-- Sync clean close if CrossPlatformController sets `SpeedShopModal.Visible = false`
 	modal:GetPropertyChangedSignal("Visible"):Connect(function()
 		if not modal.Visible and backdrop.Visible and not isClosingGarageModal then
 			closeGarageModal()
 		end
 	end)
 
-	local function resolveOpenShopTarget(explicitRaw: any): (TabId, TabId?)
+	local function resolveOpenShopTarget(explicitRaw: any): (TabId, TabId?, boolean)
 		local explicitTab, explicitIsBooth = parseRequestedShopTarget(explicitRaw)
 		local attrTab, attrIsBooth = consumeRequestedShopTabWithScope()
 		local rawLobbyScope = tostring(player:GetAttribute("LobbyBoothScope") or "")
-		local lobbyScopeTab, _ = parseRequestedShopTarget(rawLobbyScope)
-		local inCmdLobby = (player:GetAttribute("InCommandLobby") == true)
+		local lobbyScopeTab, lobbyScopeIsBooth = parseRequestedShopTarget(rawLobbyScope)
+		local rawShopMode = string.lower(tostring(player:GetAttribute("ShopMode") or ""))
+		local modeDefaultTab: TabId? = if rawShopMode == "shop"
+			then "Boxes"
+			elseif rawShopMode == "inventory" then "Weapons"
+			else nil
 
-		local targetTab: TabId = explicitTab or attrTab or (if inCmdLobby then lobbyScopeTab else nil) or getDefaultOpenTab()
+		local hasExplicitUserTarget = (explicitTab ~= nil) or (attrTab ~= nil) or (modeDefaultTab ~= nil)
+		local targetTab: TabId = explicitTab
+			or attrTab
+			or modeDefaultTab
+			or lobbyScopeTab
+			or getDefaultOpenTab()
+		targetTab = canonicalizeTabId(targetTab)
+
+		-- Specialist Walk-Up Booth (`Booth_Weapons`, `Booth_Vests`, `Booth_Upgrades`, `Booth_Vehicles`, `Booth_VIP`)
+		-- locks the UI to that booth's dedicated category and hides the Left Category Rail!
+		-- Hangar `Shop` / `Inventory` / `+` Cash / `-70%` Deal opens the full 7-tile Left Category Rail!
 		local shouldLockBooth = false
 		if explicitIsBooth or attrIsBooth then
 			shouldLockBooth = true
-		elseif not inCmdLobby and explicitTab ~= nil and not explicitIsBooth then
-			shouldLockBooth = false
-		elseif lobbyScopeTab ~= nil then
-			shouldLockBooth = true
-		elseif inCmdLobby and (explicitTab ~= nil or attrTab ~= nil) then
+		elseif lobbyScopeTab ~= nil and lobbyScopeIsBooth and rawShopMode == "" and explicitTab == nil and attrTab == nil then
 			shouldLockBooth = true
 		end
 
 		local nextScope: TabId? = if shouldLockBooth then normalizeBoothScopeTab(targetTab) else nil
-		return targetTab, nextScope
+		return targetTab, nextScope, hasExplicitUserTarget
 	end
 
-	local function setShopOpen(open: boolean, explicitRawOrTab: any)
+	local function setShopOpen(open: boolean, explicitRawOrTab: any, isServerEcho: boolean?)
 		if not open then
 			closeGarageModal()
 			return
@@ -10030,7 +12491,20 @@ do
 
 		local wasAlreadyOpen = modal.Visible
 		local prevActiveTab = activeTab
-		local targetTab, nextBoothScope = resolveOpenShopTarget(explicitRawOrTab)
+		local targetTab, nextBoothScope, hasExplicitTarget = resolveOpenShopTarget(explicitRawOrTab)
+
+		-- Cloud v14 Invariant: Delayed server `OpenSpeedShop` echo preservation!
+		-- Never let a delayed server echo steal tab focus or wipe out the player's selected weapon/car/vest green delta bar!
+		if wasAlreadyOpen and nextBoothScope == nil then
+			if not hasExplicitTarget or (isServerEcho == true and (os.clock() - Rows.lastUserSelectionClock) < 2.0) then
+				if BoothScopeUI.refreshChrome then
+					BoothScopeUI.refreshChrome()
+				end
+				refreshAllTabs()
+				return
+			end
+		end
+
 		local stayingOnSameTab = wasAlreadyOpen
 			and (prevActiveTab == targetTab or (targetTab == "Vehicles" and prevActiveTab == "Customize"))
 
@@ -10040,7 +12514,7 @@ do
 
 		lockedBoothScope = nextBoothScope
 		if nextBoothScope ~= nil then
-			local canonicalBoothStr = "Booth_" .. nextBoothScope
+			local canonicalBoothStr = "Booth_" .. (if nextBoothScope == "Premium" then "VIP" else nextBoothScope)
 			if tostring(player:GetAttribute("LobbyBoothScope") or "") ~= canonicalBoothStr then
 				player:SetAttribute("LobbyBoothScope", canonicalBoothStr)
 			end
@@ -10057,7 +12531,6 @@ do
 		end
 
 		if not wasAlreadyOpen then
-			-- Reset filters to ALL only on fresh modal open (closed -> open)
 			activeWeaponFilter = "ALL"
 			activeVehicleFilter = "ALL"
 			activeVestFilter = "ALL"
@@ -10068,6 +12541,7 @@ do
 		modal.Visible = true
 		outsideCloseCatcher.Visible = true
 		outsideCloseCatcher.Modal = true
+		syncHangarModalBlur(true)
 		player:SetAttribute("WODModalOpen_Garage", gui.Enabled)
 		player:SetAttribute("WODModalOpen_Weapons", gui.Enabled)
 		player:SetAttribute("WODModalOpen_Armory", gui.Enabled)
@@ -10106,8 +12580,9 @@ do
 
 		local cash = getPlayerCash()
 		local cores = getPlayerCores()
+		local recentManualPick = (os.clock() - Rows.lastUserSelectionClock) < 2.0
 
-		if not wasAlreadyOpen or prevActiveTab ~= activeTab then
+		if (not wasAlreadyOpen or prevActiveTab ~= activeTab) and not recentManualPick then
 			if activeTab == "Weapons" then
 				weaponsPage.CanvasPosition = Vector2.new(0, 0)
 				local bestWepId = if Rows.computeBestAffordableWeaponId then Rows.computeBestAffordableWeaponId(cash, cores) else nil
@@ -10129,6 +12604,8 @@ do
 			elseif activeTab == "Upgrades" then
 				upgradesPage.CanvasPosition = Vector2.new(0, 0)
 				previewTrackHighlight = computeRecommendedUpgradeTrackId() or previewTrackHighlight or "WeaponOverclock"
+			elseif activeTab == "Premium" then
+				premiumPage.CanvasPosition = Vector2.new(0, 0)
 			elseif not wasAlreadyOpen then
 				focusedWeapon = WEAPON_BY_ID[equippedWeaponId] or focusedWeapon
 				focusedVest = ARMOR_VEST_BY_ID[equippedVestId] or focusedVest
@@ -10143,17 +12620,31 @@ do
 		end
 	end
 
-	for _, reqAttrName in ipairs({ "OpenGarageTab", "ShopRequestedTab", "ModalTarget", "RequestedShopTab" }) do
+	for _, reqAttrName in ipairs({ "ShopRequestedCategory", "OpenGarageTab", "ShopRequestedTab", "ModalTarget", "RequestedShopTab" }) do
 		player:GetAttributeChangedSignal(reqAttrName):Connect(function()
 			if isConsumingOpenTabAttr then
 				return
 			end
 			local rawVal = player:GetAttribute(reqAttrName)
 			if resolveRequestedTab(rawVal) ~= nil then
-				setShopOpen(true, rawVal)
+				setShopOpen(true, rawVal, false)
 			end
 		end)
 	end
+
+	player:GetAttributeChangedSignal("ShopMode"):Connect(function()
+		if isClosingGarageModal or isConsumingOpenTabAttr then
+			return
+		end
+		local modeVal = string.lower(tostring(player:GetAttribute("ShopMode") or ""))
+		if modal.Visible and lockedBoothScope == nil then
+			if modeVal == "shop" and activeTab ~= "Boxes" and activeTab ~= "Premium" and activeTab ~= "Cash" then
+				switchTab("Boxes")
+			elseif modeVal == "inventory" and (activeTab == "Boxes" or activeTab == "Premium" or activeTab == "Cash") then
+				switchTab("Weapons")
+			end
+		end
+	end)
 
 	player:GetAttributeChangedSignal("ActiveModal"):Connect(function()
 		if isSyncingModalAttr then
@@ -10171,7 +12662,7 @@ do
 		isSyncingModalAttr = false
 	end)
 
-	for _, tabId in ipairs(CONSOLE_5_TABS) do
+	for _, tabId in ipairs(CONSOLE_7_TABS) do
 		local ref = tabRefs[tabId]
 		if ref then
 			ref.btn.Activated:Connect(function()
@@ -10180,7 +12671,7 @@ do
 		end
 	end
 
-	applyVisibleTabLayout("Weapons")
+	applyVisibleTabLayout("Boxes")
 
 	closeBtn.Active = true
 	closeBtn.Selectable = true
@@ -10193,7 +12684,7 @@ do
 	end)
 
 	outsideCloseCatcher.InputBegan:Connect(function(inp: InputObject)
-		if not modal.Visible or RobuxState.isNoticeOpen() then
+		if not modal.Visible or RobuxState.isNoticeOpen() or GodlyPreviewState.isOpen() or SupplyRevealState.isOpen() then
 			return
 		end
 		local okCursor, cursorActive = pcall(function()
@@ -10219,9 +12710,17 @@ do
 		end
 	end)
 
-	-- Keyboard [B] / [Esc], Console [ButtonB] close & [L1]/[R1] 5-tab cycle (leaves DualSense touchpad cursor free!)
+	-- Keyboard [B] / [Esc], Console [ButtonB] close & [L1]/[R1] 7-tile cycle (leaves DualSense touchpad cursor free!)
 	UserInputService.InputBegan:Connect(function(input: InputObject, _processed: boolean)
 		if UserInputService:GetFocusedTextBox() ~= nil then
+			return
+		end
+		if SupplyRevealState.isOpen() and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.ButtonA) then
+			SupplyRevealState.close()
+			return
+		end
+		if GodlyPreviewState.isOpen() and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
+			GodlyPreviewState.close()
 			return
 		end
 		if RobuxState.isNoticeOpen() and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB or input.KeyCode == Enum.KeyCode.Return) then
@@ -10237,9 +12736,9 @@ do
 		elseif modal.Visible and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
 			closeGarageModal()
 		elseif modal.Visible and input.KeyCode == Enum.KeyCode.ButtonL1 then
-			cycleMain5Tab(-1)
+			cycleMain7Tab(-1)
 		elseif modal.Visible and input.KeyCode == Enum.KeyCode.ButtonR1 then
-			cycleMain5Tab(1)
+			cycleMain7Tab(1)
 		end
 	end)
 
@@ -10280,6 +12779,8 @@ do
 		if modal.Visible
 			and attr ~= "ActiveModal"
 			and attr ~= "LobbyBoothScope"
+			and attr ~= "ShopMode"
+			and attr ~= "ShopRequestedCategory"
 			and attr ~= "OpenGarageTab"
 			and attr ~= "ShopRequestedTab"
 			and attr ~= "ModalTarget"
@@ -10314,7 +12815,17 @@ do
 			end
 		end
 
-		if not activePreviewModel then
+		if activeTab == "Boxes" and Rows.boxSunburstRays then
+			Rows.boxSunburstRays.Rotation = (Rows.boxSunburstRays.Rotation + dt * 16) % 360
+		end
+		if SupplyRevealState.isOpen() and Rows.revealSunburstHolder then
+			Rows.revealSunburstHolder.Rotation = (Rows.revealSunburstHolder.Rotation + dt * 24) % 360
+		end
+		if GodlyPreviewState.isOpen() then
+			GodlyPreviewState.stepSpin(dt)
+		end
+
+		if not showroomCardRef.Visible or not activePreviewModel then
 			return
 		end
 		if previewTiltPopTimer > 0 then
@@ -10375,7 +12886,7 @@ do
 		elseif type(arg2) == "string" then
 			rawTab = arg2
 		end
-		setShopOpen(true, rawTab)
+		setShopOpen(true, rawTab, true)
 	end)
 
 	task.spawn(function()
@@ -10400,7 +12911,7 @@ do
 						then maybeTab
 						elseif type(openState) == "string" and resolveRequestedTab(openState) ~= nil then openState
 						else nil
-					setShopOpen(true, rawReq)
+					setShopOpen(true, rawReq, true)
 				end
 			end)
 		end
@@ -10614,4 +13125,4 @@ do
 			refreshAllTabs()
 		end
 	end)
-end
+end)()

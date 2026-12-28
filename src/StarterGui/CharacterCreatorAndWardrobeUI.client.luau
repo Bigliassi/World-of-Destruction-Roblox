@@ -1,16 +1,19 @@
 --!strict
 --[[
 	CharacterCreatorAndWardrobeUI.client.luau
-	World of Destruction (Ironhaven Edition v1.0)
+	World of Destruction: Alien City Defense (Cloud Version 15)
 
-	Nordic-Slate & Ice/Amber Tactical Driver Wardrobe ([G] key / HUD Dock / Boutique Kiosk):
-	  - Safe Viewport Positioning below Roblox's 58px top-left Unibar (Position = (0.5, 0, 0.5, 26), max height vp.Y - 88)
-	  - ZERO missing Unicode glyphs (crisp rotated-Frame vector X close button + pure clean ASCII tactical labels)
-	  - Coordinates via LocalPlayer:SetAttribute("ActiveModal", "Wardrobe") & WODModalOpen_Wardrobe
-	  - Does NOT auto-pop over gameplay on startup (ShowCreatorOnStartup persisted via server attribute, default false)
-	  - Zero-lag stylized item cards paired with a single interactive 3D Character Showroom ViewportFrame
+	Toy-Sharp Slate-Blue, Golden-Yellow & Lime-Green Hero Defender Wardrobe ([G] / HUD Dock / Kiosk):
+	  - Soft translucent backdrop (Transparency = 0.44 for Lighting.WODHangarModalBlur warm bokeh)
+	  - Rounded Slate-Blue (#35465E) modal container, 18px radius, 3px dark navy (#161E2C) border
+	  - Overlapping top-right Playful Red Square [X] close button (50x50px, #F25F5F, 12px radius)
+	  - Warm Golden-Yellow (#F6C438) active category pills with dark ink text
+	  - Vibrant Lime-Green (#76E034) Equip / Buy buttons & bold FredokaOne / GothamBlack titles
+	  - Single zero-lag interactive 3D Character Showroom ViewportFrame
+	  - 100% .Activated button bindings & pure 7-bit ASCII
 ]]
 
+local GuiService = game:GetService("GuiService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
@@ -36,22 +39,27 @@ if existingGui then
 end
 
 local THEME = {
-	Backdrop = Color3.fromRGB(6, 9, 14),
-	PanelBg = Color3.fromRGB(15, 19, 25),
-	Surface = Color3.fromRGB(21, 27, 36),
-	SurfaceRecessed = Color3.fromRGB(11, 14, 19),
-	SteelBorder = Color3.fromRGB(52, 62, 78),
-	IceCyan = Color3.fromRGB(88, 196, 236),
-	IceCyanDark = Color3.fromRGB(22, 54, 74),
-	WarmAmber = Color3.fromRGB(242, 178, 56),
-	Emerald = Color3.fromRGB(52, 199, 128),
-	EmeraldDark = Color3.fromRGB(16, 46, 32),
-	Crimson = Color3.fromRGB(218, 62, 72),
-	CrimsonMuted = Color3.fromRGB(52, 28, 34),
-	TextPrimary = Color3.fromRGB(238, 243, 249),
-	TextSecondary = Color3.fromRGB(152, 166, 186),
-	TextMuted = Color3.fromRGB(104, 118, 138),
-	DarkInk = Color3.fromRGB(12, 16, 22),
+	Backdrop = Color3.fromRGB(12, 18, 28),
+	ModalSlate = Color3.fromRGB(53, 70, 94), -- #35465E Primary modal surface
+	HeaderWell = Color3.fromRGB(38, 51, 71), -- #263347 Recessed header & grid well
+	CardSlate = Color3.fromRGB(70, 92, 124), -- #465C7C Elevated item card
+	CardHover = Color3.fromRGB(82, 107, 142), -- #526B8E Hover slate
+	StageBlue = Color3.fromRGB(86, 115, 154), -- #56739A Inner swatch showcase stage
+	StageDark = Color3.fromRGB(43, 58, 80), -- #2B3A50 Recessed showroom / tile
+	TrackNavy = Color3.fromRGB(28, 38, 54), -- #1C2636 Currency pill & deep well
+	NavyBorder = Color3.fromRGB(22, 30, 44), -- #161E2C Crisp 2-3px dark navy border
+	Gold = Color3.fromRGB(246, 196, 56), -- #F6C438 Active category pills & equipped highlight
+	GoldLight = Color3.fromRGB(255, 222, 106),
+	Lime = Color3.fromRGB(118, 224, 52), -- #76E034 Vibrant Equip / Buy CTA
+	LimeHover = Color3.fromRGB(138, 238, 74),
+	CloseRed = Color3.fromRGB(242, 95, 95), -- #F25F5F Playful red square [X] close button
+	CloseHover = Color3.fromRGB(255, 118, 118),
+	SkyCyan = Color3.fromRGB(92, 200, 255),
+	LockedSlate = Color3.fromRGB(46, 60, 82),
+	TextPrimary = Color3.fromRGB(255, 255, 255),
+	TextSecondary = Color3.fromRGB(206, 220, 240),
+	TextMuted = Color3.fromRGB(154, 172, 198),
+	DarkInk = Color3.fromRGB(22, 30, 44),
 }
 
 local currentLoadout: AvatarCatalog.AvatarLoadout = AvatarCatalog.GetDefaultLoadout()
@@ -92,28 +100,28 @@ local function isMonetizationUnlocked(): boolean
 end
 
 local RARITY_COLORS: { [string]: Color3 } = {
-	Common = Color3.fromRGB(76, 90, 110),
-	Uncommon = Color3.fromRGB(52, 199, 128),
-	Rare = Color3.fromRGB(88, 196, 236),
-	Epic = Color3.fromRGB(178, 118, 248),
-	Legendary = Color3.fromRGB(242, 178, 56),
+	Common = Color3.fromRGB(182, 198, 220),
+	Uncommon = THEME.Lime,
+	Rare = THEME.SkyCyan,
+	Epic = Color3.fromRGB(202, 144, 255),
+	Legendary = THEME.Gold,
 }
 
 local CATEGORY_ICONS: { [string]: string } = {
-	Presets = "[PRESET]",
-	Outfit = "[OUTFIT]",
-	Headgear = "[HELMET]",
-	BackAccessory = "[PACK]",
-	HeldGear = "[GEAR]",
-	AuraTrail = "[AURA]",
-	SkinTone = "[SKIN]",
+	Presets = "PRESET",
+	Outfit = "OUTFIT",
+	Headgear = "HELMET",
+	BackAccessory = "PACK",
+	HeldGear = "GEAR",
+	AuraTrail = "AURA",
+	SkinTone = "SKIN",
 }
 
 --------------------------------------------------------------------------------
--- ScreenGui & Full-Screen Input-Sinking Dimmed Backdrop
+-- ScreenGui & Soft Blurred Backdrop
 --------------------------------------------------------------------------------
-local PANEL_W = 940
-local PANEL_H = 540
+local PANEL_W = 944
+local PANEL_H = 552
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "WorldOfDestructionWardrobeGui"
@@ -133,27 +141,50 @@ local function addStroke(parent: Instance, color: Color3, thickness: number, tra
 	local s = Instance.new("UIStroke")
 	s.Color = color
 	s.Thickness = thickness
-	s.Transparency = transparency or 0.15
+	s.Transparency = if transparency ~= nil then transparency else 0
 	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 	s.Parent = parent
 	return s
 end
 
-local function buildVectorCrossIcon(parent: GuiObject, barColor: Color3, barLen: number?, barThick: number?)
-	local len = barLen or 14
-	local thick = barThick or 2
+local function addTextStroke(parent: Instance, thickness: number?, color: Color3?, transparency: number?): UIStroke
+	local s = Instance.new("UIStroke")
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	s.Color = color or THEME.NavyBorder
+	s.Thickness = thickness or 1.7
+	s.Transparency = if transparency ~= nil then transparency else 0
+	s.Parent = parent
+	return s
+end
+
+local function buildThickVectorCrossIcon(parent: GuiObject, barLen: number, barThick: number)
+	for _, angle in ipairs({ 45, -45 }) do
+		local shadow = Instance.new("Frame")
+		shadow.Name = "CrossShadow"
+		shadow.Size = UDim2.fromOffset(barLen + 2, barThick + 2)
+		shadow.Position = UDim2.new(0.5, 0, 0.5, 2)
+		shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+		shadow.Rotation = angle
+		shadow.BackgroundColor3 = Color3.fromRGB(132, 34, 34)
+		shadow.BorderSizePixel = 0
+		shadow.Active = false
+		shadow.ZIndex = parent.ZIndex + 1
+		shadow.Parent = parent
+		addCorner(shadow, math.floor((barThick + 2) * 0.5))
+	end
 	for _, angle in ipairs({ 45, -45 }) do
 		local bar = Instance.new("Frame")
 		bar.Name = "CrossBar"
-		bar.Size = UDim2.fromOffset(len, thick)
+		bar.Size = UDim2.fromOffset(barLen, barThick)
 		bar.Position = UDim2.fromScale(0.5, 0.5)
 		bar.AnchorPoint = Vector2.new(0.5, 0.5)
 		bar.Rotation = angle
-		bar.BackgroundColor3 = barColor
+		bar.BackgroundColor3 = THEME.TextPrimary
 		bar.BorderSizePixel = 0
-		bar.ZIndex = parent.ZIndex + 1
+		bar.Active = false
+		bar.ZIndex = parent.ZIndex + 2
 		bar.Parent = parent
-		addCorner(bar, 1)
+		addCorner(bar, math.floor(barThick * 0.5))
 	end
 end
 
@@ -161,7 +192,7 @@ local backdrop = Instance.new("Frame")
 backdrop.Name = "CreatorModal"
 backdrop.Size = UDim2.fromScale(1, 1)
 backdrop.BackgroundColor3 = THEME.Backdrop
-backdrop.BackgroundTransparency = 0.36
+backdrop.BackgroundTransparency = 0.44
 backdrop.BorderSizePixel = 0
 backdrop.Active = true
 backdrop.Visible = false
@@ -173,23 +204,72 @@ outsideCloseBtn.Size = UDim2.fromScale(1, 1)
 outsideCloseBtn.BackgroundTransparency = 1
 outsideCloseBtn.Text = ""
 outsideCloseBtn.AutoButtonColor = false
+outsideCloseBtn.Selectable = false
 outsideCloseBtn.Modal = true
 outsideCloseBtn.ZIndex = 1
 outsideCloseBtn.Parent = backdrop
 
--- Safely positioned below Roblox's 58px top-left Unibar!
 local panel = Instance.new("Frame")
 panel.Name = "MainPanel"
 panel.Size = UDim2.fromOffset(PANEL_W, PANEL_H)
 panel.AnchorPoint = Vector2.new(0.5, 0.5)
-panel.Position = UDim2.new(0.5, 0, 0.5, 26)
-panel.BackgroundColor3 = THEME.PanelBg
+panel.Position = UDim2.new(0.5, 0, 0.5, 28)
+panel.BackgroundColor3 = THEME.ModalSlate
 panel.BorderSizePixel = 0
+panel.ClipsDescendants = false
 panel.Active = true
 panel.ZIndex = 2
 panel.Parent = backdrop
-addCorner(panel, 12)
-addStroke(panel, THEME.SteelBorder, 1.5, 0.1)
+addCorner(panel, 18)
+addStroke(panel, THEME.NavyBorder, 3, 0)
+
+-- Inert click-sink inside panel so clicks on modal padding never trigger outsideCloseBtn.Activated
+local panelSurfaceSink = Instance.new("TextButton")
+panelSurfaceSink.Name = "PanelSurfaceSink"
+panelSurfaceSink.Size = UDim2.fromScale(1, 1)
+panelSurfaceSink.BackgroundTransparency = 1
+panelSurfaceSink.BorderSizePixel = 0
+panelSurfaceSink.AutoButtonColor = false
+panelSurfaceSink.Selectable = false
+panelSurfaceSink.Text = ""
+panelSurfaceSink.ZIndex = 2
+panelSurfaceSink.Parent = panel
+
+-- Overlapping Top-Right Playful Red Square [X] Close Button (50x50px, #F25F5F, 12px radius)
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseBtn"
+closeBtn.AnchorPoint = Vector2.new(1, 0)
+closeBtn.Position = UDim2.new(1, 10, 0, -10)
+closeBtn.Size = UDim2.fromOffset(50, 50)
+closeBtn.BackgroundColor3 = THEME.CloseRed
+closeBtn.BorderSizePixel = 0
+closeBtn.AutoButtonColor = false
+closeBtn.Text = ""
+closeBtn.ZIndex = 25
+closeBtn.Parent = panel
+addCorner(closeBtn, 12)
+addStroke(closeBtn, THEME.NavyBorder, 3, 0)
+
+local closeSheen = Instance.new("Frame")
+closeSheen.Name = "TopSheen"
+closeSheen.Size = UDim2.new(1, -12, 0, 6)
+closeSheen.Position = UDim2.fromOffset(6, 4)
+closeSheen.BackgroundColor3 = Color3.fromRGB(255, 176, 176)
+closeSheen.BackgroundTransparency = 0.52
+closeSheen.BorderSizePixel = 0
+closeSheen.Active = false
+closeSheen.ZIndex = 26
+closeSheen.Parent = closeBtn
+addCorner(closeSheen, 3)
+
+buildThickVectorCrossIcon(closeBtn, 26, 7)
+
+closeBtn.MouseEnter:Connect(function()
+	closeBtn.BackgroundColor3 = THEME.CloseHover
+end)
+closeBtn.MouseLeave:Connect(function()
+	closeBtn.BackgroundColor3 = THEME.CloseRed
+end)
 
 local panelScale = Instance.new("UIScale")
 panelScale.Name = "ModalAutoScale"
@@ -204,9 +284,21 @@ local function updatePanelScale()
 	end
 	local vp = cam.ViewportSize
 	if vp.X > 0 and vp.Y > 0 then
-		local availW = math.max(320, vp.X - 36)
-		local availH = math.max(240, vp.Y - 88)
-		panelScale.Scale = math.clamp(math.min(availW / PANEL_W, availH / PANEL_H), 0.50, 1.0)
+		local availW = math.max(320, vp.X - 56)
+		local availH = math.max(240, vp.Y - 100)
+		panelScale.Scale = math.clamp(math.min(availW / PANEL_W, availH / PANEL_H), 0.50, 1.04)
+
+		local insetY = 58
+		local ok, inset = pcall(function()
+			return GuiService:GetGuiInset()
+		end)
+		if ok and typeof(inset) == "Vector2" and inset.Y > 0 then
+			insetY = math.max(58, inset.Y)
+		end
+		local effScale = math.max(0.50, panelScale.Scale)
+		local minCenterY = insetY + 18 + (PANEL_H * effScale) * 0.5
+		local targetCenterY = math.max(minCenterY, vp.Y * 0.5 + 16)
+		panel.Position = UDim2.new(0.5, 0, 0, math.floor(targetCenterY))
 	end
 end
 
@@ -229,119 +321,146 @@ bindCameraViewport()
 --------------------------------------------------------------------------------
 local header = Instance.new("Frame")
 header.Name = "Header"
-header.Size = UDim2.new(1, -28, 0, 52)
-header.Position = UDim2.fromOffset(14, 12)
-header.BackgroundColor3 = THEME.Surface
+header.Size = UDim2.new(1, -68, 0, 54)
+header.Position = UDim2.fromOffset(16, 14)
+header.BackgroundColor3 = THEME.HeaderWell
 header.BorderSizePixel = 0
 header.ZIndex = 3
 header.Parent = panel
-addCorner(header, 9)
-addStroke(header, THEME.SteelBorder, 1, 0.25)
+addCorner(header, 14)
+addStroke(header, THEME.NavyBorder, 2.5, 0)
 
-local headerAccent = Instance.new("Frame")
-headerAccent.Size = UDim2.fromOffset(3, 30)
-headerAccent.Position = UDim2.fromOffset(12, 11)
-headerAccent.BackgroundColor3 = THEME.WarmAmber
-headerAccent.BorderSizePixel = 0
-headerAccent.ZIndex = 4
-headerAccent.Parent = header
-addCorner(headerAccent, 2)
+-- Stylized Suit/Hanger Emblem Badge
+local emblemBadge = Instance.new("Frame")
+emblemBadge.Size = UDim2.fromOffset(34, 34)
+emblemBadge.Position = UDim2.fromOffset(12, 10)
+emblemBadge.BackgroundColor3 = THEME.Gold
+emblemBadge.BorderSizePixel = 0
+emblemBadge.ZIndex = 4
+emblemBadge.Parent = header
+addCorner(emblemBadge, 9)
+addStroke(emblemBadge, THEME.NavyBorder, 2, 0)
+
+local emblemHead = Instance.new("Frame")
+emblemHead.AnchorPoint = Vector2.new(0.5, 0)
+emblemHead.Position = UDim2.new(0.5, 0, 0, 5)
+emblemHead.Size = UDim2.fromOffset(10, 10)
+emblemHead.BackgroundColor3 = THEME.DarkInk
+emblemHead.BorderSizePixel = 0
+emblemHead.ZIndex = 5
+emblemHead.Parent = emblemBadge
+addCorner(emblemHead, 5)
+
+local emblemTorso = Instance.new("Frame")
+emblemTorso.AnchorPoint = Vector2.new(0.5, 0)
+emblemTorso.Position = UDim2.new(0.5, 0, 0, 17)
+emblemTorso.Size = UDim2.fromOffset(20, 11)
+emblemTorso.BackgroundColor3 = THEME.DarkInk
+emblemTorso.BorderSizePixel = 0
+emblemTorso.ZIndex = 5
+emblemTorso.Parent = emblemBadge
+addCorner(emblemTorso, 5)
 
 local headerTitle = Instance.new("TextLabel")
-headerTitle.Size = UDim2.fromOffset(420, 22)
-headerTitle.Position = UDim2.fromOffset(24, 6)
+headerTitle.Size = UDim2.fromOffset(360, 26)
+headerTitle.Position = UDim2.fromOffset(56, 4)
 headerTitle.BackgroundTransparency = 1
 headerTitle.TextXAlignment = Enum.TextXAlignment.Left
-headerTitle.Font = Enum.Font.GothamBlack
-headerTitle.TextSize = 17
-headerTitle.TextColor3 = THEME.TextPrimary
-headerTitle.Text = "HERO DEFENDER WARDROBE [G]"
+headerTitle.Font = Enum.Font.FredokaOne
+headerTitle.TextSize = 22
+headerTitle.TextColor3 = THEME.Gold
+headerTitle.Text = "DEFENDER WARDROBE"
 headerTitle.ZIndex = 4
 headerTitle.Parent = header
+addTextStroke(headerTitle, 2.0, THEME.NavyBorder, 0)
 
 local statusBanner = Instance.new("TextLabel")
-statusBanner.Size = UDim2.fromOffset(440, 16)
-statusBanner.Position = UDim2.fromOffset(24, 29)
+statusBanner.Size = UDim2.fromOffset(420, 16)
+statusBanner.Position = UDim2.fromOffset(56, 31)
 statusBanner.BackgroundTransparency = 1
 statusBanner.TextXAlignment = Enum.TextXAlignment.Left
 statusBanner.Font = Enum.Font.GothamBold
-statusBanner.TextSize = 10
-statusBanner.TextColor3 = THEME.IceCyan
-statusBanner.Text = "CUSTOMIZE DEFENDER OUTFIT, HELMET & PASSIVE GEAR PERKS"
+statusBanner.TextSize = 11
+statusBanner.TextColor3 = THEME.TextSecondary
+statusBanner.Text = "OUTFITS, HELMETS & PASSIVE PERKS [G]"
 statusBanner.ZIndex = 4
 statusBanner.Parent = header
 
 local vipBtn = Instance.new("TextButton")
 vipBtn.Name = "VIPBundleBanner"
-vipBtn.Size = UDim2.fromOffset(184, 34)
-vipBtn.Position = UDim2.new(1, -386, 0.5, -17)
-vipBtn.BackgroundColor3 = THEME.WarmAmber
+vipBtn.Size = UDim2.fromOffset(188, 36)
+vipBtn.Position = UDim2.new(1, -356, 0.5, -18)
+vipBtn.BackgroundColor3 = THEME.Gold
 vipBtn.TextColor3 = THEME.DarkInk
-vipBtn.Font = Enum.Font.GothamBlack
-vipBtn.TextSize = 10
-vipBtn.Text = "VIP MEGA BUNDLE (599 R$)"
+vipBtn.Font = Enum.Font.FredokaOne
+vipBtn.TextSize = 12
+vipBtn.Text = "VIP BUNDLE (599 R$)"
 vipBtn.Visible = false
 vipBtn.ZIndex = 4
 vipBtn.Parent = header
-addCorner(vipBtn, 8)
+addCorner(vipBtn, 10)
+addStroke(vipBtn, THEME.NavyBorder, 2, 0)
 
 local cashPill = Instance.new("Frame")
-cashPill.Size = UDim2.fromOffset(142, 34)
-cashPill.Position = UDim2.new(1, -194, 0.5, -17)
-cashPill.BackgroundColor3 = THEME.SurfaceRecessed
+cashPill.Size = UDim2.fromOffset(150, 36)
+cashPill.Position = UDim2.new(1, -160, 0.5, -18)
+cashPill.BackgroundColor3 = THEME.TrackNavy
 cashPill.BorderSizePixel = 0
 cashPill.ZIndex = 4
 cashPill.Parent = header
-addCorner(cashPill, 8)
-addStroke(cashPill, THEME.Emerald, 1, 0.35)
+addCorner(cashPill, 11)
+addStroke(cashPill, THEME.NavyBorder, 2, 0)
+
+local cashDot = Instance.new("Frame")
+cashDot.Size = UDim2.fromOffset(12, 12)
+cashDot.AnchorPoint = Vector2.new(0, 0.5)
+cashDot.Position = UDim2.new(0, 11, 0.5, 0)
+cashDot.BackgroundColor3 = THEME.Lime
+cashDot.BorderSizePixel = 0
+cashDot.ZIndex = 5
+cashDot.Parent = cashPill
+addCorner(cashDot, 6)
 
 local cashLbl = Instance.new("TextLabel")
-cashLbl.Size = UDim2.fromScale(1, 1)
+cashLbl.Size = UDim2.new(1, -32, 1, 0)
+cashLbl.Position = UDim2.fromOffset(28, 0)
 cashLbl.BackgroundTransparency = 1
-cashLbl.Font = Enum.Font.GothamBlack
-cashLbl.TextSize = 13
-cashLbl.TextColor3 = THEME.Emerald
+cashLbl.Font = Enum.Font.FredokaOne
+cashLbl.TextSize = 16
+cashLbl.TextColor3 = THEME.Lime
+cashLbl.TextXAlignment = Enum.TextXAlignment.Left
+cashLbl.TextTruncate = Enum.TextTruncate.AtEnd
 cashLbl.Text = "$350"
 cashLbl.ZIndex = 5
 cashLbl.Parent = cashPill
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Name = "CloseBtn"
-closeBtn.Size = UDim2.fromOffset(34, 34)
-closeBtn.Position = UDim2.new(1, -42, 0.5, -17)
-closeBtn.BackgroundColor3 = THEME.Crimson
-closeBtn.Text = ""
-closeBtn.ZIndex = 5
-closeBtn.Parent = header
-addCorner(closeBtn, 8)
-buildVectorCrossIcon(closeBtn, Color3.new(1, 1, 1), 14, 2)
+addTextStroke(cashLbl, 1.5, THEME.NavyBorder, 0)
 
 --------------------------------------------------------------------------------
 -- Left Column: Single High-Detail 3D Character Showroom ViewportFrame
 --------------------------------------------------------------------------------
 local previewCard = Instance.new("Frame")
-previewCard.Size = UDim2.fromOffset(292, 454)
-previewCard.Position = UDim2.fromOffset(14, 72)
-previewCard.BackgroundColor3 = THEME.Surface
+previewCard.Size = UDim2.fromOffset(292, 460)
+previewCard.Position = UDim2.fromOffset(16, 78)
+previewCard.BackgroundColor3 = THEME.CardSlate
 previewCard.BorderSizePixel = 0
 previewCard.ZIndex = 3
 previewCard.Parent = panel
-addCorner(previewCard, 10)
-addStroke(previewCard, THEME.SteelBorder, 1, 0.2)
+addCorner(previewCard, 14)
+addStroke(previewCard, THEME.NavyBorder, 2.5, 0)
 
 local viewport = Instance.new("ViewportFrame")
 viewport.Name = "CharacterShowroomViewport"
-viewport.Size = UDim2.new(1, -18, 0, 286)
-viewport.Position = UDim2.fromOffset(9, 9)
-viewport.BackgroundColor3 = THEME.SurfaceRecessed
-viewport.Ambient = Color3.fromRGB(168, 180, 198)
-viewport.LightColor = Color3.fromRGB(240, 244, 250)
+viewport.Size = UDim2.new(1, -20, 0, 286)
+viewport.Position = UDim2.fromOffset(10, 10)
+viewport.BackgroundColor3 = THEME.StageDark
+viewport.Ambient = Color3.fromRGB(186, 200, 220)
+viewport.LightColor = Color3.fromRGB(255, 252, 244)
 viewport.LightDirection = Vector3.new(-0.8, -1.1, 0.9)
 viewport.Active = true
 viewport.ZIndex = 4
 viewport.Parent = previewCard
-addCorner(viewport, 8)
-addStroke(viewport, THEME.SteelBorder, 1, 0.3)
+addCorner(viewport, 11)
+addStroke(viewport, THEME.NavyBorder, 2, 0)
 
 local vpCam = Instance.new("Camera")
 vpCam.FieldOfView = 40
@@ -352,67 +471,79 @@ local vpWorld = Instance.new("WorldModel")
 vpWorld.Parent = viewport
 
 local rotLeftBtn = Instance.new("TextButton")
-rotLeftBtn.Size = UDim2.fromOffset(42, 28)
-rotLeftBtn.Position = UDim2.fromOffset(12, 258)
-rotLeftBtn.BackgroundColor3 = THEME.Surface
+rotLeftBtn.Size = UDim2.fromOffset(42, 32)
+rotLeftBtn.Position = UDim2.fromOffset(16, 258)
+rotLeftBtn.BackgroundColor3 = THEME.CardSlate
 rotLeftBtn.TextColor3 = THEME.TextPrimary
-rotLeftBtn.Font = Enum.Font.GothamBlack
-rotLeftBtn.TextSize = 13
+rotLeftBtn.Font = Enum.Font.FredokaOne
+rotLeftBtn.TextSize = 15
 rotLeftBtn.Text = "<"
 rotLeftBtn.ZIndex = 5
 rotLeftBtn.Parent = previewCard
-addCorner(rotLeftBtn, 6)
-addStroke(rotLeftBtn, THEME.SteelBorder, 1, 0.2)
+addCorner(rotLeftBtn, 8)
+addStroke(rotLeftBtn, THEME.NavyBorder, 2, 0)
+addTextStroke(rotLeftBtn, 1.4, THEME.NavyBorder, 0)
 
 local randBtn = Instance.new("TextButton")
-randBtn.Size = UDim2.fromOffset(172, 28)
-randBtn.Position = UDim2.fromOffset(60, 258)
-randBtn.BackgroundColor3 = THEME.IceCyanDark
-randBtn.TextColor3 = THEME.IceCyan
-randBtn.Font = Enum.Font.GothamBlack
-randBtn.TextSize = 11
-randBtn.Text = "RANDOMIZE LOOK"
+randBtn.Size = UDim2.fromOffset(166, 32)
+randBtn.Position = UDim2.fromOffset(63, 258)
+randBtn.BackgroundColor3 = THEME.Gold
+randBtn.TextColor3 = THEME.DarkInk
+randBtn.Font = Enum.Font.FredokaOne
+randBtn.TextSize = 13
+randBtn.Text = "RANDOMIZE"
 randBtn.ZIndex = 5
 randBtn.Parent = previewCard
-addCorner(randBtn, 6)
-addStroke(randBtn, THEME.IceCyan, 1, 0.35)
+addCorner(randBtn, 8)
+addStroke(randBtn, THEME.NavyBorder, 2, 0)
 
 local rotRightBtn = Instance.new("TextButton")
-rotRightBtn.Size = UDim2.fromOffset(42, 28)
-rotRightBtn.Position = UDim2.fromOffset(238, 258)
-rotRightBtn.BackgroundColor3 = THEME.Surface
+rotRightBtn.Size = UDim2.fromOffset(42, 32)
+rotRightBtn.Position = UDim2.fromOffset(234, 258)
+rotRightBtn.BackgroundColor3 = THEME.CardSlate
 rotRightBtn.TextColor3 = THEME.TextPrimary
-rotRightBtn.Font = Enum.Font.GothamBlack
-rotRightBtn.TextSize = 13
+rotRightBtn.Font = Enum.Font.FredokaOne
+rotRightBtn.TextSize = 15
 rotRightBtn.Text = ">"
 rotRightBtn.ZIndex = 5
 rotRightBtn.Parent = previewCard
-addCorner(rotRightBtn, 6)
-addStroke(rotRightBtn, THEME.SteelBorder, 1, 0.2)
+addCorner(rotRightBtn, 8)
+addStroke(rotRightBtn, THEME.NavyBorder, 2, 0)
+addTextStroke(rotRightBtn, 1.4, THEME.NavyBorder, 0)
+
+local perksWell = Instance.new("Frame")
+perksWell.Size = UDim2.new(1, -20, 0, 44)
+perksWell.Position = UDim2.fromOffset(10, 304)
+perksWell.BackgroundColor3 = THEME.StageDark
+perksWell.BorderSizePixel = 0
+perksWell.ZIndex = 4
+perksWell.Parent = previewCard
+addCorner(perksWell, 9)
+addStroke(perksWell, THEME.NavyBorder, 1.8, 0)
 
 local perksLabel = Instance.new("TextLabel")
-perksLabel.Size = UDim2.new(1, -20, 0, 40)
-perksLabel.Position = UDim2.fromOffset(10, 304)
+perksLabel.Size = UDim2.new(1, -14, 1, -4)
+perksLabel.Position = UDim2.fromOffset(7, 2)
 perksLabel.BackgroundTransparency = 1
 perksLabel.Font = Enum.Font.GothamBold
 perksLabel.TextSize = 10
-perksLabel.TextColor3 = THEME.Emerald
+perksLabel.TextColor3 = THEME.GoldLight
 perksLabel.TextWrapped = true
-perksLabel.Text = "Active Perks: Cash x1.00 | XP x1.00 | Speed x1.00"
-perksLabel.ZIndex = 4
-perksLabel.Parent = previewCard
+perksLabel.Text = "Cash x1.00 | XP x1.00 | Speed x1.00"
+perksLabel.ZIndex = 5
+perksLabel.Parent = perksWell
 
 local startupToggleBtn = Instance.new("TextButton")
-startupToggleBtn.Size = UDim2.new(1, -22, 0, 28)
-startupToggleBtn.Position = UDim2.fromOffset(11, 352)
-startupToggleBtn.BackgroundColor3 = THEME.SurfaceRecessed
+startupToggleBtn.Size = UDim2.new(1, -20, 0, 30)
+startupToggleBtn.Position = UDim2.fromOffset(10, 355)
+startupToggleBtn.BackgroundColor3 = THEME.HeaderWell
 startupToggleBtn.TextColor3 = THEME.TextSecondary
 startupToggleBtn.Font = Enum.Font.GothamBold
 startupToggleBtn.TextSize = 10
 startupToggleBtn.ZIndex = 4
 startupToggleBtn.Parent = previewCard
-addCorner(startupToggleBtn, 6)
-addStroke(startupToggleBtn, THEME.SteelBorder, 1, 0.3)
+addCorner(startupToggleBtn, 8)
+addStroke(startupToggleBtn, THEME.NavyBorder, 1.8, 0)
 
 local function syncStartupToggleLabel()
 	startupToggleBtn.Text = if showOnStartup then "[X] Open Wardrobe on Startup" else "[ ] Open Wardrobe on Startup"
@@ -420,46 +551,56 @@ end
 syncStartupToggleLabel()
 
 local playBtn = Instance.new("TextButton")
-playBtn.Size = UDim2.new(1, -22, 0, 50)
-playBtn.Position = UDim2.fromOffset(11, 392)
-playBtn.BackgroundColor3 = THEME.Emerald
-playBtn.TextColor3 = THEME.DarkInk
-playBtn.Font = Enum.Font.GothamBlack
-playBtn.TextSize = 13
-playBtn.Text = "SAVE & RETURN TO DRIVING"
+playBtn.Size = UDim2.new(1, -20, 0, 54)
+playBtn.Position = UDim2.fromOffset(10, 394)
+playBtn.BackgroundColor3 = THEME.Lime
+playBtn.TextColor3 = THEME.TextPrimary
+playBtn.Font = Enum.Font.FredokaOne
+playBtn.TextSize = 17
+playBtn.Text = "SAVE & DRIVE"
 playBtn.ZIndex = 4
 playBtn.Parent = previewCard
-addCorner(playBtn, 9)
+addCorner(playBtn, 12)
+addStroke(playBtn, THEME.NavyBorder, 2.5, 0)
+addTextStroke(playBtn, 1.8, THEME.NavyBorder, 0)
+
+playBtn.MouseEnter:Connect(function()
+	playBtn.BackgroundColor3 = THEME.LimeHover
+end)
+playBtn.MouseLeave:Connect(function()
+	playBtn.BackgroundColor3 = THEME.Lime
+end)
 
 --------------------------------------------------------------------------------
--- Right Column: Category Tabs + Zero-Lag Stylized Item Grid
+-- Right Column: Warm Golden Active Category Pills + Toy-Sharp Item Grid
 --------------------------------------------------------------------------------
 local tabBar = Instance.new("Frame")
-tabBar.Size = UDim2.fromOffset(608, 36)
-tabBar.Position = UDim2.fromOffset(318, 72)
+tabBar.Size = UDim2.fromOffset(608, 40)
+tabBar.Position = UDim2.fromOffset(320, 78)
 tabBar.BackgroundTransparency = 1
 tabBar.ZIndex = 3
 tabBar.Parent = panel
 
 local tabLayout = Instance.new("UIListLayout")
 tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 tabLayout.Padding = UDim.new(0, 6)
 tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 tabLayout.Parent = tabBar
 
 local gridScroll = Instance.new("ScrollingFrame")
-gridScroll.Size = UDim2.fromOffset(608, 412)
-gridScroll.Position = UDim2.fromOffset(318, 114)
-gridScroll.BackgroundColor3 = THEME.SurfaceRecessed
+gridScroll.Size = UDim2.fromOffset(608, 414)
+gridScroll.Position = UDim2.fromOffset(320, 124)
+gridScroll.BackgroundColor3 = THEME.HeaderWell
 gridScroll.BorderSizePixel = 0
-gridScroll.ScrollBarThickness = 5
-gridScroll.ScrollBarImageColor3 = THEME.IceCyan
+gridScroll.ScrollBarThickness = 6
+gridScroll.ScrollBarImageColor3 = THEME.Gold
 gridScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
 gridScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
 gridScroll.ZIndex = 3
 gridScroll.Parent = panel
-addCorner(gridScroll, 10)
-addStroke(gridScroll, THEME.SteelBorder, 1, 0.3)
+addCorner(gridScroll, 14)
+addStroke(gridScroll, THEME.NavyBorder, 2.5, 0)
 
 local gridPadding = Instance.new("UIPadding")
 gridPadding.PaddingTop = UDim.new(0, 10)
@@ -469,7 +610,7 @@ gridPadding.PaddingBottom = UDim.new(0, 12)
 gridPadding.Parent = gridScroll
 
 local gridLayout = Instance.new("UIGridLayout")
-gridLayout.CellSize = UDim2.fromOffset(188, 146)
+gridLayout.CellSize = UDim2.fromOffset(188, 152)
 gridLayout.CellPadding = UDim2.fromOffset(10, 10)
 gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
 gridLayout.Parent = gridScroll
@@ -625,7 +766,7 @@ local function rebuildPreviewModel()
 
 	local perks = AvatarCatalog.ComputePerks(currentLoadout)
 	perksLabel.Text = string.format(
-		"Perks: Cash x%.2f  |  XP x%.2f  |  Speed x%.2f  |  Chaos x%.2f",
+		"Cash x%.2f  |  XP x%.2f  |  Speed x%.2f  |  Chaos x%.2f",
 		perks.CashMult,
 		perks.XPMult,
 		perks.SprintMult,
@@ -636,26 +777,43 @@ local function rebuildPreviewModel()
 end
 
 --------------------------------------------------------------------------------
--- Fast Stylized Item Cards (Zero Grid ViewportFrames!)
+-- Category Pills (#F6C438 Active) & Fast Stylized Item Cards (#76E034 Equip/Buy)
 --------------------------------------------------------------------------------
 local renderCategoryGrid: () -> ()
 
+local categoryOrderIds: { string } = {}
 local tabButtons: { [string]: TextButton } = {}
 local tabStrokes: { [string]: UIStroke } = {}
+local tabTextStrokes: { [string]: UIStroke } = {}
+
 for orderIdx, cat in ipairs(AvatarCatalog.Categories) do
+	table.insert(categoryOrderIds, tostring(cat.Id))
 	local b = Instance.new("TextButton")
 	b.LayoutOrder = orderIdx
-	b.Size = UDim2.fromOffset(81, 34)
-	b.BackgroundColor3 = THEME.Surface
-	b.TextColor3 = THEME.TextSecondary
-	b.Font = Enum.Font.GothamBlack
-	b.TextSize = 10
+	b.Size = UDim2.fromOffset(81, 36)
+	b.BackgroundColor3 = THEME.CardSlate
+	b.TextColor3 = THEME.TextPrimary
+	b.AutoButtonColor = false
+	b.Font = Enum.Font.FredokaOne
+	b.TextSize = 11
 	b.Text = string.upper(tostring(cat.Label))
 	b.ZIndex = 4
 	b.Parent = tabBar
-	addCorner(b, 7)
-	tabStrokes[cat.Id] = addStroke(b, THEME.SteelBorder, 1, 0.2)
+	addCorner(b, 10)
+	tabStrokes[cat.Id] = addStroke(b, THEME.NavyBorder, 2, 0)
+	tabTextStrokes[cat.Id] = addTextStroke(b, 1.4, THEME.NavyBorder, 0)
 	tabButtons[cat.Id] = b
+
+	b.MouseEnter:Connect(function()
+		if activeCategory ~= cat.Id then
+			b.BackgroundColor3 = THEME.CardHover
+		end
+	end)
+	b.MouseLeave:Connect(function()
+		if activeCategory ~= cat.Id then
+			b.BackgroundColor3 = THEME.CardSlate
+		end
+	end)
 	b.Activated:Connect(function()
 		activeCategory = cat.Id
 		renderCategoryGrid()
@@ -664,58 +822,69 @@ end
 
 local function createStylizedSwatchBanner(parent: Frame, primary: Color3, accent: Color3, catTag: string, badgeText: string?, badgeColor: Color3?)
 	local swatchBox = Instance.new("Frame")
-	swatchBox.Size = UDim2.new(1, -16, 0, 44)
+	swatchBox.Size = UDim2.new(1, -16, 0, 50)
 	swatchBox.Position = UDim2.fromOffset(8, 8)
-	swatchBox.BackgroundColor3 = THEME.SurfaceRecessed
+	swatchBox.BackgroundColor3 = THEME.StageBlue
 	swatchBox.BorderSizePixel = 0
 	swatchBox.ZIndex = 5
 	swatchBox.Parent = parent
-	addCorner(swatchBox, 7)
+	addCorner(swatchBox, 10)
+	addStroke(swatchBox, THEME.NavyBorder, 1.8, 0)
 
 	local outerCircle = Instance.new("Frame")
-	outerCircle.Size = UDim2.fromOffset(30, 30)
-	outerCircle.Position = UDim2.fromOffset(8, 7)
+	outerCircle.Size = UDim2.fromOffset(34, 34)
+	outerCircle.Position = UDim2.fromOffset(8, 8)
 	outerCircle.BackgroundColor3 = primary
 	outerCircle.BorderSizePixel = 0
 	outerCircle.ZIndex = 6
 	outerCircle.Parent = swatchBox
-	addCorner(outerCircle, 15)
-	addStroke(outerCircle, accent, 2.0, 0.05)
+	addCorner(outerCircle, 17)
+	addStroke(outerCircle, THEME.NavyBorder, 2.0, 0)
 
 	local innerDot = Instance.new("Frame")
-	innerDot.Size = UDim2.fromOffset(11, 11)
-	innerDot.Position = UDim2.new(1, -12, 1, -12)
+	innerDot.Size = UDim2.fromOffset(13, 13)
+	innerDot.Position = UDim2.new(1, -13, 1, -13)
 	innerDot.BackgroundColor3 = accent
 	innerDot.BorderSizePixel = 0
 	innerDot.ZIndex = 7
 	innerDot.Parent = outerCircle
-	addCorner(innerDot, 6)
+	addCorner(innerDot, 7)
+	addStroke(innerDot, THEME.NavyBorder, 1.4, 0)
 
-	local catPill = Instance.new("TextLabel")
-	catPill.Size = UDim2.fromOffset(80, 16)
-	catPill.Position = UDim2.fromOffset(44, 6)
-	catPill.BackgroundTransparency = 1
-	catPill.Font = Enum.Font.GothamBlack
-	catPill.TextSize = 9
-	catPill.TextColor3 = THEME.TextSecondary
-	catPill.TextXAlignment = Enum.TextXAlignment.Left
-	catPill.Text = catTag
+	local catPill = Instance.new("Frame")
+	catPill.Size = UDim2.fromOffset(66, 18)
+	catPill.Position = UDim2.fromOffset(48, 7)
+	catPill.BackgroundColor3 = THEME.StageDark
+	catPill.BorderSizePixel = 0
 	catPill.ZIndex = 6
 	catPill.Parent = swatchBox
+	addCorner(catPill, 5)
+	addStroke(catPill, THEME.NavyBorder, 1.3, 0)
+
+	local catLbl = Instance.new("TextLabel")
+	catLbl.Size = UDim2.fromScale(1, 1)
+	catLbl.BackgroundTransparency = 1
+	catLbl.Font = Enum.Font.GothamBlack
+	catLbl.TextSize = 9
+	catLbl.TextColor3 = THEME.TextSecondary
+	catLbl.Text = catTag
+	catLbl.ZIndex = 7
+	catLbl.Parent = catPill
 
 	if badgeText and badgeText ~= "" then
 		local perkLbl = Instance.new("TextLabel")
-		perkLbl.Size = UDim2.fromOffset(120, 16)
-		perkLbl.Position = UDim2.fromOffset(44, 23)
+		perkLbl.Size = UDim2.fromOffset(118, 17)
+		perkLbl.Position = UDim2.fromOffset(48, 28)
 		perkLbl.BackgroundTransparency = 1
-		perkLbl.Font = Enum.Font.GothamBlack
-		perkLbl.TextSize = 9
+		perkLbl.Font = Enum.Font.FredokaOne
+		perkLbl.TextSize = 11
 		perkLbl.TextTruncate = Enum.TextTruncate.AtEnd
-		perkLbl.TextColor3 = badgeColor or THEME.WarmAmber
+		perkLbl.TextColor3 = badgeColor or THEME.GoldLight
 		perkLbl.TextXAlignment = Enum.TextXAlignment.Left
 		perkLbl.Text = badgeText
 		perkLbl.ZIndex = 6
 		perkLbl.Parent = swatchBox
+		addTextStroke(perkLbl, 1.3, THEME.NavyBorder, 0)
 	end
 end
 
@@ -724,12 +893,16 @@ renderCategoryGrid = function()
 
 	for id, btn in pairs(tabButtons) do
 		local selected = (id == activeCategory)
-		btn.BackgroundColor3 = if selected then THEME.IceCyanDark else THEME.Surface
-		btn.TextColor3 = if selected then THEME.TextPrimary else THEME.TextSecondary
+		btn.BackgroundColor3 = if selected then THEME.Gold else THEME.CardSlate
+		btn.TextColor3 = if selected then THEME.DarkInk else THEME.TextPrimary
 		local st = tabStrokes[id]
 		if st then
-			st.Color = if selected then THEME.IceCyan else THEME.SteelBorder
-			st.Thickness = if selected then 1.5 else 1.0
+			st.Color = THEME.NavyBorder
+			st.Thickness = if selected then 2.5 else 2.0
+		end
+		local tst = tabTextStrokes[id]
+		if tst then
+			tst.Transparency = if selected then 1 else 0
 		end
 	end
 
@@ -742,51 +915,58 @@ renderCategoryGrid = function()
 	if activeCategory == "Presets" then
 		for idx, preset in ipairs(AvatarCatalog.Presets) do
 			local outfitItem = AvatarCatalog.Items[preset.Loadout.Outfit]
-			local prim = if outfitItem then outfitItem.PrimaryColor else THEME.IceCyan
-			local acc = if outfitItem then outfitItem.AccentColor else THEME.WarmAmber
+			local prim = if outfitItem then outfitItem.PrimaryColor else THEME.SkyCyan
+			local acc = if outfitItem then outfitItem.AccentColor else THEME.Gold
+			local isPresetActive = (currentLoadout.Outfit == preset.Loadout.Outfit and currentLoadout.Headgear == preset.Loadout.Headgear)
 
 			local card = Instance.new("Frame")
 			card.LayoutOrder = idx
-			card.BackgroundColor3 = THEME.Surface
+			card.BackgroundColor3 = THEME.CardSlate
 			card.BorderSizePixel = 0
 			card.ZIndex = 4
 			card.Parent = gridScroll
-			addCorner(card, 9)
-			addStroke(card, THEME.SteelBorder, 1, 0.2)
+			addCorner(card, 13)
+			addStroke(card, if isPresetActive then THEME.Gold else THEME.NavyBorder, if isPresetActive then 2.8 else 2.2, 0)
 
-			createStylizedSwatchBanner(card, prim, acc, CATEGORY_ICONS.Presets, preset.Badge, THEME.WarmAmber)
+			createStylizedSwatchBanner(card, prim, acc, CATEGORY_ICONS.Presets, preset.Badge, THEME.GoldLight)
 
 			local nameLbl = Instance.new("TextLabel")
-			nameLbl.Size = UDim2.new(1, -16, 0, 32)
-			nameLbl.Position = UDim2.fromOffset(8, 56)
+			nameLbl.Size = UDim2.new(1, -16, 0, 34)
+			nameLbl.Position = UDim2.fromOffset(8, 62)
 			nameLbl.BackgroundTransparency = 1
-			nameLbl.Font = Enum.Font.GothamBlack
-			nameLbl.TextSize = 12
+			nameLbl.Font = Enum.Font.FredokaOne
+			nameLbl.TextSize = 14
 			nameLbl.TextWrapped = true
 			nameLbl.TextXAlignment = Enum.TextXAlignment.Left
 			nameLbl.TextColor3 = THEME.TextPrimary
 			nameLbl.Text = preset.Name
 			nameLbl.ZIndex = 5
 			nameLbl.Parent = card
+			addTextStroke(nameLbl, 1.5, THEME.NavyBorder, 0)
 
 			local applyBtn = Instance.new("TextButton")
-			applyBtn.Size = UDim2.new(1, -16, 0, 34)
-			applyBtn.Position = UDim2.fromOffset(8, 102)
-			applyBtn.BackgroundColor3 = THEME.IceCyan
-			applyBtn.TextColor3 = THEME.DarkInk
-			applyBtn.Font = Enum.Font.GothamBlack
-			applyBtn.TextSize = 11
-			applyBtn.Text = "EQUIP PRESET"
+			applyBtn.Size = UDim2.new(1, -16, 0, 36)
+			applyBtn.Position = UDim2.fromOffset(8, 106)
+			applyBtn.BackgroundColor3 = if isPresetActive then THEME.Gold else THEME.Lime
+			applyBtn.TextColor3 = if isPresetActive then THEME.DarkInk else THEME.TextPrimary
+			applyBtn.Font = Enum.Font.FredokaOne
+			applyBtn.TextSize = 13
+			applyBtn.Text = if isPresetActive then "EQUIPPED" else "EQUIP"
 			applyBtn.ZIndex = 5
 			applyBtn.Parent = card
-			addCorner(applyBtn, 7)
+			addCorner(applyBtn, 9)
+			addStroke(applyBtn, THEME.NavyBorder, 2, 0)
+			if not isPresetActive then
+				addTextStroke(applyBtn, 1.5, THEME.NavyBorder, 0)
+			end
 
 			applyBtn.Activated:Connect(function()
 				currentLoadout = table.clone(preset.Loadout)
 				rebuildPreviewModel()
 				applyCharacterPresetRE:FireServer(preset.Id)
-				statusBanner.Text = "EQUIPPED PRESET: " .. string.upper(preset.Name) .. "!"
-				statusBanner.TextColor3 = THEME.Emerald
+				statusBanner.Text = "EQUIPPED PRESET: " .. string.upper(preset.Name)
+				statusBanner.TextColor3 = THEME.Lime
+				renderCategoryGrid()
 			end)
 		end
 		return
@@ -807,35 +987,36 @@ renderCategoryGrid = function()
 
 		local card = Instance.new("Frame")
 		card.LayoutOrder = idx
-		card.BackgroundColor3 = if isEquipped then THEME.EmeraldDark else THEME.Surface
+		card.BackgroundColor3 = THEME.CardSlate
 		card.BorderSizePixel = 0
 		card.ZIndex = 4
 		card.Parent = gridScroll
-		addCorner(card, 9)
-		addStroke(card, if isEquipped then THEME.Emerald else rarityCol, if isEquipped then 1.6 else 1.0, 0.2)
+		addCorner(card, 13)
+		addStroke(card, if isEquipped then THEME.Gold else THEME.NavyBorder, if isEquipped then 2.8 else 2.2, 0)
 
 		local badgeTxt = item.PerkLabel or string.upper(item.Rarity)
-		local badgeCol = if item.PerkLabel then THEME.WarmAmber else rarityCol
-		createStylizedSwatchBanner(card, item.PrimaryColor, item.AccentColor, CATEGORY_ICONS[item.Category] or "[GEAR]", badgeTxt, badgeCol)
+		local badgeCol = if item.PerkLabel then THEME.GoldLight else rarityCol
+		createStylizedSwatchBanner(card, item.PrimaryColor, item.AccentColor, CATEGORY_ICONS[item.Category] or "GEAR", badgeTxt, badgeCol)
 
 		local title = Instance.new("TextLabel")
 		title.Size = UDim2.new(1, -16, 0, 20)
-		title.Position = UDim2.fromOffset(8, 56)
+		title.Position = UDim2.fromOffset(8, 61)
 		title.BackgroundTransparency = 1
-		title.Font = Enum.Font.GothamBlack
-		title.TextSize = 11
+		title.Font = Enum.Font.FredokaOne
+		title.TextSize = 13
 		title.TextTruncate = Enum.TextTruncate.AtEnd
 		title.TextXAlignment = Enum.TextXAlignment.Left
 		title.TextColor3 = THEME.TextPrimary
 		title.Text = item.Name
 		title.ZIndex = 5
 		title.Parent = card
+		addTextStroke(title, 1.4, THEME.NavyBorder, 0)
 
 		local desc = Instance.new("TextLabel")
-		desc.Size = UDim2.new(1, -16, 0, 22)
-		desc.Position = UDim2.fromOffset(8, 75)
+		desc.Size = UDim2.new(1, -16, 0, 20)
+		desc.Position = UDim2.fromOffset(8, 82)
 		desc.BackgroundTransparency = 1
-		desc.Font = Enum.Font.GothamMedium
+		desc.Font = Enum.Font.GothamBold
 		desc.TextSize = 10
 		desc.TextTruncate = Enum.TextTruncate.AtEnd
 		desc.TextXAlignment = Enum.TextXAlignment.Left
@@ -845,37 +1026,42 @@ renderCategoryGrid = function()
 		desc.Parent = card
 
 		local actionBtn = Instance.new("TextButton")
-		actionBtn.Size = UDim2.new(1, -16, 0, 34)
-		actionBtn.Position = UDim2.fromOffset(8, 102)
-		actionBtn.Font = Enum.Font.GothamBlack
-		actionBtn.TextSize = 11
+		actionBtn.Size = UDim2.new(1, -16, 0, 36)
+		actionBtn.Position = UDim2.fromOffset(8, 106)
+		actionBtn.Font = Enum.Font.FredokaOne
+		actionBtn.TextSize = 13
 		actionBtn.ZIndex = 5
 		actionBtn.Parent = card
-		addCorner(actionBtn, 7)
+		addCorner(actionBtn, 9)
+		addStroke(actionBtn, THEME.NavyBorder, 2, 0)
 
 		if isEquipped then
-			actionBtn.BackgroundColor3 = THEME.Emerald
+			actionBtn.BackgroundColor3 = THEME.Gold
 			actionBtn.TextColor3 = THEME.DarkInk
 			actionBtn.Text = "EQUIPPED"
 		elseif isOwned then
-			actionBtn.BackgroundColor3 = THEME.IceCyan
-			actionBtn.TextColor3 = THEME.DarkInk
+			actionBtn.BackgroundColor3 = THEME.Lime
+			actionBtn.TextColor3 = THEME.TextPrimary
 			actionBtn.Text = "EQUIP"
+			addTextStroke(actionBtn, 1.5, THEME.NavyBorder, 0)
 		elseif item.Currency == "Cash" then
 			if cash >= item.Price then
-				actionBtn.BackgroundColor3 = THEME.WarmAmber
-				actionBtn.TextColor3 = THEME.DarkInk
-				actionBtn.Text = string.format("UNLOCK - $%s", formatNumber(item.Price))
+				actionBtn.BackgroundColor3 = THEME.Lime
+				actionBtn.TextColor3 = THEME.TextPrimary
+				actionBtn.Text = string.format("BUY $%s", formatNumber(item.Price))
+				addTextStroke(actionBtn, 1.5, THEME.NavyBorder, 0)
 			else
 				local need = math.max(1, item.Price - cash)
-				actionBtn.BackgroundColor3 = THEME.CrimsonMuted
-				actionBtn.TextColor3 = Color3.fromRGB(244, 172, 178)
+				actionBtn.BackgroundColor3 = THEME.LockedSlate
+				actionBtn.TextColor3 = THEME.TextMuted
 				actionBtn.Text = string.format("NEED $%s", formatNumber(need))
+				addTextStroke(actionBtn, 1.3, THEME.NavyBorder, 0)
 			end
 		else
-			actionBtn.BackgroundColor3 = THEME.WarmAmber
-			actionBtn.TextColor3 = THEME.DarkInk
-			actionBtn.Text = string.format("UNLOCK - %d R$", item.Price)
+			actionBtn.BackgroundColor3 = THEME.Lime
+			actionBtn.TextColor3 = THEME.TextPrimary
+			actionBtn.Text = string.format("BUY %d R$", item.Price)
+			addTextStroke(actionBtn, 1.5, THEME.NavyBorder, 0)
 		end
 
 		actionBtn.Activated:Connect(function()
@@ -894,7 +1080,7 @@ renderCategoryGrid = function()
 				end
 				if type(r.Message) == "string" and r.Message ~= "" then
 					statusBanner.Text = r.Message
-					statusBanner.TextColor3 = if r.Success then THEME.Emerald else THEME.Crimson
+					statusBanner.TextColor3 = if r.Success then THEME.Lime else THEME.CloseRed
 				end
 			end
 			rebuildPreviewModel()
@@ -980,14 +1166,14 @@ randBtn.Activated:Connect(function()
 	local randomPreset = AvatarCatalog.Presets[math.random(1, #AvatarCatalog.Presets)]
 	applyCharacterPresetRE:FireServer(randomPreset.Id)
 	statusBanner.Text = "RANDOMIZED LOOK: " .. string.upper(randomPreset.Name)
-	statusBanner.TextColor3 = THEME.Emerald
+	statusBanner.TextColor3 = THEME.Lime
 end)
 
 vipBtn.Activated:Connect(function()
 	local res = purchaseAvatarItemRF:InvokeServer(AvatarCatalog.VIPAvatarMegaBundle.Id)
 	if type(res) == "table" and type(res.Message) == "string" and res.Message ~= "" then
 		statusBanner.Text = res.Message
-		statusBanner.TextColor3 = if res.Success then THEME.WarmAmber else THEME.Crimson
+		statusBanner.TextColor3 = if res.Success then THEME.Gold else THEME.CloseRed
 	end
 end)
 
@@ -999,32 +1185,34 @@ end)
 
 closeBtn.Activated:Connect(closeWardrobeModal)
 playBtn.Activated:Connect(closeWardrobeModal)
+outsideCloseBtn.Activated:Connect(closeWardrobeModal)
 
-outsideCloseBtn.InputBegan:Connect(function(inp: InputObject)
-	if not backdrop.Visible then
-		return
-	end
-	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-		local p = inp.Position
-		local mPos = panel.AbsolutePosition
-		local mSize = panel.AbsoluteSize
-		local insideX = p.X >= mPos.X and p.X <= (mPos.X + mSize.X)
-		local insideY = p.Y >= mPos.Y and p.Y <= (mPos.Y + mSize.Y)
-		if not (insideX and insideY) then
-			closeWardrobeModal()
-		end
-	end
-end)
-
--- [G] Opens/Closes Wardrobe anywhere; [Esc] and ButtonB unconditionally close when open!
+-- [G] Opens/Closes Wardrobe; [Esc] / ButtonB close; L1/R1 cycle category tabs
 UserInputService.InputBegan:Connect(function(input: InputObject, _gp: boolean)
 	if UserInputService:GetFocusedTextBox() ~= nil then
 		return
 	end
+	if backdrop.Visible and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
+		closeWardrobeModal()
+		return
+	end
+	if backdrop.Visible and #categoryOrderIds > 0 then
+		if input.KeyCode == Enum.KeyCode.ButtonL1 then
+			local idx = table.find(categoryOrderIds, activeCategory) or 1
+			local prevIdx = if idx > 1 then idx - 1 else #categoryOrderIds
+			activeCategory = categoryOrderIds[prevIdx]
+			renderCategoryGrid()
+			return
+		elseif input.KeyCode == Enum.KeyCode.ButtonR1 then
+			local idx = table.find(categoryOrderIds, activeCategory) or 1
+			local nextIdx = if idx < #categoryOrderIds then idx + 1 else 1
+			activeCategory = categoryOrderIds[nextIdx]
+			renderCategoryGrid()
+			return
+		end
+	end
 	if input.KeyCode == Enum.KeyCode.G then
 		setWardrobeOpen(not backdrop.Visible)
-	elseif backdrop.Visible and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
-		closeWardrobeModal()
 	end
 end)
 
