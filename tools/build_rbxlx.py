@@ -1391,20 +1391,22 @@ def is_emerald_park_block(bx: int, bz: int) -> bool:
 
 def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
     """
-    Builds Workspace.LeoCity_EditPreview so opening WorldOfDestruction.rbxlx in Roblox Studio
-    Edit Mode immediately showcases the Cold-Overcast Fictional Ironhaven / Leo City:
-      - Void-proof SafetyBedrockFloor at Y = -6 + enclosed outer PerimeterHighwayBarriers
+    Builds Workspace.LeoCity_EditPreview (compact 3x3 central district ring around HQ Plaza &
+    LeoTower so WorldOfDestruction.rbxlx stays well below Gate 5's 9 MB cap and opens instantly
+    in Roblox Studio Edit Mode):
+      - Void-proof 2x2 SafetyBedrockFloor (<= 2048 studs/tile) at Y = -6 + 4 PerimeterBarrier* walls
       - Matte Asphalt roads (Reflectance = 0.04 <= 0.08) with ZERO Z-fighting intersections
         (East-West cross-streets segmented cleanly between continuous North-South avenues)
-      - 4-sided windowed skyscrapers in cool overcast stone, slate & steel-blue glass
-      - Unified Emerald Stunt Commons meadow with zero concrete curb borders
-      - Sculpted Ironhaven Triumphal Arch, Multi-Tier Marble Fountain, and Charging Bronze Bull
+      - 4-sided windowed skyscrapers in cool overcast stone, slate & steel-blue glass + LeoTower
+      - Unified Emerald Stunt Commons meadow with multi-sphere organic park trees & zero curb borders
+      - Sculpted Ironhaven Triumphal Arch, Multi-Tier Marble Fountain, Charging Bronze Bull,
+        SpeedShop, MechanicRepairBay, StuntRamp samples & 4 VehicleShowcasePad turntables
       - ZERO real-world IP / place names anywhere
-    Replaced cleanly at runtime by WorldBuilderService.script.luau.
+    Destroyed and replaced cleanly at runtime startup by WorldBuilderService.script.luau.
     """
     block_size = 180.0
     road_width = 38.0
-    grid_radius = 2
+    grid_radius = 1
     usable = block_size - road_width
     total_span = (grid_radius * 2 + 1) * block_size + 280.0
     grid_extent = (grid_radius + 1) * block_size
@@ -1464,8 +1466,8 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
         make_part_xml(
             ref,
             "IronhavenHarborWater",
-            (380.0, 3.6, total_span),
-            ((grid_radius + 1.2) * block_size, -1.8, 0.0),
+            (340.0, 3.6, total_span),
+            ((grid_radius + 1.55) * block_size, -1.8, 0.0),
             (46, 86, 118),
             MAT_GLASS,
             transparency=0.14,
@@ -1520,23 +1522,24 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                 indent=4,
             )
         )
-        for z in range(int(-grid_extent + 24), int(grid_extent - 24) + 1, 56):
-            # Skip lane dashes inside EW intersections so markings stay crisp
-            if any(abs(z - rz) < (road_width * 0.5 + 6.0) for rz in ew_streets):
-                continue
-            roads_items.append(
-                make_part_xml(
-                    ref,
-                    "LaneDashNS",
-                    (0.8, 0.04, 12.0),
-                    (rx, 0.18, float(z)),
-                    (224, 184, 64),
-                    MAT_SMOOTH_PLASTIC,
-                    reflectance=0.02,
-                    can_collide=False,
-                    indent=4,
+        if abs(rx) <= block_size:
+            for z in range(int(-grid_extent + 32), int(grid_extent - 32) + 1, 72):
+                # Skip lane dashes inside EW intersections so markings stay crisp
+                if any(abs(z - rz) < (road_width * 0.5 + 6.0) for rz in ew_streets):
+                    continue
+                roads_items.append(
+                    make_part_xml(
+                        ref,
+                        "LaneDashNS",
+                        (0.8, 0.04, 12.0),
+                        (rx, 0.18, float(z)),
+                        (224, 184, 64),
+                        MAT_SMOOTH_PLASTIC,
+                        reflectance=0.02,
+                        can_collide=False,
+                        indent=4,
+                    )
                 )
-            )
 
     # Segmented East-West cross-streets: stop flush at every NS avenue edge (ZERO Z-fighting overlaps!)
     ew_x_stops = [-grid_extent] + ns_avenues + [grid_extent]
@@ -1566,26 +1569,27 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     indent=4,
                 )
             )
-            dash_x = x_min + 14.0
-            while dash_x <= x_max - 14.0:
-                roads_items.append(
-                    make_part_xml(
-                        ref,
-                        "LaneDashEW",
-                        (11.0, 0.04, 0.8),
-                        (dash_x, 0.18, rz),
-                        (224, 184, 64),
-                        MAT_SMOOTH_PLASTIC,
-                        reflectance=0.02,
-                        can_collide=False,
-                        indent=4,
+            if abs(rz) <= block_size:
+                dash_x = x_min + 20.0
+                while dash_x <= x_max - 20.0:
+                    roads_items.append(
+                        make_part_xml(
+                            ref,
+                            "LaneDashEW",
+                            (11.0, 0.04, 0.8),
+                            (dash_x, 0.18, rz),
+                            (224, 184, 64),
+                            MAT_SMOOTH_PLASTIC,
+                            reflectance=0.02,
+                            can_collide=False,
+                            indent=4,
+                        )
                     )
-                )
-                dash_x += 48.0
+                    dash_x += 64.0
 
-    # Crosswalks around central Downtown & Leo Plaza intersections
-    for rx in (-270.0, -90.0, 0.0, 90.0, 270.0):
-        for rz in (-270.0, -90.0, 90.0, 270.0):
+    # Crosswalks around central HQ Plaza & LeoTower intersections
+    for rx in (-90.0, 0.0, 90.0):
+        for rz in (-90.0, 90.0):
             for s in (-2, -1, 1, 2):
                 roads_items.append(
                     make_part_xml(
@@ -1619,21 +1623,16 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
         )
     )
 
-    # Sculpted Ironhaven Triumphal Arch in Emerald Monument Commons (-180, 0.34, 146) + 6 Color-Coded Mission Archways
+    # Sculpted Ironhaven Triumphal Arch in Emerald Monument Commons (-180, 0.34, 146) + 3 Central Mission Archways
     landmarks_items.append(build_triumphal_arch_preview(ref, (-180.0, 0.34, 146.0), indent=4))
     for z_pos, z_yaw, z_title, z_sub, z_rgb in (
         ((0.0, 0.0, -114.0), 0.0, "MISSION 2  |  NEON ARCADE", "TIER 1+  |  FOLLOW GOLD ARROW", (52, 214, 118)),
         ((114.0, 0.0, 0.0), 90.0, "MISSION 3  |  GOLD BANK HEIST", "TIER 2 CAR  |  SMASH VAULT & ESCAPE", (48, 138, 248)),
         ((-114.0, 0.0, 180.0), -90.0, "MISSION 4  |  SCRAPYARD FOUNDRY", "TIER 2+ CAR  |  FOUNDRY SMELTER", (244, 184, 38)),
-        ((0.0, 0.0, -354.0), 0.0, "MISSION 5  |  FUEL CONVOY", "TIER 3 CAR  |  EXPLOSIVE TANKERS", (244, 132, 36)),
-        ((0.0, 0.0, -534.0), 0.0, "MISSION 7  |  DIAMOND FORTRESS", "TIER 4 MONSTER  |  HEAVY VAULTS", (242, 84, 42)),
-        ((294.0, 0.0, -180.0), 90.0, "MISSION 10  |  SKYSCRAPER COLLAPSE", "TIER 5+ DOZER  |  TOWER DEMOLITION", (168, 82, 246)),
     ):
         zones_items.append(build_zone_archway_preview(ref, z_pos, z_yaw, z_title, z_sub, z_rgb, indent=4))
 
-    facade_materials = (MAT_LIMESTONE, MAT_SLATE, MAT_BRICK, MAT_GRANITE)
-
-    # City blocks, plazas, landmarks, parks, and 4-sided cold-overcast skyscrapers
+    # 3x3 central preview city blocks, HQ plaza, landmarks, parks, and 4-sided cold-overcast skyscrapers
     for bx in range(-grid_radius, grid_radius + 1):
         for bz in range(-grid_radius, grid_radius + 1):
             ox, oz = bx * block_size, bz * block_size
@@ -1762,26 +1761,25 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                         build_mechanic_bay_preview(ref, (ox + 38.0, 0.0, oz - 36.0), 90.0, "MechanicRepairBay", indent=4)
                     )
                 else:
-                    if bx == -2 and bz == 2:
-                        ground_items.append(
-                            make_part_xml(
-                                ref,
-                                "EmeraldCommonsPond",
-                                (78.0, 0.26, 58.0),
-                                (ox, 0.30, oz),
-                                (54, 118, 162),
-                                MAT_GLASS,
-                                transparency=0.14,
-                                reflectance=0.18,
-                                indent=4,
-                            )
-                        )
-                    zones_items.append(
-                        build_stunt_ramp_preview(
-                            ref, (ox - 14.0, 0.36, oz - 24.0), 180.0, 26.0, 6.2, 38.0, "EmeraldLakeMegaJump", indent=4
+                    ground_items.append(
+                        make_part_xml(
+                            ref,
+                            "EmeraldCommonsPond",
+                            (54.0, 0.26, 40.0),
+                            (ox + 26.0, 0.30, oz + 36.0),
+                            (54, 118, 162),
+                            MAT_GLASS,
+                            transparency=0.14,
+                            reflectance=0.18,
+                            indent=4,
                         )
                     )
-                for tx_off, tz_off, th in ((-30.0, 28.0, 22.0), (28.0, -26.0, 24.0)):
+                    zones_items.append(
+                        build_stunt_ramp_preview(
+                            ref, (ox - 14.0, 0.36, oz + 24.0), 180.0, 26.0, 6.2, 38.0, "EmeraldLakeMegaJump", indent=4
+                        )
+                    )
+                for tx_off, tz_off, th in ((-34.0, 32.0, 22.0), (28.0, -26.0, 24.0), (-42.0, -24.0, 20.0)):
                     landmarks_items.append(
                         build_park_tree_preview(ref, (ox + tx_off, 0.34, oz + tz_off), height=th, indent=4)
                     )
@@ -1858,13 +1856,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                             indent=4,
                         )
                     )
-                elif bz == -2:
-                    zones_items.append(
-                        build_mechanic_bay_preview(ref, (ox - 44.0, 0.0, oz), 90.0, "NorthMechanicRepairBay", indent=4)
-                    )
-            elif bx == 2 and bz == 2:
-                zones_items.append(build_speed_shop_preview(ref, (ox, 0.0, oz), 180.0, "EastSpeedShop", indent=4))
-            elif bx == grid_radius:
+            elif bx == grid_radius and bz == grid_radius:
                 ground_items.append(
                     make_part_xml(
                         ref,
@@ -1890,19 +1882,6 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                 zones_items.append(
                     build_stunt_ramp_preview(ref, (ox + 8.0, 0.36, oz), 0.0, 26.0, 6.5, 38.0, "HarborPierStuntJump", indent=4)
                 )
-            elif bx == -2 and bz == -2:
-                buildings_items.append(
-                    make_part_xml(ref, "ShippingContainerRed", (8.4, 8.6, 22.0), (ox + 13.4, 4.6, oz + 14.0), (205, 56, 44), MAT_METAL, reflectance=0.06, indent=4)
-                )
-                buildings_items.append(
-                    make_part_xml(ref, "ShippingContainerBlue", (8.4, 8.6, 22.0), (ox + 22.6, 4.6, oz + 14.0), (42, 112, 196), MAT_METAL, reflectance=0.06, indent=4)
-                )
-                buildings_items.append(
-                    make_part_xml(ref, "ShippingContainerGold", (8.4, 8.6, 22.0), (ox + 13.4, 13.4, oz + 14.0), (236, 172, 38), MAT_METAL, reflectance=0.06, indent=4)
-                )
-                buildings_items.append(
-                    make_part_xml(ref, "OctaneForgeCanopy", (44.0, 2.2, 28.0), (ox - 24.0, 18.6, oz - 18.0), (210, 48, 42), MAT_METAL, reflectance=0.06, indent=4)
-                )
             else:
                 seed = abs(bx * 5 + bz * 11)
                 high_contrast_palettes = (
@@ -1912,9 +1891,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     ((62, 68, 80), MAT_GRANITE),
                 )
                 p0 = high_contrast_palettes[seed % 4]
-                p1 = high_contrast_palettes[(seed + 1) % 4]
                 p2 = high_contrast_palettes[(seed + 2) % 4]
-                p3 = high_contrast_palettes[(seed + 3) % 4]
                 quads = [
                     (-26.0, -24.0, 40.0, 40.0, 165.0 + float((seed * 13) % 75), p0[0], p0[1]),
                     (26.0, 24.0, 40.0, 40.0, 205.0 + float((seed * 29) % 70), p2[0], p2[1]),

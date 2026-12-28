@@ -738,6 +738,11 @@ local function isCharacterSeatedInVehicle(): boolean
 	return (player:GetAttribute("InVehicle") == true) or (player:GetAttribute("IsDriving") == true)
 end
 
+local function isPlayerInsideSpaceship(): boolean
+	return (player:GetAttribute("AbductedInSpaceship") == true)
+		or (player:GetAttribute("InsideAlienSpaceship") == true)
+end
+
 local function normalizeLobbyBoothModalTarget(rawTarget: any, fallbackName: string?): string?
 	for _, candidate in ipairs({ rawTarget, fallbackName }) do
 		if type(candidate) == "string" and candidate ~= "" then
@@ -1021,7 +1026,7 @@ end
 
 local function toggleCarOrFootAction()
 	local wasSeated = isCharacterSeatedInVehicle()
-	if not wasSeated and player:GetAttribute("InsideAlienSpaceship") == true then
+	if not wasSeated and isPlayerInsideSpaceship() then
 		return
 	end
 	player:SetAttribute("TriggerToggleVehicleFoot", os.clock())
@@ -1119,7 +1124,7 @@ end
 
 local quickUnlockBusy = false
 local function tryQuickUnlockNextVehicle()
-	if quickUnlockBusy or player:GetAttribute("InsideAlienSpaceship") == true then
+	if quickUnlockBusy or isPlayerInsideSpaceship() then
 		return
 	end
 	local spec = getNextGoalSpec()
@@ -1623,8 +1628,8 @@ player:GetAttributeChangedSignal("LastHitClock"):Connect(triggerDirectionalDamag
 -- 2. TOP-CENTER OBJECTIVE BAR (`WaveThreatBar`, `376x46px`) + BOSS BAR (`376x58px`)
 --    + LOBBY ACTION BAR (`520x50px`), LOBBY WALLET & TOP-RIGHT UTILITY PILLS
 --------------------------------------------------------------------------------
-local WAVE_BAR_W, WAVE_BAR_H = 376, 46
-local BOSS_BAR_W, BOSS_BAR_H = 376, 58
+local WAVE_BAR_W, WAVE_BAR_H = 408, 46
+local BOSS_BAR_W, BOSS_BAR_H = 408, 58
 
 local waveUi = (function()
 	local bar = makeFrame(
@@ -1681,6 +1686,13 @@ local waveUi = (function()
 		bar
 	)
 	statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+	statusLabel.TextScaled = true
+	do
+		local stTc = Instance.new("UITextSizeConstraint")
+		stTc.MinTextSize = 11
+		stTc.MaxTextSize = 15
+		stTc.Parent = statusLabel
+	end
 
 	-- Second-line Escape Guidance Subtitle (visible ONLY while `InsideAlienSpaceship == true`)
 	local escapeObjectiveLabel = makeLabel(
@@ -4174,10 +4186,10 @@ local function layoutHudSafeArea()
 	crosshairUi.host.Position = UDim2.new(0.5, 0, 0.5, -layoutCoords.halfTopInsetScaled)
 	damageFeedbackUi.arcLayer.Position = UDim2.new(0.5, 0, 0.5, -layoutCoords.halfTopInsetScaled)
 
-	-- Top-Center Combat WaveThreatBar (`376x46` normal, `436x58` Alien Mothership Escape) & RaidBossHeaderCard (`376x58` at Y = 58)
-	local insideSpaceshipLayout = (player:GetAttribute("InsideAlienSpaceship") == true)
+	-- Top-Center Combat WaveThreatBar (`408x46` normal, `448x58` Alien Mothership Raid) & RaidBossHeaderCard (`408x58` at Y = 58)
+	local insideSpaceshipLayout = isPlayerInsideSpaceship()
 	local activeWaveBarW = if insideSpaceshipLayout
-		then math.clamp(math.floor(logicalW - 44), 360, 444)
+		then math.clamp(math.floor(logicalW - 44), 360, 448)
 		else WAVE_BAR_W
 	local activeWaveBarH = if insideSpaceshipLayout then 58 else WAVE_BAR_H
 	waveUi.bar.Size = UDim2.fromOffset(activeWaveBarW, activeWaveBarH)
@@ -4255,6 +4267,8 @@ layoutHudSafeArea()
 uiScale:GetPropertyChangedSignal("Scale"):Connect(layoutHudSafeArea)
 player:GetAttributeChangedSignal("ActiveInputPlatform"):Connect(layoutHudSafeArea)
 player:GetAttributeChangedSignal("ActiveDeviceProfile"):Connect(layoutHudSafeArea)
+player:GetAttributeChangedSignal("AbductedInSpaceship"):Connect(layoutHudSafeArea)
+player:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(layoutHudSafeArea)
 UserInputService.LastInputTypeChanged:Connect(layoutHudSafeArea)
 pcall(function()
 	UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(layoutHudSafeArea)
@@ -4286,6 +4300,8 @@ local tracker = {
 	prevMissionStep = 1,
 	prevInsideSpaceship = false,
 	prevSpaceshipStage = "",
+	prevSpaceshipDone = -1,
+	prevSpaceshipUnlocked = false,
 	missionTrackerArmed = false,
 	hudBootClock = os.clock(),
 	canAffordNextCar = false,
@@ -4464,8 +4480,10 @@ local function refreshHUDStats()
 	loadoutDriveUi.viewModeChipStroke.Color = if isThird then ACCENT_GOLD else BORDER_SLATE
 
 	local inCommandLobbyNow = (player:GetAttribute("InCommandLobby") == true)
-	local insideSpaceshipNow = (not inCommandLobbyNow) and (player:GetAttribute("InsideAlienSpaceship") == true)
-	local spaceshipStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
+	local insideSpaceshipNow = (not inCommandLobbyNow) and isPlayerInsideSpaceship()
+	local spaceshipStage = string.upper(
+		sanitizeAscii(tostring(player:GetAttribute("SpaceshipStage") or player:GetAttribute("SpaceshipEscapeStage") or ""))
+	)
 	local seatedNow = isCharacterSeatedInVehicle()
 
 	-- 2B. Bottom-Center Floating Dock (`QuickGearBar`)
@@ -4509,42 +4527,139 @@ local function refreshHUDStats()
 	tracker.prevMissionNum = mNum
 	tracker.prevMissionStep = mStep
 
-	if insideSpaceshipNow ~= tracker.prevInsideSpaceship or (insideSpaceshipNow and spaceshipStage ~= tracker.prevSpaceshipStage) then
+	local rawRaidTier = tonumber(player:GetAttribute("SpaceshipDifficultyTier"))
+	local raidTier = math.clamp(math.floor(rawRaidTier or 1), 1, 3)
+	local rawRaidTitle = sanitizeAscii(tostring(player:GetAttribute("SpaceshipMissionTitle") or ""))
+	local rawRaidObjText = sanitizeAscii(tostring(player:GetAttribute("SpaceshipObjectiveText") or ""))
+	local rawRaidDone = tonumber(player:GetAttribute("SpaceshipObjectivesDone"))
+	local rawRaidTotal = tonumber(player:GetAttribute("SpaceshipObjectivesTotal"))
+	local rawRaidEscapeAttr = player:GetAttribute("SpaceshipEscapeUnlocked")
+	local raidEscapeUnlocked = (rawRaidEscapeAttr == true) or (spaceshipStage == "ESCAPE" and rawRaidTotal ~= nil and (rawRaidDone or 0) >= rawRaidTotal)
+	local hasTieredRaidAttrs = (rawRaidTier ~= nil)
+		or (rawRaidTitle ~= "")
+		or (rawRaidObjText ~= "")
+		or (rawRaidTotal ~= nil)
+		or (rawRaidEscapeAttr ~= nil)
+	local raidDoneCount = if rawRaidDone ~= nil then math.max(0, math.floor(rawRaidDone + 0.5)) else -1
+
+	if
+		insideSpaceshipNow ~= tracker.prevInsideSpaceship
+		or (insideSpaceshipNow and (
+			spaceshipStage ~= tracker.prevSpaceshipStage
+			or raidDoneCount ~= tracker.prevSpaceshipDone
+			or raidEscapeUnlocked ~= tracker.prevSpaceshipUnlocked
+		))
+	then
 		if insideSpaceshipNow and not isAnyModalOrMenuOpen() then
-			playUiChime(if spaceshipStage == "DROPPING" then 1.38 elseif spaceshipStage == "CORRIDOR" then 1.26 else 1.12, 0.28)
+			local chimePitch = if spaceshipStage == "DROPPING"
+				then 1.38
+				elseif raidEscapeUnlocked or spaceshipStage == "CORRIDOR" then 1.28
+				else 1.14
+			playUiChime(chimePitch, 0.28)
 		end
 		tracker.prevInsideSpaceship = insideSpaceshipNow
 		tracker.prevSpaceshipStage = spaceshipStage
+		tracker.prevSpaceshipDone = raidDoneCount
+		tracker.prevSpaceshipUnlocked = raidEscapeUnlocked
 	end
 
 	local waveIdx = math.clamp(mNum, 1, math.max(1, mTotal))
 	local insideShelter = (player:GetAttribute("InsideSafeShelter") == true)
+	local missionVerb = string.upper(sanitizeAscii(tostring(player:GetAttribute("MissionVerb") or "")))
+	local liveStepLabel = string.upper(sanitizeAscii(tostring(player:GetAttribute("MissionStepLabel") or "")))
 	local isBossStep = (not insideSpaceshipNow) and (colorMode == "BOSS" or mStep == 2)
+	local isShelterStep = (not insideSpaceshipNow) and (not isBossStep) and (mStep == 3 or missionVerb == "SHELTER")
 
 	if insideSpaceshipNow then
 		local cam = Workspace.CurrentCamera
 		local scale = math.max(0.66, uiScale.Scale)
 		local logicalW = if cam and cam.ViewportSize.X > 0 then (cam.ViewportSize.X / scale) else 1280
-		local escW = math.clamp(math.floor(logicalW - 44), 360, 444)
+		local escW = math.clamp(math.floor(logicalW - 44), 360, 448)
 		waveUi.bar.Size = UDim2.fromOffset(escW, 58)
 		waveUi.barStroke.Thickness = 1.6
 		waveUi.barStroke.Transparency = 0.06
 		waveUi.bossCard.Visible = false
 
-		waveUi.waveBadge.Size = UDim2.fromOffset(80, 21)
+		waveUi.waveBadge.Size = UDim2.fromOffset(82, 21)
 		waveUi.waveBadge.Position = UDim2.fromOffset(8, 6)
-		waveUi.statusLabel.Position = UDim2.fromOffset(94, 5)
+		waveUi.statusLabel.Position = UDim2.fromOffset(96, 5)
 		waveUi.statusLabel.Font = Enum.Font.GothamBlack
 		waveUi.statusLabel.TextScaled = true
-		waveUi.counterLabel.Size = UDim2.fromOffset(52, 22)
+		waveUi.counterLabel.Size = UDim2.fromOffset(60, 22)
 		waveUi.counterLabel.Position = UDim2.new(1, -10, 0, 5)
 		waveUi.escapeObjectiveLabel.Visible = true
 
-		if spaceshipStage == "CELL" then
+		if spaceshipStage == "DROPPING" then
+			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.waveBadgeLabel.Text = "DROP POD"
+			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+			waveUi.statusLabel.Size = UDim2.new(1, -116, 0, 22)
+			waveUi.statusLabel.Text = if rawRaidTitle ~= "" then string.upper(rawRaidTitle) else "ESCAPE POD LAUNCHED!"
+			waveUi.statusLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.escapeObjectiveLabel.Text = if rawRaidObjText ~= "" then string.upper(rawRaidObjText) else "DROPPING BACK TO LEO'S CITY!"
+			waveUi.escapeObjectiveLabel.TextColor3 = TEXT_PRIMARY
+			waveUi.counterLabel.Text = "100%"
+			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+			waveUi.progressFill.Size = UDim2.fromScale(1.0, 1)
+			waveUi.barStroke.Color = ESCAPE_EMERALD_BRIGHT
+		elseif hasTieredRaidAttrs then
+			local tierBadgeText = if raidTier == 3 then "TIER III" elseif raidTier == 2 then "TIER II" else "TIER I"
+			local tierAccent = if raidTier == 3
+				then ACCENT_THREAT
+				elseif raidTier == 2 then ACCENT_GOLD
+				else ESCAPE_PURPLE
+			local defaultRaidTitle = if raidTier == 3
+				then "TIER III: MOTHERSHIP CORE RAID"
+				elseif raidTier == 2 then "TIER II: CRYO-CITIZEN RESCUE"
+				else "TIER I: SPACECRAFT BREACH"
+
+			local totalGoals = math.max(1, math.floor((rawRaidTotal or 1) + 0.5))
+			local doneGoals = if raidEscapeUnlocked
+				then totalGoals
+				else math.clamp(math.floor((rawRaidDone or 0) + 0.5), 0, totalGoals)
+			local raidProg = if raidEscapeUnlocked
+				then 1.0
+				else math.clamp(doneGoals / totalGoals, 0.06, 1.0)
+
+			if raidEscapeUnlocked then
+				waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.waveBadgeLabel.Text = "POD OPEN"
+				waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+				waveUi.statusLabel.Size = UDim2.new(1, -164, 0, 22)
+				waveUi.statusLabel.Text = if rawRaidTitle ~= "" then string.upper(rawRaidTitle) else defaultRaidTitle
+				waveUi.statusLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.escapeObjectiveLabel.Text = if rawRaidObjText ~= ""
+					then string.upper(rawRaidObjText)
+					else "ESCAPE POD UNLOCKED - LAUNCH!"
+				waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.counterLabel.Text = string.format("%d / %d", totalGoals, totalGoals)
+				waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.progressFill.Size = UDim2.fromScale(1.0, 1)
+				waveUi.barStroke.Color = ESCAPE_EMERALD_BRIGHT
+			else
+				waveUi.waveBadge.BackgroundColor3 = tierAccent
+				waveUi.waveBadgeLabel.Text = tierBadgeText
+				waveUi.waveBadgeLabel.TextColor3 = if raidTier == 2 then DARK_INK else TEXT_PRIMARY
+				waveUi.statusLabel.Size = UDim2.new(1, -164, 0, 22)
+				waveUi.statusLabel.Text = if rawRaidTitle ~= "" then string.upper(rawRaidTitle) else defaultRaidTitle
+				waveUi.statusLabel.TextColor3 = if raidTier == 1 then ESCAPE_LAVENDER else TEXT_PRIMARY
+				waveUi.escapeObjectiveLabel.Text = if rawRaidObjText ~= ""
+					then string.upper(rawRaidObjText)
+					else string.format("COMPLETE RAID OBJECTIVES (%d/%d)", doneGoals, totalGoals)
+				waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
+				waveUi.counterLabel.Text = string.format("%d / %d", doneGoals, totalGoals)
+				waveUi.counterLabel.TextColor3 = if raidTier == 2 then ACCENT_GOLD else TEXT_PRIMARY
+				waveUi.progressFill.BackgroundColor3 = tierAccent
+				waveUi.progressFill.Size = UDim2.fromScale(raidProg, 1)
+				waveUi.barStroke.Color = tierAccent
+			end
+		elseif spaceshipStage == "CELL" then
 			waveUi.waveBadge.BackgroundColor3 = ESCAPE_PURPLE
-			waveUi.waveBadgeLabel.Text = "ABDUCTED"
+			waveUi.waveBadgeLabel.Text = "TIER I"
 			waveUi.waveBadgeLabel.TextColor3 = TEXT_PRIMARY
-			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
+			waveUi.statusLabel.Size = UDim2.new(1, -164, 0, 22)
 			waveUi.statusLabel.Text = "ABDUCTED! ALIEN MOTHERSHIP"
 			waveUi.statusLabel.TextColor3 = ESCAPE_LAVENDER
 			waveUi.escapeObjectiveLabel.Text = "STEP 1: SHOOT CORE OR STEP ON RED PAD!"
@@ -4554,26 +4669,12 @@ local function refreshHUDStats()
 			waveUi.progressFill.BackgroundColor3 = ESCAPE_PURPLE
 			waveUi.progressFill.Size = UDim2.fromScale(0.38, 1)
 			waveUi.barStroke.Color = ESCAPE_PURPLE
-		elseif spaceshipStage == "DROPPING" then
-			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
-			waveUi.waveBadgeLabel.Text = "DROP POD"
-			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
-			waveUi.statusLabel.Size = UDim2.new(1, -112, 0, 22)
-			waveUi.statusLabel.Text = "ESCAPE POD LAUNCHED!"
-			waveUi.statusLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
-			waveUi.escapeObjectiveLabel.Text = "DROPPING BACK TO LEO'S CITY!"
-			waveUi.escapeObjectiveLabel.TextColor3 = TEXT_PRIMARY
-			waveUi.counterLabel.Text = "100%"
-			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
-			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
-			waveUi.progressFill.Size = UDim2.fromScale(1.0, 1)
-			waveUi.barStroke.Color = ESCAPE_EMERALD_BRIGHT
 		else
 			-- "CORRIDOR" or default stage
 			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD
-			waveUi.waveBadgeLabel.Text = "ESCAPE"
+			waveUi.waveBadgeLabel.Text = "POD OPEN"
 			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
-			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
+			waveUi.statusLabel.Size = UDim2.new(1, -164, 0, 22)
 			waveUi.statusLabel.Text = "ESCAPE THE MOTHERSHIP!"
 			waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
 			waveUi.escapeObjectiveLabel.Text = "STEP 2: RUN TO GREEN ESCAPE POD!"
@@ -4588,22 +4689,25 @@ local function refreshHUDStats()
 		waveUi.bar.Size = UDim2.fromOffset(WAVE_BAR_W, WAVE_BAR_H)
 		waveUi.barStroke.Thickness = 1.0
 		waveUi.barStroke.Transparency = 0.22
-		waveUi.waveBadge.Size = UDim2.fromOffset(74, 28)
+		waveUi.waveBadge.Size = UDim2.fromOffset(76, 28)
 		waveUi.waveBadge.Position = UDim2.fromOffset(8, 6)
 		waveUi.waveBadge.BackgroundColor3 = ACCENT_GOLD
 		waveUi.waveBadgeLabel.Text = string.format("WAVE %d", waveIdx)
 		waveUi.waveBadgeLabel.TextColor3 = DARK_INK
-		waveUi.statusLabel.Size = UDim2.new(1, -172, 0, 28)
+		waveUi.statusLabel.Size = UDim2.new(1, -174, 0, 28)
 		waveUi.statusLabel.Position = UDim2.fromOffset(92, 6)
 		waveUi.statusLabel.Font = Enum.Font.GothamBold
-		waveUi.statusLabel.TextScaled = false
+		waveUi.statusLabel.TextScaled = true
 		waveUi.counterLabel.Size = UDim2.fromOffset(72, 28)
 		waveUi.counterLabel.Position = UDim2.new(1, -10, 0, 6)
 		waveUi.counterLabel.TextColor3 = TEXT_PRIMARY
 		waveUi.escapeObjectiveLabel.Visible = false
 
 	if isBossStep then
-		waveUi.statusLabel.Text = "RAID BOSS"
+		waveUi.waveBadge.BackgroundColor3 = ACCENT_THREAT
+		waveUi.waveBadgeLabel.Text = string.format("W%d BOSS", waveIdx)
+		waveUi.waveBadgeLabel.TextColor3 = TEXT_PRIMARY
+		waveUi.statusLabel.Text = if liveStepLabel ~= "" then liveStepLabel else "RAID BOSS"
 		waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
 		waveUi.progressFill.BackgroundColor3 = ACCENT_THREAT
 
@@ -4678,23 +4782,122 @@ local function refreshHUDStats()
 
 		waveUi.progressFill.Size = UDim2.fromScale(math.max(0.03, bossRatio), 1)
 		waveUi.counterLabel.Text = string.format("%d%%", math.clamp(math.ceil(bossRatio * 100), 0, 100))
-	elseif colorMode == "GREEN" or mStep == 3 then
+	elseif isShelterStep then
 		waveUi.bossCard.Visible = false
-		waveUi.statusLabel.Text = if insideShelter then "SECTOR CLEAR" else "REACH SHELTER"
+		waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD
+		waveUi.waveBadgeLabel.Text = if insideShelter then "SAFE" else "SHELTER"
+		waveUi.waveBadgeLabel.TextColor3 = DARK_INK
+		waveUi.statusLabel.Text = if insideShelter
+			then "SECTOR CLEAR"
+			elseif liveStepLabel ~= "" then liveStepLabel
+			else "REACH SHELTER"
 		waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
-		waveUi.progressFill.BackgroundColor3 = ACCENT_GOLD
+		waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD
 		waveUi.progressFill.Size = UDim2.fromScale(1, 1)
 		waveUi.counterLabel.Text = "CLEAR"
 	else
 		waveUi.bossCard.Visible = false
-		local liveStepLabel = tostring(player:GetAttribute("MissionStepLabel") or "")
-		waveUi.statusLabel.Text = if insideShelter
-			then "SAFE SHELTER"
-			elseif liveStepLabel ~= "" then liveStepLabel
+		local actionBadge = ""
+		local badgeBg = ACCENT_GOLD
+		local badgeInk = DARK_INK
+
+		if
+			missionVerb == "TALK"
+			or string.find(liveStepLabel, "TALK", 1, true) ~= nil
+			or string.find(liveStepLabel, "SPEAK", 1, true) ~= nil
+			or string.find(liveStepLabel, "MEET", 1, true) ~= nil
+		then
+			actionBadge = "TALK"
+			badgeBg = ESCAPE_EMERALD_BRIGHT
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "FIRE"
+			or string.find(liveStepLabel, "FIRE", 1, true) ~= nil
+			or string.find(liveStepLabel, "FLAME", 1, true) ~= nil
+			or string.find(liveStepLabel, "EXTINGUISH", 1, true) ~= nil
+		then
+			actionBadge = "FIRE"
+			badgeBg = Color3.fromRGB(251, 146, 60)
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "POLICE"
+			or string.find(liveStepLabel, "POLICE", 1, true) ~= nil
+			or string.find(liveStepLabel, "BARRICADE", 1, true) ~= nil
+			or string.find(liveStepLabel, "OFFICER", 1, true) ~= nil
+		then
+			actionBadge = "POLICE"
+			badgeBg = ACCENT_SHIELD
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "RESCUE"
+			or missionVerb == "BABY"
+			or missionVerb == "BABIES"
+			or missionVerb == "CAT"
+			or missionVerb == "CATS"
+			or string.find(liveStepLabel, "RESCUE", 1, true) ~= nil
+			or string.find(liveStepLabel, "BABY", 1, true) ~= nil
+			or string.find(liveStepLabel, "BABIES", 1, true) ~= nil
+			or string.find(liveStepLabel, "CAT", 1, true) ~= nil
+			or string.find(liveStepLabel, "SAVE", 1, true) ~= nil
+			or string.find(liveStepLabel, "SURVIVOR", 1, true) ~= nil
+			or string.find(liveStepLabel, "CITIZEN", 1, true) ~= nil
+		then
+			actionBadge = "RESCUE"
+			badgeBg = ESCAPE_EMERALD_BRIGHT
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "ACTIVATE"
+			or missionVerb == "DEVICE"
+			or string.find(liveStepLabel, "ACTIVATE", 1, true) ~= nil
+			or string.find(liveStepLabel, "POWER UP", 1, true) ~= nil
+			or string.find(liveStepLabel, "PYLON", 1, true) ~= nil
+			or string.find(liveStepLabel, "RELAY", 1, true) ~= nil
+			or string.find(liveStepLabel, "TERMINAL", 1, true) ~= nil
+			or string.find(liveStepLabel, "GENERATOR", 1, true) ~= nil
+		then
+			actionBadge = "ACTIVATE"
+			badgeBg = Color3.fromRGB(56, 189, 248)
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "COLLECT"
+			or string.find(liveStepLabel, "COLLECT", 1, true) ~= nil
+			or string.find(liveStepLabel, "GATHER", 1, true) ~= nil
+			or string.find(liveStepLabel, "SAMPLE", 1, true) ~= nil
+			or string.find(liveStepLabel, "CACHE", 1, true) ~= nil
+		then
+			actionBadge = "COLLECT"
+			badgeBg = ACCENT_GOLD
+			badgeInk = DARK_INK
+		elseif
+			missionVerb == "RAID"
+			or string.find(liveStepLabel, "SPACECRAFT", 1, true) ~= nil
+			or string.find(liveStepLabel, "MOTHERSHIP", 1, true) ~= nil
+			or string.find(liveStepLabel, "SHIP RAID", 1, true) ~= nil
+		then
+			actionBadge = "RAID"
+			badgeBg = ESCAPE_PURPLE
+			badgeInk = TEXT_PRIMARY
+		elseif missionVerb == "FIGHT" or missionVerb == "DEFEND" or missionVerb == "HUNT" then
+			actionBadge = "FIGHT"
+			badgeBg = ACCENT_GOLD
+			badgeInk = DARK_INK
+		else
+			actionBadge = string.format("WAVE %d", waveIdx)
+			badgeBg = ACCENT_GOLD
+			badgeInk = DARK_INK
+		end
+
+		waveUi.waveBadge.BackgroundColor3 = badgeBg
+		waveUi.waveBadgeLabel.Text = actionBadge
+		waveUi.waveBadgeLabel.TextColor3 = badgeInk
+
+		waveUi.statusLabel.Text = if liveStepLabel ~= ""
+			then liveStepLabel
+			elseif insideShelter then "SAFE SHELTER"
 			elseif waveIdx == 1 then "RECON PATROL"
 			else "DEFEND SECTOR"
 		waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
-		waveUi.progressFill.BackgroundColor3 = ACCENT_GOLD
+		waveUi.progressFill.BackgroundColor3 = badgeBg
 
 		local progRatio = math.clamp(mProg / math.max(1, mGoal), 0, 1)
 		waveUi.progressFill.Size = UDim2.fromScale(math.max(0.04, progRatio), 1)
@@ -5505,7 +5708,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			tryQuickUnlockNextVehicle()
 		end
 	elseif input.KeyCode == Enum.KeyCode.R then
-		if not isAnyModalOrMenuOpen() and player:GetAttribute("InsideAlienSpaceship") ~= true then
+		if not isAnyModalOrMenuOpen() and not isPlayerInsideSpaceship() then
 			triggerQuickAction("Flip")
 		end
 	elseif input.KeyCode == Enum.KeyCode.G then
@@ -5796,14 +5999,26 @@ RunService.RenderStepped:Connect(function(dt: number)
 			waveUi.bossShieldTrail.Size = UDim2.fromScale(tracker.trailingBossShieldRatio, 1)
 		end
 	end
-	if player:GetAttribute("InsideAlienSpaceship") == true then
-		local escStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
-		local baseStroke = if escStage == "CELL" then ESCAPE_PURPLE else ESCAPE_EMERALD
+	if isPlayerInsideSpaceship() then
+		local escStage = string.upper(
+			sanitizeAscii(tostring(player:GetAttribute("SpaceshipStage") or player:GetAttribute("SpaceshipEscapeStage") or ""))
+		)
+		local escUnlocked = (player:GetAttribute("SpaceshipEscapeUnlocked") == true)
+		local raidTierNow = math.clamp(math.floor(tonumber(player:GetAttribute("SpaceshipDifficultyTier")) or 1), 1, 3)
+		local hasTieredRaidNow = (player:GetAttribute("SpaceshipDifficultyTier") ~= nil)
+			or (player:GetAttribute("SpaceshipObjectivesTotal") ~= nil)
+			or (player:GetAttribute("SpaceshipEscapeUnlocked") ~= nil)
+			or (tostring(player:GetAttribute("SpaceshipMissionTitle") or "") ~= "")
+		local baseStroke = if escUnlocked or escStage == "DROPPING"
+			then ESCAPE_EMERALD
+			elseif hasTieredRaidNow then (if raidTierNow == 3 then ACCENT_THREAT elseif raidTierNow == 2 then ACCENT_GOLD else ESCAPE_PURPLE)
+			elseif escStage == "CELL" then ESCAPE_PURPLE
+			else ESCAPE_EMERALD
 		local escPulse = (math.sin(animClock * 4.5) + 1.0) * 0.5
-		waveUi.barStroke.Color = baseStroke:Lerp(ESCAPE_EMERALD_BRIGHT, escPulse * 0.65)
+		waveUi.barStroke.Color = baseStroke:Lerp(ESCAPE_EMERALD_BRIGHT, escPulse * (if escUnlocked then 0.75 else 0.45))
 
-		-- Real-Time Escape Pod Corridor Progress & Crisp Distance Counter inside Alien Mothership!
-		if root then
+		-- Legacy corridor progress fallback ONLY when tiered raid objective counts are not active
+		if root and not hasTieredRaidNow then
 			if escStage == "CELL" then
 				local cellSlot = math.clamp(math.floor(tonumber(player:GetAttribute("SpaceshipCellIndex")) or 1), 1, 4)
 				local cellXs = { -27.0, -9.0, 9.0, 27.0 }
@@ -5812,7 +6027,6 @@ RunService.RenderStepped:Connect(function(dt: number)
 				local cellProg = math.clamp(0.24 + (1.0 - math.clamp(padDist / 10.0, 0, 1)) * 0.24, 0.24, 0.48)
 				waveUi.progressFill.Size = UDim2.fromScale(cellProg, 1)
 			elseif escStage ~= "DROPPING" then
-				-- Corridor run from Z = -244.0 (Cell Doors) north to EscapePodLaunchPad at (0, 460.15, -338.0)
 				local podCenter = Vector3.new(0.0, 460.15, -338.0)
 				local flatDist = Vector3.new(root.Position.X - podCenter.X, 0, root.Position.Z - podCenter.Z).Magnitude
 				local corridorRatio = math.clamp((-242.0 - root.Position.Z) / 96.0, 0.0, 1.0)
@@ -5938,7 +6152,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 			return UDim2.fromScale(0.5 + nx, 0.5 + ny), clamped
 		end
 
-		local insideSpaceshipRadar = (player:GetAttribute("InsideAlienSpaceship") == true)
+		local insideSpaceshipRadar = isPlayerInsideSpaceship()
 
 		-- Nearest Safe Shelter Ring (subtle, only when outdoors in Leo's City within radar range)
 		if insideSpaceshipRadar then
@@ -5974,9 +6188,15 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 		-- Active Objective Marker (#F59E0B gold diamond, #EF4444 on Boss, or Emerald Escape Pod inside Mothership!)
 		if insideSpaceshipRadar then
-			local escStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
+			local escStage = string.upper(
+				sanitizeAscii(tostring(player:GetAttribute("SpaceshipStage") or player:GetAttribute("SpaceshipEscapeStage") or ""))
+			)
+			local escUnlocked = (player:GetAttribute("SpaceshipEscapeUnlocked") == true)
+			local shipExactPos = player:GetAttribute("SpaceshipTargetPos") or player:GetAttribute("MissionExactTargetPos")
 			local indoorGoalPos: Vector3
-			if escStage == "CELL" then
+			if typeof(shipExactPos) == "Vector3" then
+				indoorGoalPos = shipExactPos
+			elseif escStage == "CELL" and not escUnlocked then
 				local cellSlot = math.clamp(math.floor(tonumber(player:GetAttribute("SpaceshipCellIndex")) or 1), 1, 4)
 				local cellXs = { -27.0, -9.0, 9.0, 27.0 }
 				indoorGoalPos = Vector3.new((cellXs[cellSlot] or -27.0) + 2.5, 460.15, -242.0)
@@ -5986,9 +6206,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 			local mUDim, _ = projectCircularRadar(indoorGoalPos)
 			radarUi.objectiveBlip.Visible = true
 			radarUi.objectiveBlip.Position = mUDim
-			radarUi.objectiveBlip.BackgroundColor3 = if escStage == "CELL"
-				then ESCAPE_PURPLE
-				else ESCAPE_EMERALD_BRIGHT
+			radarUi.objectiveBlip.BackgroundColor3 = if escUnlocked or escStage == "CORRIDOR" or escStage == "DROPPING"
+				then ESCAPE_EMERALD_BRIGHT
+				else ESCAPE_PURPLE
 		else
 			local exactTargetPos = player:GetAttribute("MissionExactTargetPos")
 			local fallbackMissionPos = player:GetAttribute("MissionTargetPos") or player:GetAttribute("ActiveMissionPos")

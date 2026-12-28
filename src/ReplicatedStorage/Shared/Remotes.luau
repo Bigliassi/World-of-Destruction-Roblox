@@ -144,6 +144,9 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	-- 3D 4-Player Squad Matchmaking Booths & Walk-Up Command Lobby Remotes
 	{ Name = "SquadDeployNow", ClassName = "RemoteEvent" },
 	{ Name = "ReturnToCommandLobby", ClassName = "RemoteEvent" },
+
+	-- Cloud v14 Civic Rescue Dispatches & Voluntary Alien Spacecraft Raid Side Missions
+	{ Name = "StartCivicOrRaidSideMission", ClassName = "RemoteEvent" },
 }
 
 local SPEC_BY_NAME: { [string]: RemoteSpec } = {}

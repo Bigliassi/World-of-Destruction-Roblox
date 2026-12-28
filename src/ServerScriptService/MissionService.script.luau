@@ -51,6 +51,7 @@ for _, child in ipairs(Workspace:GetChildren()) do
 	end
 end
 local LeoCityMissionsFolder = ensureFolder(Workspace, "LeoCityMissions")
+local HeroicCivicMissionsFolder = ensureFolder(Workspace, "HeroicCivicMissions")
 local AlienRagdollDebrisFolder = ensureFolder(Workspace, "Debris")
 
 local applyAlienTargetCollisionGroup: (part: BasePart) -> ()
@@ -94,6 +95,7 @@ local StoryAndMapRemotes: {
 	SideMissionUpdated: RemoteEvent,
 	SideStoryStateUpdated: RemoteEvent,
 	SelectSideStoryArc: RemoteEvent,
+	StartCivicOrRaidSideMission: RemoteEvent,
 }
 local MissionStateUpdatedRemote, MissionUpdateRemote, WalletUpdatedRemote
 local SpawnCoinBurstFXRemote, ExplosionEffectRemote, ReportBossImpactRemote
@@ -104,6 +106,7 @@ local MissionBossHeistAlarmBindable, EnsureMission1GoldenChestBindable
 local Mission1ChestOpenedBindable, Mission1Step3CompletedBindable, TutorialSkippedBindable
 local AddCashBindable, AwardXPBindable, UpdatePlayerDataBindable, AlienWeaponDamageBindable
 local AbductPlayerIntoSpaceshipBindable, PlayerShotWhileAbductedBindable
+local TriggerCivicSpaceshipRaidBindable
 
 do
 	local function ensureRemoteEvent(parent: Instance, name: string): RemoteEvent
@@ -141,6 +144,7 @@ do
 		SideMissionUpdated = ensureRemoteEvent(remotesFolder, "SideMissionUpdated"),
 		SideStoryStateUpdated = ensureRemoteEvent(remotesFolder, "SideStoryStateUpdated"),
 		SelectSideStoryArc = ensureRemoteEvent(remotesFolder, "SelectSideStoryArc"),
+		StartCivicOrRaidSideMission = ensureRemoteEvent(remotesFolder, "StartCivicOrRaidSideMission"),
 	}
 	MissionStateUpdatedRemote = ensureRemoteEvent(remotesFolder, "MissionStateUpdated")
 	MissionUpdateRemote = ensureRemoteEvent(remotesFolder, "MissionUpdate")
@@ -168,6 +172,7 @@ do
 	AlienWeaponDamageBindable = ensureBindableEvent(ServerStorage, "AlienWeaponDamageBindable")
 	AbductPlayerIntoSpaceshipBindable = ensureBindableEvent(ServerStorage, "AbductPlayerIntoSpaceshipBindable")
 	PlayerShotWhileAbductedBindable = ensureBindableEvent(ServerStorage, "PlayerShotWhileAbductedBindable")
+	TriggerCivicSpaceshipRaidBindable = ensureBindableEvent(ServerStorage, "TriggerCivicSpaceshipRaidBindable")
 end
 
 local GameConfig: any = (function()
@@ -4631,7 +4636,18 @@ type ActiveShockwaveRing = {
 	discCylinder: BasePart?,
 }
 
-type InteractiveObjectiveKind = "TalkToNPC" | "CollectItems" | "ActivateDevice" | "RescueSurvivors"
+type InteractiveObjectiveKind =
+	"TalkToNPC"
+	| "CollectItems"
+	| "CollectSamples"
+	| "ActivateDevice"
+	| "RescueSurvivors"
+	| "RescueBabies"
+	| "PutOutFires"
+	| "SaveCats"
+	| "HelpPolice"
+	| "SpaceshipRaid"
+type InteractiveColorMode = "CYAN" | "GOLD" | "PURPLE"
 type FieldItemStyle = "PowerCells" | "MedCrates" | "DataDrives" | "CryoCylinders"
 type DeviceRelayStyle = "ShieldRelay" | "EMPTower"
 
@@ -4651,9 +4667,10 @@ type DistrictNPCSpec = {
 type InteractiveSubObjectiveSpec = {
 	Kind: InteractiveObjectiveKind,
 	StepLabelBase: string,
-	ColorMode: "GREEN" | "GOLD",
+	ColorMode: InteractiveColorMode,
 	Verb: string,
 	Goal: number,
+	RaidTier: number?,
 	NPCSpec: DistrictNPCSpec?,
 	DialogueText: string?,
 	DialogueAccent: string?,
@@ -4698,12 +4715,99 @@ type ActiveInteractiveRelayOrRescueNode = {
 	completed: boolean,
 }
 
+type ActiveBabyStrollerNode = {
+	index: number,
+	model: Model,
+	strollerRoot: BasePart,
+	worldPos: Vector3,
+	babyHandL: BasePart?,
+	babyHandR: BasePart?,
+	blinkers: { BasePart },
+	dwellSec: number,
+	rescued: boolean,
+}
+
+type ActiveFireClusterNode = {
+	index: number,
+	model: Model,
+	hitRoot: BasePart,
+	canisterPart: BasePart?,
+	worldPos: Vector3,
+	flameParts: { { part: BasePart, baseSize: Vector3, baseRelCF: CFrame, phase: number } },
+	fireEmitter: Fire?,
+	smokeEmitter: Smoke?,
+	pointLight: PointLight?,
+	hpFill: Frame?,
+	hp: number,
+	maxHP: number,
+	sprayProgress: number,
+	lastJetAt: number,
+	completed: boolean,
+}
+
+type ActiveStrandedCatNode = {
+	index: number,
+	breedIndex: number,
+	perchModel: Model,
+	catModel: Model,
+	catRoot: BasePart,
+	tailWeld: Weld?,
+	tailBaseC0: CFrame?,
+	groundPos: Vector3,
+	perchPos: Vector3,
+	dwellSec: number,
+	saved: boolean,
+}
+
+type ActivePoliceBarricadeNode = {
+	index: number,
+	model: Model,
+	hitRoot: BasePart,
+	jammerOrb: BasePart?,
+	holoShieldPart: BasePart?,
+	worldPos: Vector3,
+	hpFill: Frame?,
+	hp: number,
+	maxHP: number,
+	dwellSec: number,
+	repaired: boolean,
+}
+
+type ActiveCivicResponderActor = {
+	rig: any,
+	worldPos: Vector3,
+	roleKind: "Mom" | "Paramedic" | "Firefighter" | "Police",
+	blasterMuzzle: BasePart?,
+	hoseNozzle: BasePart?,
+	hoseTargetPos: Vector3?,
+	nextActionAt: number,
+	phaseSeed: number,
+}
+
+type ActiveCivicSceneBundle = {
+	kind: InteractiveObjectiveKind,
+	centerPos: Vector3,
+	reunionPos: Vector3?,
+	reunionContainer: Instance?,
+	reunitedCount: number,
+	strobePairs: { { left: BasePart, right: BasePart, phase: number } },
+	responders: { ActiveCivicResponderActor },
+	babyNodes: { ActiveBabyStrollerNode },
+	fireNodes: { ActiveFireClusterNode },
+	catNodes: { ActiveStrandedCatNode },
+	policeNodes: { ActivePoliceBarricadeNode },
+	raidHologramPart: BasePart?,
+	raidTier: number,
+	raidPadPos: Vector3?,
+}
+
 type ActiveInteractiveStageRuntime = {
 	folder: Folder,
 	spec: InteractiveSubObjectiveSpec,
 	npcEntry: ActiveInteractiveNPCEntry?,
 	pickups: { ActiveInteractivePickupItem },
 	relayNodes: { ActiveInteractiveRelayOrRescueNode },
+	civicScene: ActiveCivicSceneBundle?,
 }
 
 type PlayerMissionState = {
@@ -6618,6 +6722,9 @@ local function fireAlienWaveStateRemote(player: Player, state: PlayerMissionStat
 		CityIntegrity = state.cityIntegrity,
 		AlienCores = tonumber(player:GetAttribute("AlienCores")) or 0,
 		InSafeShelter = inShelter,
+		MissionStepLabel = tostring(player:GetAttribute("MissionStepLabel") or ""),
+		MissionVerb = tostring(player:GetAttribute("MissionVerb") or "DEFEND"),
+		MissionTargetColorMode = tostring(player:GetAttribute("MissionTargetColorMode") or "GOLD"),
 	})
 end
 
@@ -7860,6 +7967,8 @@ local WaveAdventureHooks: {
 	spawnSubObjective: ((player: Player, state: PlayerMissionState, stageIdx: number) -> ())?,
 	stepInteractiveHeartbeat: ((dt: number, now: number) -> ())?,
 	stepUFOAbductionHeartbeat: ((dt: number, now: number) -> ())?,
+	handleCivicWeaponDamage: ((player: Player, targetInst: Instance, rawDamage: number, hitPos: any) -> boolean)?,
+	stepOpenWorldCivicMissionsHeartbeat: ((dt: number, now: number) -> ())?,
 } = {}
 
 local function launchMicroMissileVolley(
@@ -9296,6 +9405,9 @@ AlienWeaponDamageBindable.Event:Connect(function(
 	local slow = tonumber(slowFactor) or 0
 	local now = os.clock()
 
+	if WaveAdventureHooks.handleCivicWeaponDamage and WaveAdventureHooks.handleCivicWeaponDamage(player, alienModel, dmg, hitPos) then
+		return
+	end
 	if handleSideMissionWeaponDamage and handleSideMissionWeaponDamage(player, alienModel, dmg, hitPos) then
 		return
 	end
@@ -9588,71 +9700,2718 @@ end)
 		return "DEFEAT ALIENS"
 	end
 
+	local handleCivicSceneWeaponDamage: (player: Player, targetInst: Instance, rawDamage: number, hitPos: any) -> boolean
+	local stepOpenWorldCivicMissionsHeartbeat: (dt: number, now: number) -> ()
+	local create3DObjectiveSign: (
+		parent: Instance,
+		worldPos: Vector3,
+		badgeText: string,
+		accentColor: Color3,
+		widthStuds: number
+	) -> ()
+
+	local function resolveSafeCivicGroundPos(rawX: number, rawZ: number, waveNumOpt: number?): Vector3
+		local sx, sz = ensureArenaHomeOutsideSafeSheltersXZ(rawX, rawZ, waveNumOpt)
+		sx, sz, _ = pushOutOfSafeSheltersXZ(sx, sz, 28.0)
+		-- Strictly clear of HQMainShelter central lane (|X| <= 18, Z in [5, 34]) with generous margin
+		if math.abs(sx) <= 32.0 and sz >= -12.0 and sz <= 54.0 then
+			sx = if sx >= 0 then 42.0 else -42.0
+		end
+		local buildings = getCityBuildingsFolder()
+		if buildings then
+			local bParams = RaycastParams.new()
+			bParams.FilterType = Enum.RaycastFilterType.Include
+			bParams.FilterDescendantsInstances = { buildings }
+			bParams.IgnoreWater = true
+			local roofHit = Workspace:Raycast(Vector3.new(sx, 68.0, sz), Vector3.new(0, -64.0, 0), bParams)
+			if roofHit then
+				local aveX = math.floor(sx / 180.0 + 0.5) * 180.0
+				local aveZ = math.floor(sz / 180.0 + 0.5) * 180.0
+				if math.abs(sx - aveX) <= math.abs(sz - aveZ) then
+					sx = aveX + (if sx >= aveX then 15.5 else -15.5)
+				else
+					sz = aveZ + (if sz >= aveZ then 15.5 else -15.5)
+				end
+				sx, sz, _ = pushOutOfSafeSheltersXZ(sx, sz, 28.0)
+				if math.abs(sx) <= 32.0 and sz >= -12.0 and sz <= 54.0 then
+					sx = if sx >= 0 then 42.0 else -42.0
+				end
+			end
+		end
+		local gy = raycastGroundY(sx, sz, nil)
+		return Vector3.new(sx, gy, sz)
+	end
+
+	local function playCivicSFXAt(worldPos: Vector3, soundId: string, volume: number, pitch: number)
+		local host = Instance.new("Part")
+		host.Name = "CivicSFXHost"
+		host.Size = Vector3.new(0.2, 0.2, 0.2)
+		host.CFrame = CFrame.new(worldPos)
+		host.Transparency = 1
+		host.Anchored = true
+		host.CanCollide = false
+		host.CanQuery = false
+		host.CanTouch = false
+		host.CastShadow = false
+		host.Parent = Workspace
+		local snd = Instance.new("Sound")
+		snd.SoundId = soundId
+		snd.Volume = volume
+		snd.PlaybackSpeed = pitch
+		snd.RollOffMaxDistance = 95
+		snd.Parent = host
+		pcall(function()
+			snd:Play()
+		end)
+		Debris:AddItem(host, 1.8)
+	end
+
+	local function spawnFloatingHeartBurstFX(originPos: Vector3, countOpt: number?)
+		local count = math.clamp(countOpt or 5, 2, 7)
+		local fxFolder = Instance.new("Folder")
+		fxFolder.Name = "WODCivicRescueHeartsFX"
+		fxFolder.Parent = Workspace
+
+		for i = 1, count do
+			local isEmerald = (i % 2 == 0)
+			local hCol = if isEmerald
+				then Color3.fromRGB(64, 244, 172)
+				else Color3.fromRGB(255, 112, 174)
+			local ang = ((i - 1) / count) * math.pi * 2 + 0.35
+			local startPos = originPos + Vector3.new(math.cos(ang) * 1.15, 0.8 + (i % 3) * 0.35, math.sin(ang) * 1.15)
+			local endPos = startPos + Vector3.new(math.cos(ang) * 1.6, 3.8 + (i % 2) * 0.9, math.sin(ang) * 1.6)
+
+			local heartCenter = Instance.new("Part")
+			heartCenter.Name = "RescueHeartCore"
+			heartCenter.Shape = Enum.PartType.Ball
+			heartCenter.Size = Vector3.new(0.46, 0.46, 0.24)
+			heartCenter.CFrame = CFrame.new(startPos)
+			heartCenter.Color = hCol
+			heartCenter.Material = Enum.Material.Neon
+			heartCenter.Transparency = 0.06
+			heartCenter.Anchored = true
+			heartCenter.CanCollide = false
+			heartCenter.CanQuery = false
+			heartCenter.CanTouch = false
+			heartCenter.CastShadow = false
+			heartCenter.Parent = fxFolder
+
+			for side = -1, 1, 2 do
+				local lobe = Instance.new("Part")
+				lobe.Name = "RescueHeartLobe"
+				lobe.Shape = Enum.PartType.Ball
+				lobe.Size = Vector3.new(0.38, 0.42, 0.22)
+				lobe.CFrame = heartCenter.CFrame * CFrame.new(side * 0.14, 0.12, 0) * CFrame.Angles(0, 0, math.rad(-side * 24))
+				lobe.Color = hCol
+				lobe.Material = Enum.Material.Neon
+				lobe.Transparency = 0.06
+				lobe.Anchored = false
+				lobe.CanCollide = false
+				lobe.CanQuery = false
+				lobe.CanTouch = false
+				lobe.Massless = true
+				lobe.CastShadow = false
+				lobe.Parent = fxFolder
+				local wc = Instance.new("WeldConstraint")
+				wc.Part0 = heartCenter
+				wc.Part1 = lobe
+				wc.Parent = lobe
+			end
+
+			playTransientTween(
+				heartCenter,
+				TweenInfo.new(0.92, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+				{
+					CFrame = CFrame.new(endPos) * CFrame.Angles(0, math.rad(135 * (if isEmerald then 1 else -1)), 0),
+					Transparency = 1.0,
+				}
+			)
+		end
+
+		Debris:AddItem(fxFolder, 1.05)
+	end
+
+	local function spawnSteamCloudAndCryoBurstFX(originPos: Vector3, includeCryoNova: boolean)
+		local host = Instance.new("Part")
+		host.Name = "CivicFireSteamFX"
+		host.Size = Vector3.new(0.5, 0.5, 0.5)
+		host.CFrame = CFrame.new(originPos + Vector3.new(0, 1.2, 0))
+		host.Transparency = 1
+		host.Anchored = true
+		host.CanCollide = false
+		host.CanQuery = false
+		host.CanTouch = false
+		host.CastShadow = false
+		host.Parent = Workspace
+
+		local steam = Instance.new("ParticleEmitter")
+		steam.Color = ColorSequence.new(
+			if includeCryoNova then Color3.fromRGB(162, 245, 255) else Color3.fromRGB(238, 246, 252),
+			Color3.fromRGB(250, 252, 255)
+		)
+		steam.LightEmission = 0.35
+		steam.LightInfluence = 0.2
+		steam.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1.1),
+			NumberSequenceKeypoint.new(0.5, 2.8),
+			NumberSequenceKeypoint.new(1, 4.4),
+		})
+		steam.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.18),
+			NumberSequenceKeypoint.new(1, 1.0),
+		})
+		steam.Lifetime = NumberRange.new(0.45, 0.90)
+		steam.Speed = NumberRange.new(7, 16)
+		steam.SpreadAngle = Vector2.new(160, 160)
+		steam.Acceleration = Vector3.new(0, 12, 0)
+		steam.Rate = 0
+		steam.Parent = host
+		pcall(function()
+			steam:Emit(if includeCryoNova then 26 else 18)
+		end)
+
+		if includeCryoNova then
+			local dome = Instance.new("Part")
+			dome.Name = "CryoFoamBurstNova"
+			dome.Shape = Enum.PartType.Ball
+			dome.Size = Vector3.new(2.2, 2.2, 2.2)
+			dome.CFrame = CFrame.new(originPos + Vector3.new(0, 1.4, 0))
+			dome.Color = Color3.fromRGB(115, 240, 255)
+			dome.Material = Enum.Material.ForceField
+			dome.Transparency = 0.16
+			dome.Anchored = true
+			dome.CanCollide = false
+			dome.CanQuery = false
+			dome.CanTouch = false
+			dome.CastShadow = false
+			dome.Parent = Workspace
+			playTransientTween(
+				dome,
+				TweenInfo.new(0.45, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+				{
+					Size = Vector3.new(12.5, 12.5, 12.5),
+					Transparency = 1.0,
+				}
+			)
+			Debris:AddItem(dome, 0.52)
+		end
+
+		Debris:AddItem(host, 1.05)
+	end
+
+	local function spawnPressurizedWaterFoamJetFX(fromPos: Vector3, toPos: Vector3, durationOpt: number?)
+		local delta = toPos - fromPos
+		local dist = delta.Magnitude
+		if dist < 0.6 then
+			return
+		end
+		local dur = durationOpt or 0.24
+		local mid = fromPos + delta * 0.5
+		local dirU = delta / dist
+		local jetCF = CFrame.lookAt(mid, mid + dirU) * CFrame.Angles(0, math.rad(90), 0)
+
+		local fxFolder = Instance.new("Folder")
+		fxFolder.Name = "WODWaterFoamJetFX"
+		fxFolder.Parent = Workspace
+
+		local outer = Instance.new("Part")
+		outer.Name = "WaterFoamJetOuter"
+		outer.Shape = Enum.PartType.Cylinder
+		outer.Size = Vector3.new(dist, 0.92, 0.92)
+		outer.CFrame = jetCF
+		outer.Color = Color3.fromRGB(214, 250, 255)
+		outer.Material = Enum.Material.Neon
+		outer.Transparency = 0.26
+		outer.Anchored = true
+		outer.CanCollide = false
+		outer.CanQuery = false
+		outer.CanTouch = false
+		outer.CastShadow = false
+		outer.Parent = fxFolder
+
+		local core = Instance.new("Part")
+		core.Name = "WaterFoamJetCore"
+		core.Shape = Enum.PartType.Cylinder
+		core.Size = Vector3.new(dist, 0.44, 0.44)
+		core.CFrame = jetCF
+		core.Color = Color3.fromRGB(72, 224, 255)
+		core.Material = Enum.Material.Neon
+		core.Transparency = 0.06
+		core.Anchored = true
+		core.CanCollide = false
+		core.CanQuery = false
+		core.CanTouch = false
+		core.CastShadow = false
+		core.Parent = fxFolder
+
+		local splash = Instance.new("Part")
+		splash.Name = "WaterFoamSplashOrb"
+		splash.Shape = Enum.PartType.Ball
+		splash.Size = Vector3.new(1.3, 1.3, 1.3)
+		splash.CFrame = CFrame.new(toPos)
+		splash.Color = Color3.fromRGB(196, 248, 255)
+		splash.Material = Enum.Material.Neon
+		splash.Transparency = 0.16
+		splash.Anchored = true
+		splash.CanCollide = false
+		splash.CanQuery = false
+		splash.CanTouch = false
+		splash.CastShadow = false
+		splash.Parent = fxFolder
+
+		playTransientTween(outer, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(dist, 0.22, 0.22),
+			Transparency = 0.96,
+		})
+		playTransientTween(core, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Transparency = 0.96,
+		})
+		playTransientTween(splash, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(3.2, 3.2, 3.2),
+			Transparency = 1.0,
+		})
+		Debris:AddItem(fxFolder, dur + 0.06)
+	end
+
+	local function spawnPoliceSupportLaserBoltFX(muzzlePos: Vector3, targetPos: Vector3)
+		local delta = targetPos - muzzlePos
+		local dist = delta.Magnitude
+		if dist < 1.0 then
+			return
+		end
+		local dirU = delta / dist
+		local boltLen = math.min(6.4, dist * 0.65)
+		local startCenter = muzzlePos + dirU * (boltLen * 0.5)
+		local endCenter = targetPos - dirU * (boltLen * 0.35)
+
+		local bolt = Instance.new("Part")
+		bolt.Name = "PoliceSupportLaserBolt"
+		bolt.Shape = Enum.PartType.Cylinder
+		bolt.Size = Vector3.new(boltLen, 0.30, 0.30)
+		bolt.CFrame = CFrame.lookAt(startCenter, startCenter + dirU) * CFrame.Angles(0, math.rad(90), 0)
+		bolt.Color = Color3.fromRGB(78, 238, 255)
+		bolt.Material = Enum.Material.Neon
+		bolt.Transparency = 0.05
+		bolt.Anchored = true
+		bolt.CanCollide = false
+		bolt.CanQuery = false
+		bolt.CanTouch = false
+		bolt.CastShadow = false
+		bolt.Parent = Workspace
+
+		playTransientTween(
+			bolt,
+			TweenInfo.new(0.15, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+			{
+				CFrame = CFrame.lookAt(endCenter, endCenter + dirU) * CFrame.Angles(0, math.rad(90), 0),
+				Transparency = 0.45,
+			}
+		)
+		task.delay(0.14, function()
+			spawnSaucerHitSparksFX(targetPos, Color3.fromRGB(78, 238, 255))
+		end)
+		Debris:AddItem(bolt, 0.19)
+	end
+
+	local function addAnchoredScenePart(
+		parent: Instance,
+		name: string,
+		size: Vector3,
+		cf: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		shape: Enum.PartType?,
+		transparency: number?,
+		useSphereMesh: boolean?
+	): Part
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.CFrame = cf
+		p.Color = color
+		p.Material = material
+		p.Transparency = transparency or 0
+		p.Anchored = true
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.CastShadow = false
+		p.TopSurface = Enum.SurfaceType.Smooth
+		p.BottomSurface = Enum.SurfaceType.Smooth
+		if useSphereMesh then
+			local sm = Instance.new("SpecialMesh")
+			sm.MeshType = Enum.MeshType.Sphere
+			sm.Parent = p
+		elseif shape then
+			p.Shape = shape
+		end
+		p.Parent = parent
+		return p
+	end
+
+	local function addWeldedDecorPart(
+		parent: Instance,
+		root: BasePart,
+		name: string,
+		size: Vector3,
+		relCF: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		shape: Enum.PartType?,
+		transparency: number?,
+		useSphereMesh: boolean?
+	): BasePart
+		local p: BasePart
+		if shape == Enum.PartType.Wedge then
+			local wp = Instance.new("WedgePart")
+			wp.Name = name
+			wp.Size = size
+			wp.Color = color
+			wp.Material = material
+			wp.Transparency = transparency or 0
+			p = wp
+		else
+			local pt = Instance.new("Part")
+			pt.Name = name
+			pt.Size = size
+			pt.Color = color
+			pt.Material = material
+			pt.Transparency = transparency or 0
+			pt.TopSurface = Enum.SurfaceType.Smooth
+			pt.BottomSurface = Enum.SurfaceType.Smooth
+			if useSphereMesh then
+				local sm = Instance.new("SpecialMesh")
+				sm.MeshType = Enum.MeshType.Sphere
+				sm.Parent = pt
+			elseif shape then
+				pt.Shape = shape
+			end
+			p = pt
+		end
+		p.CFrame = root.CFrame * relCF
+		p.Anchored = false
+		p.CanCollide = false
+		p.CanQuery = false
+		p.CanTouch = false
+		p.Massless = true
+		p.CastShadow = false
+		p.Parent = parent
+		local wc = Instance.new("WeldConstraint")
+		wc.Part0 = root
+		wc.Part1 = p
+		wc.Parent = p
+		return p
+	end
+
+	local function tintClonedCivicVehicleMesh(part: BasePart, tintColor: Color3?)
+		if part:IsA("MeshPart") then
+			local sa = part:FindFirstChildOfClass("SurfaceAppearance")
+			if tintColor ~= nil then
+				local blended = Color3.new(1, 1, 1):Lerp(tintColor, 0.88)
+				if sa then
+					pcall(function()
+						(sa :: any).Color = blended
+					end)
+					part.Color = tintColor
+					return
+				end
+				preserveMeshBakedTexture(part, blended)
+				part.Color = tintColor
+				return
+			else
+				if sa then
+					pcall(function()
+						(sa :: any).Color = Color3.fromRGB(244, 248, 252)
+					end)
+				else
+					preserveMeshBakedTexture(part, Color3.fromRGB(238, 244, 250))
+				end
+			end
+		elseif tintColor ~= nil then
+			part.Color = tintColor
+		end
+	end
+
+	local function buildParkedCivicVehicle(
+		parent: Instance,
+		modelName: string,
+		templateChain: { string },
+		targetSize: Vector3,
+		wheelRadius: number,
+		groundPos: Vector3,
+		yawRad: number,
+		tintColor: Color3?,
+		lightStyle: "NONE" | "HAZARD" | "FIRE_ENGINE" | "POLICE" | "AMBULANCE"
+	): (Model, { BasePart }, BasePart?, BasePart?)
+		local vehModel = Instance.new("Model")
+		vehModel.Name = modelName
+
+		local bodyTmpl: BasePart? = nil
+		for _, tName in ipairs(templateChain) do
+			bodyTmpl = getWODMeshTemplate(tName)
+			if bodyTmpl then
+				break
+			end
+		end
+
+		local bodyCenterY = groundPos.Y + targetSize.Y * 0.5 + 0.16
+		local baseCF = CFrame.new(groundPos.X, bodyCenterY, groundPos.Z) * CFrame.Angles(0, yawRad, 0)
+		local bodyPart: BasePart
+		if bodyTmpl then
+			local cloned = bodyTmpl:Clone()
+			cloned.Size = targetSize
+			tintClonedCivicVehicleMesh(cloned, tintColor)
+			cloned.Material = Enum.Material.Metal
+			cloned.Reflectance = 0.18
+			bodyPart = cloned
+		else
+			local fb = Instance.new("Part")
+			fb.Size = targetSize
+			fb.Color = tintColor or Color3.fromRGB(226, 232, 240)
+			fb.Material = Enum.Material.Metal
+			fb.Reflectance = 0.18
+			bodyPart = fb
+		end
+		bodyPart.Name = modelName .. "_Body"
+		bodyPart.CFrame = baseCF
+		bodyPart.Anchored = true
+		bodyPart.CanCollide = false
+		bodyPart.CanQuery = false
+		bodyPart.CanTouch = false
+		bodyPart.CastShadow = true
+		bodyPart.Parent = vehModel
+		vehModel.PrimaryPart = bodyPart
+
+		-- 4 sculpted 3D wheels seated cleanly on ground plane
+		local wheelTmpl = if lightStyle == "FIRE_ENGINE"
+			then (getWODMeshTemplate("Wheel_OffroadTreadTire") or getWODMeshTemplate("Wheel_SportAlloy"))
+			else (getWODMeshTemplate("Wheel_SportAlloy") or getWODMeshTemplate("Wheel_OffroadTreadTire"))
+		local wheelDia = wheelRadius * 2.0
+		local wheelW = math.clamp(wheelRadius * 0.72, 0.78, 1.15)
+		local wbZ = targetSize.Z * 0.31
+		local trackX = targetSize.X * 0.45
+		local wheelRelY = (groundPos.Y + wheelRadius) - bodyCenterY
+
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -1, 1 }) do
+				local wName = string.format("CivicWheel_%d_%d", sx, sz)
+				if wheelTmpl then
+					local wm = wheelTmpl:Clone()
+					wm.Name = wName
+					wm.Size = Vector3.new(wheelW, wheelDia, wheelDia)
+					wm.CFrame = baseCF * CFrame.new(sx * trackX, wheelRelY, sz * wbZ) * CFrame.Angles(0, if sx < 0 then math.rad(180) else 0, 0)
+					wm.Anchored = true
+					wm.CanCollide = false
+					wm.CanQuery = false
+					wm.CanTouch = false
+					wm.CastShadow = false
+					wm.Parent = vehModel
+				else
+					addAnchoredScenePart(
+						vehModel,
+						wName,
+						Vector3.new(wheelW, wheelDia, wheelDia),
+						baseCF * CFrame.new(sx * trackX, wheelRelY, sz * wbZ) * CFrame.Angles(0, 0, math.rad(90)),
+						Color3.fromRGB(32, 36, 42),
+						Enum.Material.SmoothPlastic,
+						Enum.PartType.Cylinder
+					)
+				end
+			end
+		end
+
+		local blinkers: { BasePart } = {}
+		local strobeLeft: BasePart? = nil
+		local strobeRight: BasePart? = nil
+		local roofY = targetSize.Y * 0.5 + 0.14
+
+		if lightStyle == "HAZARD" then
+			local hzY = -targetSize.Y * 0.10
+			for _, sx in ipairs({ -1, 1 }) do
+				for _, sz in ipairs({ -1, 1 }) do
+					local hz = addAnchoredScenePart(
+						vehModel,
+						"FamilySUVHazardLamp",
+						Vector3.new(0.62, 0.34, 0.24),
+						baseCF * CFrame.new(sx * (targetSize.X * 0.38), hzY, sz * (targetSize.Z * 0.49)),
+						Color3.fromRGB(255, 174, 32),
+						Enum.Material.Neon
+					)
+					table.insert(blinkers, hz)
+				end
+			end
+		elseif lightStyle == "FIRE_ENGINE" then
+			-- White reflective emergency stripe, aluminum side ladder racks & brass rooftop deck monitor
+			addAnchoredScenePart(
+				vehModel,
+				"FireEngineReflectiveStripe",
+				Vector3.new(targetSize.X + 0.10, 0.52, targetSize.Z * 0.88),
+				baseCF * CFrame.new(0, -0.35, 0),
+				Color3.fromRGB(244, 246, 250),
+				Enum.Material.SmoothPlastic
+			)
+			for _, side in ipairs({ -1, 1 }) do
+				local lx = side * (targetSize.X * 0.50 + 0.12)
+				addAnchoredScenePart(
+					vehModel,
+					"FireLadderRailUpper",
+					Vector3.new(0.14, 0.16, targetSize.Z * 0.56),
+					baseCF * CFrame.new(lx, 1.05, 1.2),
+					Color3.fromRGB(212, 220, 230),
+					Enum.Material.Metal
+				)
+				addAnchoredScenePart(
+					vehModel,
+					"FireLadderRailLower",
+					Vector3.new(0.14, 0.16, targetSize.Z * 0.56),
+					baseCF * CFrame.new(lx, 0.35, 1.2),
+					Color3.fromRGB(212, 220, 230),
+					Enum.Material.Metal
+				)
+				for rung = -3, 3 do
+					addAnchoredScenePart(
+						vehModel,
+						"FireLadderRung",
+						Vector3.new(0.16, 0.72, 0.12),
+						baseCF * CFrame.new(lx, 0.70, 1.2 + rung * 1.15),
+						Color3.fromRGB(225, 232, 240),
+						Enum.Material.Metal
+					)
+				end
+			end
+			addAnchoredScenePart(
+				vehModel,
+				"FireEngineDeckTurret",
+				Vector3.new(0.55, 1.15, 0.55),
+				baseCF * CFrame.new(0, roofY + 0.38, -0.6),
+				Color3.fromRGB(216, 174, 58),
+				Enum.Material.Metal
+			)
+			addAnchoredScenePart(
+				vehModel,
+				"FireEngineLightbarMount",
+				Vector3.new(4.2, 0.24, 0.85),
+				baseCF * CFrame.new(0, roofY, -targetSize.Z * 0.30),
+				Color3.fromRGB(36, 42, 52),
+				Enum.Material.Metal
+			)
+			strobeLeft = addAnchoredScenePart(
+				vehModel,
+				"FireBeaconRed",
+				Vector3.new(1.75, 0.36, 0.68),
+				baseCF * CFrame.new(-1.05, roofY + 0.22, -targetSize.Z * 0.30),
+				Color3.fromRGB(255, 48, 52),
+				Enum.Material.Neon
+			)
+			strobeRight = addAnchoredScenePart(
+				vehModel,
+				"FireBeaconWhite",
+				Vector3.new(1.75, 0.36, 0.68),
+				baseCF * CFrame.new(1.05, roofY + 0.22, -targetSize.Z * 0.30),
+				Color3.fromRGB(245, 250, 255),
+				Enum.Material.Neon
+			)
+		elseif lightStyle == "POLICE" or lightStyle == "AMBULANCE" then
+			local barZ = if lightStyle == "AMBULANCE" then (-targetSize.Z * 0.28) else (-0.25)
+			addAnchoredScenePart(
+				vehModel,
+				"EmergencyLightbarBase",
+				Vector3.new(3.6, 0.20, 0.72),
+				baseCF * CFrame.new(0, roofY, barZ),
+				Color3.fromRGB(32, 38, 46),
+				Enum.Material.Metal
+			)
+			strobeLeft = addAnchoredScenePart(
+				vehModel,
+				"EmergencyStrobeLeft",
+				Vector3.new(1.52, 0.32, 0.58),
+				baseCF * CFrame.new(-0.92, roofY + 0.20, barZ),
+				Color3.fromRGB(255, 46, 58),
+				Enum.Material.Neon
+			)
+			strobeRight = addAnchoredScenePart(
+				vehModel,
+				"EmergencyStrobeRight",
+				Vector3.new(1.52, 0.32, 0.58),
+				baseCF * CFrame.new(0.92, roofY + 0.20, barZ),
+				if lightStyle == "POLICE" then Color3.fromRGB(48, 138, 255) else Color3.fromRGB(242, 248, 255),
+				Enum.Material.Neon
+			)
+			if lightStyle == "AMBULANCE" then
+				for _, side in ipairs({ -1, 1 }) do
+					local sx = side * (targetSize.X * 0.50 + 0.04)
+					addAnchoredScenePart(
+						vehModel,
+						"AmbulanceCrossH",
+						Vector3.new(0.08, 0.44, 1.35),
+						baseCF * CFrame.new(sx, 0.45, 0.8),
+						Color3.fromRGB(36, 224, 148),
+						Enum.Material.Neon
+					)
+					addAnchoredScenePart(
+						vehModel,
+						"AmbulanceCrossV",
+						Vector3.new(0.08, 1.35, 0.44),
+						baseCF * CFrame.new(sx, 0.45, 0.8),
+						Color3.fromRGB(36, 224, 148),
+						Enum.Material.Neon
+					)
+				end
+			end
+		end
+
+		vehModel.Parent = parent
+		return vehModel, blinkers, strobeLeft, strobeRight
+	end
+
+	-- Dedicated 4-Breed Sculpted 3D Multi-Part Cat & Kitten Builder:
+	-- Breeds: 1 = Ginger Tabby, 2 = Tuxedo Black & White, 3 = Calico, 4 = Silver Tabby
+	local function buildSculpted3DCat(
+		parent: Instance,
+		perchCF: CFrame,
+		breedIndex: number,
+		scaleOpt: number?
+	): (Model, BasePart, Weld?, CFrame?)
+		local bIdx = ((math.max(1, math.floor(breedIndex)) - 1) % 4) + 1
+		local s = scaleOpt or 1.12
+
+		local breedNames = { "GingerTabby", "TuxedoCat", "CalicoCat", "SilverTabby" }
+		local coatCol: Color3
+		local bibCol: Color3
+		local markColA: Color3
+		local markColB: Color3
+		local pawCol: Color3
+		local eyeCol: Color3
+		local collarCol: Color3
+
+		if bIdx == 1 then
+			-- Ginger Tabby
+			coatCol = Color3.fromRGB(232, 132, 46)
+			bibCol = Color3.fromRGB(250, 234, 206)
+			markColA = Color3.fromRGB(172, 72, 24)
+			markColB = Color3.fromRGB(172, 72, 24)
+			pawCol = Color3.fromRGB(248, 228, 198)
+			eyeCol = Color3.fromRGB(76, 214, 108)
+			collarCol = Color3.fromRGB(46, 128, 238)
+		elseif bIdx == 2 then
+			-- Tuxedo Black & White
+			coatCol = Color3.fromRGB(28, 30, 38)
+			bibCol = Color3.fromRGB(246, 248, 252)
+			markColA = Color3.fromRGB(36, 40, 50)
+			markColB = Color3.fromRGB(244, 246, 250)
+			pawCol = Color3.fromRGB(248, 250, 254)
+			eyeCol = Color3.fromRGB(246, 196, 52)
+			collarCol = Color3.fromRGB(224, 48, 58)
+		elseif bIdx == 3 then
+			-- Calico (ivory coat + ginger & espresso patches)
+			coatCol = Color3.fromRGB(248, 242, 230)
+			bibCol = Color3.fromRGB(252, 248, 242)
+			markColA = Color3.fromRGB(226, 122, 44)
+			markColB = Color3.fromRGB(52, 40, 34)
+			pawCol = Color3.fromRGB(250, 244, 236)
+			eyeCol = Color3.fromRGB(84, 212, 142)
+			collarCol = Color3.fromRGB(228, 58, 72)
+		else
+			-- Silver Tabby
+			coatCol = Color3.fromRGB(168, 176, 188)
+			bibCol = Color3.fromRGB(238, 242, 248)
+			markColA = Color3.fromRGB(76, 84, 96)
+			markColB = Color3.fromRGB(76, 84, 96)
+			pawCol = Color3.fromRGB(236, 240, 246)
+			eyeCol = Color3.fromRGB(88, 208, 248)
+			collarCol = Color3.fromRGB(48, 118, 236)
+		end
+
+		local catModel = Instance.new("Model")
+		catModel.Name = "Sculpted3DCat_" .. breedNames[bIdx]
+		catModel:SetAttribute("CatBreed", breedNames[bIdx])
+
+		-- Contoured oval torso root
+		local torso = Instance.new("Part")
+		torso.Name = "CatTorso"
+		torso.Size = Vector3.new(0.88 * s, 0.80 * s, 1.46 * s)
+		torso.CFrame = perchCF * CFrame.new(0, 0.68 * s, 0)
+		torso.Color = coatCol
+		torso.Material = Enum.Material.SmoothPlastic
+		torso.Anchored = true
+		torso.CanCollide = false
+		torso.CanQuery = false
+		torso.CanTouch = false
+		torso.CastShadow = false
+		local torsoMesh = Instance.new("SpecialMesh")
+		torsoMesh.MeshType = Enum.MeshType.Sphere
+		torsoMesh.Parent = torso
+		torso.Parent = catModel
+		catModel.PrimaryPart = torso
+
+		-- Fluffy chest bib & rear haunches
+		addWeldedDecorPart(catModel, torso, "CatChestBib", Vector3.new(0.68 * s, 0.66 * s, 0.62 * s), CFrame.new(0, -0.06 * s, -0.52 * s), bibCol, Enum.Material.SmoothPlastic, nil, 0, true)
+		for _, sx in ipairs({ -1, 1 }) do
+			addWeldedDecorPart(catModel, torso, "CatHaunch", Vector3.new(0.42 * s, 0.56 * s, 0.58 * s), CFrame.new(sx * 0.27 * s, -0.08 * s, 0.36 * s), coatCol, Enum.Material.SmoothPlastic, nil, 0, true)
+		end
+
+		-- Tabby stripes / Calico sculpted fur patches
+		addWeldedDecorPart(catModel, torso, "CatFurMarking1", Vector3.new(0.82 * s, 0.32 * s, 0.24 * s), CFrame.new(0.05 * s, 0.26 * s, -0.22 * s), markColA, Enum.Material.SmoothPlastic, nil, 0, true)
+		addWeldedDecorPart(catModel, torso, "CatFurMarking2", Vector3.new(0.84 * s, 0.34 * s, 0.26 * s), CFrame.new(-0.05 * s, 0.27 * s, 0.08 * s), markColB, Enum.Material.SmoothPlastic, nil, 0, true)
+		addWeldedDecorPart(catModel, torso, "CatFurMarking3", Vector3.new(0.76 * s, 0.30 * s, 0.24 * s), CFrame.new(0.04 * s, 0.24 * s, 0.36 * s), markColA, Enum.Material.SmoothPlastic, nil, 0, true)
+
+		-- Rounded head + calico head spot
+		local headOffset = CFrame.new(0, 0.48 * s, -0.74 * s)
+		addWeldedDecorPart(catModel, torso, "CatHead", Vector3.new(0.86 * s, 0.78 * s, 0.80 * s), headOffset, coatCol, Enum.Material.SmoothPlastic, nil, 0, true)
+		if bIdx == 3 then
+			addWeldedDecorPart(catModel, torso, "CatCalicoHeadPatch", Vector3.new(0.42 * s, 0.30 * s, 0.40 * s), headOffset * CFrame.new(0.18 * s, 0.24 * s, -0.04 * s), markColA, Enum.Material.SmoothPlastic, nil, 0, true)
+		elseif bIdx == 1 or bIdx == 4 then
+			addWeldedDecorPart(catModel, torso, "CatForeheadTabbyM", Vector3.new(0.28 * s, 0.22 * s, 0.16 * s), headOffset * CFrame.new(0, 0.22 * s, -0.34 * s), markColA, Enum.Material.SmoothPlastic, nil, 0, true)
+		end
+
+		-- 2 triangular outer ears + soft pink inner ears
+		local pinkInner = Color3.fromRGB(246, 162, 178)
+		for _, sx in ipairs({ -1, 1 }) do
+			local earCF = headOffset * CFrame.new(sx * 0.28 * s, 0.44 * s, -0.04 * s) * CFrame.Angles(math.rad(-8), 0, math.rad(-sx * 16))
+			addWeldedDecorPart(
+				catModel,
+				torso,
+				if sx < 0 then "CatEarOuterL" else "CatEarOuterR",
+				Vector3.new(0.26 * s, 0.34 * s, 0.18 * s),
+				earCF,
+				if bIdx == 3 and sx > 0 then markColB else coatCol,
+				Enum.Material.SmoothPlastic,
+				Enum.PartType.Wedge
+			)
+			addWeldedDecorPart(
+				catModel,
+				torso,
+				if sx < 0 then "CatEarInnerL" else "CatEarInnerR",
+				Vector3.new(0.15 * s, 0.22 * s, 0.08 * s),
+				earCF * CFrame.new(0, -0.02 * s, -0.06 * s),
+				pinkInner,
+				Enum.Material.SmoothPlastic,
+				Enum.PartType.Wedge
+			)
+		end
+
+		-- Twin muzzle pads, pink nose & 4 whiskers
+		for _, sx in ipairs({ -1, 1 }) do
+			addWeldedDecorPart(catModel, torso, "CatMuzzlePad", Vector3.new(0.24 * s, 0.20 * s, 0.22 * s), headOffset * CFrame.new(sx * 0.10 * s, -0.10 * s, -0.36 * s), bibCol, Enum.Material.SmoothPlastic, nil, 0, true)
+			for wRow = 1, 2 do
+				local wPitch = if wRow == 1 then math.rad(7) else math.rad(-8)
+				addWeldedDecorPart(
+					catModel,
+					torso,
+					string.format("CatWhisker_%d_%d", sx, wRow),
+					Vector3.new(0.42 * s, 0.025 * s, 0.025 * s),
+					headOffset * CFrame.new(sx * 0.36 * s, (-0.08 - (wRow - 1) * 0.06) * s, -0.35 * s) * CFrame.Angles(0, math.rad(-sx * 12), wPitch * sx),
+					Color3.fromRGB(246, 248, 252),
+					Enum.Material.SmoothPlastic
+				)
+			end
+		end
+		addWeldedDecorPart(catModel, torso, "CatPinkNose", Vector3.new(0.13 * s, 0.10 * s, 0.10 * s), headOffset * CFrame.new(0, -0.03 * s, -0.44 * s), Color3.fromRGB(244, 134, 154), Enum.Material.SmoothPlastic, nil, 0, true)
+
+		-- Glossy eyes with vertical slit pupils & catchlights
+		for _, sx in ipairs({ -1, 1 }) do
+			local eyeRel = headOffset * CFrame.new(sx * 0.20 * s, 0.08 * s, -0.36 * s)
+			addWeldedDecorPart(catModel, torso, "CatEyeIris", Vector3.new(0.20 * s, 0.21 * s, 0.10 * s), eyeRel, eyeCol, Enum.Material.SmoothPlastic, nil, 0, true)
+			addWeldedDecorPart(catModel, torso, "CatVerticalPupil", Vector3.new(0.065 * s, 0.17 * s, 0.08 * s), eyeRel * CFrame.new(0, 0, -0.025 * s), Color3.fromRGB(16, 18, 24), Enum.Material.SmoothPlastic, nil, 0, true)
+			addWeldedDecorPart(catModel, torso, "CatEyeShine", Vector3.new(0.055 * s, 0.055 * s, 0.06 * s), eyeRel * CFrame.new(sx * 0.04 * s, 0.05 * s, -0.04 * s), Color3.fromRGB(255, 255, 255), Enum.Material.Neon, nil, 0, true)
+		end
+
+		-- Red/Blue Collar + Tiny 3D Gold Bell
+		local collarRel = CFrame.new(0, 0.20 * s, -0.58 * s) * CFrame.Angles(math.rad(28), 0, math.rad(90))
+		addWeldedDecorPart(catModel, torso, "CatCollarBand", Vector3.new(0.14 * s, 0.62 * s, 0.62 * s), collarRel, collarCol, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder)
+		local bell = addWeldedDecorPart(catModel, torso, "CatGoldBell", Vector3.new(0.19 * s, 0.19 * s, 0.19 * s), CFrame.new(0, 0.02 * s, -0.78 * s), Color3.fromRGB(252, 206, 56), Enum.Material.Metal, Enum.PartType.Ball)
+		bell.Reflectance = 0.35
+
+		-- 4 sculpted legs + 4 rounded paws
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, isFront in ipairs({ true, false }) do
+				local lz = if isFront then (-0.44 * s) else (0.42 * s)
+				addWeldedDecorPart(catModel, torso, "CatLeg", Vector3.new(0.22 * s, 0.50 * s, 0.22 * s), CFrame.new(sx * 0.25 * s, -0.38 * s, lz), coatCol, Enum.Material.SmoothPlastic, nil, 0, true)
+				addWeldedDecorPart(catModel, torso, "CatPaw", Vector3.new(0.25 * s, 0.16 * s, 0.30 * s), CFrame.new(sx * 0.25 * s, -0.60 * s, lz - 0.05 * s), pawCol, Enum.Material.SmoothPlastic, nil, 0, true)
+			end
+		end
+
+		-- Animated swaying curved 3-segment tail driven by a classic Weld pivot at tail base
+		local tailBasePart = Instance.new("Part")
+		tailBasePart.Name = "CatTailSeg1"
+		tailBasePart.Size = Vector3.new(0.17 * s, 0.48 * s, 0.17 * s)
+		tailBasePart.Color = if bIdx == 3 then markColB else coatCol
+		tailBasePart.Material = Enum.Material.SmoothPlastic
+		tailBasePart.Anchored = false
+		tailBasePart.CanCollide = false
+		tailBasePart.CanQuery = false
+		tailBasePart.CanTouch = false
+		tailBasePart.Massless = true
+		tailBasePart.CastShadow = false
+		local tbMesh = Instance.new("SpecialMesh")
+		tbMesh.MeshType = Enum.MeshType.Sphere
+		tbMesh.Parent = tailBasePart
+		local tailRestC0 = CFrame.new(0, 0.18 * s, 0.72 * s) * CFrame.Angles(math.rad(-42), 0, 0)
+		tailBasePart.CFrame = torso.CFrame * tailRestC0
+		tailBasePart.Parent = catModel
+
+		local tailWeld = Instance.new("Weld")
+		tailWeld.Name = "CatTailPivotWeld"
+		tailWeld.Part0 = torso
+		tailWeld.Part1 = tailBasePart
+		tailWeld.C0 = tailRestC0
+		tailWeld.Parent = tailBasePart
+
+		addWeldedDecorPart(
+			catModel,
+			tailBasePart,
+			"CatTailSeg2",
+			Vector3.new(0.15 * s, 0.46 * s, 0.15 * s),
+			CFrame.new(0, 0.36 * s, 0.08 * s) * CFrame.Angles(math.rad(28), 0, 0),
+			if bIdx == 3 then markColB else coatCol,
+			Enum.Material.SmoothPlastic,
+			nil,
+			0,
+			true
+		)
+		addWeldedDecorPart(
+			catModel,
+			tailBasePart,
+			"CatTailTip",
+			Vector3.new(0.16 * s, 0.34 * s, 0.16 * s),
+			CFrame.new(0, 0.68 * s, 0.26 * s) * CFrame.Angles(math.rad(52), 0, 0),
+			if bIdx == 2 then bibCol else markColA,
+			Enum.Material.SmoothPlastic,
+			nil,
+			0,
+			true
+		)
+
+		catModel.Parent = parent
+		return catModel, torso, tailWeld, tailRestC0
+	end
+
+	-- Builds a safe, non-colliding elevated cat perch (strictly zero banned part names!)
+	local function buildSafeCatPerchAtGround(
+		parent: Instance,
+		groundPos: Vector3,
+		variantIndex: number
+	): (Model, CFrame)
+		local v = ((math.max(1, variantIndex) - 1) % 4) + 1
+		local perchModel = Instance.new("Model")
+		perchModel.Name = "CatRescuePerch_" .. tostring(variantIndex)
+		local yaw = (variantIndex * 1.15) % (math.pi * 2)
+		local baseCF = CFrame.new(groundPos.X, groundPos.Y, groundPos.Z) * CFrame.Angles(0, yaw, 0)
+
+		if v == 1 then
+			-- Park Maple Limb Perch ("CatParkMapleProp" + "CatClimbBranchProp")
+			local treeTmpl = getWODMeshTemplate("Prop_UrbanTree") or getWODMeshTemplate("Prop_PineTree")
+			if treeTmpl then
+				local cloned = treeTmpl:Clone()
+				cloned.Name = "CatParkMapleProp"
+				cloned.Size = Vector3.new(8.2, 13.5, 8.2)
+				preserveMeshBakedTexture(cloned, Color3.fromRGB(224, 236, 220))
+				cloned.CFrame = baseCF * CFrame.new(-2.4, 6.6, 0)
+				cloned.Anchored = true
+				cloned.CanCollide = false
+				cloned.CanQuery = false
+				cloned.CanTouch = false
+				cloned.CastShadow = false
+				cloned.Parent = perchModel
+			else
+				addAnchoredScenePart(perchModel, "CatClimbTrunkProp", Vector3.new(1.5, 9.5, 1.5), baseCF * CFrame.new(-2.4, 4.75, 0), Color3.fromRGB(98, 68, 46), Enum.Material.Wood)
+				addAnchoredScenePart(perchModel, "CatLeafCanopyProp", Vector3.new(6.8, 5.2, 6.8), baseCF * CFrame.new(-2.4, 9.8, 0), Color3.fromRGB(62, 128, 68), Enum.Material.Grass, Enum.PartType.Ball)
+			end
+			local branch = addAnchoredScenePart(
+				perchModel,
+				"CatClimbBranchProp",
+				Vector3.new(4.8, 0.56, 1.15),
+				baseCF * CFrame.new(0.1, 5.25, 0) * CFrame.Angles(0, 0, math.rad(5)),
+				Color3.fromRGB(108, 74, 48),
+				Enum.Material.Wood
+			)
+			perchModel.PrimaryPart = branch
+			perchModel.Parent = parent
+			return perchModel, baseCF * CFrame.new(0.95, 5.55, 0)
+		elseif v == 2 then
+			-- Bus-Stop Canopy Roof ("CatBusShelterProp" + "CatBusCanopyRoof")
+			local busTmpl = getWODMeshTemplate("Prop_BusShelter")
+			if busTmpl then
+				local cloned = busTmpl:Clone()
+				cloned.Name = "CatBusShelterProp"
+				cloned.Size = Vector3.new(8.6, 6.0, 4.6)
+				preserveMeshBakedTexture(cloned, Color3.fromRGB(228, 236, 246))
+				cloned.CFrame = baseCF * CFrame.new(0, 3.0, 0)
+				cloned.Anchored = true
+				cloned.CanCollide = false
+				cloned.CanQuery = false
+				cloned.CanTouch = false
+				cloned.Parent = perchModel
+			else
+				addAnchoredScenePart(perchModel, "CatBusGlassBack", Vector3.new(7.8, 5.4, 0.25), baseCF * CFrame.new(0, 2.7, 1.8), Color3.fromRGB(145, 206, 238), Enum.Material.Glass, nil, 0.35)
+			end
+			local roof = addAnchoredScenePart(
+				perchModel,
+				"CatBusCanopyRoof",
+				Vector3.new(8.8, 0.36, 4.8),
+				baseCF * CFrame.new(0, 5.95, 0),
+				Color3.fromRGB(46, 62, 82),
+				Enum.Material.Metal
+			)
+			perchModel.PrimaryPart = roof
+			perchModel.Parent = parent
+			return perchModel, baseCF * CFrame.new(0, 6.14, -0.55)
+		elseif v == 3 then
+			-- Delivery Van Roof ("CatDeliveryVanProp")
+			local vanMdl, _, _, _ = buildParkedCivicVehicle(
+				perchModel,
+				"CatDeliveryVanProp",
+				{ "CarBody_Van", "CarBody_SUV" },
+				Vector3.new(6.2, 5.8, 12.2),
+				1.18,
+				groundPos,
+				yaw,
+				Color3.fromRGB(234, 240, 248),
+				"NONE"
+			)
+			if vanMdl.PrimaryPart then
+				perchModel.PrimaryPart = vanMdl.PrimaryPart
+			end
+			perchModel.Parent = parent
+			return perchModel, baseCF * CFrame.new(0, 6.02, -0.8)
+		else
+			-- Striped Brownstone Porch Awning ("CatRescueAwning")
+			addAnchoredScenePart(perchModel, "CatAwningSupportL", Vector3.new(0.24, 5.4, 0.24), baseCF * CFrame.new(-2.4, 2.7, 1.4), Color3.fromRGB(44, 50, 60), Enum.Material.Metal)
+			addAnchoredScenePart(perchModel, "CatAwningSupportR", Vector3.new(0.24, 5.4, 0.24), baseCF * CFrame.new(2.4, 2.7, 1.4), Color3.fromRGB(44, 50, 60), Enum.Material.Metal)
+			local awning = addAnchoredScenePart(
+				perchModel,
+				"CatRescueAwning",
+				Vector3.new(5.6, 0.34, 3.8),
+				baseCF * CFrame.new(0, 5.45, 0),
+				Color3.fromRGB(186, 48, 62),
+				Enum.Material.Fabric
+			)
+			for stripe = -2, 2, 2 do
+				addAnchoredScenePart(
+					perchModel,
+					"CatRescueAwningStripe",
+					Vector3.new(0.88, 0.36, 3.82),
+					baseCF * CFrame.new(stripe * 1.05, 5.46, 0),
+					Color3.fromRGB(246, 242, 234),
+					Enum.Material.Fabric
+				)
+			end
+			perchModel.PrimaryPart = awning
+			perchModel.Parent = parent
+			return perchModel, baseCF * CFrame.new(0, 5.64, -0.35)
+		end
+	end
+
+	-- Sculpted 3D Four-Wheel Baby Stroller + Swaddled Crying/Waving Baby
+	local function buildSculpted3DBabyStrollerModel(
+		parent: Instance,
+		groundPos: Vector3,
+		yawRad: number,
+		seedIdx: number
+	): (Model, BasePart, BasePart?, BasePart?)
+		local strollerModel = Instance.new("Model")
+		strollerModel.Name = "BabyInStrollerScene_" .. tostring(seedIdx)
+
+		local pastelBlankets = {
+			Color3.fromRGB(132, 214, 255), -- Cozy sky blue
+			Color3.fromRGB(255, 168, 202), -- Soft pastel rose
+			Color3.fromRGB(148, 240, 198), -- Mint cream
+			Color3.fromRGB(255, 224, 138), -- Buttercup pastel
+		}
+		local canopyTones = {
+			Color3.fromRGB(58, 118, 188),
+			Color3.fromRGB(188, 76, 122),
+			Color3.fromRGB(56, 146, 122),
+			Color3.fromRGB(112, 92, 184),
+		}
+		local babySkins = {
+			Color3.fromRGB(248, 208, 180),
+			Color3.fromRGB(218, 164, 124),
+			Color3.fromRGB(154, 104, 72),
+			Color3.fromRGB(238, 192, 158),
+		}
+		local pIdx = ((math.max(1, seedIdx) - 1) % #pastelBlankets) + 1
+		local blanketCol = pastelBlankets[pIdx]
+		local canopyCol = canopyTones[pIdx]
+		local skinCol = babySkins[pIdx]
+		local frameCol = Color3.fromRGB(52, 60, 72)
+
+		local baseCF = CFrame.new(groundPos.X, groundPos.Y + 1.45, groundPos.Z) * CFrame.Angles(0, yawRad, 0)
+		local basketRoot = Instance.new("Part")
+		basketRoot.Name = "BabyStrollerCarrier"
+		basketRoot.Size = Vector3.new(1.75, 0.92, 2.35)
+		basketRoot.CFrame = baseCF
+		basketRoot.Color = canopyCol:Lerp(Color3.fromRGB(240, 244, 250), 0.25)
+		basketRoot.Material = Enum.Material.Fabric
+		basketRoot.Anchored = true
+		basketRoot.CanCollide = false
+		basketRoot.CanQuery = false
+		basketRoot.CanTouch = false
+		basketRoot.CastShadow = false
+		basketRoot.Parent = strollerModel
+		strollerModel.PrimaryPart = basketRoot
+
+		-- Tubular metallic stroller frame rails & foam handlebar
+		for _, sx in ipairs({ -1, 1 }) do
+			addWeldedDecorPart(
+				strollerModel,
+				basketRoot,
+				if sx < 0 then "BabyStrollerFrameL" else "BabyStrollerFrameR",
+				Vector3.new(0.13, 2.45, 0.13),
+				CFrame.new(sx * 0.92, 0.18, 0.72) * CFrame.Angles(math.rad(34), 0, 0),
+				frameCol,
+				Enum.Material.Metal
+			)
+			addWeldedDecorPart(
+				strollerModel,
+				basketRoot,
+				"BabyStrollerFrontStrut",
+				Vector3.new(0.12, 1.55, 0.12),
+				CFrame.new(sx * 0.88, -0.45, -0.58) * CFrame.Angles(math.rad(-26), 0, 0),
+				frameCol,
+				Enum.Material.Metal
+			)
+		end
+		addWeldedDecorPart(
+			strollerModel,
+			basketRoot,
+			"BabyStrollerHandlebar",
+			Vector3.new(1.96, 0.18, 0.18),
+			CFrame.new(0, 1.18, 1.44) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(34, 38, 46),
+			Enum.Material.SmoothPlastic,
+			Enum.PartType.Cylinder
+		)
+
+		-- 4 spoked stroller wheels
+		for _, sx in ipairs({ -1, 1 }) do
+			for _, sz in ipairs({ -0.88, 0.88 }) do
+				local wCF = CFrame.new(sx * 0.96, -0.96, sz)
+				addWeldedDecorPart(
+					strollerModel,
+					basketRoot,
+					"BabyStrollerWheelTire",
+					Vector3.new(0.20, 0.92, 0.92),
+					wCF * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(32, 36, 42),
+					Enum.Material.SmoothPlastic,
+					Enum.PartType.Cylinder
+				)
+				addWeldedDecorPart(
+					strollerModel,
+					basketRoot,
+					"BabyStrollerWheelHub",
+					Vector3.new(0.23, 0.42, 0.42),
+					wCF * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(222, 228, 238),
+					Enum.Material.Metal,
+					Enum.PartType.Cylinder
+				)
+				for spk = 1, 2 do
+					addWeldedDecorPart(
+						strollerModel,
+						basketRoot,
+						"BabyStrollerWheelSpoke",
+						Vector3.new(0.22, 0.74, 0.08),
+						wCF * CFrame.Angles(math.rad((spk - 1) * 90), 0, 0),
+						Color3.fromRGB(205, 214, 226),
+						Enum.Material.Metal
+					)
+				end
+			end
+		end
+
+		-- Pleated arched canopy hood + cozy pastel swaddle blanket
+		addWeldedDecorPart(
+			strollerModel,
+			basketRoot,
+			"BabyStrollerCanopyHood",
+			Vector3.new(1.82, 1.05, 1.08),
+			CFrame.new(0, 0.72, -0.68) * CFrame.Angles(math.rad(-14), 0, 0),
+			canopyCol,
+			Enum.Material.Fabric,
+			nil,
+			0,
+			true
+		)
+		addWeldedDecorPart(
+			strollerModel,
+			basketRoot,
+			"BabyStrollerCanopyTrim",
+			Vector3.new(1.86, 0.16, 1.12),
+			CFrame.new(0, 0.42, -0.64),
+			blanketCol,
+			Enum.Material.SmoothPlastic
+		)
+		addWeldedDecorPart(
+			strollerModel,
+			basketRoot,
+			"BabyCozyBlanket",
+			Vector3.new(1.48, 0.44, 1.46),
+			CFrame.new(0, 0.44, 0.24),
+			blanketCol,
+			Enum.Material.Fabric,
+			nil,
+			0,
+			true
+		)
+
+		-- 3D Swaddled Baby (head, cute eyes, rosy cheeks, knitted beanie + pom-pom, pacifier & waving little hands!)
+		local babyHeadCF = CFrame.new(0, 0.78, -0.36) * CFrame.Angles(math.rad(-18), 0, 0)
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyHead", Vector3.new(0.76, 0.74, 0.76), babyHeadCF, skinCol, Enum.Material.SmoothPlastic, nil, 0, true)
+
+		-- Knitted pastel beanie cap + cuff + fluffy pom-pom
+		local beanieCol = blanketCol:Lerp(Color3.fromRGB(255, 255, 255), 0.18)
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyKnittedBeanie", Vector3.new(0.80, 0.44, 0.80), babyHeadCF * CFrame.new(0, 0.22, 0.04), beanieCol, Enum.Material.Fabric, nil, 0, true)
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyBeanieCuff", Vector3.new(0.82, 0.16, 0.78), babyHeadCF * CFrame.new(0, 0.10, 0.02), Color3.fromRGB(250, 248, 244), Enum.Material.Fabric, nil, 0, true)
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyBeaniePom", Vector3.new(0.24, 0.24, 0.24), babyHeadCF * CFrame.new(0, 0.46, 0.08), Color3.fromRGB(252, 250, 246), Enum.Material.Fabric, Enum.PartType.Ball)
+
+		-- Cute glossy eyes, rosy cheeks & pacifier
+		for _, sx in ipairs({ -1, 1 }) do
+			addWeldedDecorPart(strollerModel, basketRoot, "BabyEye", Vector3.new(0.11, 0.12, 0.07), babyHeadCF * CFrame.new(sx * 0.15, -0.01, -0.35), Color3.fromRGB(26, 28, 36), Enum.Material.SmoothPlastic, nil, 0, true)
+			addWeldedDecorPart(strollerModel, basketRoot, "BabyEyeShine", Vector3.new(0.04, 0.04, 0.05), babyHeadCF * CFrame.new(sx * 0.17, 0.02, -0.38), Color3.fromRGB(255, 255, 255), Enum.Material.Neon, nil, 0, true)
+			addWeldedDecorPart(strollerModel, basketRoot, "BabyRosyCheek", Vector3.new(0.14, 0.09, 0.06), babyHeadCF * CFrame.new(sx * 0.23, -0.10, -0.33), Color3.fromRGB(252, 138, 158), Enum.Material.SmoothPlastic, nil, 0.12, true)
+		end
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyPacifierShield", Vector3.new(0.22, 0.15, 0.08), babyHeadCF * CFrame.new(0, -0.15, -0.37), Color3.fromRGB(108, 226, 255), Enum.Material.SmoothPlastic, nil, 0, true)
+		addWeldedDecorPart(strollerModel, basketRoot, "BabyPacifierKnob", Vector3.new(0.10, 0.10, 0.10), babyHeadCF * CFrame.new(0, -0.15, -0.43), Color3.fromRGB(255, 232, 118), Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+
+		-- Waving little baby hands (animated in Heartbeat!)
+		local handL = addAnchoredScenePart(
+			strollerModel,
+			"BabyWavingHandL",
+			Vector3.new(0.22, 0.24, 0.22),
+			baseCF * CFrame.new(-0.38, 0.72, -0.02),
+			skinCol,
+			Enum.Material.SmoothPlastic,
+			Enum.PartType.Ball
+		)
+		local handR = addAnchoredScenePart(
+			strollerModel,
+			"BabyWavingHandR",
+			Vector3.new(0.22, 0.24, 0.22),
+			baseCF * CFrame.new(0.38, 0.72, -0.02),
+			skinCol,
+			Enum.Material.SmoothPlastic,
+			Enum.PartType.Ball
+		)
+
+		strollerModel.Parent = parent
+		return strollerModel, basketRoot, handL, handR
+	end
+
+	-- Equips a Firefighter NPC with sculpted 3D turnout helmet, reflective vest stripes, SCBA tank & brass firehose nozzle!
+	local function outfitResponderAsFirefighter(rig: any, fireTargetPos: Vector3): BasePart?
+		if not rig or not rig.Model or not rig.Root then
+			return nil
+		end
+		local mdl = rig.Model :: Model
+		local root = rig.Root :: BasePart
+		local head = rig.Head :: BasePart?
+		if head then
+			addWeldedDecorPart(mdl, head, "FireTurnoutHelmetDome", Vector3.new(1.42, 0.74, 1.48), CFrame.new(0, 0.36, 0.04), Color3.fromRGB(212, 38, 42), Enum.Material.SmoothPlastic, nil, 0, true)
+			addWeldedDecorPart(mdl, head, "FireTurnoutHelmetBrim", Vector3.new(1.56, 0.14, 1.78), CFrame.new(0, 0.14, 0.14) * CFrame.Angles(math.rad(6), 0, 0), Color3.fromRGB(36, 38, 44), Enum.Material.SmoothPlastic, nil, 0, true)
+			addWeldedDecorPart(mdl, head, "FireTurnoutHelmetYellowBand", Vector3.new(1.46, 0.16, 1.50), CFrame.new(0, 0.24, 0.04), Color3.fromRGB(248, 214, 48), Enum.Material.Neon, nil, 0, true)
+			addWeldedDecorPart(mdl, head, "FireTurnoutShieldBadge", Vector3.new(0.34, 0.38, 0.10), CFrame.new(0, 0.38, -0.72), Color3.fromRGB(248, 204, 58), Enum.Material.Metal)
+			addWeldedDecorPart(mdl, head, "FireTurnoutVisor", Vector3.new(1.12, 0.34, 0.24), CFrame.new(0, 0.02, -0.60), Color3.fromRGB(162, 232, 255), Enum.Material.Glass, nil, 0.35)
+		end
+		-- High-vis lime-yellow reflective turnout stripes + SCBA tank
+		addWeldedDecorPart(mdl, root, "FireTurnoutReflectiveUpper", Vector3.new(1.74, 0.22, 1.04), CFrame.new(0, 0.22, 0), Color3.fromRGB(238, 244, 68), Enum.Material.Neon)
+		addWeldedDecorPart(mdl, root, "FireTurnoutReflectiveLower", Vector3.new(1.72, 0.20, 1.02), CFrame.new(0, -0.34, 0), Color3.fromRGB(238, 244, 68), Enum.Material.Neon)
+		addWeldedDecorPart(mdl, root, "FireSCBAAirTank", Vector3.new(1.26, 0.56, 0.56), CFrame.new(0, 0.08, 0.76) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(214, 48, 44), Enum.Material.Metal, Enum.PartType.Cylinder)
+
+		-- Aiming 3D brass firehose nozzle + yellow supply hose segment
+		local lookDir = Vector3.new(fireTargetPos.X - root.Position.X, 0, fireTargetPos.Z - root.Position.Z)
+		if lookDir.Magnitude > 0.2 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + lookDir.Unit)
+		end
+		addWeldedDecorPart(mdl, root, "FireSupplyHoseSegment", Vector3.new(2.2, 0.32, 0.32), CFrame.new(0.62, -0.18, -0.65) * CFrame.Angles(0, math.rad(90), 0), Color3.fromRGB(232, 188, 48), Enum.Material.Fabric, Enum.PartType.Cylinder)
+		local brassNozzle = addWeldedDecorPart(
+			mdl,
+			root,
+			"FirefighterBrassNozzle",
+			Vector3.new(1.05, 0.42, 0.42),
+			CFrame.new(0.58, -0.12, -1.85) * CFrame.Angles(0, math.rad(90), 0),
+			Color3.fromRGB(236, 188, 62),
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder
+		)
+		brassNozzle.Reflectance = 0.28
+		return brassNozzle
+	end
+
+	-- Equips a Police Officer NPC with a 3D Service Blaster aimed toward the perimeter!
+	local function outfitResponderAsPoliceWithBlaster(rig: any, aimToward: Vector3): BasePart?
+		if not rig or not rig.Model or not rig.Root then
+			return nil
+		end
+		local mdl = rig.Model :: Model
+		local root = rig.Root :: BasePart
+		local lookDir = Vector3.new(aimToward.X - root.Position.X, 0, aimToward.Z - root.Position.Z)
+		if lookDir.Magnitude > 0.2 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + lookDir.Unit)
+		end
+		if rig.RightArmWeld and rig.RightShoulderC0 then
+			local armLen = tonumber(rig.ArmLength) or 1.8
+			rig.RightArmWeld.C0 = rig.RightShoulderC0 * CFrame.Angles(math.rad(86), 0, 0) * CFrame.new(0, -armLen * 0.5, 0)
+		end
+
+		local gunTmpl = getWODMeshTemplate("Weapon_PulseRifle") or getWODMeshTemplate("Weapon_StarterBlaster")
+		if gunTmpl then
+			local gun = gunTmpl:Clone()
+			gun.Name = "PoliceServiceBlasterMesh"
+			gun.Size = Vector3.new(0.42, 0.72, 2.05)
+			preserveMeshBakedTexture(gun, Color3.fromRGB(210, 232, 250))
+			gun.CFrame = root.CFrame * CFrame.new(1.08, 0.36, -1.65)
+			gun.Anchored = false
+			gun.CanCollide = false
+			gun.CanQuery = false
+			gun.CanTouch = false
+			gun.Massless = true
+			gun.CastShadow = false
+			gun.Parent = mdl
+			local wc = Instance.new("WeldConstraint")
+			wc.Part0 = root
+			wc.Part1 = gun
+			wc.Parent = gun
+		else
+			addWeldedDecorPart(mdl, root, "PoliceServiceBlasterBody", Vector3.new(0.32, 0.54, 1.75), CFrame.new(1.08, 0.36, -1.55), Color3.fromRGB(36, 48, 66), Enum.Material.Metal)
+		end
+		local muzzle = addWeldedDecorPart(
+			mdl,
+			root,
+			"PoliceBlasterMuzzleTip",
+			Vector3.new(0.20, 0.20, 0.26),
+			CFrame.new(1.08, 0.42, -2.55),
+			Color3.fromRGB(78, 238, 255),
+			Enum.Material.Neon
+		)
+		return muzzle
+	end
+
+	-- Builds one Roaring 3D Fire Cluster with multi-layered sculpted flame cones, charred wreckage,
+	-- Fire + Smoke emitters, flickering PointLight, overhead Fire Health Bar & shootable Cryo-Foam Canister!
+	local function buildRoaring3DFireCluster(
+		parent: Instance,
+		groundPos: Vector3,
+		clusterIdx: number,
+		fireMaxHP: number,
+		onExtinguished: (triggerPlr: Player?, viaCryo: boolean) -> ()
+	): ActiveFireClusterNode
+		local fireModel = Instance.new("Model")
+		fireModel.Name = "RoaringFireCluster_" .. tostring(clusterIdx)
+
+		local baseCF = CFrame.new(groundPos.X, groundPos.Y, groundPos.Z)
+		local hitRoot = Instance.new("Part")
+		hitRoot.Name = "FireClusterHitRoot"
+		hitRoot.Size = Vector3.new(5.6, 5.4, 5.6)
+		hitRoot.CFrame = baseCF * CFrame.new(0, 2.7, 0)
+		hitRoot.Transparency = 1
+		hitRoot.Anchored = true
+		hitRoot.CanCollide = false
+		hitRoot.CanQuery = true
+		hitRoot.CanTouch = true
+		applyAlienTargetCollisionGroup(hitRoot)
+		hitRoot.Parent = fireModel
+		fireModel.PrimaryPart = hitRoot
+
+		-- Glowing rescue/extinguish ring
+		addAnchoredScenePart(
+			fireModel,
+			"FireDangerRing",
+			Vector3.new(0.10, 9.6, 9.6),
+			baseCF * CFrame.new(0, 0.08, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(255, 138, 36),
+			Enum.Material.Neon,
+			Enum.PartType.Cylinder,
+			0.38
+		)
+
+		-- Charred timber beams & glowing ember bed
+		addAnchoredScenePart(fireModel, "CharredTimberBeamA", Vector3.new(4.2, 0.46, 0.62), baseCF * CFrame.new(0, 0.28, 0) * CFrame.Angles(0, math.rad(28), math.rad(7)), Color3.fromRGB(36, 30, 28), Enum.Material.Slate)
+		addAnchoredScenePart(fireModel, "CharredTimberBeamB", Vector3.new(3.8, 0.44, 0.58), baseCF * CFrame.new(0.15, 0.32, -0.1) * CFrame.Angles(0, math.rad(-54), math.rad(-6)), Color3.fromRGB(40, 32, 30), Enum.Material.Slate)
+		local emberBed = addAnchoredScenePart(
+			fireModel,
+			"GlowingEmberBed",
+			Vector3.new(3.8, 0.36, 3.8),
+			baseCF * CFrame.new(0, 0.20, 0),
+			Color3.fromRGB(255, 92, 24),
+			Enum.Material.Neon,
+			nil,
+			0.14,
+			true
+		)
+
+		local fireEmitter = Instance.new("Fire")
+		fireEmitter.Heat = 11
+		fireEmitter.Size = 7
+		fireEmitter.Color = Color3.fromRGB(255, 122, 32)
+		fireEmitter.SecondaryColor = Color3.fromRGB(255, 48, 22)
+		fireEmitter.Parent = emberBed
+
+		local smokeEmitter = Instance.new("Smoke")
+		smokeEmitter.Color = Color3.fromRGB(68, 72, 78)
+		smokeEmitter.Opacity = 0.28
+		smokeEmitter.RiseVelocity = 7
+		smokeEmitter.Size = 3.2
+		smokeEmitter.Parent = emberBed
+
+		local pl = Instance.new("PointLight")
+		pl.Color = Color3.fromRGB(255, 138, 42)
+		pl.Brightness = 2.6
+		pl.Range = 18
+		pl.Shadows = false
+		pl.Parent = emberBed
+
+		-- Multi-layered sculpted 3D flame cones (4 outer crimson-orange tongues + 2 mid amber + 1 bright gold inner core)
+		local flameParts: { { part: BasePart, baseSize: Vector3, baseRelCF: CFrame, phase: number } } = {}
+		for fIdx = 1, 4 do
+			local ang = ((fIdx - 1) / 4) * math.pi * 2 + clusterIdx * 0.6
+			local relCF = CFrame.new(math.cos(ang) * 0.86, 1.85, math.sin(ang) * 0.86)
+				* CFrame.Angles(math.sin(ang) * math.rad(14), ang, -math.cos(ang) * math.rad(14))
+			local sz = Vector3.new(1.38, 3.55, 1.38)
+			local outerTongue = addAnchoredScenePart(
+				fireModel,
+				"OuterFlameCone_" .. tostring(fIdx),
+				sz,
+				baseCF * relCF,
+				if fIdx % 2 == 1 then Color3.fromRGB(255, 76, 26) else Color3.fromRGB(255, 118, 28),
+				Enum.Material.Neon,
+				nil,
+				0.10,
+				true
+			)
+			table.insert(flameParts, { part = outerTongue, baseSize = sz, baseRelCF = relCF, phase = fIdx * 1.45 })
+		end
+		for mIdx = 1, 2 do
+			local ang = (mIdx - 1) * math.pi + 0.8
+			local relCF = CFrame.new(math.cos(ang) * 0.42, 2.25, math.sin(ang) * 0.42)
+			local sz = Vector3.new(1.18, 4.15, 1.18)
+			local midTongue = addAnchoredScenePart(
+				fireModel,
+				"MidFlameCone_" .. tostring(mIdx),
+				sz,
+				baseCF * relCF,
+				Color3.fromRGB(255, 168, 38),
+				Enum.Material.Neon,
+				nil,
+				0.08,
+				true
+			)
+			table.insert(flameParts, { part = midTongue, baseSize = sz, baseRelCF = relCF, phase = mIdx * 2.1 + 0.7 })
+		end
+		do
+			local coreCF = CFrame.new(0, 1.65, 0)
+			local coreSz = Vector3.new(1.42, 2.95, 1.42)
+			local goldCore = addAnchoredScenePart(
+				fireModel,
+				"InnerGoldFlameCore",
+				coreSz,
+				baseCF * coreCF,
+				Color3.fromRGB(255, 232, 92),
+				Enum.Material.Neon,
+				nil,
+				0.04,
+				true
+			)
+			table.insert(flameParts, { part = goldCore, baseSize = coreSz, baseRelCF = coreCF, phase = 0.25 })
+		end
+
+		-- Shootable Red/Cyan 3D Cryo-Foam Canister right next to the blaze!
+		local canisterPos = baseCF * CFrame.new(2.55, 1.15, -0.85)
+		local canister = Instance.new("Part")
+		canister.Name = "CryoFoamCanister"
+		canister.Shape = Enum.PartType.Cylinder
+		canister.Size = Vector3.new(2.15, 1.05, 1.05)
+		canister.CFrame = canisterPos * CFrame.Angles(0, 0, math.rad(90))
+		canister.Color = Color3.fromRGB(218, 44, 52)
+		canister.Material = Enum.Material.Metal
+		canister.Anchored = true
+		canister.CanCollide = false
+		canister.CanQuery = true
+		canister.CanTouch = true
+		applyAlienTargetCollisionGroup(canister)
+		canister.Parent = fireModel
+		addAnchoredScenePart(
+			fireModel,
+			"CryoFoamCyanBand",
+			Vector3.new(0.68, 1.10, 1.10),
+			canisterPos * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(96, 238, 255),
+			Enum.Material.Neon,
+			Enum.PartType.Cylinder
+		)
+		addAnchoredScenePart(
+			fireModel,
+			"CryoFoamValve",
+			Vector3.new(0.32, 0.42, 0.32),
+			canisterPos * CFrame.new(0, 1.22, 0),
+			Color3.fromRGB(224, 232, 240),
+			Enum.Material.Metal
+		)
+
+		local hpFill = attachStep1AlienMiniBar(fireModel, hitRoot, 3.2, Color3.fromRGB(255, 146, 38))
+		create3DObjectiveSign(fireModel, groundPos + Vector3.new(0, 6.8, 0), "PUT OUT FIRE", Color3.fromRGB(255, 152, 42), 6.2)
+
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ObjectText = "City Blaze"
+		prompt.ActionText = "SPRAY WATER HOSE"
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 18
+		prompt.RequiresLineOfSight = false
+		prompt.Parent = hitRoot
+
+		fireModel:SetAttribute("IsAlienMonster", true)
+		fireModel:SetAttribute("IsCivicFireCluster", true)
+		fireModel:SetAttribute("AlienHP", fireMaxHP)
+		fireModel:SetAttribute("AlienMaxHP", fireMaxHP)
+		fireModel:SetAttribute("Destroyed", false)
+		CollectionService:AddTag(fireModel, "AlienMonster")
+		fireModel.Parent = parent
+
+		local fNode: ActiveFireClusterNode = {
+			index = clusterIdx,
+			model = fireModel,
+			hitRoot = hitRoot,
+			canisterPart = canister,
+			worldPos = groundPos + Vector3.new(0, 1.8, 0),
+			flameParts = flameParts,
+			fireEmitter = fireEmitter,
+			smokeEmitter = smokeEmitter,
+			pointLight = pl,
+			hpFill = hpFill,
+			hp = fireMaxHP,
+			maxHP = fireMaxHP,
+			sprayProgress = 0,
+			lastJetAt = -10,
+			completed = false,
+		}
+
+		prompt.Triggered:Connect(function(triggerPlr: Player)
+			if fNode.completed or not fireModel.Parent then
+				return
+			end
+			local pPos = if triggerPlr then getPlayerLivePosition(triggerPlr) else nil
+			if pPos then
+				spawnPressurizedWaterFoamJetFX(pPos + Vector3.new(0, 1.4, 0), fNode.worldPos, 0.35)
+			end
+			onExtinguished(triggerPlr, false)
+		end)
+
+		return fNode
+	end
+
+	local function extinguishFireNodeSmoothly(fNode: ActiveFireClusterNode, viaCryo: boolean)
+		if fNode.completed then
+			return
+		end
+		fNode.completed = true
+		fNode.hp = 0
+		if fNode.model.Parent then
+			CollectionService:RemoveTag(fNode.model, "AlienMonster")
+			fNode.model:SetAttribute("AlienHP", 0)
+			fNode.model:SetAttribute("Destroyed", true)
+		end
+		if fNode.fireEmitter then
+			fNode.fireEmitter.Enabled = false
+		end
+		if fNode.smokeEmitter then
+			fNode.smokeEmitter.Enabled = false
+		end
+		if fNode.pointLight then
+			playTransientTween(fNode.pointLight, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { Brightness = 0 })
+		end
+		for _, fl in ipairs(fNode.flameParts) do
+			if fl.part.Parent then
+				playTransientTween(
+					fl.part,
+					TweenInfo.new(0.55, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
+					{
+						Size = Vector3.new(0.15, 0.15, 0.15),
+						Transparency = 1.0,
+					}
+				)
+			end
+		end
+		if fNode.canisterPart and fNode.canisterPart.Parent and viaCryo then
+			fNode.canisterPart.Transparency = 1
+		end
+		spawnSteamCloudAndCryoBurstFX(Vector3.new(fNode.worldPos.X, fNode.worldPos.Y - 1.5, fNode.worldPos.Z), viaCryo)
+		playCivicSFXAt(fNode.worldPos, "rbxassetid://9114221580", 0.34, 1.55)
+		task.delay(0.62, function()
+			if fNode.model and fNode.model.Parent then
+				fNode.model:Destroy()
+			end
+		end)
+	end
+
+	-- Builds one Damaged Police Shield / Flare Barricade with shootable Alien Jammer Node!
+	local function buildDamagedPoliceBarricadeNode(
+		parent: Instance,
+		groundPos: Vector3,
+		yawRad: number,
+		nodeIdx: number,
+		jammerMaxHP: number,
+		onRepaired: (triggerPlr: Player?) -> ()
+	): ActivePoliceBarricadeNode
+		local bModel = Instance.new("Model")
+		bModel.Name = "PoliceEvacBarricade_" .. tostring(nodeIdx)
+		local baseCF = CFrame.new(groundPos.X, groundPos.Y, groundPos.Z) * CFrame.Angles(0, yawRad, 0)
+
+		local hitRoot = Instance.new("Part")
+		hitRoot.Name = "PoliceBarricadeHitRoot"
+		hitRoot.Size = Vector3.new(6.2, 4.6, 3.4)
+		hitRoot.CFrame = baseCF * CFrame.new(0, 2.3, 0)
+		hitRoot.Transparency = 1
+		hitRoot.Anchored = true
+		hitRoot.CanCollide = false
+		hitRoot.CanQuery = true
+		hitRoot.CanTouch = true
+		applyAlienTargetCollisionGroup(hitRoot)
+		hitRoot.Parent = bModel
+		bModel.PrimaryPart = hitRoot
+
+		addAnchoredScenePart(
+			bModel,
+			"PoliceBarricadeGroundRing",
+			Vector3.new(0.10, 9.2, 9.2),
+			baseCF * CFrame.new(0, 0.08, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(72, 214, 255),
+			Enum.Material.Neon,
+			Enum.PartType.Cylinder,
+			0.38
+		)
+
+		local barTmpl = getWODMeshTemplate("Prop_EmergencyPoliceBarricade")
+		if barTmpl then
+			local cloned = barTmpl:Clone()
+			cloned.Name = "PoliceEvacBarricadeMesh"
+			cloned.Size = Vector3.new(6.4, 3.4, 2.1)
+			preserveMeshBakedTexture(cloned, Color3.fromRGB(232, 240, 250))
+			cloned.CFrame = baseCF * CFrame.new(0, 1.7, 0)
+			cloned.Anchored = true
+			cloned.CanCollide = false
+			cloned.CanQuery = false
+			cloned.CanTouch = false
+			cloned.Parent = bModel
+		else
+			addAnchoredScenePart(bModel, "PoliceSawhorseBeam", Vector3.new(6.2, 0.85, 0.42), baseCF * CFrame.new(0, 2.15, 0), Color3.fromRGB(38, 92, 196), Enum.Material.Metal)
+			for sIdx = -2, 2, 2 do
+				addAnchoredScenePart(bModel, "PoliceSawhorseStripe", Vector3.new(0.85, 0.87, 0.44), baseCF * CFrame.new(sIdx * 1.1, 2.15, 0), Color3.fromRGB(246, 248, 252), Enum.Material.SmoothPlastic)
+			end
+			for _, lx in ipairs({ -2.4, 2.4 }) do
+				addAnchoredScenePart(bModel, "PoliceSawhorseLeg", Vector3.new(0.26, 2.4, 1.4), baseCF * CFrame.new(lx, 1.2, 0), Color3.fromRGB(44, 50, 62), Enum.Material.Metal)
+			end
+		end
+
+		-- Emergency road flare cones
+		for _, fx in ipairs({ -3.3, 3.3 }) do
+			addAnchoredScenePart(bModel, "RoadblockFlareCone", Vector3.new(0.85, 1.15, 0.85), baseCF * CFrame.new(fx, 0.58, -0.9), Color3.fromRGB(246, 114, 28), Enum.Material.SmoothPlastic)
+			addAnchoredScenePart(bModel, "RoadblockFlareTip", Vector3.new(0.32, 0.32, 0.32), baseCF * CFrame.new(fx, 1.26, -0.9), Color3.fromRGB(255, 68, 52), Enum.Material.Neon, Enum.PartType.Ball)
+		end
+
+		-- Crackling Alien Jammer Orb on the barricade (shootable OR instant walk-up clear!)
+		local jammerOrb = Instance.new("Part")
+		jammerOrb.Name = "AlienBarricadeJammerOrb"
+		jammerOrb.Shape = Enum.PartType.Ball
+		jammerOrb.Size = Vector3.new(1.75, 1.75, 1.75)
+		jammerOrb.CFrame = baseCF * CFrame.new(0, 3.35, 0)
+		jammerOrb.Color = Color3.fromRGB(214, 58, 255)
+		jammerOrb.Material = Enum.Material.Neon
+		jammerOrb.Anchored = true
+		jammerOrb.CanCollide = false
+		jammerOrb.CanQuery = true
+		jammerOrb.CanTouch = true
+		applyAlienTargetCollisionGroup(jammerOrb)
+		CollectionService:AddTag(jammerOrb, "AlienWeakpoint")
+		jammerOrb:SetAttribute("IsAlienWeakpoint", true)
+		jammerOrb.Parent = bModel
+
+		-- Dormant Cyan Police Holo-Shield Wall (lights up when repaired!)
+		local holoShield = addAnchoredScenePart(
+			bModel,
+			"PoliceHoloShieldWall",
+			Vector3.new(6.6, 3.8, 0.24),
+			baseCF * CFrame.new(0, 2.2, -0.45),
+			Color3.fromRGB(68, 224, 255),
+			Enum.Material.ForceField,
+			nil,
+			0.92
+		)
+
+		local hpFill = attachStep1AlienMiniBar(bModel, jammerOrb, 1.85, Color3.fromRGB(78, 224, 255))
+		create3DObjectiveSign(bModel, groundPos + Vector3.new(0, 6.4, 0), "FIX BARRICADE", Color3.fromRGB(78, 224, 255), 6.4)
+
+		local prompt = Instance.new("ProximityPrompt")
+		prompt.ObjectText = "Police Evac Barricade"
+		prompt.ActionText = "REPAIR BARRICADE"
+		prompt.KeyboardKeyCode = Enum.KeyCode.E
+		prompt.HoldDuration = 0
+		prompt.MaxActivationDistance = 18
+		prompt.RequiresLineOfSight = false
+		prompt.Parent = hitRoot
+
+		bModel:SetAttribute("IsAlienMonster", true)
+		bModel:SetAttribute("IsCivicPoliceBarricade", true)
+		bModel:SetAttribute("AlienHP", jammerMaxHP)
+		bModel:SetAttribute("AlienMaxHP", jammerMaxHP)
+		bModel:SetAttribute("Destroyed", false)
+		CollectionService:AddTag(bModel, "AlienMonster")
+		bModel.Parent = parent
+
+		local pNode: ActivePoliceBarricadeNode = {
+			index = nodeIdx,
+			model = bModel,
+			hitRoot = hitRoot,
+			jammerOrb = jammerOrb,
+			holoShieldPart = holoShield,
+			worldPos = groundPos + Vector3.new(0, 2.0, 0),
+			hpFill = hpFill,
+			hp = jammerMaxHP,
+			maxHP = jammerMaxHP,
+			dwellSec = 0,
+			repaired = false,
+		}
+
+		prompt.Triggered:Connect(function(triggerPlr: Player)
+			if pNode.repaired or not bModel.Parent then
+				return
+			end
+			onRepaired(triggerPlr)
+		end)
+
+		return pNode
+	end
+
+	local function markPoliceBarricadeRepairedVisuals(pNode: ActivePoliceBarricadeNode)
+		if pNode.repaired then
+			return
+		end
+		pNode.repaired = true
+		pNode.hp = 0
+		if pNode.model.Parent then
+			CollectionService:RemoveTag(pNode.model, "AlienMonster")
+			pNode.model:SetAttribute("AlienHP", 0)
+			pNode.model:SetAttribute("Destroyed", true)
+		end
+		if pNode.jammerOrb and pNode.jammerOrb.Parent then
+			CollectionService:RemoveTag(pNode.jammerOrb, "AlienWeakpoint")
+			pNode.jammerOrb:Destroy()
+		end
+		for _, desc in ipairs(pNode.model:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") or (desc:IsA("BillboardGui") and desc.Name == "Step1AlienMiniHPBar") then
+				desc:Destroy()
+			elseif desc.Name == "ObjectiveSignAnchor" then
+				desc:Destroy()
+			end
+		end
+		if pNode.holoShieldPart and pNode.holoShieldPart.Parent then
+			playTransientTween(
+				pNode.holoShieldPart,
+				TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Transparency = 0.22 }
+			)
+		end
+		spawnSaucerHitSparksFX(pNode.worldPos + Vector3.new(0, 1.2, 0), Color3.fromRGB(78, 238, 255))
+		playCivicSFXAt(pNode.worldPos, "rbxassetid://9114221580", 0.36, 1.38)
+	end
+
+	-- Unified 3D Civic Scene Builder used by BOTH Wave 2+ Sub-Objectives AND Open-World Workspace.HeroicCivicMissions!
+	local function spawnCivicRescueSceneBundle(
+		container: Instance,
+		kind: InteractiveObjectiveKind,
+		positions: { Vector3 },
+		goalCount: number,
+		seedBase: number,
+		nodeBaseHP: number,
+		raidTierOpt: number?,
+		onProgressCallback: (triggerPlr: Player?, nodeWorldPos: Vector3, extraTag: string?) -> ()
+	): ActiveCivicSceneBundle
+		local centerGround = resolveSafeCivicGroundPos(
+			(positions[1] or Vector3.new(90, 0, -90)).X,
+			(positions[1] or Vector3.new(90, 0, -90)).Z,
+			nil
+		)
+		local bundle: ActiveCivicSceneBundle = {
+			kind = kind,
+			centerPos = centerGround,
+			reunionPos = nil,
+			reunionContainer = container,
+			reunitedCount = 0,
+			strobePairs = {},
+			responders = {},
+			babyNodes = {},
+			fireNodes = {},
+			catNodes = {},
+			policeNodes = {},
+			raidHologramPart = nil,
+			raidTier = math.clamp(raidTierOpt or 1, 1, 3),
+			raidPadPos = nil,
+		}
+
+		local function spawnCivicNPCResponder(
+			roleName: string,
+			actorKind: "Mom" | "Paramedic" | "Firefighter" | "Police",
+			npcPos: Vector3,
+			facePos: Vector3,
+			seedVal: number,
+			coatOverride: Color3?,
+			pantsOverride: Color3?
+		): ActiveCivicResponderActor?
+			if not (NPCAppearanceFactory and type(NPCAppearanceFactory.Build) == "function") then
+				return nil
+			end
+			local okRig, rig = pcall(function()
+				return NPCAppearanceFactory.Build({
+					Role = roleName,
+					Seed = seedVal,
+					Scale = 1.02,
+					Anchored = true,
+					WithStroller = false,
+					Name = "CivicResponder_" .. actorKind .. "_" .. tostring(seedVal % 997),
+					ShirtColor = coatOverride,
+					PantsColor = pantsOverride,
+				})
+			end)
+			if not (okRig and type(rig) == "table" and rig.Model and rig.Root) then
+				return nil
+			end
+			local gy = raycastGroundY(npcPos.X, npcPos.Z, nil)
+			local rootY = gy + (tonumber(rig.GroundOffset) or 3.12)
+			local lookDelta = Vector3.new(facePos.X - npcPos.X, 0, facePos.Z - npcPos.Z)
+			local lookU = if lookDelta.Magnitude > 0.1 then lookDelta.Unit else Vector3.new(0, 0, -1)
+			rig.Root.Anchored = true
+			rig.Root.CFrame = CFrame.lookAt(Vector3.new(npcPos.X, rootY, npcPos.Z), Vector3.new(npcPos.X, rootY, npcPos.Z) + lookU)
+			for _, d in ipairs(rig.Model:GetDescendants()) do
+				if d:IsA("BasePart") then
+					d.CanCollide = false
+					d.CanQuery = false
+					d.CanTouch = false
+				elseif d:IsA("Highlight") then
+					d:Destroy()
+				end
+			end
+			rig.Model:SetAttribute("IsDead", true)
+			rig.Model.Parent = container
+
+			local muzzle: BasePart? = nil
+			local nozzle: BasePart? = nil
+			if actorKind == "Firefighter" then
+				nozzle = outfitResponderAsFirefighter(rig, facePos)
+			elseif actorKind == "Police" then
+				muzzle = outfitResponderAsPoliceWithBlaster(rig, facePos)
+			elseif actorKind == "Mom" and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
+				pcall(function()
+					NPCAppearanceFactory.ApplyEmotionalExpression(rig.Model, "Panic")
+				end)
+			end
+
+			local actor: ActiveCivicResponderActor = {
+				rig = rig,
+				worldPos = Vector3.new(npcPos.X, gy + 2.4, npcPos.Z),
+				roleKind = actorKind,
+				blasterMuzzle = muzzle,
+				hoseNozzle = nozzle,
+				hoseTargetPos = if actorKind == "Firefighter" then (facePos + Vector3.new(0, 1.6, 0)) else nil,
+				nextActionAt = os.clock() + (seedVal % 7) * 0.18,
+				phaseSeed = (seedVal % 19) * 0.45,
+			}
+			table.insert(bundle.responders, actor)
+			return actor
+		end
+
+		if kind == "RescueBabies" then
+			-- Safe Reunion Zone (19-23 studs away): Paramedic Ambulance + Worried Mom & Paramedic waving!
+			local reunionGround = resolveSafeCivicGroundPos(centerGround.X + 20.0, centerGround.Z + 8.5, nil)
+			if (Vector3.new(reunionGround.X - centerGround.X, 0, reunionGround.Z - centerGround.Z)).Magnitude < 12.0 then
+				reunionGround = resolveSafeCivicGroundPos(centerGround.X - 20.0, centerGround.Z - 8.5, nil)
+			end
+			bundle.reunionPos = reunionGround
+
+			local _, _, ambL, ambR = buildParkedCivicVehicle(
+				container,
+				"CivicReunionAmbulance",
+				{ "CarBody_AmbulanceVan", "CarBody_Ambulance", "CarBody_Van" },
+				Vector3.new(6.65, 7.65, 13.90),
+				1.24,
+				reunionGround + Vector3.new(4.8, 0, 2.2),
+				math.rad(-25),
+				nil,
+				"AMBULANCE"
+			)
+			if ambL and ambR then
+				table.insert(bundle.strobePairs, { left = ambL, right = ambR, phase = 0.0 })
+			end
+
+			addAnchoredScenePart(
+				container,
+				"BabySafeReunionZoneRing",
+				Vector3.new(0.11, 13.5, 13.5),
+				CFrame.new(reunionGround.X, reunionGround.Y + 0.08, reunionGround.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(48, 240, 164),
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder,
+				0.36
+			)
+			create3DObjectiveSign(container, reunionGround + Vector3.new(0, 7.4, 0), "SAFE AMBULANCE", Color3.fromRGB(48, 240, 164), 6.8)
+
+			spawnCivicNPCResponder("Shopper", "Mom", reunionGround + Vector3.new(-2.2, 0, -1.5), centerGround, seedBase + 17, nil, nil)
+			spawnCivicNPCResponder("Nurse", "Paramedic", reunionGround + Vector3.new(2.2, 0, -1.8), centerGround, seedBase + 41, nil, nil)
+
+			local suvPaints = {
+				Color3.fromRGB(62, 132, 206),
+				Color3.fromRGB(214, 222, 234),
+				Color3.fromRGB(178, 64, 74),
+			}
+			for idx = 1, goalCount do
+				local rawPt = positions[idx]
+					or Vector3.new(centerGround.X + (idx - 1) * 19.0, centerGround.Y, centerGround.Z - (idx - 1) * 14.0)
+				local gPos = if idx == 1 then centerGround else resolveSafeCivicGroundPos(rawPt.X, rawPt.Z, nil)
+				if idx > 1 and (Vector3.new(gPos.X - centerGround.X, 0, gPos.Z - centerGround.Z)).Magnitude < 11.0 then
+					gPos = resolveSafeCivicGroundPos(centerGround.X - 18.0 * (idx - 1), centerGround.Z + 14.0, nil)
+				end
+
+				local suvYaw = math.rad(18 + idx * 34)
+				local suvOffset = Vector3.new(math.cos(suvYaw) * -5.8, 0, math.sin(suvYaw) * -5.8)
+				local _, hazardBlinkers, _, _ = buildParkedCivicVehicle(
+					container,
+					"StalledFamilySUV_" .. tostring(idx),
+					{ "CarBody_FamilySUV", "CarBody_SUV", "CarBody_Sedan" },
+					Vector3.new(6.45, 5.95, 11.80),
+					1.24,
+					Vector3.new(gPos.X + suvOffset.X, raycastGroundY(gPos.X + suvOffset.X, gPos.Z + suvOffset.Z, nil), gPos.Z + suvOffset.Z),
+					suvYaw,
+					suvPaints[((idx - 1) % #suvPaints) + 1],
+					"HAZARD"
+				)
+
+				local strollerMdl, strollerRoot, handL, handR =
+					buildSculpted3DBabyStrollerModel(container, gPos, suvYaw + math.rad(25), seedBase + idx)
+
+				-- Soft cyan rescue ring + gentle sky beacon + "BABY! RESCUE!" 3D badge
+				addAnchoredScenePart(
+					strollerMdl,
+					"BabyRescueHaloRing",
+					Vector3.new(0.11, 11.4, 11.4),
+					CFrame.new(gPos.X, gPos.Y + 0.08, gPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(78, 226, 255),
+					Enum.Material.Neon,
+					Enum.PartType.Cylinder,
+					0.34
+				)
+				addAnchoredScenePart(
+					strollerMdl,
+					"BabyRescueSkyBeacon",
+					Vector3.new(26.0, 0.55, 0.55),
+					CFrame.new(gPos.X, gPos.Y + 13.2, gPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(78, 226, 255),
+					Enum.Material.Neon,
+					Enum.PartType.Cylinder,
+					0.64
+				)
+				create3DObjectiveSign(strollerMdl, gPos + Vector3.new(0, 5.9, 0), "BABY! RESCUE!", Color3.fromRGB(78, 226, 255), 6.4)
+
+				local prompt = Instance.new("ProximityPrompt")
+				prompt.ObjectText = "Crying Baby Stroller"
+				prompt.ActionText = "RESCUE BABY"
+				prompt.KeyboardKeyCode = Enum.KeyCode.E
+				prompt.HoldDuration = 0
+				prompt.MaxActivationDistance = 16
+				prompt.RequiresLineOfSight = false
+				prompt.Parent = strollerRoot
+
+				local bNode: ActiveBabyStrollerNode = {
+					index = idx,
+					model = strollerMdl,
+					strollerRoot = strollerRoot,
+					worldPos = gPos + Vector3.new(0, 1.8, 0),
+					babyHandL = handL,
+					babyHandR = handR,
+					blinkers = hazardBlinkers,
+					dwellSec = 0,
+					rescued = false,
+				}
+				table.insert(bundle.babyNodes, bNode)
+
+				local function completeBabyRescue(triggerPlr: Player?)
+					if bNode.rescued then
+						return
+					end
+					bNode.rescued = true
+					spawnFloatingHeartBurstFX(bNode.worldPos, 6)
+					playCivicSFXAt(bNode.worldPos, "rbxassetid://9114221580", 0.38, 1.48)
+					if strollerMdl.Parent then
+						strollerMdl:Destroy()
+					end
+					-- Place reunited swaddled baby stroller beside cheering Mom at the Safe Reunion Ambulance!
+					if bundle.reunionPos and bundle.reunionContainer and (bundle.reunionContainer :: Instance).Parent then
+						bundle.reunitedCount += 1
+						local rPos = bundle.reunionPos + Vector3.new(-0.8 + bundle.reunitedCount * 1.9, 0, 0.8)
+						local rGy = raycastGroundY(rPos.X, rPos.Z, nil)
+						buildSculpted3DBabyStrollerModel(bundle.reunionContainer :: Instance, Vector3.new(rPos.X, rGy, rPos.Z), math.rad(15), seedBase + 50 + idx)
+						spawnFloatingHeartBurstFX(Vector3.new(rPos.X, rGy + 2.5, rPos.Z), 5)
+					end
+					for _, resp in ipairs(bundle.responders) do
+						if resp.roleKind == "Mom" and resp.rig and resp.rig.Model and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
+							pcall(function()
+								NPCAppearanceFactory.ApplyEmotionalExpression(resp.rig.Model, "Relief")
+							end)
+						end
+					end
+					onProgressCallback(triggerPlr, bNode.worldPos, "BABY")
+				end
+
+				prompt.Triggered:Connect(function(triggerPlr: Player)
+					completeBabyRescue(triggerPlr)
+				end)
+			end
+
+		elseif kind == "PutOutFires" then
+			-- Parked Red 3D Fire Engine + Fire Hydrant + 2 Firefighter NPCs + 3 Roaring 3D Fire Clusters
+			local enginePos = resolveSafeCivicGroundPos(centerGround.X - 13.5, centerGround.Z + 9.5, nil)
+			local toFireYaw = math.atan2(centerGround.X - enginePos.X, centerGround.Z - enginePos.Z) + math.pi
+			local _, _, feL, feR = buildParkedCivicVehicle(
+				container,
+				"CivicFireEngine",
+				{ "CarBody_FireEngine", "CarBody_HeavyTruck", "CarBody_Ambulance" },
+				Vector3.new(7.65, 8.35, 16.40),
+				1.44,
+				enginePos,
+				toFireYaw,
+				Color3.fromRGB(210, 34, 38),
+				"FIRE_ENGINE"
+			)
+			if feL and feR then
+				table.insert(bundle.strobePairs, { left = feL, right = feR, phase = 0.2 })
+			end
+
+			local hydrantTmpl = getWODMeshTemplate("Prop_FireHydrant")
+			if hydrantTmpl then
+				local hyd = hydrantTmpl:Clone()
+				hyd.Name = "CivicSceneFireHydrant"
+				hyd.Size = Vector3.new(1.6, 2.5, 1.6)
+				preserveMeshBakedTexture(hyd, Color3.fromRGB(235, 58, 52))
+				hyd.CFrame = CFrame.new(enginePos.X + 5.2, enginePos.Y + 1.25, enginePos.Z - 3.0)
+				hyd.Anchored = true
+				hyd.CanCollide = false
+				hyd.CanQuery = false
+				hyd.CanTouch = false
+				hyd.Parent = container
+			end
+
+			local firePositions: { Vector3 } = {}
+			for idx = 1, goalCount do
+				local ang = ((idx - 1) / math.max(1, goalCount)) * math.pi * 1.3 - 0.35
+				local candX = centerGround.X + math.cos(ang) * 9.5
+				local candZ = centerGround.Z + math.sin(ang) * 9.5
+				local fGy = raycastGroundY(candX, candZ, nil)
+				local fPos = if idx == 1 and #positions >= idx
+					then Vector3.new(centerGround.X, centerGround.Y, centerGround.Z)
+					else Vector3.new(candX, fGy, candZ)
+				table.insert(firePositions, fPos)
+			end
+
+			for ffIdx = 1, 2 do
+				local ffOffset = if ffIdx == 1 then Vector3.new(-6.8, 0, 5.2) else Vector3.new(6.8, 0, 5.4)
+				local ffGround = Vector3.new(
+					centerGround.X + ffOffset.X,
+					raycastGroundY(centerGround.X + ffOffset.X, centerGround.Z + ffOffset.Z, nil),
+					centerGround.Z + ffOffset.Z
+				)
+				local aimFire = firePositions[math.min(ffIdx, #firePositions)] or centerGround
+				spawnCivicNPCResponder(
+					"Firefighter",
+					"Firefighter",
+					ffGround,
+					aimFire,
+					seedBase + ffIdx * 31,
+					Color3.fromRGB(36, 38, 44),
+					Color3.fromRGB(32, 34, 40)
+				)
+			end
+
+			for idx = 1, goalCount do
+				local fGround = firePositions[idx]
+				local fNode: ActiveFireClusterNode
+				fNode = buildRoaring3DFireCluster(
+					container,
+					fGround,
+					idx,
+					math.max(45, nodeBaseHP),
+					function(triggerPlr: Player?, viaCryo: boolean)
+						if fNode.completed then
+							return
+						end
+						extinguishFireNodeSmoothly(fNode, viaCryo)
+						onProgressCallback(triggerPlr, fNode.worldPos, "FIRE")
+					end
+				)
+				table.insert(bundle.fireNodes, fNode)
+			end
+
+		elseif kind == "SaveCats" then
+			-- 4 Distinct Sculpted 3D Cat Breeds perched on reachable Park Limbs, Bus Canopies, Delivery Vans & Awnings!
+			for idx = 1, goalCount do
+				local rawPt = positions[idx]
+				local gPos: Vector3
+				if idx == 1 then
+					gPos = centerGround
+				elseif rawPt and (Vector3.new(rawPt.X - centerGround.X, 0, rawPt.Z - centerGround.Z)).Magnitude >= 11.0 then
+					gPos = resolveSafeCivicGroundPos(rawPt.X, rawPt.Z, nil)
+				else
+					local ang = ((idx - 1) / math.max(1, goalCount)) * math.pi * 2 + 0.5
+					gPos = resolveSafeCivicGroundPos(centerGround.X + math.cos(ang) * 16.5, centerGround.Z + math.sin(ang) * 16.5, nil)
+				end
+
+				local breedIdx = ((seedBase + idx - 1) % 4) + 1
+				local perchModel, perchCF = buildSafeCatPerchAtGround(container, gPos, seedBase + idx)
+				local catModel, catRoot, tailWeld, tailRestC0 = buildSculpted3DCat(perchModel, perchCF, breedIdx, 1.14)
+
+				-- Glowing ground rescue ring directly underneath + chest-height prompt + "MEOW! SAVE CAT" bubble!
+				addAnchoredScenePart(
+					perchModel,
+					"CatRescueGroundRing",
+					Vector3.new(0.11, 11.2, 11.2),
+					CFrame.new(gPos.X, gPos.Y + 0.08, gPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(84, 228, 255),
+					Enum.Material.Neon,
+					Enum.PartType.Cylinder,
+					0.34
+				)
+				addAnchoredScenePart(
+					perchModel,
+					"CatRescueSkyPin",
+					Vector3.new(24.0, 0.48, 0.48),
+					CFrame.new(gPos.X, gPos.Y + 12.2, gPos.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(84, 228, 255),
+					Enum.Material.Neon,
+					Enum.PartType.Cylinder,
+					0.66
+				)
+				create3DObjectiveSign(perchModel, perchCF.Position + Vector3.new(0, 2.75, 0), "MEOW! SAVE CAT", Color3.fromRGB(84, 228, 255), 6.2)
+
+				local promptAnchor = addAnchoredScenePart(
+					perchModel,
+					"CatRescuePromptAnchor",
+					Vector3.new(2.2, 3.8, 2.2),
+					CFrame.new(gPos.X, gPos.Y + 2.6, gPos.Z),
+					Color3.fromRGB(255, 255, 255),
+					Enum.Material.SmoothPlastic,
+					nil,
+					1.0
+				)
+				local prompt = Instance.new("ProximityPrompt")
+				prompt.ObjectText = "Stranded Kitten"
+				prompt.ActionText = "SAVE KITTEN"
+				prompt.KeyboardKeyCode = Enum.KeyCode.E
+				prompt.HoldDuration = 0
+				prompt.MaxActivationDistance = 16
+				prompt.RequiresLineOfSight = false
+				prompt.Parent = promptAnchor
+
+				local cNode: ActiveStrandedCatNode = {
+					index = idx,
+					breedIndex = breedIdx,
+					perchModel = perchModel,
+					catModel = catModel,
+					catRoot = catRoot,
+					tailWeld = tailWeld,
+					tailBaseC0 = tailRestC0,
+					groundPos = gPos,
+					perchPos = perchCF.Position,
+					dwellSec = 0,
+					saved = false,
+				}
+				table.insert(bundle.catNodes, cNode)
+
+				local function completeCatSave(triggerPlr: Player?)
+					if cNode.saved then
+						return
+					end
+					cNode.saved = true
+					if prompt.Parent then
+						prompt:Destroy()
+					end
+					for _, ch in ipairs(perchModel:GetChildren()) do
+						if ch.Name == "ObjectiveSignAnchor" or ch.Name == "CatRescueGroundRing" or ch.Name == "CatRescueSkyPin" then
+							ch:Destroy()
+						end
+					end
+					-- Joyful hop down to the ground + purring heart burst!
+					local landCF = CFrame.new(gPos.X + 1.4, gPos.Y + 0.85, gPos.Z + 1.2)
+					if catRoot.Parent then
+						playTransientTween(
+							catRoot,
+							TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+							{ CFrame = landCF }
+						)
+					end
+					spawnFloatingHeartBurstFX(gPos + Vector3.new(0, 2.2, 0), 6)
+					playCivicSFXAt(gPos + Vector3.new(0, 2.2, 0), "rbxassetid://9114221580", 0.36, 1.65)
+					task.delay(0.95, function()
+						if perchModel.Parent then
+							perchModel:Destroy()
+						end
+					end)
+					onProgressCallback(triggerPlr, gPos + Vector3.new(0, 2.2, 0), "CAT")
+				end
+
+				prompt.Triggered:Connect(function(triggerPlr: Player)
+					completeCatSave(triggerPlr)
+				end)
+			end
+
+		elseif kind == "HelpPolice" then
+			-- Two angled CarBody_PoliceCruiser squad cars + red/blue strobes + 3 Police Officers firing cyan laser bolts + damaged barricades!
+			for sqIdx = 1, 2 do
+				local side = if sqIdx == 1 then -1 else 1
+				local sqPos = Vector3.new(
+					centerGround.X + side * 11.2,
+					raycastGroundY(centerGround.X + side * 11.2, centerGround.Z + 7.5, nil),
+					centerGround.Z + 7.5
+				)
+				local _, _, pL, pR = buildParkedCivicVehicle(
+					container,
+					"PoliceRoadblockCruiser_" .. tostring(sqIdx),
+					{ "CarBody_PoliceCruiser", "CarBody_Sedan" },
+					Vector3.new(6.35, 4.95, 11.95),
+					1.12,
+					sqPos,
+					math.rad(side * -32),
+					nil,
+					"POLICE"
+				)
+				if pL and pR then
+					table.insert(bundle.strobePairs, { left = pL, right = pR, phase = sqIdx * 0.8 })
+				end
+			end
+
+			for copIdx = 1, 3 do
+				local copX = centerGround.X + (copIdx - 2) * 7.8
+				local copZ = centerGround.Z + 3.4 + (copIdx % 2) * 1.6
+				local copPos = Vector3.new(copX, raycastGroundY(copX, copZ, nil), copZ)
+				local aimOut = Vector3.new(copX + (copIdx - 2) * 3.0, copPos.Y, centerGround.Z - 26.0)
+				spawnCivicNPCResponder("Cop", "Police", copPos, aimOut, seedBase + copIdx * 47, nil, nil)
+			end
+
+			for idx = 1, goalCount do
+				local spread = (idx - (goalCount + 1) * 0.5) * 9.8
+				local bX = centerGround.X + spread
+				local bZ = centerGround.Z - 3.6 - (idx % 2) * 2.2
+				local bPos = Vector3.new(bX, raycastGroundY(bX, bZ, nil), bZ)
+				local pNode: ActivePoliceBarricadeNode
+				pNode = buildDamagedPoliceBarricadeNode(
+					container,
+					bPos,
+					math.rad((idx - 2) * 10),
+					idx,
+					math.max(45, nodeBaseHP),
+					function(triggerPlr: Player?)
+						if pNode.repaired then
+							return
+						end
+						markPoliceBarricadeRepairedVisuals(pNode)
+						onProgressCallback(triggerPlr, pNode.worldPos, "POLICE")
+					end
+				)
+				table.insert(bundle.policeNodes, pNode)
+			end
+
+		elseif kind == "SpaceshipRaid" then
+			local tier = math.clamp(raidTierOpt or 1, 1, 3)
+			local tierColor = if tier == 1
+				then Color3.fromRGB(84, 226, 255)
+				elseif tier == 2 then Color3.fromRGB(196, 86, 255)
+				else Color3.fromRGB(255, 72, 136)
+			local tierBadge = if tier == 1
+				then "UFO RAID [EASY]"
+				elseif tier == 2 then "WARSHIP [MEDIUM]"
+				else "MOTHERSHIP [HARD]"
+
+			bundle.raidTier = tier
+			bundle.raidPadPos = centerGround + Vector3.new(0, 1.5, 0)
+
+			local padBase = addAnchoredScenePart(
+				container,
+				"SpaceshipRaidDispatchPad",
+				Vector3.new(0.45, 11.8, 11.8),
+				CFrame.new(centerGround.X, centerGround.Y + 0.22, centerGround.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(24, 28, 40),
+				Enum.Material.Metal,
+				Enum.PartType.Cylinder
+			)
+			addAnchoredScenePart(
+				container,
+				"SpaceshipRaidDispatchRing",
+				Vector3.new(0.52, 12.6, 12.6),
+				CFrame.new(centerGround.X, centerGround.Y + 0.20, centerGround.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				tierColor,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder,
+				0.22
+			)
+			addAnchoredScenePart(
+				container,
+				"SpaceshipRaidSkyColumn",
+				Vector3.new(74.0, 1.6, 1.6),
+				CFrame.new(centerGround.X, centerGround.Y + 37.5, centerGround.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				tierColor,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder,
+				0.72
+			)
+
+			-- Rotating 3D Miniature Holographic Alien Spacecraft above the Raid Uplink Pad!
+			local holoTmpl = if tier >= 3
+				then (getWODMeshTemplate("UFO_AlienMothership") or getWODMeshTemplate("UFO_TacticalGunship") or getWODMeshTemplate("UFO_ScoutSaucer"))
+				else (getWODMeshTemplate("UFO_TacticalGunship") or getWODMeshTemplate("UFO_ScoutSaucer"))
+			local holoPart: BasePart
+			if holoTmpl then
+				local cloned = holoTmpl:Clone()
+				for _, ch in ipairs(cloned:GetChildren()) do
+					if ch:IsA("SurfaceAppearance") then
+						ch:Destroy()
+					end
+				end
+				cloned.Size = if tier >= 3 then Vector3.new(8.6, 3.2, 8.6) else Vector3.new(6.8, 2.4, 6.8)
+				cloned.Color = tierColor
+				cloned.Material = Enum.Material.ForceField
+				cloned.Transparency = 0.16
+				holoPart = cloned
+			else
+				holoPart = addAnchoredScenePart(
+					container,
+					"SpaceshipRaidHoloDisc",
+					Vector3.new(1.4, 6.8, 6.8),
+					CFrame.new(centerGround.X, centerGround.Y + 6.4, centerGround.Z) * CFrame.Angles(0, 0, math.rad(90)),
+					tierColor,
+					Enum.Material.ForceField,
+					Enum.PartType.Cylinder,
+					0.18
+				)
+			end
+			holoPart.Name = "SpaceshipRaidHologram"
+			holoPart.CFrame = CFrame.new(centerGround.X, centerGround.Y + 6.4, centerGround.Z)
+			holoPart.Anchored = true
+			holoPart.CanCollide = false
+			holoPart.CanQuery = false
+			holoPart.CanTouch = false
+			holoPart.CastShadow = false
+			holoPart.Parent = container
+			bundle.raidHologramPart = holoPart
+
+			create3DObjectiveSign(container, centerGround + Vector3.new(0, 9.6, 0), tierBadge, tierColor, 8.2)
+
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.ObjectText = tierBadge
+			prompt.ActionText = "BOARD SPACECRAFT"
+			prompt.KeyboardKeyCode = Enum.KeyCode.E
+			prompt.HoldDuration = 0
+			prompt.MaxActivationDistance = 16
+			prompt.RequiresLineOfSight = false
+			prompt.Parent = padBase
+
+			prompt.Triggered:Connect(function(triggerPlr: Player)
+				onProgressCallback(triggerPlr, centerGround + Vector3.new(0, 2.5, 0), "SHIP_RAID")
+			end)
+		end
+
+		return bundle
+	end
+
+	-- Animates emergency lightbars, hazard blinkers, waving babies, swaying cat tails, flickering flames,
+	-- firefighter water streams, and police officer cyan laser bolts!
+	local function stepCivicSceneBundleVisuals(bundle: ActiveCivicSceneBundle, dt: number, now: number)
+		for _, pair in ipairs(bundle.strobePairs) do
+			local leftOn = (math.sin(now * 10.5 + pair.phase) >= 0)
+			if pair.left.Parent then
+				pair.left.Transparency = if leftOn then 0.02 else 0.65
+			end
+			if pair.right.Parent then
+				pair.right.Transparency = if leftOn then 0.65 else 0.02
+			end
+		end
+
+		for _, bNode in ipairs(bundle.babyNodes) do
+			if not bNode.rescued and bNode.model.Parent then
+				local blinkOn = (math.sin(now * 6.5 + bNode.index) >= 0)
+				for _, bl in ipairs(bNode.blinkers) do
+					if bl.Parent then
+						bl.Transparency = if blinkOn then 0.04 else 0.72
+					end
+				end
+				local rootCF = bNode.strollerRoot.CFrame
+				local waveY = math.sin(now * 7.5 + bNode.index) * 0.11
+				local waveX = math.cos(now * 6.2 + bNode.index) * 0.07
+				if bNode.babyHandL and bNode.babyHandL.Parent then
+					bNode.babyHandL.CFrame = rootCF * CFrame.new(-0.36 + waveX, 0.74 + waveY, -0.04)
+				end
+				if bNode.babyHandR and bNode.babyHandR.Parent then
+					bNode.babyHandR.CFrame = rootCF * CFrame.new(0.36 - waveX, 0.74 - waveY, -0.04)
+				end
+			end
+		end
+
+		for _, fNode in ipairs(bundle.fireNodes) do
+			if not fNode.completed and fNode.model.Parent then
+				local scaleRemain = math.clamp(1.0 - fNode.sprayProgress * 0.85, 0.15, 1.0)
+				local baseCF = CFrame.new(fNode.worldPos.X, fNode.worldPos.Y - 1.8, fNode.worldPos.Z)
+				for _, fl in ipairs(fNode.flameParts) do
+					if fl.part.Parent then
+						local flicker = 0.88 + 0.22 * math.sin(now * 13.0 + fl.phase)
+						fl.part.Size = Vector3.new(
+							fl.baseSize.X * scaleRemain,
+							fl.baseSize.Y * scaleRemain * flicker,
+							fl.baseSize.Z * scaleRemain
+						)
+						fl.part.CFrame = baseCF * fl.baseRelCF
+					end
+				end
+				if fNode.pointLight then
+					fNode.pointLight.Brightness = (2.1 + 0.7 * math.sin(now * 15.0 + fNode.index)) * scaleRemain
+				end
+			end
+		end
+
+		for _, cNode in ipairs(bundle.catNodes) do
+			if not cNode.saved and cNode.catModel.Parent and cNode.tailWeld and cNode.tailBaseC0 then
+				local wag = math.sin(now * 4.4 + cNode.index * 1.3) * math.rad(26)
+				cNode.tailWeld.C0 = cNode.tailBaseC0 * CFrame.Angles(0, wag, wag * 0.45)
+			end
+		end
+
+		for _, pNode in ipairs(bundle.policeNodes) do
+			if not pNode.repaired and pNode.jammerOrb and pNode.jammerOrb.Parent then
+				local pulse = 1.65 + math.sin(now * 7.2 + pNode.index) * 0.18
+				pNode.jammerOrb.Size = Vector3.new(pulse, pulse, pulse)
+			end
+		end
+
+		if bundle.raidHologramPart and bundle.raidHologramPart.Parent and bundle.raidPadPos then
+			local bob = math.sin(now * 2.6) * 0.36
+			bundle.raidHologramPart.CFrame = CFrame.new(bundle.raidPadPos.X, bundle.raidPadPos.Y + 4.9 + bob, bundle.raidPadPos.Z)
+				* CFrame.Angles(math.rad(6), now * 1.15, 0)
+		end
+
+		for _, resp in ipairs(bundle.responders) do
+			local rig = resp.rig
+			if not (rig and rig.Model and rig.Model.Parent) then
+				continue
+			end
+			if (resp.roleKind == "Mom" or resp.roleKind == "Paramedic") and NPCAppearanceFactory and type(NPCAppearanceFactory.SetWavePose) == "function" then
+				pcall(function()
+					NPCAppearanceFactory.SetWavePose(rig, now * 5.0 + resp.phaseSeed)
+				end)
+			elseif resp.roleKind == "Firefighter" and resp.hoseNozzle and resp.hoseNozzle.Parent and now >= resp.nextActionAt then
+				resp.nextActionAt = now + 0.42
+				local targetFire: Vector3? = nil
+				for _, fn in ipairs(bundle.fireNodes) do
+					if not fn.completed then
+						targetFire = fn.worldPos
+						break
+					end
+				end
+				if targetFire then
+					spawnPressurizedWaterFoamJetFX(resp.hoseNozzle.Position, targetFire, 0.24)
+				end
+			elseif resp.roleKind == "Police" and resp.blasterMuzzle and resp.blasterMuzzle.Parent and now >= resp.nextActionAt then
+				resp.nextActionAt = now + 1.35
+				local muzzlePos = resp.blasterMuzzle.Position
+				local bestAlien: ActiveAlienEntity? = nil
+				local bestDist = 86.0
+				for _, al in ipairs(activeAliens) do
+					if not al.dead and al.model.Parent and al.model:GetAttribute("Destroyed") ~= true then
+						local d = (al.livePos - muzzlePos).Magnitude
+						if d < bestDist then
+							bestDist = d
+							bestAlien = al
+						end
+					end
+				end
+				if bestAlien then
+					local lookFlat = Vector3.new(bestAlien.livePos.X - rig.Root.Position.X, 0, bestAlien.livePos.Z - rig.Root.Position.Z)
+					if lookFlat.Magnitude > 0.2 then
+						rig.Root.CFrame = CFrame.lookAt(rig.Root.Position, rig.Root.Position + lookFlat.Unit)
+					end
+					local hitPt = bestAlien.livePos + Vector3.new(0, 1.4, 0)
+					spawnPoliceSupportLaserBoltFX(muzzlePos, hitPt)
+					-- Friendly non-lethal suppressive chip so officers actively assist without stealing player kills!
+					local minRemain = math.max(10, math.floor(bestAlien.maxHP * 0.18))
+					if bestAlien.hp > minRemain then
+						local chip = math.min(bestAlien.hp - minRemain, math.max(2, math.floor(bestAlien.maxHP * 0.008)))
+						if chip > 0 then
+							bestAlien.hp -= chip
+							bestAlien.model:SetAttribute("AlienHP", bestAlien.hp)
+							updateAlienVisualHPBar(bestAlien)
+						end
+					end
+				else
+					local fwd = rig.Root.CFrame.LookVector
+					spawnPoliceSupportLaserBoltFX(muzzlePos, muzzlePos + fwd * 22.0 + Vector3.new(0, 2.5, 0))
+				end
+			end
+		end
+	end
+
+	-- Steps proximity interactions for a single player (or list of players) against a Civic Scene Bundle!
+	local function stepCivicScenePlayerProximity(
+		bundle: ActiveCivicSceneBundle,
+		plr: Player,
+		pPos: Vector3,
+		isOnFoot: boolean,
+		dt: number,
+		now: number,
+		onNodeCompleted: (plr: Player, nodePos: Vector3, tag: string) -> boolean
+	): boolean
+		if bundle.kind == "RescueBabies" then
+			local maxR = if isOnFoot then 7.8 else 10.5
+			for _, bNode in ipairs(bundle.babyNodes) do
+				if not bNode.rescued and bNode.model.Parent then
+					local flatD = Vector3.new(pPos.X - bNode.worldPos.X, 0, pPos.Z - bNode.worldPos.Z).Magnitude
+					if flatD <= maxR and math.abs(pPos.Y - bNode.worldPos.Y) <= 9.0 then
+						bNode.rescued = true
+						spawnFloatingHeartBurstFX(bNode.worldPos, 6)
+						playCivicSFXAt(bNode.worldPos, "rbxassetid://9114221580", 0.38, 1.48)
+						if bNode.model.Parent then
+							bNode.model:Destroy()
+						end
+						if bundle.reunionPos and bundle.reunionContainer and (bundle.reunionContainer :: Instance).Parent then
+							bundle.reunitedCount += 1
+							local rPos = bundle.reunionPos + Vector3.new(-0.8 + bundle.reunitedCount * 1.9, 0, 0.8)
+							local rGy = raycastGroundY(rPos.X, rPos.Z, nil)
+							buildSculpted3DBabyStrollerModel(bundle.reunionContainer :: Instance, Vector3.new(rPos.X, rGy, rPos.Z), math.rad(15), 80 + bNode.index)
+							spawnFloatingHeartBurstFX(Vector3.new(rPos.X, rGy + 2.5, rPos.Z), 5)
+						end
+						for _, resp in ipairs(bundle.responders) do
+							if resp.roleKind == "Mom" and resp.rig and resp.rig.Model and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
+								pcall(function()
+									NPCAppearanceFactory.ApplyEmotionalExpression(resp.rig.Model, "Relief")
+								end)
+							end
+						end
+						if onNodeCompleted(plr, bNode.worldPos, "BABY") then
+							return true
+						end
+					end
+				end
+			end
+
+		elseif bundle.kind == "PutOutFires" then
+			local nearFirefighterHose = false
+			for _, resp in ipairs(bundle.responders) do
+				if resp.roleKind == "Firefighter" then
+					if Vector3.new(pPos.X - resp.worldPos.X, 0, pPos.Z - resp.worldPos.Z).Magnitude <= 8.5 then
+						nearFirefighterHose = true
+						break
+					end
+				end
+			end
+			for _, fNode in ipairs(bundle.fireNodes) do
+				if not fNode.completed and fNode.model.Parent then
+					local flatD = Vector3.new(pPos.X - fNode.worldPos.X, 0, pPos.Z - fNode.worldPos.Z).Magnitude
+					if (flatD <= 11.2 and math.abs(pPos.Y - fNode.worldPos.Y) <= 10.0) or (nearFirefighterHose and flatD <= 22.0) then
+						fNode.sprayProgress = math.min(1.0, fNode.sprayProgress + dt / 0.78)
+						fNode.hp = math.max(1, math.floor(fNode.maxHP * (1.0 - fNode.sprayProgress) + 0.5))
+						if fNode.hpFill and fNode.hpFill.Parent then
+							local r = math.clamp(1.0 - fNode.sprayProgress, 0, 1)
+							fNode.hpFill.Size = UDim2.new(r, -4, 1, -4)
+						end
+						if (now - fNode.lastJetAt) >= 0.14 then
+							fNode.lastJetAt = now
+							spawnPressurizedWaterFoamJetFX(pPos + Vector3.new(0, 1.35, 0), fNode.worldPos, 0.20)
+						end
+						if fNode.sprayProgress >= 1.0 then
+							extinguishFireNodeSmoothly(fNode, false)
+							if onNodeCompleted(plr, fNode.worldPos, "FIRE") then
+								return true
+							end
+						end
+					elseif fNode.sprayProgress > 0 then
+						fNode.sprayProgress = math.max(0, fNode.sprayProgress - dt * 0.25)
+					end
+				end
+			end
+
+		elseif bundle.kind == "SaveCats" then
+			local maxR = if isOnFoot then 8.4 else 10.5
+			for _, cNode in ipairs(bundle.catNodes) do
+				if not cNode.saved and cNode.perchModel.Parent then
+					local flatD = Vector3.new(pPos.X - cNode.groundPos.X, 0, pPos.Z - cNode.groundPos.Z).Magnitude
+					if flatD <= maxR and math.abs(pPos.Y - cNode.groundPos.Y) <= 11.5 then
+						cNode.saved = true
+						for _, ch in ipairs(cNode.perchModel:GetChildren()) do
+							if ch.Name == "ObjectiveSignAnchor" or ch.Name == "CatRescueGroundRing" or ch.Name == "CatRescueSkyPin" or ch.Name == "CatRescuePromptAnchor" then
+								ch:Destroy()
+							end
+						end
+						local landCF = CFrame.new(cNode.groundPos.X + 1.4, cNode.groundPos.Y + 0.85, cNode.groundPos.Z + 1.2)
+						if cNode.catRoot.Parent then
+							playTransientTween(
+								cNode.catRoot,
+								TweenInfo.new(0.42, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+								{ CFrame = landCF }
+							)
+						end
+						spawnFloatingHeartBurstFX(cNode.groundPos + Vector3.new(0, 2.2, 0), 6)
+						playCivicSFXAt(cNode.groundPos + Vector3.new(0, 2.2, 0), "rbxassetid://9114221580", 0.36, 1.65)
+						local perchRef = cNode.perchModel
+						task.delay(0.95, function()
+							if perchRef.Parent then
+								perchRef:Destroy()
+							end
+						end)
+						if onNodeCompleted(plr, cNode.groundPos + Vector3.new(0, 2.2, 0), "CAT") then
+							return true
+						end
+					end
+				end
+			end
+
+		elseif bundle.kind == "HelpPolice" then
+			local maxR = if isOnFoot then 8.6 else 10.6
+			for _, pNode in ipairs(bundle.policeNodes) do
+				if not pNode.repaired and pNode.model.Parent then
+					local flatD = Vector3.new(pPos.X - pNode.worldPos.X, 0, pPos.Z - pNode.worldPos.Z).Magnitude
+					if flatD <= maxR and math.abs(pPos.Y - pNode.worldPos.Y) <= 9.0 then
+						markPoliceBarricadeRepairedVisuals(pNode)
+						if onNodeCompleted(plr, pNode.worldPos, "POLICE") then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function applyWeaponDamageToCivicBundle(
+		bundle: ActiveCivicSceneBundle,
+		player: Player,
+		targetInst: Instance,
+		rawDamage: number,
+		onNodeCompleted: (plr: Player, nodePos: Vector3, tag: string) -> ()
+	): boolean
+		if bundle.kind == "PutOutFires" then
+			for _, fNode in ipairs(bundle.fireNodes) do
+				if not fNode.completed and fNode.model.Parent then
+					if targetInst == fNode.model or targetInst:IsDescendantOf(fNode.model) then
+						local hitCanister = (fNode.canisterPart ~= nil and (targetInst == fNode.canisterPart or targetInst.Name == "CryoFoamCanister"))
+						local dealt = if hitCanister then fNode.maxHP else math.max(18, math.floor(rawDamage * 1.35 + 0.5))
+						fNode.hp = math.max(0, fNode.hp - dealt)
+						fNode.sprayProgress = math.clamp(1.0 - (fNode.hp / math.max(1, fNode.maxHP)), 0, 1)
+						fNode.model:SetAttribute("AlienHP", fNode.hp)
+						if fNode.hpFill and fNode.hpFill.Parent then
+							local r = math.clamp(fNode.hp / math.max(1, fNode.maxHP), 0, 1)
+							fNode.hpFill.Size = UDim2.new(r, -4, 1, -4)
+						end
+						spawnSaucerHitSparksFX(fNode.worldPos, Color3.fromRGB(110, 240, 255))
+						if fNode.hp <= 0 then
+							extinguishFireNodeSmoothly(fNode, true)
+							onNodeCompleted(player, fNode.worldPos, "FIRE")
+						end
+						return true
+					end
+				end
+			end
+		elseif bundle.kind == "HelpPolice" then
+			for _, pNode in ipairs(bundle.policeNodes) do
+				if not pNode.repaired and pNode.model.Parent then
+					if targetInst == pNode.model or targetInst:IsDescendantOf(pNode.model) then
+						local dealt = math.max(20, math.floor(rawDamage * 1.4 + 0.5))
+						pNode.hp = math.max(0, pNode.hp - dealt)
+						pNode.model:SetAttribute("AlienHP", pNode.hp)
+						if pNode.hpFill and pNode.hpFill.Parent then
+							local r = math.clamp(pNode.hp / math.max(1, pNode.maxHP), 0, 1)
+							pNode.hpFill.Size = UDim2.new(r, -4, 1, -4)
+						end
+						spawnSaucerHitSparksFX(pNode.worldPos + Vector3.new(0, 1.2, 0), Color3.fromRGB(92, 236, 255))
+						if pNode.hp <= 0 then
+							markPoliceBarricadeRepairedVisuals(pNode)
+							onNodeCompleted(player, pNode.worldPos, "POLICE")
+						end
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	-- Wave 2..50 Interactive Civic & Tactical Sub-Objectives (strictly CYAN / GOLD / PURPLE, reserving GREEN & SHELTER for Step 3!)
 	buildWaveInteractiveSubObjectives = function(
 		mission: DemolitionMissionDef,
 		prestige: number
 	): { InteractiveSubObjectiveSpec }
 		local w = mission.Number
-		-- Keep Wave 1 & Wave 2 100% clean, fast & beginner-friendly!
-		if w <= 2 then
+		-- Keep Wave 1 100% pure onboarding tutorial; introduce rich Heroic Civic Rescues right on Wave 2!
+		if w <= 1 then
 			return {}
 		end
 
 		local pts = buildDistrictAdventurePoints(mission)
-		local itemBonus = computePrestigeReward(math.clamp(65 + (w - 3) * 6, 65, 140), prestige)
+		local itemBonus = computePrestigeReward(math.clamp(65 + math.max(0, w - 2) * 6, 65, 145), prestige)
 		local npc = resolveNPCForDistrict(mission.DistrictId, w)
 
-		-- Handcrafted district story beats across Waves 3..10, then deterministic 6-pattern rotation on Waves 11..50!
-		if w == 3 then
+		if w == 2 then
+			return {
+				{
+					Kind = "RescueBabies",
+					StepLabelBase = "RESCUE CRYING BABIES",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
+					Goal = 2,
+					NPCSpec = DISTRICT_NPCS.Sparks,
+					CompletionCallout = "Both crying babies reunited at the Safe Ambulance! Clear out the Neon Arcade alien scouts!",
+					Positions = { pts[1], pts[3] },
+				},
+			}
+		elseif w == 3 then
 			local morales = DISTRICT_NPCS.Morales
 			return {
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO CAPT. MORALES",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = morales,
-					DialogueText = "UFOs raided the Gold Reserve! Grab 3 Encrypted Data Drives down the avenue so we can track their Void Goliath!",
+					DialogueText = "UFOs ignited fires across Gold Reserve Ave! Help our Firefighters put out 3 blazes before the saucers regroup!",
 					DialogueAccent = "GOLD",
 					Positions = { pts[1] },
 				},
 				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP DRIVES",
+					Kind = "PutOutFires",
+					StepLabelBase = "PUT OUT CITY FIRES",
 					ColorMode = "GOLD",
-					Verb = "COLLECT",
+					Verb = "FIRE",
 					Goal = 3,
-					ItemStyle = "DataDrives",
-					ItemDisplayName = "Encrypted Mothership Data Drive",
-					ItemBonusCash = itemBonus,
-					CompletionCallout = "All 3 Gold Vault Data Drives decoded! Shoot down the UFO Saucers & Void Goliath!",
+					NPCSpec = morales,
+					CompletionCallout = "All 3 Gold Reserve fires extinguished! Shoot down the UFO Saucers!",
 					Positions = { pts[2], pts[3], pts[4] },
 				},
 			}
 		elseif w == 4 then
 			return {
 				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP CELLS",
-					ColorMode = "GOLD",
-					Verb = "COLLECT",
+					Kind = "HelpPolice",
+					StepLabelBase = "HELP POLICE HOLD LINE",
+					ColorMode = "CYAN",
+					Verb = "POLICE",
 					Goal = 3,
-					ItemStyle = "PowerCells",
-					ItemDisplayName = "Alien Reactor Power Cell",
-					ItemBonusCash = itemBonus,
+					NPCSpec = DISTRICT_NPCS.Morales,
+					CompletionCallout = "Police Holo-Barricades online! Power up the Foundry EMP Pylon ahead!",
 					Positions = { pts[1], pts[2], pts[3] },
 				},
 				{
 					Kind = "ActivateDevice",
 					StepLabelBase = "POWER UP EMP PYLON",
-					ColorMode = "GREEN",
+					ColorMode = "GOLD",
 					Verb = "ACTIVATE",
 					Goal = 1,
 					NPCSpec = DISTRICT_NPCS.Maya,
 					DeviceStyle = "EMPTower",
 					DeviceDisplayName = "Foundry EMP Disruptor Tower",
-					CompletionCallout = "EMP Disruptor online! Foundry shields cracked -- incoming Foundry Goliath counterattack!",
+					CompletionCallout = "EMP Disruptor online! Clear the Foundry alien vanguard!",
 					Positions = { pts[4] },
 				},
 			}
@@ -9662,24 +12421,23 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO DR. VANCE",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = vance,
-					DialogueText = "Venom Spitters ambushed our medical convoy! Rescue 2 Stranded Medic teams ahead, then wipe out the ambush!",
-					DialogueAccent = "EMERALD",
+					DialogueText = "Venom Spitters scared 3 kittens onto high awnings and trees! Rescue all 3 stranded cats before the Hive Commander drops!",
+					DialogueAccent = "CYAN",
 					Positions = { pts[1] },
 				},
 				{
-					Kind = "RescueSurvivors",
-					StepLabelBase = "RESCUE MEDICS",
-					ColorMode = "GREEN",
+					Kind = "SaveCats",
+					StepLabelBase = "SAVE STRANDED CATS",
+					ColorMode = "CYAN",
 					Verb = "RESCUE",
-					Goal = 2,
+					Goal = 3,
 					NPCSpec = vance,
-					DeviceDisplayName = "Stranded Convoy Medics",
-					CompletionCallout = "Both Medic teams evacuated safely! Clear out the Venom Spitters & Hive Commander!",
-					Positions = { pts[2], pts[4] },
+					CompletionCallout = "All 3 kittens purring & safe! Wipe out the Venom Spitters & Hive Commander!",
+					Positions = { pts[2], pts[3], pts[4] },
 				},
 			}
 		elseif w == 6 then
@@ -9688,29 +12446,27 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO RANGER COLE",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = cole,
-					DialogueText = "Frostpeak's thermal dome is freezing! Recover 3 Cryo Coolant Cylinders and charge the Park Shield Relay!",
+					DialogueText = "Families stalled out in Frostpeak's blizzard! Rescue 2 crying babies to the Paramedic Ambulance, then charge the Park Shield Relay!",
 					DialogueAccent = "CYAN",
 					Positions = { pts[1] },
 				},
 				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP CRYO TANKS",
-					ColorMode = "GOLD",
-					Verb = "COLLECT",
-					Goal = 3,
-					ItemStyle = "CryoCylinders",
-					ItemDisplayName = "Cryo Coolant Cylinder",
-					ItemBonusCash = itemBonus,
-					Positions = { pts[2], pts[3], pts[4] },
+					Kind = "RescueBabies",
+					StepLabelBase = "RESCUE CRYING BABIES",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
+					Goal = 2,
+					NPCSpec = cole,
+					Positions = { pts[2], pts[3] },
 				},
 				{
 					Kind = "ActivateDevice",
 					StepLabelBase = "POWER SHIELD RELAY",
-					ColorMode = "GREEN",
+					ColorMode = "GOLD",
 					Verb = "ACTIVATE",
 					Goal = 1,
 					NPCSpec = cole,
@@ -9726,13 +12482,22 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO ENGINEER MAYA",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = maya,
-					DialogueText = "Mothership firewalls locked this sector! Grab 3 Encrypted Data Drives and upload them at my EMP Disruptor!",
-					DialogueAccent = "GOLD",
+					DialogueText = "Police officers are holding the Cyber Fortress line! Repair 2 Police Barricades and upload 3 Data Drives!",
+					DialogueAccent = "CYAN",
 					Positions = { pts[1] },
+				},
+				{
+					Kind = "HelpPolice",
+					StepLabelBase = "HELP POLICE HOLD LINE",
+					ColorMode = "CYAN",
+					Verb = "POLICE",
+					Goal = 2,
+					NPCSpec = maya,
+					Positions = { pts[2], pts[3] },
 				},
 				{
 					Kind = "CollectItems",
@@ -9743,19 +12508,8 @@ end)
 					ItemStyle = "DataDrives",
 					ItemDisplayName = "Encrypted Mothership Data Drive",
 					ItemBonusCash = itemBonus,
-					Positions = { pts[2], pts[3], pts[4] },
-				},
-				{
-					Kind = "ActivateDevice",
-					StepLabelBase = "UPLOAD EMP TOWER",
-					ColorMode = "GREEN",
-					Verb = "ACTIVATE",
-					Goal = 1,
-					NPCSpec = maya,
-					DeviceStyle = "EMPTower",
-					DeviceDisplayName = "Cyber EMP Disruptor Tower",
-					CompletionCallout = "Firewall shattered! Crush the Cyber Fortress defenders!",
-					Positions = { pts[5] },
+					CompletionCallout = "Police line reinforced & firewall cracked! Crush the Cyber Fortress guard!",
+					Positions = { pts[3], pts[4], pts[5] },
 				},
 			}
 		elseif w == 8 then
@@ -9764,60 +12518,56 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO MASTER JIN",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = jin,
-					DialogueText = "Saucers pinned my dock crew on the pier! Scoop up 2 Emergency Med-Crates and rush them to the stranded crew!",
-					DialogueAccent = "EMERALD",
+					DialogueText = "Saucer strikes set the harbor pier ablaze! Help Firefighters put out 3 pier fires and evacuate our dock crew!",
+					DialogueAccent = "GOLD",
 					Positions = { pts[1] },
 				},
 				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP MED-CRATES",
+					Kind = "PutOutFires",
+					StepLabelBase = "PUT OUT CITY FIRES",
 					ColorMode = "GOLD",
-					Verb = "COLLECT",
-					Goal = 2,
-					ItemStyle = "MedCrates",
-					ItemDisplayName = "Emergency Survivor Med-Crate",
-					ItemBonusCash = itemBonus,
-					Positions = { pts[2], pts[3] },
+					Verb = "FIRE",
+					Goal = 3,
+					NPCSpec = jin,
+					Positions = { pts[2], pts[3], pts[4] },
 				},
 				{
 					Kind = "RescueSurvivors",
 					StepLabelBase = "RESCUE DOCK CREW",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "RESCUE",
 					Goal = 1,
 					NPCSpec = jin,
 					DeviceDisplayName = "Stranded Harbor Crew",
-					CompletionCallout = "Harbor crew evacuated! Clear the skies of enemy UFOs!",
-					Positions = { pts[4] },
+					CompletionCallout = "Harbor fires out & crew evacuated! Clear the skies of enemy UFOs!",
+					Positions = { pts[5] },
 				},
 			}
 		elseif w == 9 then
 			return {
 				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP CELLS",
-					ColorMode = "GOLD",
-					Verb = "COLLECT",
+					Kind = "SaveCats",
+					StepLabelBase = "SAVE STRANDED CATS",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
 					Goal = 3,
-					ItemStyle = "PowerCells",
-					ItemDisplayName = "Alien Reactor Power Cell",
-					ItemBonusCash = itemBonus,
+					NPCSpec = DISTRICT_NPCS.Cole,
 					Positions = { pts[1], pts[2], pts[3] },
 				},
 				{
 					Kind = "ActivateDevice",
 					StepLabelBase = "POWER SHIELD RELAY",
-					ColorMode = "GREEN",
+					ColorMode = "GOLD",
 					Verb = "ACTIVATE",
 					Goal = 1,
 					NPCSpec = DISTRICT_NPCS.Cole,
 					DeviceStyle = "ShieldRelay",
 					DeviceDisplayName = "Quarry Seismic Shield Relay",
-					CompletionCallout = "Seismic Relay stabilized! Defeat the Quarry Overlord vanguard!",
+					CompletionCallout = "Kittens saved & Seismic Relay stabilized! Defeat the Quarry squad!",
 					Positions = { pts[4] },
 				},
 			}
@@ -9827,31 +12577,40 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO CHIEF SPARKS",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = sparks,
-					DialogueText = "Commander, this is Baron Vex's landing zone! Arm the Orbital EMP Tower ahead to draw out the Goliath Siege Brute!",
-					DialogueAccent = "GOLD",
+					DialogueText = "Commander, Baron Vex's citadel is ahead! Reinforce 2 Police Barricades and arm the Orbital EMP Tower to draw out the Goliath Siege Brute!",
+					DialogueAccent = "CYAN",
 					Positions = { pts[1] },
+				},
+				{
+					Kind = "HelpPolice",
+					StepLabelBase = "HELP POLICE HOLD LINE",
+					ColorMode = "CYAN",
+					Verb = "POLICE",
+					Goal = 2,
+					NPCSpec = sparks,
+					Positions = { pts[2], pts[3] },
 				},
 				{
 					Kind = "ActivateDevice",
 					StepLabelBase = "ARM EMP DISRUPTOR",
-					ColorMode = "GREEN",
+					ColorMode = "GOLD",
 					Verb = "ACTIVATE",
 					Goal = 1,
 					NPCSpec = sparks,
 					DeviceStyle = "EMPTower",
 					DeviceDisplayName = "Orbital EMP Disruptor Tower",
 					CompletionCallout = "Orbital EMP pulse fired! Brace for the Goliath Siege Brute!",
-					Positions = { pts[3] },
+					Positions = { pts[4] },
 				},
 			}
 		end
 
-		-- Waves 11..50: Deterministic 6-pattern adventure rotation across all districts
-		local pattern = ((w - 11) % 6) + 1
+		-- Waves 11..50: Deterministic 8-pattern Heroic Civic & Tactical rotation across all districts!
+		local pattern = ((w - 11) % 8) + 1
 		local itemStyles: { FieldItemStyle } = { "PowerCells", "DataDrives", "CryoCylinders", "MedCrates" }
 		local chosenStyle = if mission.DistrictId == "FrostpeakPark"
 			then "CryoCylinders"
@@ -9874,7 +12633,109 @@ end)
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
+					Verb = "TALK",
+					Goal = 1,
+					NPCSpec = npc,
+					DialogueText = string.format(
+						"Stalled family cars spotted in %s! Rescue 2 crying babies to the Paramedic Ambulance!",
+						mission.NeighborhoodName
+					),
+					DialogueAccent = "CYAN",
+					Positions = { pts[1] },
+				},
+				{
+					Kind = "RescueBabies",
+					StepLabelBase = "RESCUE CRYING BABIES",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
+					Goal = 2,
+					NPCSpec = npc,
+					CompletionCallout = "Babies safely reunited! Defeat the incoming alien assault!",
+					Positions = { pts[2], pts[4] },
+				},
+			}
+		elseif pattern == 2 then
+			return {
+				{
+					Kind = "PutOutFires",
+					StepLabelBase = "PUT OUT CITY FIRES",
+					ColorMode = "GOLD",
+					Verb = "FIRE",
+					Goal = 3,
+					NPCSpec = npc,
+					Positions = { pts[1], pts[2], pts[3] },
+				},
+				{
+					Kind = "ActivateDevice",
+					StepLabelBase = "POWER UP EMP PYLON",
+					ColorMode = "GOLD",
+					Verb = "ACTIVATE",
+					Goal = 1,
+					NPCSpec = npc,
+					DeviceStyle = "EMPTower",
+					DeviceDisplayName = "Sector EMP Disruptor Tower",
+					CompletionCallout = "Fires extinguished & EMP Disruptor unleashed! Wipe out the alien squad!",
+					Positions = { pts[4] },
+				},
+			}
+		elseif pattern == 3 then
+			return {
+				{
+					Kind = "TalkToNPC",
+					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
+					ColorMode = "CYAN",
+					Verb = "TALK",
+					Goal = 1,
+					NPCSpec = npc,
+					DialogueText = string.format(
+						"Three frightened kittens are stranded high up in %s! Bring all 3 cats safely down!",
+						mission.NeighborhoodName
+					),
+					DialogueAccent = "CYAN",
+					Positions = { pts[1] },
+				},
+				{
+					Kind = "SaveCats",
+					StepLabelBase = "SAVE STRANDED CATS",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
+					Goal = 3,
+					NPCSpec = npc,
+					CompletionCallout = "All 3 cats rescued safely! Clear the alien ambush!",
+					Positions = { pts[2], pts[3], pts[4] },
+				},
+			}
+		elseif pattern == 4 then
+			return {
+				{
+					Kind = "HelpPolice",
+					StepLabelBase = "HELP POLICE HOLD LINE",
+					ColorMode = "CYAN",
+					Verb = "POLICE",
+					Goal = 3,
+					NPCSpec = npc,
+					Positions = { pts[1], pts[2], pts[3] },
+				},
+				{
+					Kind = "ActivateDevice",
+					StepLabelBase = "POWER SHIELD RELAY",
+					ColorMode = "GOLD",
+					Verb = "ACTIVATE",
+					Goal = 1,
+					NPCSpec = npc,
+					DeviceStyle = "ShieldRelay",
+					DeviceDisplayName = "District Shield Relay Pylon",
+					CompletionCallout = "Police line holding & Shield Relay active! Crush their vanguard!",
+					Positions = { pts[4] },
+				},
+			}
+		elseif pattern == 5 then
+			return {
+				{
+					Kind = "TalkToNPC",
+					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = npc,
@@ -9883,7 +12744,7 @@ end)
 						mission.NeighborhoodName,
 						itemFullTitle
 					),
-					DialogueAccent = "EMERALD",
+					DialogueAccent = "GOLD",
 					Positions = { pts[1] },
 				},
 				{
@@ -9900,7 +12761,7 @@ end)
 				{
 					Kind = "ActivateDevice",
 					StepLabelBase = "POWER SHIELD RELAY",
-					ColorMode = "GREEN",
+					ColorMode = "GOLD",
 					Verb = "ACTIVATE",
 					Goal = 1,
 					NPCSpec = npc,
@@ -9910,66 +12771,34 @@ end)
 					Positions = { pts[5] },
 				},
 			}
-		elseif pattern == 2 then
+		elseif pattern == 6 then
 			return {
 				{
-					Kind = "CollectItems",
-					StepLabelBase = itemStepLabel,
+					Kind = "PutOutFires",
+					StepLabelBase = "PUT OUT CITY FIRES",
 					ColorMode = "GOLD",
-					Verb = "COLLECT",
+					Verb = "FIRE",
 					Goal = 3,
-					ItemStyle = chosenStyle,
-					ItemDisplayName = itemFullTitle,
-					ItemBonusCash = itemBonus,
+					NPCSpec = npc,
 					Positions = { pts[1], pts[2], pts[3] },
 				},
 				{
-					Kind = "ActivateDevice",
-					StepLabelBase = "POWER UP EMP PYLON",
-					ColorMode = "GREEN",
-					Verb = "ACTIVATE",
-					Goal = 1,
-					NPCSpec = npc,
-					DeviceStyle = "EMPTower",
-					DeviceDisplayName = "Sector EMP Disruptor Tower",
-					CompletionCallout = "EMP Disruptor pulse unleashed! Wipe out the alien assault squad!",
-					Positions = { pts[4] },
-				},
-			}
-		elseif pattern == 3 then
-			return {
-				{
-					Kind = "TalkToNPC",
-					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
-					ColorMode = "GREEN",
-					Verb = "TALK",
-					Goal = 1,
-					NPCSpec = npc,
-					DialogueText = string.format(
-						"Survivors are pinned down in %s! Evacuate 2 stranded teams before the swarm closes in!",
-						mission.NeighborhoodName
-					),
-					DialogueAccent = "EMERALD",
-					Positions = { pts[1] },
-				},
-				{
-					Kind = "RescueSurvivors",
-					StepLabelBase = "RESCUE SURVIVORS",
-					ColorMode = "GREEN",
+					Kind = "RescueBabies",
+					StepLabelBase = "RESCUE CRYING BABIES",
+					ColorMode = "CYAN",
 					Verb = "RESCUE",
 					Goal = 2,
 					NPCSpec = npc,
-					DeviceDisplayName = "Stranded District Survivors",
-					CompletionCallout = "Survivors beamed to Safe Shelter! Clear the alien ambush!",
-					Positions = { pts[2], pts[4] },
+					CompletionCallout = "Blazes out & babies rescued! Repel the alien raid!",
+					Positions = { pts[4], pts[5] },
 				},
 			}
-		elseif pattern == 4 then
+		elseif pattern == 7 then
 			return {
 				{
 					Kind = "TalkToNPC",
 					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "TALK",
 					Goal = 1,
 					NPCSpec = npc,
@@ -9991,7 +12820,7 @@ end)
 				{
 					Kind = "RescueSurvivors",
 					StepLabelBase = "DELIVER TO SURVIVORS",
-					ColorMode = "GREEN",
+					ColorMode = "CYAN",
 					Verb = "RESCUE",
 					Goal = 1,
 					NPCSpec = npc,
@@ -10000,59 +12829,26 @@ end)
 					Positions = { pts[4] },
 				},
 			}
-		elseif pattern == 5 then
-			return {
-				{
-					Kind = "CollectItems",
-					StepLabelBase = "PICK UP DRIVES",
-					ColorMode = "GOLD",
-					Verb = "COLLECT",
-					Goal = 3,
-					ItemStyle = "DataDrives",
-					ItemDisplayName = "Encrypted Mothership Data Drive",
-					ItemBonusCash = itemBonus,
-					Positions = { pts[1], pts[2], pts[3] },
-				},
-				{
-					Kind = "ActivateDevice",
-					StepLabelBase = "ACTIVATE SHIELD RELAY",
-					ColorMode = "GREEN",
-					Verb = "ACTIVATE",
-					Goal = 1,
-					NPCSpec = npc,
-					DeviceStyle = "ShieldRelay",
-					DeviceDisplayName = "District Shield Relay Pylon",
-					CompletionCallout = "Mothership codes uploaded & Shield Relay active! Crush their vanguard!",
-					Positions = { pts[4] },
-				},
-			}
 		else
 			return {
 				{
-					Kind = "TalkToNPC",
-					StepLabelBase = "TALK TO " .. npc.ShortCallsign,
-					ColorMode = "GREEN",
-					Verb = "TALK",
-					Goal = 1,
+					Kind = "HelpPolice",
+					StepLabelBase = "HELP POLICE HOLD LINE",
+					ColorMode = "CYAN",
+					Verb = "POLICE",
+					Goal = 2,
 					NPCSpec = npc,
-					DialogueText = string.format(
-						"Heavy alien signatures detected in %s! Arm the EMP Disruptor Tower to break their formation!",
-						mission.NeighborhoodName
-					),
-					DialogueAccent = "CYAN",
-					Positions = { pts[1] },
+					Positions = { pts[1], pts[2] },
 				},
 				{
-					Kind = "ActivateDevice",
-					StepLabelBase = "ARM EMP DISRUPTOR",
-					ColorMode = "GREEN",
-					Verb = "ACTIVATE",
-					Goal = 1,
+					Kind = "SaveCats",
+					StepLabelBase = "SAVE STRANDED CATS",
+					ColorMode = "CYAN",
+					Verb = "RESCUE",
+					Goal = 2,
 					NPCSpec = npc,
-					DeviceStyle = "EMPTower",
-					DeviceDisplayName = "Tactical EMP Disruptor Tower",
-					CompletionCallout = "EMP shockwave triggered! Engage the alien assault force!",
-					Positions = { pts[3] },
+					CompletionCallout = "Police line secure & cats saved! Engage the alien assault force!",
+					Positions = { pts[3], pts[5] },
 				},
 			}
 		end
@@ -10062,11 +12858,16 @@ end)
 		local rt = state.activeInteractive
 		state.activeInteractive = nil
 		if rt and rt.folder and rt.folder.Parent then
+			for _, desc in ipairs(rt.folder:GetDescendants()) do
+				if CollectionService:HasTag(desc, "AlienMonster") then
+					CollectionService:RemoveTag(desc, "AlienMonster")
+				end
+			end
 			rt.folder:Destroy()
 		end
 	end
 
-	local function create3DObjectiveSign(
+	create3DObjectiveSign = function(
 		parent: Instance,
 		worldPos: Vector3,
 		badgeText: string,
@@ -10237,7 +13038,6 @@ end)
 			end
 		end
 
-		-- Clean multi-part stylized fallback character rig with animated waving right arm
 		local fbModel = Instance.new("Model")
 		fbModel.Name = "MissionNPC_" .. npcSpec.Id
 		fbModel:SetAttribute("IsDead", true)
@@ -10471,6 +13271,70 @@ end)
 		return mdl, coreRoot, accentCol
 	end
 
+	-- Safe Alien Spacecraft Raid Dispatch Invoker -> Agent 1's ServerStorage.StartSpaceshipRaidMissionBindable
+	local nextPlayerSpaceshipRaidAt: { [number]: number } = {}
+
+	local function invokeSpaceshipRaidMissionForPlayer(player: Player, tierArg: number?, padGroundPos: Vector3?): boolean
+		if not player or player.Parent ~= Players then
+			return false
+		end
+		if player:GetAttribute("InsideAlienSpaceship") == true
+			or player:GetAttribute("InCommandLobby") == true
+			or player:GetAttribute("BeingAbductedByUFO") == true
+		then
+			return false
+		end
+		local now = os.clock()
+		if now < (nextPlayerSpaceshipRaidAt[player.UserId] or 0) then
+			return false
+		end
+		nextPlayerSpaceshipRaidAt[player.UserId] = now + 8.5
+
+		local tier = math.clamp(math.floor(tonumber(tierArg) or 1), 1, 3)
+		local livePos = getPlayerLivePosition(player)
+		local baseOrigin = padGroundPos or livePos or Vector3.new(-72, 2.5, -130)
+		-- Offset street return point 13 studs outside the raid pad so returning players never re-trigger in a loop!
+		local safeReturnGround = resolveSafeCivicGroundPos(baseOrigin.X + 13.5, baseOrigin.Z + 8.0, nil)
+		local originPos = Vector3.new(safeReturnGround.X, safeReturnGround.Y + 3.0, safeReturnGround.Z)
+
+		local started = false
+		local raidBindable = ServerStorage:FindFirstChild("StartSpaceshipRaidMissionBindable")
+		if raidBindable then
+			if raidBindable:IsA("BindableFunction") then
+				local ok, res = pcall(function()
+					return (raidBindable :: BindableFunction):Invoke(player, tier, originPos)
+				end)
+				if ok and res ~= false then
+					started = true
+				end
+			elseif raidBindable:IsA("BindableEvent") then
+				local ok = pcall(function()
+					(raidBindable :: BindableEvent):Fire(player, tier, originPos)
+				end)
+				if ok then
+					started = true
+				end
+			end
+		end
+
+		if not started and player:GetAttribute("InsideAlienSpaceship") ~= true then
+			local fallbackTag = if tier >= 3
+				then "MothershipRaid_Hard"
+				elseif tier == 2 then "CruiserRaid_Medium"
+				else "ScoutRaid_Easy"
+			pcall(function()
+				AbductPlayerIntoSpaceshipBindable:Fire(player, originPos, fallbackTag)
+			end)
+			started = (player:GetAttribute("InsideAlienSpaceship") == true)
+		end
+
+		local curState = playerStates[player.UserId]
+		if curState and player.Parent then
+			publishPlayerMissionAttributes(player, curState, true, nil)
+		end
+		return started
+	end
+
 	local function advanceInteractiveSubObjectiveOrSpawnAliens(player: Player, state: PlayerMissionState)
 		if not player.Parent or state.step ~= 1 then
 			return
@@ -10492,6 +13356,54 @@ end)
 			else
 				publishPlayerMissionAttributes(player, state, true, nil)
 			end
+		end
+	end
+
+	local function grantWaveCivicNodeProgressAndRewards(
+		player: Player,
+		state: PlayerMissionState,
+		rt: ActiveInteractiveStageRuntime,
+		gen: number,
+		nodeWorldPos: Vector3,
+		civicTag: string
+	): boolean
+		if not player.Parent or state.stateGeneration ~= gen or state.activeInteractive ~= rt then
+			return false
+		end
+		local wNum = state.activeMission.Number
+		local bonusCash = computePrestigeReward(math.clamp(95 + wNum * 6, 95, 250), state.prestige)
+		local rewardTag = "CivicHero_" .. civicTag
+		AddCashBindable:Fire(player, bonusCash, rewardTag)
+		AwardXPBindable:Fire(player, 68, rewardTag)
+		SpawnCoinBurstFXRemote:FireClient(player, nodeWorldPos + Vector3.new(0, 2.0, 0), 8, bonusCash, true)
+
+		if civicTag == "BABY" or civicTag == "CAT" then
+			incrementPlayerLifetimeCounter(player, "TotalCitizensSaved", 1)
+			local wsSaved = math.max(0, math.floor(tonumber(Workspace:GetAttribute("CitizensProtected")) or 0))
+			Workspace:SetAttribute("CitizensProtected", wsSaved + 1)
+		elseif civicTag == "POLICE" and NotificationRemote then
+			NotificationRemote:FireClient(player, "POLICE ASSIST! BARRICADE REINFORCED!")
+		elseif civicTag == "FIRE" and NotificationRemote then
+			NotificationRemote:FireClient(player, "FIREFIGHTER ASSIST! BLAZE OUT!")
+		end
+
+		state.progress = math.min(state.goal, state.progress + 1)
+		if state.progress >= state.goal then
+			awardAlienCoresToPlayer(player, 1, rewardTag)
+			if rt.spec.CompletionCallout and triggerPlayerNPCRadioCard then
+				local npc = rt.spec.NPCSpec or resolveNPCForDistrict(state.activeMission.DistrictId, wNum)
+				triggerPlayerNPCRadioCard(
+					player,
+					string.format("%s // %s", string.upper(npc.DisplayName), string.upper(npc.RoleTitle)),
+					rt.spec.CompletionCallout,
+					if civicTag == "FIRE" then "GOLD" else "CYAN"
+				)
+			end
+			advanceInteractiveSubObjectiveOrSpawnAliens(player, state)
+			return true
+		else
+			publishPlayerMissionAttributes(player, state, true, nil)
+			return false
 		end
 	end
 
@@ -10532,6 +13444,7 @@ end)
 			npcEntry = nil,
 			pickups = {},
 			relayNodes = {},
+			civicScene = nil,
 		}
 		state.activeInteractive = rt
 
@@ -10541,8 +13454,7 @@ end)
 			local playerPos = getPlayerLivePosition(player) or (npcGround + Vector3.new(0, 0, 20))
 			local accentCol = if spec.DialogueAccent == "GOLD"
 				then Color3.fromRGB(245, 178, 38)
-				elseif spec.DialogueAccent == "CYAN" then Color3.fromRGB(84, 214, 255)
-				else Color3.fromRGB(36, 232, 148)
+				else Color3.fromRGB(78, 224, 255)
 
 			local rig, fbModel, fbWeld, fbRestC0, rootOffsetY =
 				buildArticulatedCharacterRigAtGround(stageFolder, npcSpec, npcGround, playerPos)
@@ -10627,7 +13539,7 @@ end)
 				local header = string.format("%s // %s", string.upper(npcSpec.DisplayName), string.upper(npcSpec.RoleTitle))
 				local dlg = spec.DialogueText or "Aliens spotted ahead! Complete the field objective to defend the district!"
 				if triggerPlayerNPCRadioCard then
-					triggerPlayerNPCRadioCard(player, header, dlg, spec.DialogueAccent or "EMERALD")
+					triggerPlayerNPCRadioCard(player, header, dlg, spec.DialogueAccent or "CYAN")
 				end
 				local bonusCash = computePrestigeReward(55, state.prestige)
 				AddCashBindable:Fire(player, bonusCash, "MissionNPCBriefing")
@@ -10640,13 +13552,13 @@ end)
 				if triggerPlr == player or (triggerPlr and triggerPlr.Parent == Players) then
 					if triggerPlr ~= player and triggerPlayerNPCRadioCard then
 						local header = string.format("%s // %s", string.upper(npcSpec.DisplayName), string.upper(npcSpec.RoleTitle))
-						triggerPlayerNPCRadioCard(triggerPlr, header, spec.DialogueText or "", spec.DialogueAccent or "EMERALD")
+						triggerPlayerNPCRadioCard(triggerPlr, header, spec.DialogueText or "", spec.DialogueAccent or "CYAN")
 					end
 					completeNPCBriefing()
 				end
 			end)
 
-		elseif spec.Kind == "CollectItems" then
+		elseif spec.Kind == "CollectItems" or spec.Kind == "CollectSamples" then
 			local style: FieldItemStyle = spec.ItemStyle or "PowerCells"
 			local dispName = spec.ItemDisplayName or "Alien Reactor Power Cell"
 			local itemBonus = math.max(65, tonumber(spec.ItemBonusCash) or 80)
@@ -10703,13 +13615,48 @@ end)
 				end
 			end
 
+		elseif spec.Kind == "RescueBabies"
+			or spec.Kind == "PutOutFires"
+			or spec.Kind == "SaveCats"
+			or spec.Kind == "HelpPolice"
+			or spec.Kind == "SpaceshipRaid"
+		then
+			local nodeHP = math.clamp(55 + state.activeMission.Number * 12, 65, 420)
+			rt.civicScene = spawnCivicRescueSceneBundle(
+				stageFolder,
+				spec.Kind,
+				spec.Positions,
+				spec.Goal,
+				state.activeMission.Number * 37 + stageIdx * 13,
+				nodeHP,
+				spec.RaidTier,
+				function(triggerPlr: Player?, nodeWorldPos: Vector3, extraTag: string?)
+					if triggerPlr and triggerPlr ~= player then
+						local helperBonus = computePrestigeReward(75, state.prestige)
+						AddCashBindable:Fire(triggerPlr, helperBonus, "CivicCoopAssist")
+						AwardXPBindable:Fire(triggerPlr, 45, "CivicCoopAssist")
+					end
+					if spec.Kind == "SpaceshipRaid" then
+						invokeSpaceshipRaidMissionForPlayer(triggerPlr or player, spec.RaidTier or 1, nodeWorldPos)
+					end
+					grantWaveCivicNodeProgressAndRewards(
+						player,
+						state,
+						rt,
+						gen,
+						nodeWorldPos,
+						extraTag or "RESCUE"
+					)
+				end
+			)
+
 		elseif spec.Kind == "ActivateDevice" or spec.Kind == "RescueSurvivors" then
 			local isRescue = (spec.Kind == "RescueSurvivors")
 			local deviceStyle: DeviceRelayStyle = spec.DeviceStyle or "ShieldRelay"
 			local accentCol = if isRescue
-				then Color3.fromRGB(36, 236, 152)
-				elseif deviceStyle == "EMPTower" then Color3.fromRGB(72, 224, 255)
-				else Color3.fromRGB(68, 245, 176)
+				then Color3.fromRGB(72, 226, 255)
+				elseif deviceStyle == "EMPTower" then Color3.fromRGB(245, 184, 42)
+				else Color3.fromRGB(245, 196, 52)
 
 			for idx = 1, spec.Goal do
 				local gPos = spec.Positions[idx] or spec.Positions[#spec.Positions] or state.activeMission.BossPos
@@ -10912,7 +13859,7 @@ end)
 								player,
 								string.format("%s // %s", string.upper(npc.DisplayName), string.upper(npc.RoleTitle)),
 								spec.CompletionCallout,
-								if isRescue then "EMERALD" else "CYAN"
+								if isRescue then "CYAN" else "GOLD"
 							)
 						end
 						advanceInteractiveSubObjectiveOrSpawnAliens(player, state)
@@ -10947,6 +13894,7 @@ end)
 				continue
 			end
 			local rt = state.activeInteractive
+			local gen = state.stateGeneration
 			local pPos = getPlayerLivePosition(plr)
 			local char = plr.Character
 			local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
@@ -10976,7 +13924,7 @@ end)
 					local flatD = Vector3.new(pPos.X - npcEntry.worldPos.X, 0, pPos.Z - npcEntry.worldPos.Z).Magnitude
 					local dy = math.abs(pPos.Y - npcEntry.worldPos.Y)
 					local maxD = if isOnFoot then 7.5 else 8.5
-					local reqDwell = if isOnFoot then 0.60 else 0.95
+					local reqDwell = if isOnFoot then 0.50 else 0.85
 					if flatD <= maxD and dy <= 9.0 then
 						npcEntry.onFootDwellSec += dt
 						if npcEntry.onFootDwellSec >= reqDwell then
@@ -10985,7 +13933,7 @@ end)
 							local header = string.format("%s // %s", string.upper(npcSpec.DisplayName), string.upper(npcSpec.RoleTitle))
 							local dlg = rt.spec.DialogueText or "Aliens spotted ahead! Complete the field objective to defend the district!"
 							if triggerPlayerNPCRadioCard then
-								triggerPlayerNPCRadioCard(plr, header, dlg, rt.spec.DialogueAccent or "EMERALD")
+								triggerPlayerNPCRadioCard(plr, header, dlg, rt.spec.DialogueAccent or "CYAN")
 							end
 							local bonusCash = computePrestigeReward(55, state.prestige)
 							AddCashBindable:Fire(plr, bonusCash, "MissionNPCBriefing")
@@ -10996,6 +13944,26 @@ end)
 						end
 					else
 						npcEntry.onFootDwellSec = math.max(0, npcEntry.onFootDwellSec - dt * 1.5)
+					end
+				end
+			end
+
+			if rt.civicScene ~= nil then
+				stepCivicSceneBundleVisuals(rt.civicScene, dt, now)
+				if pPos and plr:GetAttribute("InCommandLobby") ~= true and plr:GetAttribute("InsideAlienSpaceship") ~= true then
+					local advancedCivic = stepCivicScenePlayerProximity(
+						rt.civicScene,
+						plr,
+						pPos,
+						isOnFoot,
+						dt,
+						now,
+						function(hitPlr: Player, nodeWorldPos: Vector3, tag: string): boolean
+							return grantWaveCivicNodeProgressAndRewards(hitPlr, state, rt, gen, nodeWorldPos, tag)
+						end
+					)
+					if advancedCivic then
+						continue
 					end
 				end
 			end
@@ -11064,9 +14032,9 @@ end)
 				local isRescue = (rt.spec.Kind == "RescueSurvivors")
 				local deviceStyle: DeviceRelayStyle = rt.spec.DeviceStyle or "ShieldRelay"
 				local accentCol = if isRescue
-					then Color3.fromRGB(36, 236, 152)
-					elseif deviceStyle == "EMPTower" then Color3.fromRGB(72, 224, 255)
-					else Color3.fromRGB(68, 245, 176)
+					then Color3.fromRGB(72, 226, 255)
+					elseif deviceStyle == "EMPTower" then Color3.fromRGB(245, 184, 42)
+					else Color3.fromRGB(245, 196, 52)
 
 				for _, node in ipairs(rt.relayNodes) do
 					if not node.completed and node.model.Parent then
@@ -11117,7 +14085,7 @@ end)
 												plr,
 												string.format("%s // %s", string.upper(npc.DisplayName), string.upper(npc.RoleTitle)),
 												rt.spec.CompletionCallout,
-												if isRescue then "EMERALD" else "CYAN"
+												if isRescue then "CYAN" else "GOLD"
 											)
 										end
 										advanceInteractiveSubObjectiveOrSpawnAliens(plr, state)
@@ -11134,6 +14102,559 @@ end)
 				end
 			end
 		end
+	end
+
+	-- 3B. Always-Available Open-World Rotating City Heroic Side Missions + Spacecraft Raid Dispatches (`Workspace.HeroicCivicMissions`)
+	type CivicPinKind = "BABY" | "FIRE" | "CAT" | "POLICE" | "SHIP_RAID"
+
+	type OpenWorldCivicSlotSpec = {
+		SlotId: string,
+		CivicKind: CivicPinKind,
+		SceneKind: InteractiveObjectiveKind,
+		DisplayTitle: string,
+		Goal: number,
+		RewardCash: number,
+		RewardCores: number,
+		RewardXP: number,
+		RaidTier: number,
+		Difficulty: string,
+		Locations: { Vector3 },
+	}
+
+	type ActiveOpenWorldCivicSite = {
+		slotIdx: number,
+		spec: OpenWorldCivicSlotSpec,
+		locCursor: number,
+		model: Model?,
+		bundle: ActiveCivicSceneBundle?,
+		progress: number,
+		goal: number,
+		respawnAt: number,
+		raidDwellByUser: { [number]: number },
+	}
+
+	local OPEN_WORLD_CIVIC_SLOTS: { OpenWorldCivicSlotSpec } = {
+		{
+			SlotId = "Heroic_BabyRescue",
+			CivicKind = "BABY",
+			SceneKind = "RescueBabies",
+			DisplayTitle = "RESCUE CRYING BABIES",
+			Goal = 2,
+			RewardCash = 480,
+			RewardCores = 3,
+			RewardXP = 190,
+			RaidTier = 0,
+			Difficulty = "HEROIC",
+			Locations = {
+				Vector3.new(-88, 0, -90),
+				Vector3.new(180, 0, -95),
+				Vector3.new(-180, 0, 92),
+			},
+		},
+		{
+			SlotId = "Heroic_FireEmergency",
+			CivicKind = "FIRE",
+			SceneKind = "PutOutFires",
+			DisplayTitle = "PUT OUT CITY FIRES",
+			Goal = 3,
+			RewardCash = 560,
+			RewardCores = 4,
+			RewardXP = 220,
+			RaidTier = 0,
+			Difficulty = "HEROIC",
+			Locations = {
+				Vector3.new(92, 0, -92),
+				Vector3.new(-180, 0, -140),
+				Vector3.new(360, 0, -90),
+			},
+		},
+		{
+			SlotId = "Heroic_SaveCats",
+			CivicKind = "CAT",
+			SceneKind = "SaveCats",
+			DisplayTitle = "SAVE STRANDED CATS",
+			Goal = 3,
+			RewardCash = 520,
+			RewardCores = 3,
+			RewardXP = 205,
+			RaidTier = 0,
+			Difficulty = "HEROIC",
+			Locations = {
+				Vector3.new(-95, 0, 95),
+				Vector3.new(-360, 0, 92),
+				Vector3.new(90, 0, 175),
+			},
+		},
+		{
+			SlotId = "Heroic_HelpPolice",
+			CivicKind = "POLICE",
+			SceneKind = "HelpPolice",
+			DisplayTitle = "HELP POLICE BARRICADE",
+			Goal = 3,
+			RewardCash = 620,
+			RewardCores = 4,
+			RewardXP = 240,
+			RaidTier = 0,
+			Difficulty = "HEROIC",
+			Locations = {
+				Vector3.new(96, 0, 90),
+				Vector3.new(180, 0, -265),
+				Vector3.new(-180, 0, -270),
+			},
+		},
+		{
+			SlotId = "ShipRaid_Tier1_Easy",
+			CivicKind = "SHIP_RAID",
+			SceneKind = "SpaceshipRaid",
+			DisplayTitle = "SCOUT UFO RAID (EASY)",
+			Goal = 1,
+			RewardCash = 950,
+			RewardCores = 6,
+			RewardXP = 320,
+			RaidTier = 1,
+			Difficulty = "EASY",
+			Locations = { Vector3.new(-74, 0, -142) },
+		},
+		{
+			SlotId = "ShipRaid_Tier2_Medium",
+			CivicKind = "SHIP_RAID",
+			SceneKind = "SpaceshipRaid",
+			DisplayTitle = "WARSHIP RAID (MEDIUM)",
+			Goal = 1,
+			RewardCash = 1900,
+			RewardCores = 12,
+			RewardXP = 540,
+			RaidTier = 2,
+			Difficulty = "MEDIUM",
+			Locations = { Vector3.new(180, 0, -138) },
+		},
+		{
+			SlotId = "ShipRaid_Tier3_Hard",
+			CivicKind = "SHIP_RAID",
+			SceneKind = "SpaceshipRaid",
+			DisplayTitle = "MOTHERSHIP RAID (HARD)",
+			Goal = 1,
+			RewardCash = 3600,
+			RewardCores = 22,
+			RewardXP = 880,
+			RaidTier = 3,
+			Difficulty = "HARD",
+			Locations = { Vector3.new(360, 0, -268) },
+		},
+	}
+
+	local openWorldCivicSites: { ActiveOpenWorldCivicSite } = {}
+
+	local function destroyOpenWorldCivicSiteModel(site: ActiveOpenWorldCivicSite)
+		if site.model and site.model.Parent then
+			for _, desc in ipairs(site.model:GetDescendants()) do
+				if CollectionService:HasTag(desc, "AlienMonster") then
+					CollectionService:RemoveTag(desc, "AlienMonster")
+				end
+			end
+			site.model:Destroy()
+		end
+		site.model = nil
+		site.bundle = nil
+		table.clear(site.raidDwellByUser)
+	end
+
+	local function spawnOpenWorldCivicSite(site: ActiveOpenWorldCivicSite)
+		destroyOpenWorldCivicSiteModel(site)
+		local spec = site.spec
+		local rawLoc = spec.Locations[((site.locCursor - 1) % #spec.Locations) + 1]
+
+		-- If Workspace.AlienRaidTeleporters exists (Agent 1), gently nudge any SHIP_RAID dispatch pad so portals never stack!
+		local candX = rawLoc.X
+		local candZ = rawLoc.Z
+		if spec.CivicKind == "SHIP_RAID" then
+			local extRaidFolder = Workspace:FindFirstChild("AlienRaidTeleporters")
+			if extRaidFolder then
+				for _, ch in ipairs(extRaidFolder:GetChildren()) do
+					local ep = getInstanceWorldPos(ch)
+					if ep and Vector3.new(ep.X - candX, 0, ep.Z - candZ).Magnitude < 28.0 then
+						candX += 34.0
+						candZ -= 18.0
+					end
+				end
+			end
+		end
+
+		local centerGround = resolveSafeCivicGroundPos(candX, candZ, nil)
+		local siteModel = Instance.new("Model")
+		siteModel.Name = spec.SlotId
+
+		local pinRoot = Instance.new("Part")
+		pinRoot.Name = "CivicMissionPinAnchor"
+		pinRoot.Size = Vector3.new(1.0, 1.0, 1.0)
+		pinRoot.CFrame = CFrame.new(centerGround + Vector3.new(0, 1.5, 0))
+		pinRoot.Transparency = 1
+		pinRoot.Anchored = true
+		pinRoot.CanCollide = false
+		pinRoot.CanQuery = false
+		pinRoot.CanTouch = false
+		pinRoot.CastShadow = false
+		pinRoot.Parent = siteModel
+		siteModel.PrimaryPart = pinRoot
+
+		site.progress = 0
+		site.goal = spec.Goal
+		site.respawnAt = 0
+
+		siteModel:SetAttribute("CivicMissionKind", spec.CivicKind)
+		siteModel:SetAttribute("CivicMissionId", spec.SlotId)
+		siteModel:SetAttribute("DisplayTitle", spec.DisplayTitle)
+		siteModel:SetAttribute("RewardCash", spec.RewardCash)
+		siteModel:SetAttribute("RewardCores", spec.RewardCores)
+		siteModel:SetAttribute("RewardXP", spec.RewardXP)
+		siteModel:SetAttribute("RaidTier", spec.RaidTier)
+		siteModel:SetAttribute("Difficulty", spec.Difficulty)
+		siteModel:SetAttribute("Progress", 0)
+		siteModel:SetAttribute("Goal", spec.Goal)
+		siteModel:SetAttribute("WorldPos", centerGround)
+		siteModel:SetAttribute("PosX", centerGround.X)
+		siteModel:SetAttribute("PosZ", centerGround.Z)
+		siteModel:SetAttribute("Active", true)
+		siteModel.Parent = HeroicCivicMissionsFolder
+		site.model = siteModel
+
+		local subPositions: { Vector3 } = { centerGround }
+		for pIdx = 2, spec.Goal do
+			local ang = ((pIdx - 1) / math.max(1, spec.Goal)) * math.pi * 2 + 0.4
+			table.insert(
+				subPositions,
+				resolveSafeCivicGroundPos(centerGround.X + math.cos(ang) * 16.0, centerGround.Z + math.sin(ang) * 16.0, nil)
+			)
+		end
+
+		local function onOpenWorldNodeProgress(triggerPlr: Player?, nodePos: Vector3, _extraTag: string?)
+			if spec.CivicKind == "SHIP_RAID" then
+				if triggerPlr then
+					invokeSpaceshipRaidMissionForPlayer(triggerPlr, spec.RaidTier, centerGround)
+				end
+				return
+			end
+			if site.respawnAt > 0 or not siteModel.Parent then
+				return
+			end
+			site.progress = math.min(site.goal, site.progress + 1)
+			siteModel:SetAttribute("Progress", site.progress)
+
+			local stepCash = math.max(90, math.floor(spec.RewardCash / math.max(1, site.goal) + 0.5))
+			if triggerPlr and triggerPlr.Parent == Players then
+				AddCashBindable:Fire(triggerPlr, stepCash, "OpenWorldCivic_" .. spec.CivicKind)
+				AwardXPBindable:Fire(triggerPlr, 60, "OpenWorldCivic_" .. spec.CivicKind)
+				SpawnCoinBurstFXRemote:FireClient(triggerPlr, nodePos + Vector3.new(0, 2.0, 0), 7, stepCash, false)
+				if spec.CivicKind == "BABY" or spec.CivicKind == "CAT" then
+					incrementPlayerLifetimeCounter(triggerPlr, "TotalCitizensSaved", 1)
+					local wsSaved = math.max(0, math.floor(tonumber(Workspace:GetAttribute("CitizensProtected")) or 0))
+					Workspace:SetAttribute("CitizensProtected", wsSaved + 1)
+				end
+			end
+
+			if site.progress >= site.goal then
+				siteModel:SetAttribute("Active", false)
+				if triggerPlr and triggerPlr.Parent == Players then
+					AddCashBindable:Fire(triggerPlr, math.floor(spec.RewardCash * 0.5), "OpenWorldCivicBonus_" .. spec.CivicKind)
+					awardAlienCoresToPlayer(triggerPlr, spec.RewardCores, "OpenWorldCivic_" .. spec.CivicKind)
+					AwardXPBindable:Fire(triggerPlr, spec.RewardXP, "OpenWorldCivicBonus_" .. spec.CivicKind)
+					SpawnCoinBurstFXRemote:FireClient(triggerPlr, centerGround + Vector3.new(0, 3.2, 0), 12, spec.RewardCash, true)
+					if NotificationRemote then
+						NotificationRemote:FireClient(
+							triggerPlr,
+							string.format("%s COMPLETE! +$%d +%d CORES!", spec.DisplayTitle, spec.RewardCash, spec.RewardCores)
+						)
+					end
+				end
+				site.locCursor += 1
+				site.respawnAt = os.clock() + 16.0
+				task.delay(1.1, function()
+					if site.respawnAt > 0 then
+						destroyOpenWorldCivicSiteModel(site)
+					end
+				end)
+			end
+		end
+
+		site.bundle = spawnCivicRescueSceneBundle(
+			siteModel,
+			spec.SceneKind,
+			subPositions,
+			spec.Goal,
+			site.slotIdx * 109 + site.locCursor * 23,
+			115,
+			spec.RaidTier,
+			onOpenWorldNodeProgress
+		)
+	end
+
+	for idx, slotSpec in ipairs(OPEN_WORLD_CIVIC_SLOTS) do
+		local entry: ActiveOpenWorldCivicSite = {
+			slotIdx = idx,
+			spec = slotSpec,
+			locCursor = 1,
+			model = nil,
+			bundle = nil,
+			progress = 0,
+			goal = slotSpec.Goal,
+			respawnAt = 0,
+			raidDwellByUser = {},
+		}
+		table.insert(openWorldCivicSites, entry)
+	end
+
+	task.defer(function()
+		local cityWaitDeadline = os.clock() + 12.0
+		while Workspace:GetAttribute("LeoCityReady") ~= true and os.clock() < cityWaitDeadline do
+			if Workspace:FindFirstChild("LeoCity") == nil and ServerScriptService:FindFirstChild("WorldBuilderService") == nil then
+				break
+			end
+			task.wait(0.2)
+		end
+		for _, site in ipairs(openWorldCivicSites) do
+			spawnOpenWorldCivicSite(site)
+		end
+	end)
+
+	-- Remote & Bindable Dispatch Hooks for Spacecraft Raids and Heroic Civic Side Missions
+	StoryAndMapRemotes.StartCivicOrRaidSideMission.OnServerEvent:Connect(function(player: Player, kindOrTierArg: any, tierOpt: any)
+		if typeof(player) ~= "Instance" or not player:IsA("Player") or not player.Parent then
+			return
+		end
+		if type(kindOrTierArg) == "number" then
+			invokeSpaceshipRaidMissionForPlayer(player, kindOrTierArg, nil)
+			return
+		end
+		local kStr = string.upper(tostring(kindOrTierArg or ""))
+		if kStr == "SHIP_RAID" or kStr == "SPACESHIPRAID" or kStr == "RAID" or string.find(kStr, "SHIP", 1, true) ~= nil then
+			local resolvedTier = tonumber(tierOpt)
+				or (if string.find(kStr, "3", 1, true) or string.find(kStr, "HARD", 1, true)
+					then 3
+					elseif string.find(kStr, "2", 1, true) or string.find(kStr, "MED", 1, true) then 2
+					else 1)
+			invokeSpaceshipRaidMissionForPlayer(player, resolvedTier, nil)
+			return
+		end
+		for _, site in ipairs(openWorldCivicSites) do
+			if site.spec.CivicKind == kStr and site.model and site.model.Parent and site.model.PrimaryPart then
+				local pos = site.model.PrimaryPart.Position
+				player:SetAttribute("SideMissionWorldPos", pos)
+				player:SetAttribute("SideMissionPosX", pos.X)
+				player:SetAttribute("SideMissionPosZ", pos.Z)
+				player:SetAttribute("SideMissionTitle", site.spec.DisplayTitle)
+				if NotificationRemote then
+					NotificationRemote:FireClient(player, "HEROIC MISSION PINNED: " .. site.spec.DisplayTitle)
+				end
+				break
+			end
+		end
+	end)
+
+	TriggerCivicSpaceshipRaidBindable.Event:Connect(function(plrArg: any, tierArg: any, originArg: any)
+		if typeof(plrArg) == "Instance" and plrArg:IsA("Player") then
+			local orig: Vector3? = if typeof(originArg) == "Vector3" then originArg else nil
+			invokeSpaceshipRaidMissionForPlayer(plrArg, tonumber(tierArg) or 1, orig)
+		end
+	end)
+
+	stepOpenWorldCivicMissionsHeartbeat = function(dt: number, now: number)
+		for _, site in ipairs(openWorldCivicSites) do
+			if site.respawnAt > 0 then
+				if now >= site.respawnAt then
+					site.respawnAt = 0
+					spawnOpenWorldCivicSite(site)
+				end
+				continue
+			end
+			local bundle = site.bundle
+			if not bundle or not site.model or not site.model.Parent then
+				continue
+			end
+			stepCivicSceneBundleVisuals(bundle, dt, now)
+
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if plr.Parent ~= Players
+					or plr:GetAttribute("InCommandLobby") == true
+					or plr:GetAttribute("InsideAlienSpaceship") == true
+				then
+					continue
+				end
+				local pPos = getPlayerLivePosition(plr)
+				if not pPos then
+					continue
+				end
+				local char = plr.Character
+				local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
+				local isOnFoot = (hum ~= nil and hum.Health > 0 and hum.Sit == false and hum.SeatPart == nil and plr:GetAttribute("InVehicle") ~= true)
+
+				if site.spec.CivicKind == "SHIP_RAID" and bundle.raidPadPos then
+					local flatD = Vector3.new(pPos.X - bundle.raidPadPos.X, 0, pPos.Z - bundle.raidPadPos.Z).Magnitude
+					if isOnFoot and flatD <= 6.2 and math.abs(pPos.Y - bundle.raidPadPos.Y) <= 7.0 then
+						local dw = (site.raidDwellByUser[plr.UserId] or 0) + dt
+						if dw >= 0.35 then
+							site.raidDwellByUser[plr.UserId] = 0
+							invokeSpaceshipRaidMissionForPlayer(plr, site.spec.RaidTier, bundle.centerPos)
+						else
+							site.raidDwellByUser[plr.UserId] = dw
+						end
+					else
+						site.raidDwellByUser[plr.UserId] = 0
+					end
+				else
+					stepCivicScenePlayerProximity(
+						bundle,
+						plr,
+						pPos,
+						isOnFoot,
+						dt,
+						now,
+						function(hitPlr: Player, nodeWorldPos: Vector3, tag: string): boolean
+							if site.bundle and site.model and site.model.Parent then
+								-- Invoke site's open-world completion logic identically to prompt/weapon callbacks
+								site.progress = math.min(site.goal, site.progress + 1)
+								site.model:SetAttribute("Progress", site.progress)
+								local stepCash = math.max(90, math.floor(site.spec.RewardCash / math.max(1, site.goal) + 0.5))
+								AddCashBindable:Fire(hitPlr, stepCash, "OpenWorldCivic_" .. tag)
+								AwardXPBindable:Fire(hitPlr, 60, "OpenWorldCivic_" .. tag)
+								SpawnCoinBurstFXRemote:FireClient(hitPlr, nodeWorldPos + Vector3.new(0, 2.0, 0), 7, stepCash, false)
+								if tag == "BABY" or tag == "CAT" then
+									incrementPlayerLifetimeCounter(hitPlr, "TotalCitizensSaved", 1)
+									local wsSaved = math.max(0, math.floor(tonumber(Workspace:GetAttribute("CitizensProtected")) or 0))
+									Workspace:SetAttribute("CitizensProtected", wsSaved + 1)
+								end
+								if site.progress >= site.goal then
+									site.model:SetAttribute("Active", false)
+									AddCashBindable:Fire(hitPlr, math.floor(site.spec.RewardCash * 0.5), "OpenWorldCivicBonus_" .. tag)
+									awardAlienCoresToPlayer(hitPlr, site.spec.RewardCores, "OpenWorldCivic_" .. tag)
+									AwardXPBindable:Fire(hitPlr, site.spec.RewardXP, "OpenWorldCivicBonus_" .. tag)
+									SpawnCoinBurstFXRemote:FireClient(hitPlr, bundle.centerPos + Vector3.new(0, 3.2, 0), 12, site.spec.RewardCash, true)
+									if NotificationRemote then
+										NotificationRemote:FireClient(
+											hitPlr,
+											string.format("%s COMPLETE! +$%d +%d CORES!", site.spec.DisplayTitle, site.spec.RewardCash, site.spec.RewardCores)
+										)
+									end
+									site.locCursor += 1
+									site.respawnAt = os.clock() + 16.0
+									local siteRef = site
+									task.delay(1.1, function()
+										if siteRef.respawnAt > 0 then
+											destroyOpenWorldCivicSiteModel(siteRef)
+										end
+									end)
+									return true
+								end
+							end
+							return false
+						end
+					)
+				end
+			end
+		end
+	end
+
+	handleCivicSceneWeaponDamage = function(player: Player, targetInst: Instance, rawDamage: number, _hitPos: any): boolean
+		-- 1) Active Wave 2+ Civic Sub-Objectives (PutOutFires /CryoFoamCanister / HelpPolice Alien Jammer)
+		local state = playerStates[player.UserId]
+		if state and state.step == 1 and state.subObjectiveIndex > 0 and state.activeInteractive and state.activeInteractive.civicScene then
+			local rt = state.activeInteractive
+			local gen = state.stateGeneration
+			local scene = rt.civicScene :: ActiveCivicSceneBundle
+			if applyWeaponDamageToCivicBundle(
+				scene,
+				player,
+				targetInst,
+				rawDamage,
+				function(hitPlr: Player, nodeWorldPos: Vector3, tag: string)
+					grantWaveCivicNodeProgressAndRewards(hitPlr, state, rt, gen, nodeWorldPos, tag)
+				end
+			) then
+				return true
+			end
+		end
+		-- Also check co-op squadmates' active wave civic scenes if a teammate shoots a fire/barricade!
+		for _, otherState in pairs(playerStates) do
+			if otherState ~= state
+				and otherState.step == 1
+				and otherState.subObjectiveIndex > 0
+				and otherState.activeInteractive
+				and otherState.activeInteractive.civicScene
+			then
+				local ownerPlr: Player? = nil
+				for _, p in ipairs(Players:GetPlayers()) do
+					if playerStates[p.UserId] == otherState then
+						ownerPlr = p
+						break
+					end
+				end
+				if ownerPlr then
+					local rt = otherState.activeInteractive
+					local gen = otherState.stateGeneration
+					local scene = rt.civicScene :: ActiveCivicSceneBundle
+					if applyWeaponDamageToCivicBundle(
+						scene,
+						player,
+						targetInst,
+						rawDamage,
+						function(_hitPlr: Player, nodeWorldPos: Vector3, tag: string)
+							AddCashBindable:Fire(player, 75, "CivicCoopAssist")
+							grantWaveCivicNodeProgressAndRewards(ownerPlr :: Player, otherState, rt, gen, nodeWorldPos, tag)
+						end
+					) then
+						return true
+					end
+				end
+			end
+		end
+
+		-- 2) Open-World HeroicCivicMissions (PutOutFires / HelpPolice)
+		for _, site in ipairs(openWorldCivicSites) do
+			if site.respawnAt == 0 and site.bundle and site.model and site.model.Parent then
+				local bundle = site.bundle
+				if applyWeaponDamageToCivicBundle(
+					bundle,
+					player,
+					targetInst,
+					rawDamage,
+					function(hitPlr: Player, nodeWorldPos: Vector3, tag: string)
+						if site.respawnAt > 0 or not site.model or not site.model.Parent then
+							return
+						end
+						site.progress = math.min(site.goal, site.progress + 1)
+						site.model:SetAttribute("Progress", site.progress)
+						local stepCash = math.max(90, math.floor(site.spec.RewardCash / math.max(1, site.goal) + 0.5))
+						AddCashBindable:Fire(hitPlr, stepCash, "OpenWorldCivic_" .. tag)
+						AwardXPBindable:Fire(hitPlr, 60, "OpenWorldCivic_" .. tag)
+						SpawnCoinBurstFXRemote:FireClient(hitPlr, nodeWorldPos + Vector3.new(0, 2.0, 0), 7, stepCash, false)
+						if site.progress >= site.goal then
+							site.model:SetAttribute("Active", false)
+							AddCashBindable:Fire(hitPlr, math.floor(site.spec.RewardCash * 0.5), "OpenWorldCivicBonus_" .. tag)
+							awardAlienCoresToPlayer(hitPlr, site.spec.RewardCores, "OpenWorldCivic_" .. tag)
+							AwardXPBindable:Fire(hitPlr, site.spec.RewardXP, "OpenWorldCivicBonus_" .. tag)
+							SpawnCoinBurstFXRemote:FireClient(hitPlr, bundle.centerPos + Vector3.new(0, 3.2, 0), 12, site.spec.RewardCash, true)
+							if NotificationRemote then
+								NotificationRemote:FireClient(
+									hitPlr,
+									string.format("%s COMPLETE! +$%d +%d CORES!", site.spec.DisplayTitle, site.spec.RewardCash, site.spec.RewardCores)
+								)
+							end
+							site.locCursor += 1
+							site.respawnAt = os.clock() + 16.0
+							local siteRef = site
+							task.delay(1.1, function()
+								if siteRef.respawnAt > 0 then
+									destroyOpenWorldCivicSiteModel(siteRef)
+								end
+							end)
+						end
+					end
+				) then
+					return true
+				end
+			end
+		end
+
+		return false
 	end
 
 	-- 4. Wave ScoutSaucer Tractor-Beam Abduction (STRICTLY ON-FOOT ONLY -- Driving NEVER Abducts!)
@@ -11714,6 +15235,8 @@ end)
 	WaveAdventureHooks.isSaucerAbducting = isSaucerCurrentlyAbductingAnyPlayer
 	WaveAdventureHooks.onAlienDamaged = onWaveUFOAbductionAlienDamaged
 	WaveAdventureHooks.stepUFOAbductionHeartbeat = stepWaveUFOTractorAbductionsHeartbeat
+	WaveAdventureHooks.handleCivicWeaponDamage = handleCivicSceneWeaponDamage
+	WaveAdventureHooks.stepOpenWorldCivicMissionsHeartbeat = stepOpenWorldCivicMissionsHeartbeat
 end)()
 
 --------------------------------------------------------------------------------
@@ -14131,6 +17654,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 		if WaveAdventureHooks.stepInteractiveHeartbeat then
 			WaveAdventureHooks.stepInteractiveHeartbeat(dt, now)
 		end
+		if WaveAdventureHooks.stepOpenWorldCivicMissionsHeartbeat then
+			WaveAdventureHooks.stepOpenWorldCivicMissionsHeartbeat(dt, now)
+		end
 		if WaveAdventureHooks.stepUFOAbductionHeartbeat then
 			WaveAdventureHooks.stepUFOAbductionHeartbeat(dt, now)
 		end
@@ -14277,10 +17803,41 @@ local function findNearestLiveStep1AlienPos(player: Player, state: PlayerMission
 	return fallbackTrail or mission.BossPos
 end
 
+local function resolveCanonicalInteractiveVerbAndColor(kind: InteractiveObjectiveKind): (string, InteractiveColorMode)
+	if kind == "TalkToNPC" then
+		return "TALK", "CYAN"
+	elseif kind == "RescueBabies" or kind == "RescueSurvivors" or kind == "SaveCats" then
+		return "RESCUE", "CYAN"
+	elseif kind == "PutOutFires" then
+		return "FIRE", "GOLD"
+	elseif kind == "HelpPolice" then
+		return "POLICE", "CYAN"
+	elseif kind == "ActivateDevice" then
+		return "ACTIVATE", "GOLD"
+	elseif kind == "CollectItems" or kind == "CollectSamples" then
+		return "COLLECT", "GOLD"
+	elseif kind == "SpaceshipRaid" then
+		return "RAID", "PURPLE"
+	end
+	return "RESCUE", "CYAN"
+end
+
 local function computeLiveGuidance(player: Player, state: PlayerMissionState): (Vector3, string, string, string)
 	local mission = state.activeMission
 	local playerPos = getPlayerLivePosition(player) or Vector3.new(0, 2.2, 22)
 
+	-- Active Alien Spacecraft Raid override: NEVER show "SEEK SHELTER" while inside an Alien Spacecraft!
+	if player:GetAttribute("InsideAlienSpaceship") == true then
+		local rawRaidLbl = tostring(
+			player:GetAttribute("SpaceshipRaidStepLabel")
+				or player:GetAttribute("SpaceshipObjectiveText")
+				or "CLEAR ALIEN SPACECRAFT"
+		)
+		local raidLabel = if rawRaidLbl ~= "" and #rawRaidLbl <= 32 then rawRaidLbl else "CLEAR ALIEN SPACECRAFT"
+		return playerPos, "PURPLE", raidLabel, "RAID"
+	end
+
+	-- ONLY Step 3 (Reach Shelter / wave recovery) ever publishes SHELTER verb and GREEN target mode!
 	if state.step == 3 then
 		local shelterTarget = findNearestSafeShelterOrArmoryPos(playerPos, mission.Number)
 		local label = if mission.Number == 1 then "HQ ARMORY SHELTER" else "BLUE SAFE SHELTER"
@@ -14327,13 +17884,19 @@ local function computeLiveGuidance(player: Player, state: PlayerMissionState): (
 		return liveBossPos, "BOSS", bossLabel, "BOSS"
 	end
 
-	-- Step 1 Interactive Pre-Skirmish Objectives (Waves 3..50: TalkToNPC / CollectItems / ActivateDevice / RescueSurvivors)
+	-- Step 1 Interactive Civic & Tactical Sub-Objectives (Waves 2..50: NEVER "SHELTER" or "GREEN"!)
 	if state.subObjectiveIndex >= 1 and state.activeInteractive ~= nil then
 		local rt = state.activeInteractive
 		local spec = rt.spec
+		local canonicalVerb, canonicalColor = resolveCanonicalInteractiveVerbAndColor(spec.Kind)
+		local safeVerb = if spec.Verb ~= "" and spec.Verb ~= "SHELTER" then spec.Verb else canonicalVerb
+		local safeColor = if (spec.ColorMode :: any) ~= "GREEN" and spec.ColorMode ~= ""
+			then spec.ColorMode
+			else canonicalColor
+
 		if spec.Kind == "TalkToNPC" and rt.npcEntry then
-			return rt.npcEntry.worldPos, spec.ColorMode, spec.StepLabelBase, spec.Verb
-		elseif spec.Kind == "CollectItems" then
+			return rt.npcEntry.worldPos, safeColor, spec.StepLabelBase, safeVerb
+		elseif spec.Kind == "CollectItems" or spec.Kind == "CollectSamples" then
 			local nearestItemPos: Vector3? = nil
 			local bestD2 = math.huge
 			for _, item in ipairs(rt.pickups) do
@@ -14349,7 +17912,67 @@ local function computeLiveGuidance(player: Player, state: PlayerMissionState): (
 			end
 			local resolvedPos = nearestItemPos or spec.Positions[1] or mission.BossPos
 			local pickupLabel = string.format("%s (%d/%d)", spec.StepLabelBase, state.progress, state.goal)
-			return resolvedPos, spec.ColorMode, pickupLabel, spec.Verb
+			return resolvedPos, safeColor, pickupLabel, safeVerb
+		elseif rt.civicScene ~= nil then
+			local scene = rt.civicScene
+			local nearestCivicPos: Vector3? = nil
+			local bestD2 = math.huge
+			if spec.Kind == "RescueBabies" then
+				for _, bNode in ipairs(scene.babyNodes) do
+					if not bNode.rescued then
+						local dx = bNode.worldPos.X - playerPos.X
+						local dz = bNode.worldPos.Z - playerPos.Z
+						local d2 = dx * dx + dz * dz
+						if d2 < bestD2 then
+							bestD2 = d2
+							nearestCivicPos = bNode.worldPos
+						end
+					end
+				end
+			elseif spec.Kind == "PutOutFires" then
+				for _, fNode in ipairs(scene.fireNodes) do
+					if not fNode.completed then
+						local dx = fNode.worldPos.X - playerPos.X
+						local dz = fNode.worldPos.Z - playerPos.Z
+						local d2 = dx * dx + dz * dz
+						if d2 < bestD2 then
+							bestD2 = d2
+							nearestCivicPos = fNode.worldPos
+						end
+					end
+				end
+			elseif spec.Kind == "SaveCats" then
+				for _, cNode in ipairs(scene.catNodes) do
+					if not cNode.saved then
+						local dx = cNode.groundPos.X - playerPos.X
+						local dz = cNode.groundPos.Z - playerPos.Z
+						local d2 = dx * dx + dz * dz
+						if d2 < bestD2 then
+							bestD2 = d2
+							nearestCivicPos = cNode.groundPos + Vector3.new(0, 2.5, 0)
+						end
+					end
+				end
+			elseif spec.Kind == "HelpPolice" then
+				for _, pNode in ipairs(scene.policeNodes) do
+					if not pNode.repaired then
+						local dx = pNode.worldPos.X - playerPos.X
+						local dz = pNode.worldPos.Z - playerPos.Z
+						local d2 = dx * dx + dz * dz
+						if d2 < bestD2 then
+							bestD2 = d2
+							nearestCivicPos = pNode.worldPos
+						end
+					end
+				end
+			elseif spec.Kind == "SpaceshipRaid" then
+				nearestCivicPos = scene.raidPadPos or scene.centerPos
+			end
+			local resolvedPos = nearestCivicPos or scene.centerPos or spec.Positions[1] or mission.BossPos
+			local civicLabel = if state.goal > 1
+				then string.format("%s (%d/%d)", spec.StepLabelBase, state.progress, state.goal)
+				else spec.StepLabelBase
+			return resolvedPos, safeColor, civicLabel, safeVerb
 		else
 			local nearestNodePos: Vector3? = nil
 			local bestD2 = math.huge
@@ -14368,7 +17991,7 @@ local function computeLiveGuidance(player: Player, state: PlayerMissionState): (
 			local relayLabel = if state.goal > 1
 				then string.format("%s (%d/%d)", spec.StepLabelBase, state.progress, state.goal)
 				else spec.StepLabelBase
-			return resolvedPos, spec.ColorMode, relayLabel, spec.Verb
+			return resolvedPos, safeColor, relayLabel, safeVerb
 		end
 	end
 
@@ -14431,6 +18054,7 @@ publishPlayerMissionAttributes = function(
 	setAttrIfChanged(player, "MissionTitle", titleDisplay)
 	setAttrIfChanged(player, "MissionStep", state.step)
 	setAttrIfChanged(player, "MissionStepLabel", stepLabel)
+	setAttrIfChanged(player, "MissionVerb", primaryStepVerb)
 	setAttrIfChanged(player, "PrimaryStepVerb", primaryStepVerb)
 	setAttrIfChanged(player, "MissionStep1Progress", step1ProgVal)
 	setAttrIfChanged(player, "MissionStep1Goal", mission.Step1Goal)
@@ -14493,6 +18117,7 @@ publishPlayerMissionAttributes = function(
 			MissionTitle = titleDisplay,
 			MissionStep = state.step,
 			MissionStepLabel = stepLabel,
+			MissionVerb = primaryStepVerb,
 			PrimaryStepVerb = primaryStepVerb,
 			MissionStep1Progress = step1ProgVal,
 			MissionStep1Goal = mission.Step1Goal,
@@ -17034,7 +20659,7 @@ task.spawn(function()
 						enterMissionStep3Bank(plr, state, state.bossGuidePos)
 						continue
 					end
-				elseif state.step == 3 and not state.bankingLock then
+				elseif state.step == 3 and not state.bankingLock and plr:GetAttribute("InsideAlienSpaceship") ~= true then
 					-- Wave 1 instant completion if player equips an upgraded weapon or Tier 2+ car!
 					if state.missionNumber == 1 then
 						local eqWeapon = tostring(plr:GetAttribute("EquippedWeapon") or "StarterBlaster")
@@ -17529,6 +21154,8 @@ local function initPlayerMissions(player: Player)
 		"ArcBonusShield",
 		"InSafeShelter",
 		"InsideSafeShelter",
+		"InsideAlienSpaceship",
+		"SpaceshipRaidStepLabel",
 	}) do
 		local c = player:GetAttributeChangedSignal(attr):Connect(function()
 			local curState = playerStates[player.UserId]

@@ -93,13 +93,45 @@ local function formatShortRewardMoney(amount: number): string
 	return "+$" .. tostring(v)
 end
 
--- Live Optional Side Mission State Cache (hydrated from Player/Workspace attributes + Remotes.SideMissionUpdated)
+-- Live Optional Side Mission, Tiered Spacecraft Raid & Heroic Civic State Cache
+type RaidTeleporterMapPinUI = {
+	halo: Frame,
+	btn: TextButton,
+	tag: TextLabel,
+	worldPos: Vector3?,
+}
+type CivicRescueMapPinUI = {
+	btn: TextButton,
+	stroke: UIStroke,
+	icon: Frame,
+	tag: TextLabel,
+	tagStroke: UIStroke,
+	worldPos: Vector3?,
+}
+
 local liveSideMission = {
 	remoteActive = nil :: boolean?,
 	remotePos = nil :: Vector3?,
 	remoteTitle = "",
 	remoteCash = nil :: number?,
 	remoteCores = nil :: number?,
+	raidViolationColor = Color3.fromRGB(168, 85, 247),
+	raidVioletHi = Color3.fromRGB(221, 214, 254),
+	civicCyan = Color3.fromRGB(34, 211, 238),
+	civicAmber = Color3.fromRGB(251, 146, 60),
+	raidPinPool = {} :: { RaidTeleporterMapPinUI },
+	civicPinPool = {} :: { CivicRescueMapPinUI },
+	onDynamicPinActivated = nil :: ((Vector3) -> ())?,
+	isInsideSpaceship = function(): boolean
+		return (player:GetAttribute("AbductedInSpaceship") == true)
+			or (player:GetAttribute("InsideAlienSpaceship") == true)
+	end,
+	isShelterObjective = function(): boolean
+		return false
+	end,
+	resolveGuideVerb = function(): string
+		return "FIGHT"
+	end,
 }
 
 local function readSideMissionInfo(): (boolean, Vector3?, string, number, number)
@@ -3028,6 +3060,148 @@ sideMissionMapRewardTag.Parent = sideMissionMapPinBtn
 addCorner(sideMissionMapRewardTag, 3)
 addStroke(sideMissionMapRewardTag, COL_GOLD_SIDE, 1, 0.28)
 
+-- Dynamic Tiered Alien Spacecraft Raid Teleporter Map Pins (`Workspace.AlienRaidTeleporters`, "SHIP RAID T1/T2/T3" in Violet)
+do
+	for i = 1, 6 do
+		local rHalo = Instance.new("Frame")
+		rHalo.Name = "AlienRaidPortalHalo_" .. tostring(i)
+		rHalo.Size = UDim2.fromOffset(32, 32)
+		rHalo.AnchorPoint = Vector2.new(0.5, 0.5)
+		rHalo.BackgroundColor3 = liveSideMission.raidViolationColor
+		rHalo.BackgroundTransparency = 0.68
+		rHalo.BorderSizePixel = 0
+		rHalo.Visible = false
+		rHalo.ZIndex = 11
+		rHalo.Parent = mapCanvas
+		addCorner(rHalo, 16)
+		addStroke(rHalo, liveSideMission.raidVioletHi, 1.3, 0.20)
+
+		local rBtn = Instance.new("TextButton")
+		rBtn.Name = "AlienRaidTeleporterPin_" .. tostring(i)
+		rBtn.Size = UDim2.fromOffset(22, 22)
+		rBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+		rBtn.BackgroundColor3 = Color3.fromRGB(36, 18, 58)
+		rBtn.BorderSizePixel = 0
+		rBtn.AutoButtonColor = true
+		rBtn.Active = true
+		rBtn.Selectable = true
+		rBtn.Text = ""
+		rBtn.Visible = false
+		rBtn.ZIndex = 12
+		rBtn.Parent = mapCanvas
+		addCorner(rBtn, 11)
+		addStroke(rBtn, liveSideMission.raidVioletHi, 1.9, 0.04)
+
+		local portalDiamond = Instance.new("Frame")
+		portalDiamond.Size = UDim2.fromOffset(10, 10)
+		portalDiamond.Position = UDim2.fromScale(0.5, 0.5)
+		portalDiamond.AnchorPoint = Vector2.new(0.5, 0.5)
+		portalDiamond.Rotation = 45
+		portalDiamond.BackgroundColor3 = liveSideMission.raidViolationColor
+		portalDiamond.BorderSizePixel = 0
+		portalDiamond.Active = false
+		portalDiamond.ZIndex = 13
+		portalDiamond.Parent = rBtn
+		addCorner(portalDiamond, 2)
+		addStroke(portalDiamond, liveSideMission.raidVioletHi, 1.0, 0.12)
+
+		local rTag = Instance.new("TextLabel")
+		rTag.Name = "ShipRaidTierTag"
+		rTag.Size = UDim2.fromOffset(68, 11)
+		rTag.Position = UDim2.new(0.5, 0, 1, 2)
+		rTag.AnchorPoint = Vector2.new(0.5, 0)
+		rTag.BackgroundColor3 = Color3.fromRGB(24, 12, 40)
+		rTag.BackgroundTransparency = 0.05
+		rTag.BorderSizePixel = 0
+		rTag.Font = Enum.Font.GothamBlack
+		rTag.Text = "SHIP RAID T1"
+		rTag.TextSize = 7
+		rTag.TextColor3 = liveSideMission.raidVioletHi
+		rTag.Active = false
+		rTag.ZIndex = 13
+		rTag.Parent = rBtn
+		addCorner(rTag, 3)
+		addStroke(rTag, liveSideMission.raidViolationColor, 1.0, 0.25)
+
+		local slotEntry: RaidTeleporterMapPinUI = {
+			halo = rHalo,
+			btn = rBtn,
+			tag = rTag,
+			worldPos = nil,
+		}
+		rBtn.Activated:Connect(function()
+			if slotEntry.worldPos and liveSideMission.onDynamicPinActivated then
+				liveSideMission.onDynamicPinActivated(slotEntry.worldPos)
+			end
+		end)
+		table.insert(liveSideMission.raidPinPool, slotEntry)
+	end
+
+	-- Dynamic Heroic Civic Rescue Map Pins (`Workspace.HeroicCivicMissions`, "BABY", "FIRE", "CAT", "POLICE" in Cyan/Amber)
+	for i = 1, 12 do
+		local cBtn = Instance.new("TextButton")
+		cBtn.Name = "HeroicCivicMissionPin_" .. tostring(i)
+		cBtn.Size = UDim2.fromOffset(20, 20)
+		cBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+		cBtn.BackgroundColor3 = Color3.fromRGB(12, 32, 44)
+		cBtn.BorderSizePixel = 0
+		cBtn.AutoButtonColor = true
+		cBtn.Active = true
+		cBtn.Selectable = true
+		cBtn.Text = ""
+		cBtn.Visible = false
+		cBtn.ZIndex = 11
+		cBtn.Parent = mapCanvas
+		addCorner(cBtn, 6)
+		local cStroke = addStroke(cBtn, liveSideMission.civicCyan, 1.8, 0.05)
+
+		local cIcon = Instance.new("Frame")
+		cIcon.Size = UDim2.fromOffset(9, 9)
+		cIcon.Position = UDim2.fromScale(0.5, 0.5)
+		cIcon.AnchorPoint = Vector2.new(0.5, 0.5)
+		cIcon.Rotation = 45
+		cIcon.BackgroundColor3 = liveSideMission.civicCyan
+		cIcon.BorderSizePixel = 0
+		cIcon.Active = false
+		cIcon.ZIndex = 12
+		cIcon.Parent = cBtn
+		addCorner(cIcon, 2)
+
+		local cTag = Instance.new("TextLabel")
+		cTag.Name = "CivicKindTag"
+		cTag.Size = UDim2.fromOffset(44, 11)
+		cTag.Position = UDim2.new(0.5, 0, 1, 1)
+		cTag.AnchorPoint = Vector2.new(0.5, 0)
+		cTag.BackgroundColor3 = Color3.fromRGB(10, 24, 34)
+		cTag.BackgroundTransparency = 0.06
+		cTag.BorderSizePixel = 0
+		cTag.Font = Enum.Font.GothamBlack
+		cTag.Text = "BABY"
+		cTag.TextSize = 7
+		cTag.TextColor3 = liveSideMission.civicCyan
+		cTag.Active = false
+		cTag.ZIndex = 12
+		cTag.Parent = cBtn
+		addCorner(cTag, 3)
+		local cTagStroke = addStroke(cTag, liveSideMission.civicCyan, 1.0, 0.28)
+
+		local slotEntry: CivicRescueMapPinUI = {
+			btn = cBtn,
+			stroke = cStroke,
+			icon = cIcon,
+			tag = cTag,
+			tagStroke = cTagStroke,
+			worldPos = nil,
+		}
+		cBtn.Activated:Connect(function()
+			if slotEntry.worldPos and liveSideMission.onDynamicPinActivated then
+				liveSideMission.onDynamicPinActivated(slotEntry.worldPos)
+			end
+		end)
+		table.insert(liveSideMission.civicPinPool, slotEntry)
+	end
+end
+
 -- Live Main Alien Wave Target Red Diamond Blips Pool on 2D Map
 local MAX_MAP_ALIEN_DIAMONDS = 8
 local mapAlienDiamondFrames: { Frame } = {}
@@ -3128,7 +3302,7 @@ do
 	legendLayout.FillDirection = Enum.FillDirection.Horizontal
 	legendLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 	legendLayout.VerticalAlignment = Enum.VerticalAlignment.Center
-	legendLayout.Padding = UDim.new(0, 10)
+	legendLayout.Padding = UDim.new(0, 6)
 	legendLayout.Parent = legendItemsHost
 
 	local function addLegendItem(labelText: string, widthPx: number, iconBuilder: (Frame) -> ())
@@ -3139,7 +3313,7 @@ do
 		item.Parent = legendItemsHost
 
 		local iconHost = Instance.new("Frame")
-		iconHost.Size = UDim2.fromOffset(16, 16)
+		iconHost.Size = UDim2.fromOffset(15, 15)
 		iconHost.Position = UDim2.new(0, 0, 0.5, 0)
 		iconHost.AnchorPoint = Vector2.new(0, 0.5)
 		iconHost.BackgroundTransparency = 1
@@ -3147,29 +3321,29 @@ do
 		iconBuilder(iconHost)
 
 		local txt = Instance.new("TextLabel")
-		txt.Size = UDim2.new(1, -20, 1, 0)
-		txt.Position = UDim2.fromOffset(20, 0)
+		txt.Size = UDim2.new(1, -18, 1, 0)
+		txt.Position = UDim2.fromOffset(18, 0)
 		txt.BackgroundTransparency = 1
 		txt.Font = Enum.Font.GothamBlack
 		txt.Text = labelText
-		txt.TextSize = 10
+		txt.TextSize = 9
 		txt.TextColor3 = COL_TEXT
 		txt.TextXAlignment = Enum.TextXAlignment.Left
 		txt.Parent = item
 	end
 
-	addLegendItem("YOU", 54, function(host)
+	addLegendItem("YOU", 44, function(host)
 		local dot = Instance.new("Frame")
-		dot.Size = UDim2.fromOffset(13, 13)
+		dot.Size = UDim2.fromOffset(12, 12)
 		dot.Position = UDim2.fromScale(0.5, 0.5)
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
 		dot.BackgroundColor3 = COL_AMBER
 		dot.BorderSizePixel = 0
 		dot.Parent = host
-		addCorner(dot, 7)
-		addStroke(dot, Color3.new(1, 1, 1), 1.3, 0)
+		addCorner(dot, 6)
+		addStroke(dot, Color3.new(1, 1, 1), 1.2, 0)
 		local nose = Instance.new("Frame")
-		nose.Size = UDim2.fromOffset(3, 5)
+		nose.Size = UDim2.fromOffset(3, 4)
 		nose.Position = UDim2.new(0.5, 0, 0, 1)
 		nose.AnchorPoint = Vector2.new(0.5, 0)
 		nose.BackgroundColor3 = Color3.fromRGB(14, 18, 28)
@@ -3177,9 +3351,9 @@ do
 		nose.Parent = dot
 	end)
 
-	addLegendItem("ALIEN WAVE", 94, function(host)
+	addLegendItem("WAVE", 56, function(host)
 		local dot = Instance.new("Frame")
-		dot.Size = UDim2.fromOffset(11, 11)
+		dot.Size = UDim2.fromOffset(10, 10)
 		dot.Position = UDim2.fromScale(0.5, 0.5)
 		dot.AnchorPoint = Vector2.new(0.5, 0.5)
 		dot.Rotation = 45
@@ -3187,13 +3361,39 @@ do
 		dot.BorderSizePixel = 0
 		dot.Parent = host
 		addCorner(dot, 2)
-		addStroke(dot, Color3.new(1, 1, 1), 1.2, 0)
+		addStroke(dot, Color3.new(1, 1, 1), 1.1, 0)
 	end)
 
-	addLegendItem("SIDE QUEST", 92, function(host)
+	addLegendItem("SHIP RAID", 76, function(host)
+		local dot = Instance.new("Frame")
+		dot.Size = UDim2.fromOffset(10, 10)
+		dot.Position = UDim2.fromScale(0.5, 0.5)
+		dot.AnchorPoint = Vector2.new(0.5, 0.5)
+		dot.Rotation = 45
+		dot.BackgroundColor3 = liveSideMission.raidViolationColor
+		dot.BorderSizePixel = 0
+		dot.Parent = host
+		addCorner(dot, 2)
+		addStroke(dot, liveSideMission.raidVioletHi, 1.1, 0)
+	end)
+
+	addLegendItem("CIVIC", 54, function(host)
+		local dot = Instance.new("Frame")
+		dot.Size = UDim2.fromOffset(10, 10)
+		dot.Position = UDim2.fromScale(0.5, 0.5)
+		dot.AnchorPoint = Vector2.new(0.5, 0.5)
+		dot.Rotation = 45
+		dot.BackgroundColor3 = liveSideMission.civicCyan
+		dot.BorderSizePixel = 0
+		dot.Parent = host
+		addCorner(dot, 2)
+		addStroke(dot, liveSideMission.civicAmber, 1.1, 0)
+	end)
+
+	addLegendItem("SIDE", 50, function(host)
 		for _, rotDeg in ipairs({ 0, 45 }) do
 			local st = Instance.new("Frame")
-			st.Size = UDim2.fromOffset(10, 10)
+			st.Size = UDim2.fromOffset(9, 9)
 			st.Position = UDim2.fromScale(0.5, 0.5)
 			st.AnchorPoint = Vector2.new(0.5, 0.5)
 			st.Rotation = rotDeg
@@ -3204,25 +3404,25 @@ do
 		end
 	end)
 
-	addLegendItem("SHELTER", 78, function(host)
+	addLegendItem("SHELTER", 68, function(host)
 		local sq = Instance.new("Frame")
-		sq.Size = UDim2.fromOffset(13, 14)
+		sq.Size = UDim2.fromOffset(12, 13)
 		sq.Position = UDim2.fromScale(0.5, 0.5)
 		sq.AnchorPoint = Vector2.new(0.5, 0.5)
 		sq.BackgroundColor3 = COL_EMERALD
 		sq.BorderSizePixel = 0
 		sq.Parent = host
 		addCorner(sq, 4)
-		addStroke(sq, Color3.new(1, 1, 1), 1.1, 0)
+		addStroke(sq, Color3.new(1, 1, 1), 1.0, 0)
 		local ch = Instance.new("Frame")
-		ch.Size = UDim2.fromOffset(7, 2)
+		ch.Size = UDim2.fromOffset(6, 2)
 		ch.Position = UDim2.fromScale(0.5, 0.5)
 		ch.AnchorPoint = Vector2.new(0.5, 0.5)
 		ch.BackgroundColor3 = Color3.new(1, 1, 1)
 		ch.BorderSizePixel = 0
 		ch.Parent = sq
 		local cv = Instance.new("Frame")
-		cv.Size = UDim2.fromOffset(2, 7)
+		cv.Size = UDim2.fromOffset(2, 6)
 		cv.Position = UDim2.fromScale(0.5, 0.5)
 		cv.AnchorPoint = Vector2.new(0.5, 0.5)
 		cv.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -3230,7 +3430,7 @@ do
 		cv.Parent = sq
 	end)
 
-	addLegendItem("SHOWROOM", 90, function(host)
+	addLegendItem("EXOTICS", 68, function(host)
 		local cab = Instance.new("Frame")
 		cab.Size = UDim2.fromOffset(7, 3)
 		cab.Position = UDim2.new(0.5, 0, 0, 3)
@@ -3240,7 +3440,7 @@ do
 		cab.Parent = host
 		addCorner(cab, 1)
 		local car = Instance.new("Frame")
-		car.Size = UDim2.fromOffset(13, 5)
+		car.Size = UDim2.fromOffset(12, 5)
 		car.Position = UDim2.new(0.5, 0, 0, 6)
 		car.AnchorPoint = Vector2.new(0.5, 0)
 		car.BackgroundColor3 = COL_CYAN_EXOTIC
@@ -3472,6 +3672,56 @@ local function computeLiberatedDistrictCount(activeNum: number, totalCount: numb
 	return math.clamp(math.max(count, clearedWaves), 0, totalCount)
 end
 
+liveSideMission.isShelterObjective = function(): boolean
+	local verb = string.upper(cleanAscii(tostring(player:GetAttribute("MissionVerb") or "")))
+	if verb == "SHELTER" then
+		return true
+	end
+	local rawStep = tonumber(player:GetAttribute("MissionStep"))
+	if rawStep ~= nil then
+		return math.floor(rawStep) == 3
+	end
+	return false
+end
+
+liveSideMission.resolveGuideVerb = function(): string
+	if liveSideMission.isShelterObjective() then
+		return "REACH SHELTER"
+	end
+	local verb = string.upper(cleanAscii(tostring(player:GetAttribute("MissionVerb") or "")))
+	local stepLabel = string.upper(cleanAscii(tostring(player:GetAttribute("MissionStepLabel") or "")))
+	if verb == "TALK" or string.find(stepLabel, "TALK", 1, true) or string.find(stepLabel, "SPEAK", 1, true) or string.find(stepLabel, "MEET", 1, true) then
+		return "TALK"
+	elseif verb == "FIRE" or string.find(stepLabel, "FIRE", 1, true) or string.find(stepLabel, "FLAME", 1, true) or string.find(stepLabel, "EXTINGUISH", 1, true) then
+		return "FIRE"
+	elseif verb == "POLICE" or string.find(stepLabel, "POLICE", 1, true) or string.find(stepLabel, "BARRICADE", 1, true) then
+		return "POLICE"
+	elseif
+		verb == "RESCUE"
+		or verb == "BABY"
+		or verb == "BABIES"
+		or verb == "CAT"
+		or verb == "CATS"
+		or string.find(stepLabel, "RESCUE", 1, true)
+		or string.find(stepLabel, "BABY", 1, true)
+		or string.find(stepLabel, "BABIES", 1, true)
+		or string.find(stepLabel, "CAT", 1, true)
+		or string.find(stepLabel, "SAVE", 1, true)
+		or string.find(stepLabel, "SURVIVOR", 1, true)
+	then
+		return "RESCUE"
+	elseif verb == "ACTIVATE" or verb == "DEVICE" or string.find(stepLabel, "ACTIVATE", 1, true) or string.find(stepLabel, "POWER UP", 1, true) or string.find(stepLabel, "PYLON", 1, true) or string.find(stepLabel, "RELAY", 1, true) then
+		return "ACTIVATE"
+	elseif verb == "COLLECT" or string.find(stepLabel, "COLLECT", 1, true) or string.find(stepLabel, "GATHER", 1, true) or string.find(stepLabel, "SAMPLE", 1, true) then
+		return "COLLECT"
+	elseif verb == "RAID" or string.find(stepLabel, "SPACECRAFT", 1, true) or string.find(stepLabel, "MOTHERSHIP", 1, true) or string.find(stepLabel, "SHIP RAID", 1, true) then
+		return "SHIP RAID"
+	elseif tonumber(player:GetAttribute("MissionStep")) == 2 then
+		return "RAID BOSS"
+	end
+	return "FIGHT"
+end
+
 local function getActiveMissionStep(): number
 	local rawStep = tonumber(player:GetAttribute("MissionStep"))
 	if rawStep and rawStep >= 1 then
@@ -3480,7 +3730,7 @@ local function getActiveMissionStep(): number
 	local mode = string.upper(tostring(player:GetAttribute("MissionTargetColorMode") or ""))
 	if mode == "BOSS" or mode == "RED" or mode == "ORANGE" then
 		return 2
-	elseif mode == "GREEN" or mode == "SAFE" or mode == "EMERALD" then
+	elseif liveSideMission.isShelterObjective() then
 		return 3
 	end
 	return 1
@@ -3582,6 +3832,25 @@ refreshRightPanelInfo = function()
 
 	if refreshResistanceArcsDrawer then
 		refreshResistanceArcsDrawer()
+	end
+
+	local liveStepLabel = cleanAscii(string.upper(tostring(player:GetAttribute("MissionStepLabel") or "")))
+	if isCurrentActive then
+		local activeVerb = liveSideMission.resolveGuideVerb()
+		if liveSideMission.isShelterObjective() then
+			selectedEyebrowLbl.Text = "SECTOR CLEAR // REACH SAFE SHELTER"
+			selectedEyebrowLbl.TextColor3 = COL_EMERALD_HI
+		elseif liveStepLabel ~= "" then
+			selectedEyebrowLbl.Text = string.format("%s // %s", activeVerb, liveStepLabel)
+			selectedEyebrowLbl.TextTruncate = Enum.TextTruncate.AtEnd
+			selectedEyebrowLbl.TextColor3 = COL_AMBER
+		else
+			selectedEyebrowLbl.Text = "ACTIVE WAVE OBJECTIVE // " .. activeVerb
+			selectedEyebrowLbl.TextColor3 = Color3.fromRGB(142, 188, 224)
+		end
+	else
+		selectedEyebrowLbl.Text = "SECTOR WAVE DISPATCH"
+		selectedEyebrowLbl.TextColor3 = Color3.fromRGB(142, 188, 224)
 	end
 
 	local displayTitle = m.title
@@ -3999,6 +4268,20 @@ exoticShowroomPinBtn.Activated:Connect(function()
 	setMapOpen(false)
 end)
 
+liveSideMission.onDynamicPinActivated = function(destPos: Vector3)
+	playMapUiPing(1.25)
+	isTrackingSideMission = false
+	requestedGarageGuideGoal = destPos
+	setGpsEnabled(true)
+	if not isPlayerStunnedForFastTravel() then
+		local nearestShelter = findNearestSafeShelterForPos(destPos)
+		if nearestShelter then
+			pivotPlayerToShelterDome(nearestShelter)
+		end
+	end
+	setMapOpen(false)
+end
+
 selectMissionBtn.Activated:Connect(function()
 	local m = selectedMission
 	local activeNum = getActiveMissionNumber()
@@ -4064,6 +4347,7 @@ do
 	"MissionTitle",
 	"MissionStep",
 	"MissionStepLabel",
+	"MissionVerb",
 	"MissionProgress",
 	"MissionGoal",
 	"MissionReward",
@@ -4116,7 +4400,13 @@ do
 	"SideStoryProgressJson",
 	"InCommandLobby",
 	"InsideAlienSpaceship",
+	"AbductedInSpaceship",
+	"SpaceshipStage",
 	"SpaceshipEscapeStage",
+	"SpaceshipDifficultyTier",
+	"SpaceshipMissionTitle",
+	"SpaceshipObjectiveText",
+	"SpaceshipEscapeUnlocked",
 	"InSquadBoothId",
 	"SquadBoothCount",
 	"SquadBoothMax",
@@ -4462,16 +4752,18 @@ end
 			hideAll3DGuides()
 		end
 	end)
-	player:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(function()
+	local function handleSpaceshipTransition()
 		resetWayfindingSmoothing()
-		if player:GetAttribute("InsideAlienSpaceship") == true then
+		if liveSideMission.isInsideSpaceship() then
 			if mapBackdrop.Visible then
 				mapBackdrop.Visible = false
 				mapModal.Visible = false
 			end
 			hideAll3DGuides()
 		end
-	end)
+	end
+	player:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(handleSpaceshipTransition)
+	player:GetAttributeChangedSignal("AbductedInSpaceship"):Connect(handleSpaceshipTransition)
 
 	local function sampleRoadSurfaceCached(x: number, z: number, refY: number, nowAnim: number): (number, Vector3)
 		if nowAnim >= nextRoadCacheClearAt or roadSurfaceGridCount > 640 then
@@ -4574,7 +4866,7 @@ end
 		return false
 	end
 
-	local function isPlayerLowHpNeedShelter(): boolean
+	local function isPlayerCriticalLowHp(): boolean
 		if player:GetAttribute("InsideSafeShelter") == true then
 			return false
 		end
@@ -4582,11 +4874,86 @@ end
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		if hum and hum.MaxHealth > 0 then
 			local hpRatio = hum.Health / hum.MaxHealth
-			if hpRatio > 0 and hpRatio < 0.45 then
+			if hpRatio > 0 and hpRatio < 0.22 then
 				return true
 			end
 		end
 		return false
+	end
+
+	local function extractDynamicMissionNodePos(inst: Instance): Vector3?
+		for _, attrKey in ipairs({ "WorldPos", "Position", "PadPos", "Center", "TargetPos" }) do
+			local v = inst:GetAttribute(attrKey)
+			if typeof(v) == "Vector3" then
+				return v
+			end
+		end
+		local p = extractPadPos(inst)
+		if p then
+			return p
+		end
+		local childPart = inst:FindFirstChildWhichIsA("BasePart")
+		return if childPart then childPart.Position else nil
+	end
+
+	local function resolveRaidTeleporterTier(inst: Instance, fallbackIdx: number): number
+		local numTier = tonumber(
+			inst:GetAttribute("DifficultyTier")
+				or inst:GetAttribute("SpaceshipDifficultyTier")
+				or inst:GetAttribute("RaidTier")
+				or inst:GetAttribute("Tier")
+		)
+		if numTier then
+			return math.clamp(math.floor(numTier + 0.5), 1, 3)
+		end
+		local up = string.upper(cleanAscii(tostring(inst:GetAttribute("Title") or inst:GetAttribute("RaidTitle") or inst.Name)))
+		if string.find(up, "TIER 3", 1, true) or string.find(up, "TIER III", 1, true) or string.find(up, "T3", 1, true) or string.find(up, "HARD", 1, true) or string.find(up, "EXTREME", 1, true) or string.find(up, "3", 1, true) then
+			return 3
+		elseif string.find(up, "TIER 2", 1, true) or string.find(up, "TIER II", 1, true) or string.find(up, "T2", 1, true) or string.find(up, "MEDIUM", 1, true) or string.find(up, "2", 1, true) then
+			return 2
+		elseif string.find(up, "1", 1, true) then
+			return 1
+		end
+		return math.clamp(((fallbackIdx - 1) % 3) + 1, 1, 3)
+	end
+
+	local function classifyCivicMissionNode(inst: Instance, parentTag: string): (string, Color3)
+		local rawStr = string.upper(
+			cleanAscii(
+				tostring(
+					inst:GetAttribute("CivicKind")
+						or inst:GetAttribute("CivicType")
+						or inst:GetAttribute("MissionType")
+						or inst:GetAttribute("Category")
+						or inst:GetAttribute("Title")
+						or inst.Name
+				) .. " " .. parentTag
+			)
+		)
+		if string.find(rawStr, "FIRE", 1, true) or string.find(rawStr, "FLAME", 1, true) or string.find(rawStr, "BLAZE", 1, true) or string.find(rawStr, "BURN", 1, true) then
+			return "FIRE", liveSideMission.civicAmber
+		elseif string.find(rawStr, "POLICE", 1, true) or string.find(rawStr, "BARRICADE", 1, true) or string.find(rawStr, "OFFICER", 1, true) or string.find(rawStr, "COP", 1, true) then
+			return "POLICE", COL_CYAN_EXOTIC
+		elseif string.find(rawStr, "CAT", 1, true) or string.find(rawStr, "KITTEN", 1, true) or string.find(rawStr, "PET", 1, true) then
+			return "CAT", COL_AMBER
+		elseif string.find(rawStr, "BABY", 1, true) or string.find(rawStr, "BABIES", 1, true) or string.find(rawStr, "CRADLE", 1, true) or string.find(rawStr, "STROLLER", 1, true) or string.find(rawStr, "INFANT", 1, true) then
+			return "BABY", liveSideMission.civicCyan
+		end
+		return "RESCUE", liveSideMission.civicCyan
+	end
+
+	local function isDynamicMissionNodeActive(inst: Instance): boolean
+		if
+			inst:GetAttribute("Completed") == true
+			or inst:GetAttribute("Cleared") == true
+			or inst:GetAttribute("Rescued") == true
+			or inst:GetAttribute("Extinguished") == true
+			or inst:GetAttribute("Destroyed") == true
+			or inst:GetAttribute("Active") == false
+		then
+			return false
+		end
+		return true
 	end
 
 	local function isFullscreenModalOpen(): boolean
@@ -4729,6 +5096,92 @@ RunService.RenderStepped:Connect(function(dt: number)
 			sideMissionMapHalo.Visible = false
 		end
 
+		-- Tiered Alien Spacecraft Raid Teleporters (`Workspace.AlienRaidTeleporters`, "SHIP RAID T1/T2/T3" in Violet)
+		local raidPool = liveSideMission.raidPinPool
+		local raidUsed = 0
+		local raidFolder = Workspace:FindFirstChild("AlienRaidTeleporters")
+		if raidFolder then
+			local rHaloSz = math.floor(28 + (math.sin(animClock * 4.8) + 1) * 3)
+			for childIdx, rNode in ipairs(raidFolder:GetChildren()) do
+				if raidUsed >= #raidPool then
+					break
+				end
+				if isDynamicMissionNodeActive(rNode) then
+					local rPos = extractDynamicMissionNodePos(rNode)
+					if rPos then
+						raidUsed += 1
+						local slot = raidPool[raidUsed]
+						local tierNum = resolveRaidTeleporterTier(rNode, childIdx)
+						local rPx = worldToMapPx(rPos)
+						slot.worldPos = rPos
+						slot.btn.Position = UDim2.fromOffset(math.floor(rPx.X), math.floor(rPx.Y))
+						slot.halo.Position = UDim2.fromOffset(math.floor(rPx.X), math.floor(rPx.Y))
+						slot.halo.Size = UDim2.fromOffset(rHaloSz, rHaloSz)
+						slot.tag.Text = string.format("SHIP RAID T%d", tierNum)
+						slot.btn.Visible = true
+						slot.halo.Visible = true
+					end
+				end
+			end
+		end
+		for idx = raidUsed + 1, #raidPool do
+			raidPool[idx].btn.Visible = false
+			raidPool[idx].halo.Visible = false
+			raidPool[idx].worldPos = nil
+		end
+
+		-- Heroic Civic Rescue Side Missions (`Workspace.HeroicCivicMissions`, "BABY", "FIRE", "CAT", "POLICE" in Cyan/Amber)
+		local civicPool = liveSideMission.civicPinPool
+		local civicUsed = 0
+		local civicFolder = Workspace:FindFirstChild("HeroicCivicMissions")
+		if civicFolder then
+			local placedCivic: { { kind: string, pos: Vector3 } } = {}
+			local function tryPlaceCivicNode(cNode: Instance, groupHint: string)
+				if civicUsed >= #civicPool or not isDynamicMissionNodeActive(cNode) then
+					return
+				end
+				local cPos = extractDynamicMissionNodePos(cNode)
+				if not cPos then
+					return
+				end
+				local kindStr, kindCol = classifyCivicMissionNode(cNode, groupHint)
+				for _, prev in ipairs(placedCivic) do
+					if prev.kind == kindStr and (flatVec(prev.pos) - flatVec(cPos)).Magnitude < 34.0 then
+						return
+					end
+				end
+				table.insert(placedCivic, { kind = kindStr, pos = cPos })
+				civicUsed += 1
+				local slot = civicPool[civicUsed]
+				local cPx = worldToMapPx(cPos)
+				slot.worldPos = cPos
+				slot.btn.Position = UDim2.fromOffset(math.floor(cPx.X), math.floor(cPx.Y))
+				slot.stroke.Color = kindCol
+				slot.icon.BackgroundColor3 = kindCol
+				slot.tag.Text = kindStr
+				slot.tag.TextColor3 = kindCol
+				slot.tagStroke.Color = kindCol
+				slot.btn.Visible = true
+			end
+
+			for _, topChild in ipairs(civicFolder:GetChildren()) do
+				if civicUsed >= #civicPool then
+					break
+				end
+				if topChild:IsA("Folder") then
+					for _, subChild in ipairs(topChild:GetChildren()) do
+						tryPlaceCivicNode(subChild, topChild.Name)
+					end
+				else
+					tryPlaceCivicNode(topChild, "")
+				end
+			end
+		end
+		for idx = civicUsed + 1, #civicPool do
+			civicPool[idx].btn.Visible = false
+			civicPool[idx].worldPos = nil
+		end
+
 		-- Active Alien Wave Zone pulsing ring & 5 Safe Shelter Emerald Shield Halo pulse
 		local zonePx = if stgEntry and currentColorMode ~= "GREEN" then stgEntry.pinTruePx else targetPx
 		local zoneSz = math.floor(58 + (math.sin(animClock * 3.8) + 1) * 6)
@@ -4823,10 +5276,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 		return
 	end
 
-	-- Suppress all outdoor city GPS arrows & off-screen beacons cleanly whenever `InCommandLobby == true` or `InsideAlienSpaceship == true`
-	-- so players inside the Alien Mothership only see the clean indoor green escape arrows!
+	-- Suppress all outdoor city GPS arrows & off-screen beacons cleanly whenever `InCommandLobby == true` or inside Alien Spacecraft Raid
 	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
-	local insideAlienSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+	local insideAlienSpaceship = liveSideMission.isInsideSpaceship()
 	if inCommandLobby or insideAlienSpaceship then
 		edgeBeaconActive = false
 		isTrackingSideMission = false
@@ -4835,22 +5287,20 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 	local inLobbyNeedSquad = false
 
-	-- Resolve Low-HP Safe Shelter Emergency Alert (< 45% HP) or Tracked Optional Side Mission
+	-- Keep primary 3D directional guide & chevrons locked strictly onto the active mission / tracked side-mission target!
+	-- Never hijack NPC ("TALK"), Civic ("RESCUE"/"FIRE"/"POLICE"), or Device ("ACTIVATE") guidance to a Safe Shelter.
 	local sideActive, sideWorldPos = readSideMissionInfo()
 	if not sideActive then
 		isTrackingSideMission = false
 	end
 
-	local lowHpAlert = isPlayerLowHpNeedShelter()
+	local criticalLowHp = isPlayerCriticalLowHp()
+	if player:GetAttribute("WODLowHpSafeHouseHint") ~= criticalLowHp then
+		player:SetAttribute("WODLowHpSafeHouseHint", criticalLowHp)
+	end
 	local effectiveTargetPos = currentTargetPos
 	local effectiveMode: TargetColorMode = currentColorMode
-	if lowHpAlert then
-		local nearestShelter = findNearestSafeShelterForPos(refPos)
-		if nearestShelter then
-			effectiveTargetPos = nearestShelter.Center
-			effectiveMode = "GREEN"
-		end
-	elseif isTrackingSideMission and sideActive and sideWorldPos then
+	if isTrackingSideMission and sideActive and sideWorldPos then
 		effectiveTargetPos = sideWorldPos
 	end
 
@@ -4929,12 +5379,24 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	-- Active Gunfight Check: True whenever within 55 studs of an active enemy and looking toward it!
-	local isAlienTarget = (effectiveMode ~= "GREEN") and (not lowHpAlert)
+	local guideVerbNow = liveSideMission.resolveGuideVerb()
+	local isNonCombatObjective = (guideVerbNow == "TALK" or guideVerbNow == "RESCUE" or guideVerbNow == "FIRE" or guideVerbNow == "POLICE" or guideVerbNow == "ACTIVATE" or guideVerbNow == "COLLECT" or guideVerbNow == "SHIP RAID" or guideVerbNow == "REACH SHELTER")
+	local isAlienTarget = (not isNonCombatObjective) and (effectiveMode ~= "GREEN")
 	local engagedInGunfight = (isAlienTarget and dist <= 55.0 and fwdDot > 0.22)
 		or isLookingAtEnemyWithin55Studs(refPos, lookUnitFlat)
 	local fadeTarget = if engagedInGunfight then 1.0 else 0.0
 	local fadeRate = if engagedInGunfight then 10.0 else 5.5
 	chevronCombatFadeAlpha += (fadeTarget - chevronCombatFadeAlpha) * (1.0 - math.exp(-safeDt * fadeRate))
+
+	-- Keep hidden tag texts truthful to the exact mission verb (NEVER "SEEK SHELTER" on Talk/Civic/Device missions!)
+	local tagActionText = if requestedGarageGuideGoal ~= nil
+		then "WAYPOINT"
+		elseif isTrackingSideMission and sideActive then "SIDE QUEST"
+		else guideVerbNow
+	overheadTagLabel.Text = string.format("> %s  |  %dm", tagActionText, meters)
+	beaconSignSubLbl.Text = if criticalLowHp and not liveSideMission.isShelterObjective()
+		then string.format("%s  %dm  (LOW HP - SAFE HOUSE)", tagActionText, meters)
+		else string.format("%s  %dm", tagActionText, meters)
 
 	-- Sacred Center Aim Zone: Permanently suppress all floating 3D/screen-space text billboards!
 	overheadBillboard.Enabled = false

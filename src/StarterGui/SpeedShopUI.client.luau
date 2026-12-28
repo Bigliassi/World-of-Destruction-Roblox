@@ -2972,9 +2972,6 @@ local function wireInteractiveHighlight(
 	btn.MouseEnter:Connect(function()
 		hovered = true
 		applyVisual()
-		if onHoverOrSelect then
-			onHoverOrSelect()
-		end
 	end)
 	btn.MouseLeave:Connect(function()
 		hovered = false
@@ -2984,7 +2981,12 @@ local function wireInteractiveHighlight(
 		selected = true
 		applyVisual()
 		if onHoverOrSelect then
-			onHoverOrSelect()
+			local okCursor, cursorOn = pcall(function()
+				return game:GetService("GamepadService").GamepadCursorEnabled
+			end)
+			if not (okCursor and cursorOn == true) then
+				onHoverOrSelect()
+			end
 		end
 	end)
 	btn.SelectionLost:Connect(function()
@@ -6017,15 +6019,20 @@ refreshShowroomPanel = function()
 		end
 		row.nameLabel.Text = rowTitle
 		local b = math.clamp(baseNorm, 0.06, 1.0)
-		local t = math.clamp(math.max(b, totalNorm), 0.06, 1.0)
 		local c = math.clamp(compareNorm, 0.0, 1.0)
-		row.compareBar.Size = UDim2.fromScale(c, 1)
 		local primaryFill = if useGoldFill then SEMANTIC.Gold else THEME.TextPrimary
-		if isBetter and c > 0 and t > c then
-			row.baseBar.Size = UDim2.fromScale(math.min(b, c), 1)
+		if isBetter then
+			local t = math.clamp(math.max(b, totalNorm, if c > 0 then (c + 0.07) else 0.14), 0.14, 1.0)
+			local baseShown = if c > 0
+				then math.clamp(c, 0.04, math.max(0.05, t - 0.07))
+				else math.max(0.05, t - 0.18)
+			row.compareBar.Size = UDim2.fromScale(baseShown, 1)
+			row.baseBar.Size = UDim2.fromScale(baseShown, 1)
 			row.deltaBar.Size = UDim2.fromScale(t, 1)
 			row.deltaBar.BackgroundColor3 = SEMANTIC.Emerald
 		else
+			local t = math.clamp(math.max(b, totalNorm), 0.06, 1.0)
+			row.compareBar.Size = UDim2.fromScale(c, 1)
 			row.baseBar.Size = UDim2.fromScale(b, 1)
 			row.deltaBar.Size = UDim2.fromScale(t, 1)
 			row.deltaBar.BackgroundColor3 = primaryFill
@@ -6173,10 +6180,59 @@ refreshShowroomPanel = function()
 			end
 		elseif vip.previewKind == "Vest" and vip.previewVestId and ARMOR_VEST_BY_ID[vip.previewVestId] then
 			local av = ARMOR_VEST_BY_ID[vip.previewVestId]
-			setStatRow(1, "SHIELD BONUS", 1.0, 1.0, 0, string.format("+%d SHIELD HP", av.bonusShield), true, true)
-			setStatRow(2, "DAMAGE REDUCTION", 1.0, 1.0, 0, string.format("%d%% REDUCTION", av.damageReductionPct), true, true)
-			setStatRow(3, "MOBILITY & DASH", 1.0, 1.0, 0, string.format("+%d%% SPEED", av.moveSpeedPct), true, true)
-			setStatRow(4, "HAZARD & OVERCLOCK", 1.0, 1.0, 0, string.format("%d%% HAZARD  |  +%d%% DMG", av.hazardResistPct, av.overclockPct), true, true)
+			local eqV = ARMOR_VEST_BY_ID[equippedVestId] or ARMOR_VEST_ITEMS[1]
+			local platingBonus = (getUpgradeLevel("VestPlating") - 1) * 12
+			local dashBonus = (getUpgradeLevel("DashThrusters") - 1) * 2
+			local totalShield = av.bonusShield + platingBonus
+			local eqTotalShield = eqV.bonusShield + platingBonus
+			local shieldDiff = totalShield - eqTotalShield
+			local drDiff = av.damageReductionPct - eqV.damageReductionPct
+			local mobSpd = av.moveSpeedPct + math.floor(dashBonus * 0.25)
+			local eqMobSpd = eqV.moveSpeedPct + math.floor(dashBonus * 0.25)
+			local mobDiff = mobSpd - eqMobSpd
+			local hazOcScore = av.hazardResistPct * 0.6 + av.overclockPct * 2.2
+			local eqHazOcScore = eqV.hazardResistPct * 0.6 + eqV.overclockPct * 2.2
+
+			setStatRow(
+				1,
+				"SHIELD BONUS",
+				math.clamp(totalShield / 360, 0.08, 1.0),
+				math.clamp(totalShield / 360, 0.08, 1.0),
+				math.clamp(eqTotalShield / 360, 0.08, 1.0),
+				if shieldDiff > 0 then string.format("+%d HP (+%d)", totalShield, shieldDiff) else string.format("+%d SHIELD HP", totalShield),
+				true,
+				shieldDiff > 0
+			)
+			setStatRow(
+				2,
+				"DAMAGE REDUCTION",
+				math.clamp(av.damageReductionPct / 54, 0.08, 1.0),
+				math.clamp(av.damageReductionPct / 54, 0.08, 1.0),
+				math.clamp(eqV.damageReductionPct / 54, 0.08, 1.0),
+				if drDiff > 0 then string.format("%d%% (+%d%%)", av.damageReductionPct, drDiff) else string.format("%d%% REDUCTION", av.damageReductionPct),
+				true,
+				drDiff > 0
+			)
+			setStatRow(
+				3,
+				"MOBILITY & DASH",
+				math.clamp(mobSpd / 18, 0.08, 1.0),
+				math.clamp(mobSpd / 18, 0.08, 1.0),
+				math.clamp(eqMobSpd / 18, 0.08, 1.0),
+				if mobDiff > 0 then string.format("+%d%% (+%d%%)", mobSpd, mobDiff) else string.format("+%d%% SPEED", mobSpd),
+				true,
+				mobDiff > 0
+			)
+			setStatRow(
+				4,
+				"HAZARD & OVERCLOCK",
+				math.clamp(hazOcScore / 72, 0.08, 1.0),
+				math.clamp(hazOcScore / 72, 0.08, 1.0),
+				math.clamp(eqHazOcScore / 72, 0.08, 1.0),
+				string.format("%d%% HAZARD  |  +%d%% DMG", av.hazardResistPct, av.overclockPct),
+				true,
+				hazOcScore > eqHazOcScore + 0.5
+			)
 
 			if owned then
 				local isEq = (equippedVestId == av.id)
@@ -6186,11 +6242,67 @@ refreshShowroomPanel = function()
 			end
 		elseif vip.previewKind == "Weapon" and vip.previewWeaponId and WEAPON_BY_ID[vip.previewWeaponId] then
 			local w = WEAPON_BY_ID[vip.previewWeaponId]
-			local rps = 1.0 / math.max(0.05, w.fireInterval)
-			setStatRow(1, "DAMAGE", math.clamp((w.damage / 2650) ^ 0.5, 0.2, 1.0), math.clamp((w.damage / 2650) ^ 0.5, 0.2, 1.0), 0, string.format("%s DMG", formatNumber(w.damage)), true, true)
-			setStatRow(2, "FIRE RATE", math.clamp(rps / 6.0, 0.2, 1.0), math.clamp(rps / 6.0, 0.2, 1.0), 0, string.format("%.1f/S", rps), true, false)
-			setStatRow(3, "BLAST & CHAIN", 0.92, 0.92, 0, string.format("%dM BLAST  |  %dX CHAIN", math.floor(w.splashRadius), math.max(1, w.chainCount)), true, true)
-			setStatRow(4, "SPECIAL EFFECT", 1.0, 1.0, 0, string.upper(w.specialEffect), true, true)
+			local eqW = WEAPON_BY_ID[equippedWeaponId] or WEAPON_ITEMS[1]
+			local overclockLvl = getUpgradeLevel("WeaponOverclock")
+			local servosLvl = getUpgradeLevel("ReloadServos")
+			local coolingLvl = getUpgradeLevel("Turbo")
+			local eqVest = ARMOR_VEST_BY_ID[equippedVestId]
+			local vestOcBonus = if eqVest then (eqVest.overclockPct * 0.01) else 0
+			local overclockMult = 1.0 + (overclockLvl - 1) * 0.08 + vestOcBonus
+			local coolingMult = 1.0 + (coolingLvl - 1) * 0.03 + (servosLvl - 1) * 0.035
+
+			local boostedDmg = math.floor((w.damage * math.max(1, w.pellets)) * overclockMult + 0.5)
+			local eqBoostedDmg = math.floor((eqW.damage * math.max(1, eqW.pellets)) * overclockMult + 0.5)
+			local dmgDiff = boostedDmg - eqBoostedDmg
+
+			local boostedRps = (1.0 / math.max(0.04, w.fireInterval)) * coolingMult
+			local eqBoostedRps = (1.0 / math.max(0.04, eqW.fireInterval)) * coolingMult
+			local rpsDiff = boostedRps - eqBoostedRps
+
+			local blastScore = math.clamp((w.splashRadius * 3.5 + math.max(1, w.chainCount) * 14 + w.range * 0.2) / 140, 0.22, 1.0)
+			local eqBlastScore = math.clamp((eqW.splashRadius * 3.5 + math.max(1, eqW.chainCount) * 14 + eqW.range * 0.2) / 140, 0.14, 1.0)
+			local handDiff = w.handlingScore - eqW.handlingScore
+
+			setStatRow(
+				1,
+				"DAMAGE",
+				math.clamp((boostedDmg / 2650) ^ 0.45, 0.12, 1.0),
+				math.clamp((boostedDmg / 2650) ^ 0.45, 0.12, 1.0),
+				math.clamp((eqBoostedDmg / 2650) ^ 0.45, 0.10, 1.0),
+				if dmgDiff > 0 then string.format("%s DMG (+%s)", formatNumber(boostedDmg), formatNumber(dmgDiff)) else string.format("%s DMG", formatNumber(boostedDmg)),
+				true,
+				dmgDiff > 0
+			)
+			setStatRow(
+				2,
+				"FIRE RATE",
+				math.clamp(boostedRps / 14.0, 0.12, 1.0),
+				math.clamp(boostedRps / 14.0, 0.12, 1.0),
+				math.clamp(eqBoostedRps / 14.0, 0.12, 1.0),
+				if rpsDiff > 0.08 then string.format("%.1f/S (+%.1f)", boostedRps, rpsDiff) else string.format("%.1f/S", boostedRps),
+				true,
+				rpsDiff > 0.08
+			)
+			setStatRow(
+				3,
+				"BLAST & CHAIN",
+				blastScore,
+				blastScore,
+				eqBlastScore,
+				string.format("%dM BLAST  |  %dX CHAIN", math.floor(w.splashRadius), math.max(1, w.chainCount)),
+				true,
+				(w.id ~= eqW.id) and (blastScore > eqBlastScore)
+			)
+			setStatRow(
+				4,
+				"SPECIAL EFFECT",
+				math.clamp(w.handlingScore / 100, 0.18, 1.0),
+				math.clamp(w.handlingScore / 100, 0.18, 1.0),
+				math.clamp(eqW.handlingScore / 100, 0.18, 1.0),
+				if handDiff > 0 then string.format("%s (+%d)", string.upper(w.specialEffect), handDiff) else string.format("%s", string.upper(w.specialEffect)),
+				true,
+				(w.id ~= eqW.id) and (handDiff >= 0)
+			)
 
 			if owned then
 				local isEq = (equippedWeaponId == w.id)
@@ -6981,13 +7093,9 @@ local function createSelfExplanatoryItemCard(
 
 	local pillHighlight = wireInteractiveHighlight(pillBtn, pillStroke, THEME.TextPrimary, handleHoverPreview, panelStyle.stroke)
 	row.MouseEnter:Connect(function()
-		if uiRecord then
-			uiRecord.lastFocusedAt = os.clock()
-		end
 		panelStyle.stroke.Color = SEMANTIC.Gold
 		panelStyle.stroke.Thickness = 2.0
 		panelStyle.stroke.Transparency = 0.0
-		onFocusPreview()
 	end)
 	row.MouseLeave:Connect(function()
 		if uiRecord and not pillHighlight.isFocused() then
@@ -7683,13 +7791,8 @@ do
 		Rows.weaponRowUIs[w.id] = ui
 
 		ui.row.Activated:Connect(function()
-			local alreadyFocused = (focusedWeapon.id == w.id)
 			focusedWeapon = w
-			if isWeaponUnlocked(w.id) or alreadyFocused then
-				triggerPurchaseOrEquipWeapon(w, w.robuxPassKey ~= nil and w.cost <= 0)
-			else
-				refreshAllTabs()
-			end
+			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
@@ -7932,13 +8035,8 @@ do
 		Rows.vestRowUIs[v.id] = ui
 
 		ui.row.Activated:Connect(function()
-			local alreadyFocused = (focusedVest.id == v.id)
 			focusedVest = v
-			if isArmorVestUnlocked(v.id) or alreadyFocused then
-				triggerPurchaseOrEquipArmorVest(v, v.gamePassKey ~= nil and v.cost <= 0)
-			else
-				refreshAllTabs()
-			end
+			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
@@ -8274,14 +8372,8 @@ do
 		Rows.vehicleRowUIs[v.id] = ui
 
 		ui.row.Activated:Connect(function()
-			local alreadyFocused = (focusedVehicle.id == v.id)
 			focusedVehicle = v
-			local isOwned = isVehicleUnlocked(v.id) or (not v.isSpecialOrVip and v.price <= 0)
-			if isOwned or alreadyFocused then
-				triggerQuickUnlockOrEquipVehicle(v, true)
-			else
-				refreshAllTabs()
-			end
+			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
@@ -8721,13 +8813,8 @@ for _, track in ipairs(UPGRADE_TRACKS) do
 	}
 
 	card.Activated:Connect(function()
-		local wasSelected = (previewTrackHighlight == track.id)
 		previewTrackHighlight = track.id
-		if wasSelected then
-			triggerPurchaseUpgradeTrack(track)
-		else
-			refreshAllTabs()
-		end
+		refreshAllTabs()
 	end)
 	buyBtn.Activated:Connect(function()
 		triggerPurchaseUpgradeTrack(track)
@@ -9470,13 +9557,8 @@ do
 		Rows.vipRowUIs[vip.productKey] = ui
 
 		ui.row.Activated:Connect(function()
-			local alreadyFocused = (focusedVipItem.productKey == vip.productKey)
 			focusedVipItem = vip
-			if isVipItemOwned(vip) or alreadyFocused then
-				triggerVipPurchase(vip)
-			else
-				refreshAllTabs()
-			end
+			refreshAllTabs()
 		end)
 
 		ui.pillBtn.Activated:Connect(function()
@@ -9946,10 +10028,15 @@ do
 			return
 		end
 
+		local wasAlreadyOpen = modal.Visible
+		local prevActiveTab = activeTab
 		local targetTab, nextBoothScope = resolveOpenShopTarget(explicitRawOrTab)
-		local alreadyOpenSameView = modal.Visible
-			and (lockedBoothScope == nextBoothScope)
-			and (activeTab == targetTab or (targetTab == "Vehicles" and activeTab == "Customize" and nextBoothScope == "Vehicles"))
+		local stayingOnSameTab = wasAlreadyOpen
+			and (prevActiveTab == targetTab or (targetTab == "Vehicles" and prevActiveTab == "Customize"))
+
+		if stayingOnSameTab and lockedBoothScope ~= nil and nextBoothScope == nil then
+			nextBoothScope = lockedBoothScope
+		end
 
 		lockedBoothScope = nextBoothScope
 		if nextBoothScope ~= nil then
@@ -9961,7 +10048,7 @@ do
 			player:SetAttribute("LobbyBoothScope", "")
 		end
 
-		if alreadyOpenSameView then
+		if stayingOnSameTab then
 			if BoothScopeUI.refreshChrome then
 				BoothScopeUI.refreshChrome()
 			end
@@ -9969,11 +10056,13 @@ do
 			return
 		end
 
-		-- Reset filters to ALL on fresh tab open so players always see their active gear & best upgrade right at the top
-		activeWeaponFilter = "ALL"
-		activeVehicleFilter = "ALL"
-		activeVestFilter = "ALL"
-		lastExplicitToastAt = -10.0
+		if not wasAlreadyOpen then
+			-- Reset filters to ALL only on fresh modal open (closed -> open)
+			activeWeaponFilter = "ALL"
+			activeVehicleFilter = "ALL"
+			activeVestFilter = "ALL"
+			lastExplicitToastAt = -10.0
+		end
 
 		backdrop.Visible = true
 		modal.Visible = true
@@ -9986,7 +10075,9 @@ do
 
 		wasOnGaragePadWhileOpen = (player:GetAttribute("OnGaragePad") == true) or (player:GetAttribute("NearSpeedShop") == true)
 		local curSpeedMph = tonumber(player:GetAttribute("VehicleSpeedMPH") or player:GetAttribute("SpeedMPH")) or 0
-		openedParkedOrigin = if curSpeedMph < 14 then getPlayerOrVehicleWorldPos() else nil
+		if not wasAlreadyOpen then
+			openedParkedOrigin = if curSpeedMph < 14 then getPlayerOrVehicleWorldPos() else nil
+		end
 
 		if not isSyncingModalAttr then
 			isSyncingModalAttr = true
@@ -10016,36 +10107,40 @@ do
 		local cash = getPlayerCash()
 		local cores = getPlayerCores()
 
-		if activeTab == "Weapons" then
-			weaponsPage.CanvasPosition = Vector2.new(0, 0)
-			local bestWepId = if Rows.computeBestAffordableWeaponId then Rows.computeBestAffordableWeaponId(cash, cores) else nil
-			focusedWeapon = (if bestWepId then WEAPON_BY_ID[bestWepId] else nil)
-				or WEAPON_BY_ID[equippedWeaponId]
-				or WEAPON_ITEMS[1]
-		elseif activeTab == "Vests" then
-			vestsPage.CanvasPosition = Vector2.new(0, 0)
-			local recVestId = computeRecommendedArmorVestId()
-			focusedVest = (if recVestId then ARMOR_VEST_BY_ID[recVestId] else nil)
-				or ARMOR_VEST_BY_ID[equippedVestId]
-				or ARMOR_VEST_ITEMS[1]
-		elseif activeTab == "Vehicles" then
-			vehiclesPage.CanvasPosition = Vector2.new(0, 0)
-			local bestCarId = if Rows.computeBestAffordableVehicleId then Rows.computeBestAffordableVehicleId(cash, cores) else nil
-			focusedVehicle = (if bestCarId then VEHICLE_BY_ID[bestCarId] else nil)
-				or VEHICLE_BY_ID[equippedVehicleId]
-				or VEHICLE_CLASSES[1]
-		elseif activeTab == "Upgrades" then
-			upgradesPage.CanvasPosition = Vector2.new(0, 0)
-			previewTrackHighlight = computeRecommendedUpgradeTrackId() or previewTrackHighlight or "WeaponOverclock"
-		else
-			focusedWeapon = WEAPON_BY_ID[equippedWeaponId] or focusedWeapon
-			focusedVest = ARMOR_VEST_BY_ID[equippedVestId] or focusedVest
-			focusedVehicle = VEHICLE_BY_ID[equippedVehicleId] or focusedVehicle
+		if not wasAlreadyOpen or prevActiveTab ~= activeTab then
+			if activeTab == "Weapons" then
+				weaponsPage.CanvasPosition = Vector2.new(0, 0)
+				local bestWepId = if Rows.computeBestAffordableWeaponId then Rows.computeBestAffordableWeaponId(cash, cores) else nil
+				focusedWeapon = (if bestWepId then WEAPON_BY_ID[bestWepId] else nil)
+					or WEAPON_BY_ID[equippedWeaponId]
+					or WEAPON_ITEMS[1]
+			elseif activeTab == "Vests" then
+				vestsPage.CanvasPosition = Vector2.new(0, 0)
+				local recVestId = computeRecommendedArmorVestId()
+				focusedVest = (if recVestId then ARMOR_VEST_BY_ID[recVestId] else nil)
+					or ARMOR_VEST_BY_ID[equippedVestId]
+					or ARMOR_VEST_ITEMS[1]
+			elseif activeTab == "Vehicles" then
+				vehiclesPage.CanvasPosition = Vector2.new(0, 0)
+				local bestCarId = if Rows.computeBestAffordableVehicleId then Rows.computeBestAffordableVehicleId(cash, cores) else nil
+				focusedVehicle = (if bestCarId then VEHICLE_BY_ID[bestCarId] else nil)
+					or VEHICLE_BY_ID[equippedVehicleId]
+					or VEHICLE_CLASSES[1]
+			elseif activeTab == "Upgrades" then
+				upgradesPage.CanvasPosition = Vector2.new(0, 0)
+				previewTrackHighlight = computeRecommendedUpgradeTrackId() or previewTrackHighlight or "WeaponOverclock"
+			elseif not wasAlreadyOpen then
+				focusedWeapon = WEAPON_BY_ID[equippedWeaponId] or focusedWeapon
+				focusedVest = ARMOR_VEST_BY_ID[equippedVestId] or focusedVest
+				focusedVehicle = VEHICLE_BY_ID[equippedVehicleId] or focusedVehicle
+			end
 		end
 
 		updateModalScale()
 		refreshAllTabs()
-		task.defer(focusBestConsoleButtonForActiveTab)
+		if not wasAlreadyOpen or prevActiveTab ~= activeTab or GuiService.SelectedObject == nil or not GuiService.SelectedObject:IsDescendantOf(gui) then
+			task.defer(focusBestConsoleButtonForActiveTab)
+		end
 	end
 
 	for _, reqAttrName in ipairs({ "OpenGarageTab", "ShopRequestedTab", "ModalTarget", "RequestedShopTab" }) do

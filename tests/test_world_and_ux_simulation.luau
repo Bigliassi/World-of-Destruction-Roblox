@@ -2747,6 +2747,9 @@ local REMOTE_SPECS: { RemoteSpec } = {
 	-- 3D 4-Player Squad Matchmaking Booths & Walk-Up Command Lobby Remotes
 	{ Name = "SquadDeployNow", ClassName = "RemoteEvent" },
 	{ Name = "ReturnToCommandLobby", ClassName = "RemoteEvent" },
+
+	-- Cloud v14 Civic Rescue Dispatches & Voluntary Alien Spacecraft Raid Side Missions
+	{ Name = "StartCivicOrRaidSideMission", ClassName = "RemoteEvent" },
 }
 
 local SPEC_BY_NAME: { [string]: RemoteSpec } = {}
@@ -22748,47 +22751,21 @@ return AvatarCatalog
 --!strict
 --[[
 	NPCAppearanceFactory.luau
-	Shared factory that builds dressed, winter-ready Ironhaven City pedestrians (and any other humanoid-looking NPC)
-	out of parts, using the same part-based clothing system players get from AvatarCatalog.
+	Shared factory that builds contoured, expressive, layered 3D Ironhaven / Leo's City citizens,
+	emergency first responders (Firefighter, Paramedic, Police, Medic), specialists (Scientist,
+	Military, Commander), and story family characters out of sculpted parts.
 
 	Everything is welded with classic Welds (C0 offsets) to an anchored root part named "Torso"
-	(the name the existing pedestrian AI expects). No WeldConstraints, no HumanoidDescription downloads.
+	(the PrimaryPart name expected by TrafficAndNPCAIService, MissionService, ViralRetentionAndZonesService,
+	StoryCutscene, and PedestrianAnimClient). Every non-root body and decorative sub-part is
+	unanchored, massless, non-colliding, non-querying, non-touching, and shadowless so SetWalkPose,
+	SetWavePose, and client/server CFrame updates carry 100% of facial, hair, headgear, clothing,
+	hand, and boot details seamlessly at 60 FPS with zero floating parts.
 
 	Also provides `NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec)` for true 15-limb R15 story
-	characters (`Humanoid` + `Animator` + 15 standard R15 `Motor6D` joints) dressed in bright SmoothPlastic
-	indoor home sweaters with sculpted 3D hair and expressive 3D faces.
-
-	API
-	---
-	NPCAppearanceFactory.Roles : { string }
-		"Kid" | "Teen" | "Adult" | "Elderly" | "Tourist" | "Cop" | "Nurse" | "Student" |
-		"ConstructionWorker" | "Santa" | "Elf" | "DJ" | "Shopper" | "Businessman" | "Chef"
-
-	NPCAppearanceFactory.Build(spec: BuildSpec): NPCRig
-		spec.Role       string?   one of Roles (default: random by Seed)
-		spec.Seed       number?   deterministic variation (skin tone, hat, colors, height, props)
-		spec.Scale      number?   overrides the role's height scale (0.6 .. 1.3)
-		spec.CFrame     CFrame?   where the ROOT (upper torso) goes. Use rig.GroundOffset to place feet on the ground:
-		                          root.CFrame = CFrame.new(x, groundY + rig.GroundOffset, z)
-		spec.Anchored   boolean?  default true (AI moves the root by CFrame; all other parts are welded)
-		spec.Name       string?   model name (default "Citizen_<Role>")
-		spec.Parent     Instance? optional parent
-		spec.WithStroller boolean? force a stroller prop (Adult/Shopper get one randomly otherwise)
-
-	NPCRig fields
-		Model, Root (BasePart "Torso"), Head, Role, Scale, GroundOffset,
-		LeftArmWeld, RightArmWeld, LeftLegWeld, RightLegWeld (Weld; animate via SetWalkPose or by C0),
-		LeftArmRestC0, RightArmRestC0, LeftLegRestC0, RightLegRestC0 (CFrame rest poses),
-		Loadout (AvatarCatalog loadout used), HasStroller
-
-	NPCAppearanceFactory.SetWalkPose(rig, phase: number, amplitudeDeg: number?)
-		Swings arms/legs for a walk cycle (call every frame with an increasing phase).
-
-	NPCAppearanceFactory.SetWavePose(rig, phase: number)
-		Both arms up & waving (party crowds / cheering).
-
-	NPCAppearanceFactory.GetRoleForIndex(idx: number): string
-		Even rotation through all roles for spawners that iterate an index.
+	characters (`Humanoid` + `Animator` + 15 standard R15 `Motor6D` joints) dressed in layered indoor
+	sweaters/cardigans/hoodies with contoured hands, two-tone footwear, sculpted 3D hair, and
+	multi-layered expressive 3D faces.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -22811,11 +22788,14 @@ export type BuildSpec = {
 	ShirtColor: Color3?,
 	PantsColor: Color3?,
 	HairStyle: string?,
+	SkinColor: Color3?,
+	EyeColor: Color3?,
+	Expression: string?,
 }
 
 export type FamilyMemberSpec = {
 	Name: string?,
-	Preset: string?, -- "Dad" | "Mom" | "KidLeo"
+	Preset: string?, -- "Dad" | "Mom" | "KidLeo" | "Girl" | "FamilyDad" | "FamilyMom" | "FamilyKid" | "FamilyGirl"
 	Scale: number?,
 	CFrame: CFrame?,
 	Anchored: boolean?,
@@ -22826,7 +22806,7 @@ export type FamilyMemberSpec = {
 	PantsColor: Color3?,
 	ShoeColor: Color3?,
 	HairColor: Color3?,
-	HairStyle: string?, -- "DadParted" | "MomWavy" | "KidTousled" | "ShortClean"
+	HairStyle: string?,
 	PlaySitIdle: boolean?,
 }
 
@@ -22844,10 +22824,20 @@ export type FamilyMemberRig = {
 export type NPCRig = {
 	Model: Model,
 	Root: BasePart,
+	Torso: BasePart,
+	LowerTorso: BasePart?,
 	Head: BasePart,
+	LeftArm: BasePart,
+	RightArm: BasePart,
+	LeftLeg: BasePart,
+	RightLeg: BasePart,
+	LeftHand: BasePart?,
+	RightHand: BasePart?,
 	Role: string,
+	BaseRole: string,
 	Scale: number,
 	GroundOffset: number,
+	HeadWeld: Weld?,
 	LeftArmWeld: Weld,
 	RightArmWeld: Weld,
 	LeftLegWeld: Weld,
@@ -22882,12 +22872,29 @@ NPCAppearanceFactory.Roles = {
 	"Shopper",
 	"Businessman",
 	"Chef",
+	"Civilian",
+	"Police",
+	"Firefighter",
+	"Paramedic",
+	"Medic",
+	"Scientist",
+	"Military",
+	"Commander",
 }
 
 local SKIN_TONES = { "SkinLightPeach", "SkinWarmTan", "SkinGoldenOlive", "SkinDeepBronze", "SkinRichEbony" }
 
+local EYE_IRIS_PALETTE = {
+	Color3.fromRGB(46, 108, 184), -- Sapphire blue
+	Color3.fromRGB(42, 128, 88), -- Emerald green
+	Color3.fromRGB(118, 94, 48), -- Warm hazel
+	Color3.fromRGB(158, 104, 38), -- Golden amber
+	Color3.fromRGB(60, 40, 28), -- Deep dark brown
+}
+
 type RoleSpec = {
 	Scale: number,
+	BaseRole: string,
 	Outfits: { string },
 	Headgear: { string },
 	Back: { string },
@@ -22896,78 +22903,100 @@ type RoleSpec = {
 }
 
 local ROLE_SPECS: { [string]: RoleSpec } = {
-	Kid = { Scale = 0.72, Outfits = { "KidPufferJacket", "TeenStripeHoodie" }, Headgear = { "NoneHeadgear", "WinterBeanie", "PurpleBeanie", "GreyEarmuffs" }, Back = { "SchoolBackpack", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
-	Teen = { Scale = 0.9, Outfits = { "TeenStripeHoodie", "DJBomber", "StudentVarsity" }, Headgear = { "NoneHeadgear", "PurpleBeanie", "NoneHeadgear", "DJHeadphones" }, Back = { "SchoolBackpack", "NoneBack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
-	Adult = { Scale = 1.0, Outfits = { "AdultWoolCoat", "TouristParka", "KidPufferJacket" }, Headgear = { "NoneHeadgear", "GreyEarmuffs", "WinterBeanie", "NoneHeadgear", "FlatCapTweed" }, Back = { "NoneBack", "HolidayShoppingBags", "CampusBackpack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0.3 },
-	Elderly = { Scale = 0.93, Outfits = { "ElderlyCardigan", "AdultWoolCoat" }, Headgear = { "FlatCapTweed", "NoneHeadgear", "GreyEarmuffs", "TouristUshanka" }, Back = { "NoneBack" }, Held = { "WalkingCane" }, StrollerChance = 0 },
-	Tourist = { Scale = 1.0, Outfits = { "TouristParka" }, Headgear = { "TouristUshanka", "WinterBeanie", "NoneHeadgear" }, Back = { "HolidayShoppingBags", "CampusBackpack" }, Held = { "TouristCamera" }, StrollerChance = 0 },
-	Cop = { Scale = 1.02, Outfits = { "IronhavenPDUniform" }, Headgear = { "IronhavenPatrolCap" }, Back = { "NoneBack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
-	Nurse = { Scale = 0.98, Outfits = { "NurseScrubs" }, Headgear = { "NurseCapWhite", "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
-	Student = { Scale = 0.97, Outfits = { "StudentVarsity", "TeenStripeHoodie" }, Headgear = { "NoneHeadgear", "PurpleBeanie", "NoneHeadgear", "WinterBeanie" }, Back = { "CampusBackpack", "SchoolBackpack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
-	ConstructionWorker = { Scale = 1.04, Outfits = { "ConstructionHiVis" }, Headgear = { "HardHatYellow" }, Back = { "WreckingToolPack", "NoneBack" }, Held = { "NeonWrench", "HotCoffeeCup" }, StrollerChance = 0 },
-	Santa = { Scale = 1.06, Outfits = { "SantaSuit" }, Headgear = { "SantaHat" }, Back = { "SantaGiftSack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
-	Elf = { Scale = 0.8, Outfits = { "ElfTunic" }, Headgear = { "ElfHat" }, Back = { "HolidayShoppingBags", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
-	DJ = { Scale = 1.0, Outfits = { "DJBomber" }, Headgear = { "DJHeadphones" }, Back = { "BoomboxSpeaker", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
-	Shopper = { Scale = 1.0, Outfits = { "AdultWoolCoat", "KidPufferJacket", "TouristParka" }, Headgear = { "NoneHeadgear", "WinterBeanie", "GreyEarmuffs", "NoneHeadgear" }, Back = { "HolidayShoppingBags" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0.25 },
-	Businessman = { Scale = 1.0, Outfits = { "AdultWoolCoat" }, Headgear = { "NoneHeadgear", "FlatCapTweed", "NoneHeadgear", "WinterBeanie" }, Back = { "NoneBack", "CampusBackpack" }, Held = { "HotCoffeeCup" }, StrollerChance = 0 },
-	Chef = { Scale = 1.0, Outfits = { "NurseScrubs" }, Headgear = { "NurseCapWhite" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Kid = { Scale = 0.72, BaseRole = "Kid", Outfits = { "KidPufferJacket", "TeenStripeHoodie" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "WinterBeanie", "PurpleBeanie", "GreyEarmuffs" }, Back = { "SchoolBackpack", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Teen = { Scale = 0.90, BaseRole = "Civilian", Outfits = { "TeenStripeHoodie", "DJBomber", "StudentVarsity" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "PurpleBeanie", "DJHeadphones" }, Back = { "SchoolBackpack", "NoneBack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
+	Adult = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "AdultWoolCoat", "TouristParka", "KidPufferJacket" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "NoneHeadgear", "WinterBeanie", "FlatCapTweed", "GreyEarmuffs" }, Back = { "NoneBack", "HolidayShoppingBags", "CampusBackpack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0.24 },
+	Civilian = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "AdultWoolCoat", "TeenStripeHoodie", "StudentVarsity", "TouristParka" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "NoneHeadgear", "WinterBeanie", "FlatCapTweed" }, Back = { "NoneBack", "CampusBackpack", "NoneBack" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0.14 },
+	Elderly = { Scale = 0.93, BaseRole = "Civilian", Outfits = { "ElderlyCardigan", "AdultWoolCoat" }, Headgear = { "FlatCapTweed", "NoneHeadgear", "NoneHeadgear", "GreyEarmuffs" }, Back = { "NoneBack" }, Held = { "WalkingCane" }, StrollerChance = 0 },
+	Tourist = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "TouristParka", "AdultWoolCoat" }, Headgear = { "NoneHeadgear", "TouristUshanka", "WinterBeanie", "NoneHeadgear" }, Back = { "CampusBackpack", "HolidayShoppingBags" }, Held = { "TouristCamera" }, StrollerChance = 0 },
+	Cop = { Scale = 1.02, BaseRole = "Police", Outfits = { "IronhavenPDUniform" }, Headgear = { "IronhavenPatrolCap" }, Back = { "NoneBack" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0 },
+	Police = { Scale = 1.02, BaseRole = "Police", Outfits = { "IronhavenPDUniform" }, Headgear = { "IronhavenPatrolCap" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Firefighter = { Scale = 1.05, BaseRole = "Firefighter", Outfits = { "ConstructionHiVis" }, Headgear = { "HardHatYellow" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Paramedic = { Scale = 1.00, BaseRole = "Paramedic", Outfits = { "NurseScrubs" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Medic = { Scale = 0.99, BaseRole = "Medic", Outfits = { "NurseScrubs" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Nurse = { Scale = 0.98, BaseRole = "Medic", Outfits = { "NurseScrubs" }, Headgear = { "NoneHeadgear", "NurseCapWhite" }, Back = { "NoneBack" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0 },
+	Scientist = { Scale = 1.00, BaseRole = "Scientist", Outfits = { "AdultWoolCoat" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0 },
+	Military = { Scale = 1.05, BaseRole = "Military", Outfits = { "IronhavenPDUniform" }, Headgear = { "IronhavenPatrolCap" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Commander = { Scale = 1.06, BaseRole = "Commander", Outfits = { "IronhavenPDUniform" }, Headgear = { "IronhavenPatrolCap" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Student = { Scale = 0.97, BaseRole = "Civilian", Outfits = { "StudentVarsity", "TeenStripeHoodie" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "PurpleBeanie", "WinterBeanie" }, Back = { "CampusBackpack", "SchoolBackpack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
+	ConstructionWorker = { Scale = 1.04, BaseRole = "Civilian", Outfits = { "ConstructionHiVis" }, Headgear = { "HardHatYellow" }, Back = { "WreckingToolPack", "NoneBack" }, Held = { "NeonWrench", "HotCoffeeCup" }, StrollerChance = 0 },
+	Santa = { Scale = 1.06, BaseRole = "Civilian", Outfits = { "SantaSuit" }, Headgear = { "SantaHat" }, Back = { "SantaGiftSack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Elf = { Scale = 0.80, BaseRole = "Kid", Outfits = { "ElfTunic" }, Headgear = { "ElfHat" }, Back = { "HolidayShoppingBags", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	DJ = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "DJBomber" }, Headgear = { "DJHeadphones" }, Back = { "BoomboxSpeaker", "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	Shopper = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "AdultWoolCoat", "KidPufferJacket", "TouristParka" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "WinterBeanie", "GreyEarmuffs" }, Back = { "HolidayShoppingBags" }, Held = { "NoneHeld", "HotCoffeeCup" }, StrollerChance = 0.22 },
+	Businessman = { Scale = 1.01, BaseRole = "Civilian", Outfits = { "AdultWoolCoat" }, Headgear = { "NoneHeadgear", "NoneHeadgear", "FlatCapTweed" }, Back = { "NoneBack" }, Held = { "HotCoffeeCup", "NoneHeld" }, StrollerChance = 0 },
+	Chef = { Scale = 1.00, BaseRole = "Civilian", Outfits = { "NurseScrubs" }, Headgear = { "NurseCapWhite" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	FamilyDad = { Scale = 1.02, BaseRole = "FamilyDad", Outfits = { "AdultWoolCoat" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	FamilyMom = { Scale = 0.96, BaseRole = "FamilyMom", Outfits = { "ElderlyCardigan" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	FamilyKid = { Scale = 0.76, BaseRole = "FamilyKid", Outfits = { "TeenStripeHoodie" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
+	FamilyGirl = { Scale = 0.78, BaseRole = "FamilyGirl", Outfits = { "TeenStripeHoodie" }, Headgear = { "NoneHeadgear" }, Back = { "NoneBack" }, Held = { "NoneHeld" }, StrollerChance = 0 },
 }
 
--- Cohesive cold-city winter palette (muted navy, burgundy, olive, charcoal, mustard, camel - zero neon toys)
+-- Cohesive urban jacket & coat palette
 local WINTER_COAT_PALETTE = {
-	Color3.fromRGB(36, 48, 70), -- Deep navy
-	Color3.fromRGB(108, 38, 48), -- Heritage burgundy
-	Color3.fromRGB(64, 78, 56), -- Olive drab
-	Color3.fromRGB(50, 54, 62), -- Charcoal wool
-	Color3.fromRGB(154, 124, 88), -- Camel overcoat
-	Color3.fromRGB(62, 82, 108), -- Steel slate
-	Color3.fromRGB(76, 56, 46), -- Espresso brown
-	Color3.fromRGB(40, 70, 56), -- Forest pine
-	Color3.fromRGB(134, 64, 46), -- Muted rust
+	Color3.fromRGB(36, 50, 76), -- Deep navy wool
+	Color3.fromRGB(116, 40, 50), -- Heritage burgundy
+	Color3.fromRGB(64, 80, 58), -- Field olive
+	Color3.fromRGB(52, 56, 66), -- Charcoal slate
+	Color3.fromRGB(160, 128, 90), -- Camel trench
+	Color3.fromRGB(58, 86, 118), -- Cobalt steel
+	Color3.fromRGB(82, 58, 46), -- Espresso suede
+	Color3.fromRGB(40, 76, 62), -- Forest pine
+	Color3.fromRGB(142, 68, 48), -- Terracotta rust
+	Color3.fromRGB(78, 66, 108), -- Muted plum varsity
 }
 
 local WINTER_SCARF_PALETTE = {
-	Color3.fromRGB(212, 204, 188), -- Oatmeal cream
-	Color3.fromRGB(184, 140, 52), -- Mustard gold
-	Color3.fromRGB(132, 42, 50), -- Deep burgundy
-	Color3.fromRGB(142, 148, 158), -- Heather grey
-	Color3.fromRGB(56, 102, 110), -- Dusty teal
-	Color3.fromRGB(92, 108, 84), -- Sage olive
-	Color3.fromRGB(166, 134, 96), -- Warm camel
+	Color3.fromRGB(224, 216, 200), -- Oatmeal cream
+	Color3.fromRGB(196, 150, 58), -- Mustard gold
+	Color3.fromRGB(138, 44, 54), -- Deep crimson
+	Color3.fromRGB(154, 162, 174), -- Heather silver
+	Color3.fromRGB(54, 112, 122), -- Seafoam teal
+	Color3.fromRGB(96, 114, 88), -- Sage olive
+	Color3.fromRGB(174, 140, 98), -- Warm camel
 }
 
 local WINTER_PANT_PALETTE = {
-	Color3.fromRGB(40, 44, 52), -- Charcoal trouser
-	Color3.fromRGB(36, 46, 64), -- Dark denim
-	Color3.fromRGB(70, 56, 46), -- Corduroy brown
-	Color3.fromRGB(52, 56, 64), -- Slate wool
+	Color3.fromRGB(38, 42, 52), -- Charcoal trouser
+	Color3.fromRGB(36, 50, 74), -- Indigo denim
+	Color3.fromRGB(74, 58, 46), -- Corduroy walnut
+	Color3.fromRGB(54, 60, 70), -- Slate chino
+	Color3.fromRGB(128, 112, 90), -- Khaki twill
 }
 
 local WINTER_BOOT_PALETTE = {
-	Color3.fromRGB(52, 38, 30), -- Dark espresso leather
-	Color3.fromRGB(38, 40, 44), -- Matte charcoal leather
-	Color3.fromRGB(88, 58, 36), -- Cognac workboot
-	Color3.fromRGB(106, 82, 58), -- Nubuck tan boot
+	Color3.fromRGB(54, 38, 30), -- Dark espresso leather
+	Color3.fromRGB(36, 38, 44), -- Matte obsidian leather
+	Color3.fromRGB(94, 62, 38), -- Cognac leather boot
+	Color3.fromRGB(112, 86, 60), -- Nubuck tan boot
+	Color3.fromRGB(42, 54, 78), -- Navy athletic upper
+	Color3.fromRGB(148, 44, 48), -- Crimson sneaker upper
 }
 
 local WINTER_HAT_PALETTE = {
-	Color3.fromRGB(42, 52, 68), -- Navy knit
-	Color3.fromRGB(118, 40, 48), -- Burgundy knit
-	Color3.fromRGB(68, 82, 60), -- Olive knit
-	Color3.fromRGB(58, 60, 66), -- Charcoal knit
-	Color3.fromRGB(178, 136, 52), -- Mustard knit
-	Color3.fromRGB(186, 178, 164), -- Oatmeal knit
-	Color3.fromRGB(122, 92, 68), -- Chestnut knit
+	Color3.fromRGB(42, 54, 72), -- Navy knit
+	Color3.fromRGB(122, 42, 50), -- Burgundy knit
+	Color3.fromRGB(68, 84, 60), -- Olive knit
+	Color3.fromRGB(58, 60, 68), -- Charcoal knit
+	Color3.fromRGB(182, 140, 54), -- Mustard knit
+	Color3.fromRGB(192, 184, 170), -- Oatmeal knit
+	Color3.fromRGB(124, 92, 68), -- Chestnut knit
 }
 
 local WINTER_PACK_PALETTE = {
-	Color3.fromRGB(56, 64, 78), -- Canvas slate
-	Color3.fromRGB(74, 82, 62), -- Olive canvas
-	Color3.fromRGB(104, 62, 44), -- Saddle leather
-	Color3.fromRGB(86, 42, 48), -- Burgundy pack
+	Color3.fromRGB(54, 64, 80), -- Canvas slate
+	Color3.fromRGB(72, 84, 62), -- Olive rucksack
+	Color3.fromRGB(108, 64, 44), -- Saddle leather
+	Color3.fromRGB(90, 44, 52), -- Burgundy pack
 }
 
--- Outfits that receive deterministic per-NPC muted winter coat recolors (uniforms/festive roles keep signature identity)
+local SCIENTIST_SHIRT_PALETTE = {
+	Color3.fromRGB(68, 118, 182), -- Sky oxford blue
+	Color3.fromRGB(52, 132, 114), -- Emerald oxford
+	Color3.fromRGB(124, 78, 148), -- Lavender dress shirt
+	Color3.fromRGB(74, 88, 108), -- Slate chambray
+}
+
 local RECOLORABLE_OUTFITS: { [string]: boolean } = {
 	KidPufferJacket = true,
 	TeenStripeHoodie = true,
@@ -22977,44 +23006,114 @@ local RECOLORABLE_OUTFITS: { [string]: boolean } = {
 	StudentVarsity = true,
 }
 
--- Roles the shared catalog colors differently (chef = white jacket, dark trousers)
 local ROLE_COLOR_OVERRIDES: { [string]: { Primary: Color3?, Accent: Color3?, Secondary: Color3? } } = {
-	Chef = { Primary = Color3.fromRGB(228, 230, 234), Accent = Color3.fromRGB(158, 40, 46), Secondary = Color3.fromRGB(44, 48, 56) },
-	Businessman = { Primary = Color3.fromRGB(36, 46, 64), Accent = Color3.fromRGB(134, 42, 48), Secondary = Color3.fromRGB(28, 34, 46) },
-	ConstructionWorker = { Primary = Color3.fromRGB(204, 112, 34), Accent = Color3.fromRGB(194, 206, 112), Secondary = Color3.fromRGB(50, 54, 62) },
-	DJ = { Primary = Color3.fromRGB(34, 36, 44), Accent = Color3.fromRGB(142, 72, 134), Secondary = Color3.fromRGB(44, 46, 54) },
+	Chef = { Primary = Color3.fromRGB(234, 238, 242), Accent = Color3.fromRGB(168, 42, 48), Secondary = Color3.fromRGB(42, 46, 54) },
+	Businessman = { Primary = Color3.fromRGB(34, 44, 64), Accent = Color3.fromRGB(148, 44, 52), Secondary = Color3.fromRGB(26, 32, 46) },
+	ConstructionWorker = { Primary = Color3.fromRGB(212, 116, 34), Accent = Color3.fromRGB(210, 232, 68), Secondary = Color3.fromRGB(48, 54, 64) },
+	DJ = { Primary = Color3.fromRGB(34, 36, 46), Accent = Color3.fromRGB(154, 74, 148), Secondary = Color3.fromRGB(44, 46, 56) },
+	Cop = { Primary = Color3.fromRGB(26, 40, 70), Accent = Color3.fromRGB(224, 182, 56), Secondary = Color3.fromRGB(20, 28, 48) },
+	Police = { Primary = Color3.fromRGB(26, 40, 70), Accent = Color3.fromRGB(224, 182, 56), Secondary = Color3.fromRGB(20, 28, 48) },
+	Firefighter = { Primary = Color3.fromRGB(166, 132, 80), Accent = Color3.fromRGB(222, 244, 56), Secondary = Color3.fromRGB(42, 44, 50) },
+	Paramedic = { Primary = Color3.fromRGB(24, 132, 142), Accent = Color3.fromRGB(242, 248, 252), Secondary = Color3.fromRGB(24, 38, 62) },
+	Medic = { Primary = Color3.fromRGB(238, 246, 250), Accent = Color3.fromRGB(34, 152, 122), Secondary = Color3.fromRGB(34, 68, 88) },
+	Nurse = { Primary = Color3.fromRGB(234, 244, 248), Accent = Color3.fromRGB(42, 154, 134), Secondary = Color3.fromRGB(40, 78, 102) },
+	Scientist = { Primary = Color3.fromRGB(242, 246, 252), Accent = Color3.fromRGB(64, 116, 182), Secondary = Color3.fromRGB(46, 50, 60) },
+	Military = { Primary = Color3.fromRGB(68, 78, 58), Accent = Color3.fromRGB(46, 52, 44), Secondary = Color3.fromRGB(52, 60, 46) },
+	Commander = { Primary = Color3.fromRGB(30, 38, 56), Accent = Color3.fromRGB(224, 178, 58), Secondary = Color3.fromRGB(24, 30, 44) },
+	FamilyDad = { Primary = Color3.fromRGB(58, 132, 224), Accent = Color3.fromRGB(238, 242, 248), Secondary = Color3.fromRGB(168, 146, 114) },
+	FamilyMom = { Primary = Color3.fromRGB(46, 184, 142), Accent = Color3.fromRGB(248, 226, 214), Secondary = Color3.fromRGB(232, 222, 206) },
+	FamilyKid = { Primary = Color3.fromRGB(236, 72, 64), Accent = Color3.fromRGB(252, 198, 48), Secondary = Color3.fromRGB(54, 98, 172) },
+	FamilyGirl = { Primary = Color3.fromRGB(168, 86, 206), Accent = Color3.fromRGB(252, 224, 128), Secondary = Color3.fromRGB(62, 106, 178) },
 }
 
 local NATURAL_HAIR_PALETTE = {
-	Color3.fromRGB(54, 36, 24), -- Dark espresso brown
-	Color3.fromRGB(82, 52, 34), -- Warm walnut brown
-	Color3.fromRGB(122, 58, 36), -- Rich chestnut auburn
-	Color3.fromRGB(32, 30, 34), -- Soft charcoal black
-	Color3.fromRGB(158, 118, 68), -- Sandy honey blonde
-	Color3.fromRGB(98, 66, 44), -- Medium cocoa brown
+	Color3.fromRGB(48, 32, 22), -- Dark espresso brown
+	Color3.fromRGB(84, 54, 34), -- Warm walnut brown
+	Color3.fromRGB(128, 58, 36), -- Rich chestnut auburn
+	Color3.fromRGB(26, 24, 28), -- Jet charcoal black
+	Color3.fromRGB(168, 126, 72), -- Honey golden blonde
+	Color3.fromRGB(102, 68, 44), -- Medium cocoa brown
+	Color3.fromRGB(146, 74, 42), -- Copper ginger
 }
 
-local HAIR_STYLES_ALL = { "DadParted", "MomWavy", "KidTousled", "ShortClean" }
+local ELDERLY_HAIR_PALETTE = {
+	Color3.fromRGB(192, 196, 204), -- Silver grey
+	Color3.fromRGB(222, 224, 230), -- Snow silver
+	Color3.fromRGB(144, 146, 154), -- Salt and pepper slate
+}
+
+local HAIR_STYLES_ALL = {
+	"DadParted",
+	"MomWavy",
+	"KidTousled",
+	"ShortClean",
+	"SweptBangs",
+	"CurlyAfro",
+	"HighPonytail",
+	"SculptedBun",
+	"TexturedFade",
+}
 
 local ROLE_HAIR_STYLES: { [string]: { string } } = {
-	Kid = { "KidTousled", "ShortClean", "MomWavy" },
-	Elf = { "KidTousled", "ShortClean" },
-	Teen = { "KidTousled", "MomWavy", "DadParted", "ShortClean" },
-	Student = { "DadParted", "MomWavy", "KidTousled", "ShortClean" },
-	Nurse = { "MomWavy", "ShortClean", "DadParted" },
-	Businessman = { "DadParted", "ShortClean", "MomWavy" },
-	Elderly = { "DadParted", "ShortClean", "MomWavy" },
-	Shopper = { "MomWavy", "DadParted", "ShortClean", "KidTousled" },
+	Kid = { "KidTousled", "ShortClean", "CurlyAfro", "HighPonytail", "SweptBangs" },
+	FamilyKid = { "KidTousled", "TexturedFade", "CurlyAfro" },
+	FamilyGirl = { "HighPonytail", "MomWavy", "SculptedBun", "SweptBangs" },
+	FamilyDad = { "DadParted", "TexturedFade", "ShortClean" },
+	FamilyMom = { "MomWavy", "SculptedBun", "HighPonytail" },
+	Elf = { "KidTousled", "ShortClean", "SweptBangs" },
+	Teen = { "SweptBangs", "TexturedFade", "HighPonytail", "CurlyAfro", "KidTousled", "MomWavy" },
+	Student = { "SweptBangs", "HighPonytail", "TexturedFade", "CurlyAfro", "DadParted", "SculptedBun" },
+	Paramedic = { "SculptedBun", "ShortClean", "DadParted", "HighPonytail", "TexturedFade", "CurlyAfro" },
+	Medic = { "SculptedBun", "MomWavy", "DadParted", "ShortClean", "HighPonytail", "TexturedFade" },
+	Nurse = { "SculptedBun", "MomWavy", "HighPonytail", "ShortClean" },
+	Scientist = { "DadParted", "SculptedBun", "SweptBangs", "CurlyAfro", "MomWavy", "TexturedFade" },
+	Businessman = { "DadParted", "TexturedFade", "ShortClean", "SculptedBun", "SweptBangs" },
+	Elderly = { "DadParted", "ShortClean", "SculptedBun", "MomWavy" },
+	Shopper = HAIR_STYLES_ALL,
 	Adult = HAIR_STYLES_ALL,
+	Civilian = HAIR_STYLES_ALL,
 	Tourist = HAIR_STYLES_ALL,
 }
 
-local UNIFORM_COLLAR_ROLES: { [string]: boolean } = {
+-- Roles with bespoke 3D headgear or neck/chest equipment that must NOT get buried under catalog winter scarves
+local BESPOKE_UNIFORM_ROLES: { [string]: boolean } = {
 	Cop = true,
+	Police = true,
+	Firefighter = true,
+	Paramedic = true,
+	Medic = true,
 	Nurse = true,
+	Scientist = true,
+	Military = true,
+	Commander = true,
 	ConstructionWorker = true,
 	Chef = true,
 	Santa = true,
+}
+
+local BESPOKE_HEADGEAR_ROLES: { [string]: boolean } = {
+	Cop = true,
+	Police = true,
+	Firefighter = true,
+	Military = true,
+	Commander = true,
+}
+
+local HEROIC_BROW_ROLES: { [string]: boolean } = {
+	Cop = true,
+	Police = true,
+	Firefighter = true,
+	Military = true,
+	Commander = true,
+}
+
+local SNEAKER_ROLES: { [string]: boolean } = {
+	Kid = true,
+	Teen = true,
+	Student = true,
+	DJ = true,
+	FamilyKid = true,
+	FamilyGirl = true,
 }
 
 local COZY_INDOOR_SWEATER_PALETTE = {
@@ -23057,6 +23156,9 @@ local function makeRigPart(
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
 	p.Massless = true
 	p.Anchored = false
 	if shape then
@@ -23074,6 +23176,7 @@ local function makeRigPart(
 end
 
 local function weldToRoot(root: BasePart, child: BasePart, offset: CFrame): Weld
+	child.Anchored = false
 	child.CFrame = root.CFrame * offset
 	local w = Instance.new("Weld")
 	w.Name = child.Name .. "_Weld"
@@ -23092,31 +23195,158 @@ local function makeCosmeticPart(
 	size: Vector3,
 	color: Color3,
 	offset: CFrame,
-	shape: Enum.PartType?
+	shape: Enum.PartType?,
+	material: Enum.Material?,
+	reflectance: number?,
+	transparency: number?
 ): Part
-	local p = makeRigPart(parent, name, size, color, Enum.Material.SmoothPlastic, shape)
-	p.Reflectance = 0
-	p.CastShadow = false
-	p.CanQuery = false
-	p.CanTouch = false
+	local p = makeRigPart(parent, name, size, color, material or Enum.Material.SmoothPlastic, shape)
+	p.Reflectance = reflectance or 0
+	if transparency and transparency > 0 then
+		p.Transparency = transparency
+	end
 	p:SetAttribute("AvatarCustomAccessory", true)
 	weldToRoot(target, p, offset)
 	return p
 end
 
--- Sculpted 3D SmoothPlastic hair styles so family members and NoneHeadgear citizens never look bald.
--- Head local front face is -Z (Head.CFrame.LookVector = -Z in Roblox R15), +Z is back of head.
+-- Under-hat hair temples & nape rim so hatted officers, firefighters, soldiers, and commuters never look bald
+local function attachUnderHatHairRim(
+	container: Instance,
+	head: BasePart,
+	s: number,
+	hairColor: Color3
+)
+	local deepHair = hairColor:Lerp(Color3.fromRGB(16, 12, 10), 0.18)
+	makeCosmeticPart(
+		container,
+		head,
+		"HatHairNape",
+		Vector3.new(1.18 * s, 0.42 * s, 0.34 * s),
+		deepHair,
+		CFrame.new(0, -0.04 * s, 0.46 * s) * CFrame.Angles(math.rad(8), 0, 0),
+		Enum.PartType.Ball
+	)
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		makeCosmeticPart(
+			container,
+			head,
+			"HatHairSide_" .. tag,
+			Vector3.new(0.18 * s, 0.36 * s, 0.48 * s),
+			hairColor,
+			CFrame.new(sx * 0.56 * s, 0.06 * s, -0.04 * s),
+			Enum.PartType.Ball
+		)
+	end
+end
+
+-- 9 Volumetric 3D Sculpted SmoothPlastic Hairstyles welded to Head (-Z = front face, +Z = back)
 local function attachSculpted3DHair(
 	container: Instance,
 	head: BasePart,
 	s: number,
 	hairColor: Color3,
-	hairStyle: string
+	hairStyle: string,
+	accentTieColor: Color3?
 )
-	local highlightHair = hairColor:Lerp(Color3.fromRGB(255, 236, 214), 0.10)
-	local deepHair = hairColor:Lerp(Color3.fromRGB(16, 12, 10), 0.18)
+	local highlightHair = hairColor:Lerp(Color3.fromRGB(255, 236, 214), 0.12)
+	local deepHair = hairColor:Lerp(Color3.fromRGB(16, 12, 10), 0.20)
+	local tieCol = accentTieColor or Color3.fromRGB(196, 58, 68)
 
-	-- Rounded top & upper-back crown cap fitting cleanly over the 1.25*s head cylinder/dome
+	if hairStyle == "CurlyAfro" then
+		-- Lush volumetric multi-puff curly afro crown framing temples and nape
+		makeCosmeticPart(
+			container,
+			head,
+			"AfroCoreCrown",
+			Vector3.new(1.56 * s, 0.96 * s, 1.54 * s),
+			hairColor,
+			CFrame.new(0, 0.44 * s, 0.04 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"AfroTopPuff",
+			Vector3.new(1.24 * s, 0.54 * s, 1.22 * s),
+			highlightHair,
+			CFrame.new(0, 0.74 * s, -0.02 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"AfroFrontCurl",
+			Vector3.new(1.14 * s, 0.36 * s, 0.48 * s),
+			highlightHair,
+			CFrame.new(0, 0.50 * s, -0.52 * s) * CFrame.Angles(math.rad(10), 0, 0),
+			Enum.PartType.Ball
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "AfroSidePuffL" else "AfroSidePuffR",
+				Vector3.new(0.48 * s, 0.78 * s, 1.18 * s),
+				deepHair,
+				CFrame.new(sx * 0.62 * s, 0.28 * s, 0.05 * s),
+				Enum.PartType.Ball
+			)
+		end
+		makeCosmeticPart(
+			container,
+			head,
+			"AfroBackVolume",
+			Vector3.new(1.36 * s, 0.84 * s, 0.58 * s),
+			deepHair,
+			CFrame.new(0, 0.16 * s, 0.54 * s),
+			Enum.PartType.Ball
+		)
+		return
+	elseif hairStyle == "TexturedFade" then
+		-- Sharp skin-fade low temple taper + sculpted high-top textured crown
+		makeCosmeticPart(
+			container,
+			head,
+			"FadeLowerShadow",
+			Vector3.new(1.26 * s, 0.42 * s, 1.26 * s),
+			deepHair,
+			CFrame.new(0, 0.32 * s, 0.03 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"FadeHighTopCore",
+			Vector3.new(1.14 * s, 0.46 * s, 1.18 * s),
+			hairColor,
+			CFrame.new(0, 0.58 * s, -0.02 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"FadeFrontLineup",
+			Vector3.new(0.96 * s, 0.24 * s, 0.36 * s),
+			highlightHair,
+			CFrame.new(0, 0.52 * s, -0.48 * s),
+			Enum.PartType.Ball
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "FadeSideburnL" else "FadeSideburnR",
+				Vector3.new(0.11 * s, 0.26 * s, 0.16 * s),
+				deepHair,
+				CFrame.new(sx * 0.58 * s, 0.04 * s, -0.22 * s)
+			)
+		end
+		return
+	end
+
+	-- Shared rounded crown cap & upper nape base for the remaining 7 sculpted styles
 	makeCosmeticPart(
 		container,
 		head,
@@ -23137,7 +23367,6 @@ local function attachSculpted3DHair(
 	)
 
 	if hairStyle == "MomWavy" then
-		-- Auburn/chestnut wavy side-parted bangs + shoulder-length wavy locks framing face
 		makeCosmeticPart(
 			container,
 			head,
@@ -23186,8 +23415,136 @@ local function attachSculpted3DHair(
 			CFrame.new(0, -0.26 * s, 0.52 * s) * CFrame.Angles(math.rad(-6), 0, 0),
 			Enum.PartType.Ball
 		)
+	elseif hairStyle == "HighPonytail" then
+		-- Sleek swept front bangs + colored hairband + 2-segment arched ponytail cascade
+		makeCosmeticPart(
+			container,
+			head,
+			"PonyFrontSweep",
+			Vector3.new(0.92 * s, 0.22 * s, 0.34 * s),
+			highlightHair,
+			CFrame.new(0.06 * s, 0.46 * s, -0.48 * s) * CFrame.Angles(math.rad(8), math.rad(-6), math.rad(-7)),
+			Enum.PartType.Ball
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "PonyTempleWispL" else "PonyTempleWispR",
+				Vector3.new(0.20 * s, 0.48 * s, 0.52 * s),
+				hairColor,
+				CFrame.new(sx * 0.56 * s, 0.14 * s, -0.04 * s),
+				Enum.PartType.Ball
+			)
+		end
+		makeCosmeticPart(
+			container,
+			head,
+			"PonytailBand",
+			Vector3.new(0.32 * s, 0.26 * s, 0.26 * s),
+			tieCol,
+			CFrame.new(0, 0.38 * s, 0.58 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"PonytailUpperArc",
+			Vector3.new(0.42 * s, 0.48 * s, 0.54 * s),
+			highlightHair,
+			CFrame.new(0, 0.32 * s, 0.80 * s) * CFrame.Angles(math.rad(-26), 0, 0),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"PonytailLowerTail",
+			Vector3.new(0.34 * s, 0.78 * s, 0.36 * s),
+			deepHair,
+			CFrame.new(0, -0.18 * s, 0.94 * s) * CFrame.Angles(math.rad(14), 0, 0),
+			Enum.PartType.Ball
+		)
+	elseif hairStyle == "SculptedBun" then
+		-- Neat parted bangs + scrunchie tie + sculpted high-back chignon bun
+		makeCosmeticPart(
+			container,
+			head,
+			"BunPartedBangL",
+			Vector3.new(0.54 * s, 0.20 * s, 0.30 * s),
+			highlightHair,
+			CFrame.new(-0.24 * s, 0.45 * s, -0.49 * s) * CFrame.Angles(math.rad(8), math.rad(12), math.rad(12)),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"BunPartedBangR",
+			Vector3.new(0.54 * s, 0.20 * s, 0.30 * s),
+			hairColor,
+			CFrame.new(0.24 * s, 0.45 * s, -0.49 * s) * CFrame.Angles(math.rad(8), math.rad(-12), math.rad(-12)),
+			Enum.PartType.Ball
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "BunSideSweepL" else "BunSideSweepR",
+				Vector3.new(0.20 * s, 0.44 * s, 0.54 * s),
+				hairColor,
+				CFrame.new(sx * 0.56 * s, 0.16 * s, 0.02 * s),
+				Enum.PartType.Ball
+			)
+		end
+		makeCosmeticPart(
+			container,
+			head,
+			"BunScrunchieRing",
+			Vector3.new(0.50 * s, 0.46 * s, 0.24 * s),
+			tieCol,
+			CFrame.new(0, 0.42 * s, 0.56 * s) * CFrame.Angles(math.rad(18), 0, 0),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"BunChignonSphere",
+			Vector3.new(0.58 * s, 0.56 * s, 0.52 * s),
+			highlightHair,
+			CFrame.new(0, 0.48 * s, 0.74 * s),
+			Enum.PartType.Ball
+		)
+	elseif hairStyle == "SweptBangs" then
+		-- Fashionable diagonal layered swept bangs across forehead + feathered side layers
+		makeCosmeticPart(
+			container,
+			head,
+			"SweptBangMain",
+			Vector3.new(0.94 * s, 0.28 * s, 0.38 * s),
+			highlightHair,
+			CFrame.new(0.12 * s, 0.44 * s, -0.50 * s) * CFrame.Angles(math.rad(12), math.rad(-10), math.rad(-12)),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"SweptBangAccent",
+			Vector3.new(0.48 * s, 0.24 * s, 0.34 * s),
+			hairColor,
+			CFrame.new(-0.32 * s, 0.46 * s, -0.47 * s) * CFrame.Angles(math.rad(8), math.rad(14), math.rad(15)),
+			Enum.PartType.Ball
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "SweptFeatherSideL" else "SweptFeatherSideR",
+				Vector3.new(0.28 * s, 0.62 * s, 0.64 * s),
+				hairColor,
+				CFrame.new(sx * 0.56 * s, 0.08 * s, 0.02 * s) * CFrame.Angles(0, 0, math.rad(-sx * 6)),
+				Enum.PartType.Ball
+			)
+		end
 	elseif hairStyle == "KidTousled" then
-		-- Tousled dark-brown 3D kid hair with playful front tufts & temple locks
 		makeCosmeticPart(
 			container,
 			head,
@@ -23236,12 +23593,11 @@ local function attachSculpted3DHair(
 			)
 		end
 	elseif hairStyle == "DadParted" then
-		-- Sculpted dark-brown parted quiff + neat temple sweeps + sideburns
 		makeCosmeticPart(
 			container,
 			head,
 			"HairDadQuiffMain",
-			Vector3.new(0.82 * s, 0.26 * s, 0.44 * s),
+			Vector3.new(0.84 * s, 0.27 * s, 0.44 * s),
 			highlightHair,
 			CFrame.new(0.10 * s, 0.52 * s, -0.47 * s) * CFrame.Angles(math.rad(-10), math.rad(-8), math.rad(-7)),
 			Enum.PartType.Ball
@@ -23276,14 +23632,14 @@ local function attachSculpted3DHair(
 			)
 		end
 	else
-		-- Clean sculpted everyday citizen hair fringe + temple sides
+		-- ShortClean: layered textured crop fringe + tapered temples
 		makeCosmeticPart(
 			container,
 			head,
 			"HairCitizenFringe",
-			Vector3.new(0.96 * s, 0.22 * s, 0.38 * s),
+			Vector3.new(0.96 * s, 0.24 * s, 0.38 * s),
 			highlightHair,
-			CFrame.new(0.04 * s, 0.47 * s, -0.46 * s) * CFrame.Angles(math.rad(6), 0, math.rad(-4)),
+			CFrame.new(0.04 * s, 0.48 * s, -0.46 * s) * CFrame.Angles(math.rad(6), 0, math.rad(-4)),
 			Enum.PartType.Ball
 		)
 		for _, sx in ipairs({ -1, 1 }) do
@@ -23300,130 +23656,1488 @@ local function attachSculpted3DHair(
 	end
 end
 
--- Expressive 3D sculpted eyes, catchlights, eyebrows, nose & warm smile on Head front face (-Z = LookVector)
+type FaceConfig = {
+	Preset: string, -- "Dad" | "Mom" | "KidLeo" | "Girl" | "Heroic" | "Warm"
+	IrisColor: Color3,
+	FacialHair: string?, -- "None" | "Mustache" | "Beard" | "SantaBeard"
+	HasCommsMic: boolean?,
+	RosyCheeks: boolean?,
+}
+
+-- Expressive 3D sculpted ears, multi-layer eyes (sclera, lid, colored iris, dark pupil, white catchlight),
+-- role-angled 3D eyebrows, sculpted nose bridge + tip, 3-part mouth, and mustache/beard/comms mic variations!
 local function attachExpressive3DFace(
 	container: Instance,
 	head: BasePart,
 	s: number,
 	skinColor: Color3,
 	browColor: Color3,
-	preset: string
+	cfg: FaceConfig
 )
-	local existingDecal = head:FindFirstChildOfClass("Decal")
-	if existingDecal then
-		existingDecal:Destroy()
+	for _, child in ipairs(head:GetChildren()) do
+		if child:IsA("Decal") then
+			child:Destroy()
+		end
 	end
 
-	local isKid = (preset == "KidLeo")
-	local isMom = (preset == "Mom")
-	local eyeScale = if isKid then 1.18 else 1.0
-	local eyeX = (if isKid then 0.20 else 0.21) * s
-	local eyeY = (if isKid then 0.05 else 0.08) * s
-	local irisCol = if isMom
-		then Color3.fromRGB(44, 92, 74)
-		elseif isKid then Color3.fromRGB(48, 86, 142)
-		else Color3.fromRGB(58, 42, 30)
+	local isKid = (cfg.Preset == "KidLeo" or cfg.Preset == "Girl")
+	local isMom = (cfg.Preset == "Mom" or cfg.Preset == "Girl")
+	local isHeroic = (cfg.Preset == "Heroic")
+	local eyeScale = if isKid then 1.16 else 1.0
+	local eyeX = (if isKid then 0.20 else 0.205) * s
+	local eyeY = (if isKid then 0.055 else 0.08) * s
+	local irisCol = cfg.IrisColor
+	local earTone = skinColor:Lerp(Color3.fromRGB(204, 130, 102), 0.16)
+	local lashTone = browColor:Lerp(Color3.fromRGB(14, 12, 14), 0.45)
 
+	-- Subtle sculpted 3D ears on left & right sides of head
 	for _, sx in ipairs({ -1, 1 }) do
 		local sideTag = if sx < 0 then "L" else "R"
+		makeCosmeticPart(
+			container,
+			head,
+			"FaceEar_" .. sideTag,
+			Vector3.new(0.12 * s, 0.25 * s, 0.18 * s),
+			earTone,
+			CFrame.new(sx * 0.585 * s, 0.02 * s, -0.02 * s) * CFrame.Angles(math.rad(-5), math.rad(-sx * 12), 0),
+			Enum.PartType.Ball
+		)
+
 		-- Crisp white sclera backing
 		makeCosmeticPart(
 			container,
 			head,
 			"FaceEyeSclera_" .. sideTag,
-			Vector3.new(0.16 * eyeScale * s, 0.19 * eyeScale * s, 0.08 * s),
+			Vector3.new(0.165 * eyeScale * s, 0.19 * eyeScale * s, 0.076 * s),
 			Color3.fromRGB(248, 250, 255),
-			CFrame.new(sx * eyeX, eyeY, -0.585 * s),
+			CFrame.new(sx * eyeX, eyeY, -0.582 * s),
 			Enum.PartType.Ball
 		)
-		-- Colored iris + dark pupil core
+		-- Upper eyelid lash contour line
+		makeCosmeticPart(
+			container,
+			head,
+			"FaceEyelid_" .. sideTag,
+			Vector3.new(0.172 * eyeScale * s, 0.034 * s, 0.076 * s),
+			lashTone,
+			CFrame.new(sx * eyeX, eyeY + 0.086 * eyeScale * s, -0.594 * s)
+				* CFrame.Angles(0, math.rad(-sx * 10), math.rad(-sx * 3))
+		)
+		-- Colored iris
 		makeCosmeticPart(
 			container,
 			head,
 			"FaceEyeIris_" .. sideTag,
-			Vector3.new(0.115 * eyeScale * s, 0.145 * eyeScale * s, 0.07 * s),
+			Vector3.new(0.118 * eyeScale * s, 0.146 * eyeScale * s, 0.068 * s),
 			irisCol,
-			CFrame.new(sx * (eyeX * 0.96), eyeY, -0.608 * s),
+			CFrame.new(sx * (eyeX * 0.96), eyeY, -0.606 * s),
 			Enum.PartType.Ball
 		)
+		-- Dark pupil core
 		makeCosmeticPart(
 			container,
 			head,
 			"FaceEyePupil_" .. sideTag,
-			Vector3.new(0.075 * eyeScale * s, 0.095 * eyeScale * s, 0.06 * s),
-			Color3.fromRGB(18, 20, 26),
-			CFrame.new(sx * (eyeX * 0.95), eyeY, -0.622 * s),
+			Vector3.new(0.074 * eyeScale * s, 0.096 * eyeScale * s, 0.058 * s),
+			Color3.fromRGB(16, 18, 24),
+			CFrame.new(sx * (eyeX * 0.95), eyeY, -0.620 * s),
 			Enum.PartType.Ball
 		)
-		-- Bright white eye catchlight dot
+		-- Specular white catchlight eye sparkle
 		makeCosmeticPart(
 			container,
 			head,
 			"FaceEyeSparkle_" .. sideTag,
-			Vector3.new(0.042 * eyeScale * s, 0.042 * eyeScale * s, 0.05 * s),
+			Vector3.new(0.042 * eyeScale * s, 0.042 * eyeScale * s, 0.048 * s),
 			Color3.fromRGB(255, 255, 255),
-			CFrame.new(sx * eyeX - 0.024 * s, eyeY + 0.036 * s, -0.634 * s),
+			CFrame.new(sx * eyeX - 0.025 * s, eyeY + 0.038 * s, -0.633 * s),
 			Enum.PartType.Ball
 		)
-		-- Expressive 3D eyebrow
-		local browTilt = if isMom then (sx * 7) elseif isKid then (sx * 5) else (sx * 3)
-		makeCosmeticPart(
+
+		-- Role-expressive sculpted 3D angled eyebrows (named LeftEyebrow / RightEyebrow for ApplyEmotionalExpression!)
+		local browName = if sx < 0 then "LeftEyebrow" else "RightEyebrow"
+		local browRollDeg = if isHeroic
+			then (sx * 9.5) -- Determined / heroic inward tilt (sx=-1 -> -9.5, sx=+1 -> +9.5: inner ends lower!)
+			elseif isMom then (-sx * 5.5) -- Warm arched lift
+			elseif isKid then (-sx * 4.0)
+			else (sx * 2.5)
+		local browY = eyeY + (if isHeroic then 0.152 else 0.168) * eyeScale * s
+		local browH = (if isHeroic then 0.064 elseif isMom then 0.048 else 0.056) * s
+		local browPart = makeCosmeticPart(
 			container,
 			head,
-			"FaceEyebrow_" .. sideTag,
-			Vector3.new(0.21 * s, (if isMom then 0.048 else 0.062) * s, 0.08 * s),
-			browColor:Lerp(Color3.fromRGB(20, 14, 10), 0.15),
-			CFrame.new(sx * (eyeX * 1.02), eyeY + 0.165 * eyeScale * s, -0.585 * s)
-				* CFrame.Angles(0, math.rad(-sx * 12), math.rad(browTilt))
+			browName,
+			Vector3.new(0.21 * s, browH, 0.078 * s),
+			browColor:Lerp(Color3.fromRGB(18, 14, 12), 0.18),
+			CFrame.new(sx * (eyeX * 1.01), browY, -0.585 * s)
+				* CFrame.Angles(0, math.rad(-sx * 11), math.rad(browRollDeg))
 		)
-		if isMom or isKid then
+		browPart:SetAttribute("RestBrowY", browY)
+		browPart:SetAttribute("RestBrowRollDeg", browRollDeg)
+		browPart:SetAttribute("RestBrowH", browH)
+
+		if cfg.RosyCheeks or isMom or isKid then
 			makeCosmeticPart(
 				container,
 				head,
 				"FaceRosyCheek_" .. sideTag,
-				Vector3.new(0.13 * s, 0.075 * s, 0.06 * s),
-				skinColor:Lerp(Color3.fromRGB(238, 122, 118), 0.36),
+				Vector3.new(0.125 * s, 0.072 * s, 0.058 * s),
+				skinColor:Lerp(Color3.fromRGB(236, 118, 114), 0.34),
 				CFrame.new(sx * 0.31 * s, eyeY - 0.13 * s, -0.555 * s) * CFrame.Angles(0, math.rad(-sx * 18), 0),
 				Enum.PartType.Ball
 			)
 		end
 	end
 
-	-- Subtle sculpted 3D nose button
+	-- Sculpted 3D nose bridge + rounded nose tip
+	local noseTone = skinColor:Lerp(Color3.fromRGB(194, 124, 92), 0.22)
+	makeCosmeticPart(
+		container,
+		head,
+		"FaceNoseBridge",
+		Vector3.new(0.066 * s, 0.135 * s, 0.076 * s),
+		noseTone,
+		CFrame.new(0, eyeY - 0.035 * s, -0.598 * s) * CFrame.Angles(math.rad(-14), 0, 0)
+	)
 	makeCosmeticPart(
 		container,
 		head,
 		"FaceNose",
-		Vector3.new(0.095 * s, 0.11 * s, 0.10 * s),
-		skinColor:Lerp(Color3.fromRGB(196, 126, 94), 0.22),
-		CFrame.new(0, eyeY - 0.10 * s, -0.618 * s),
+		Vector3.new(0.098 * s, 0.096 * s, 0.106 * s),
+		noseTone,
+		CFrame.new(0, eyeY - 0.108 * s, -0.620 * s),
 		Enum.PartType.Ball
 	)
 
-	-- Warm 3-segment curved 3D smile
+	-- Expressive 3-segment sculpted 3D mouth / smile (named FaceMouth + FaceSmileCornerL/R for ApplyEmotionalExpression)
 	local smileCol = if isMom
-		then Color3.fromRGB(196, 86, 84)
-		else Color3.fromRGB(154, 72, 64)
-	local smileY = eyeY - (if isKid then 0.24 else 0.25) * s
-	makeCosmeticPart(
+		then Color3.fromRGB(194, 86, 84)
+		else skinColor:Lerp(Color3.fromRGB(142, 64, 58), 0.56)
+	local smileY = eyeY - (if isKid then 0.24 else 0.255) * s
+	local mouthPart = makeCosmeticPart(
 		container,
 		head,
-		"FaceSmileCenter",
-		Vector3.new((if isKid then 0.20 else 0.18) * s, 0.052 * s, 0.075 * s),
+		"FaceMouth",
+		Vector3.new((if isKid then 0.19 else 0.18) * s, 0.048 * s, 0.074 * s),
 		smileCol,
-		CFrame.new(0, smileY, -0.602 * s)
+		CFrame.new(0, smileY, -0.598 * s)
 	)
+	mouthPart:SetAttribute("BaseMouthColor", smileCol)
+	mouthPart:SetAttribute("RestMouthY", smileY)
+
+	local cornerLift = if isHeroic then 0.012 else 0.024
+	local cornerTilt = if isHeroic then 14 else 24
 	for _, sx in ipairs({ -1, 1 }) do
 		makeCosmeticPart(
 			container,
 			head,
 			if sx < 0 then "FaceSmileCornerL" else "FaceSmileCornerR",
-			Vector3.new(0.095 * s, 0.048 * s, 0.075 * s),
+			Vector3.new(0.092 * s, 0.045 * s, 0.072 * s),
 			smileCol,
-			CFrame.new(sx * 0.115 * s, smileY + 0.024 * s, -0.592 * s)
-				* CFrame.Angles(0, math.rad(-sx * 12), math.rad(sx * 24))
+			CFrame.new(sx * 0.112 * s, smileY + cornerLift * s, -0.588 * s)
+				* CFrame.Angles(0, math.rad(-sx * 12), math.rad(sx * cornerTilt))
 		)
 	end
+
+	-- Optional sculpted 3D facial hair (Mustache / Trimmed Beard / Full Santa Beard)
+	local fHair = cfg.FacialHair
+	if fHair == "Mustache" or fHair == "Beard" then
+		local beardCol = browColor:Lerp(Color3.fromRGB(24, 18, 14), 0.12)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "FaceMustacheL" else "FaceMustacheR",
+				Vector3.new(0.16 * s, 0.068 * s, 0.088 * s),
+				beardCol,
+				CFrame.new(sx * 0.074 * s, smileY + 0.068 * s, -0.606 * s)
+					* CFrame.Angles(0, math.rad(-sx * 8), math.rad(-sx * 14)),
+				Enum.PartType.Ball
+			)
+		end
+		if fHair == "Beard" then
+			makeCosmeticPart(
+				container,
+				head,
+				"FaceBeardChin",
+				Vector3.new(0.46 * s, 0.22 * s, 0.26 * s),
+				beardCol,
+				CFrame.new(0, smileY - 0.13 * s, -0.50 * s),
+				Enum.PartType.Ball
+			)
+			for _, sx in ipairs({ -1, 1 }) do
+				makeCosmeticPart(
+					container,
+					head,
+					if sx < 0 then "FaceBeardJawL" else "FaceBeardJawR",
+					Vector3.new(0.16 * s, 0.30 * s, 0.42 * s),
+					beardCol,
+					CFrame.new(sx * 0.48 * s, smileY - 0.02 * s, -0.28 * s)
+						* CFrame.Angles(math.rad(22), math.rad(-sx * 24), 0),
+					Enum.PartType.Ball
+				)
+			end
+		end
+	elseif fHair == "SantaBeard" then
+		local snowWhite = Color3.fromRGB(244, 246, 250)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "SantaMustacheL" else "SantaMustacheR",
+				Vector3.new(0.24 * s, 0.10 * s, 0.12 * s),
+				snowWhite,
+				CFrame.new(sx * 0.11 * s, smileY + 0.06 * s, -0.62 * s)
+					* CFrame.Angles(0, 0, math.rad(-sx * 16)),
+				Enum.PartType.Ball
+			)
+		end
+		makeCosmeticPart(
+			container,
+			head,
+			"SantaFullBeard",
+			Vector3.new(0.88 * s, 0.62 * s, 0.46 * s),
+			snowWhite,
+			CFrame.new(0, smileY - 0.26 * s, -0.46 * s) * CFrame.Angles(math.rad(-10), 0, 0),
+			Enum.PartType.Ball
+		)
+	end
+
+	-- Optional 3D Tactical Comms Headset Boom Mic (Military, Commander, Tactical Police)
+	if cfg.HasCommsMic then
+		local micMetal = Color3.fromRGB(36, 40, 48)
+		makeCosmeticPart(
+			container,
+			head,
+			"CommsEarpiece",
+			Vector3.new(0.14 * s, 0.24 * s, 0.22 * s),
+			micMetal,
+			CFrame.new(0.595 * s, 0.02 * s, -0.02 * s),
+			Enum.PartType.Ball,
+			Enum.Material.Metal
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"CommsBoomArm",
+			Vector3.new(0.045 * s, 0.045 * s, 0.56 * s),
+			micMetal,
+			CFrame.new(0.44 * s, -0.10 * s, -0.34 * s) * CFrame.Angles(math.rad(16), math.rad(28), 0),
+			nil,
+			Enum.Material.Metal
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"CommsMicTip",
+			Vector3.new(0.095 * s, 0.08 * s, 0.11 * s),
+			Color3.fromRGB(24, 26, 30),
+			CFrame.new(0.19 * s, smileY + 0.01 * s, -0.605 * s),
+			Enum.PartType.Ball
+		)
+	end
+end
+
+-- 1. FIREFIGHTER: Bunker turnout coat + high-vis lime/silver horizontal stripes on torso/sleeves/cuffs + SCBA tank + 3D Brimmed Firefighter Helmet
+local function attachFirefighterGear(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	head: BasePart,
+	leftArm: BasePart,
+	rightArm: BasePart,
+	leftLeg: BasePart,
+	rightLeg: BasePart,
+	s: number,
+	rng: Random,
+	coatColor: Color3,
+	hairColor: Color3
+)
+	local hiVisLime = Color3.fromRGB(220, 246, 54)
+	local silverReflect = Color3.fromRGB(226, 234, 244)
+	local darkTrim = Color3.fromRGB(36, 38, 44)
+	local brassCol = Color3.fromRGB(218, 176, 62)
+
+	-- Raised Nomex storm collar + dark front storm flap with brass clasps
+	makeCosmeticPart(
+		container,
+		root,
+		"FireStormCollar",
+		Vector3.new(1.14 * s, 0.28 * s, 1.04 * s),
+		darkTrim,
+		CFrame.new(0, 0.67 * s, 0.02 * s),
+		Enum.PartType.Ball,
+		Enum.Material.Fabric
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"FireStormFlap",
+		Vector3.new(0.24 * s, 1.26 * s, 0.08 * s),
+		darkTrim,
+		CFrame.new(0, 0.02 * s, -0.45 * s),
+		nil,
+		Enum.Material.Fabric
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"FireChestClaspTop",
+		Vector3.new(0.16 * s, 0.07 * s, 0.09 * s),
+		brassCol,
+		CFrame.new(0, 0.34 * s, -0.47 * s),
+		nil,
+		Enum.Material.Metal
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"FireChestRadio",
+		Vector3.new(0.18 * s, 0.30 * s, 0.14 * s),
+		Color3.fromRGB(28, 30, 36),
+		CFrame.new(-0.46 * s, 0.24 * s, -0.48 * s)
+	)
+
+	-- High-visibility lime-yellow & silver horizontal reflective stripes around Torso & Turnout Coat Skirt
+	makeCosmeticPart(
+		container,
+		root,
+		"FireHiVisChestLime",
+		Vector3.new(1.69 * s, 0.20 * s, 0.97 * s),
+		hiVisLime,
+		CFrame.new(0, -0.18 * s, 0),
+		nil,
+		Enum.Material.SmoothPlastic,
+		0.18
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"FireHiVisChestSilver",
+		Vector3.new(1.705 * s, 0.075 * s, 0.985 * s),
+		silverReflect,
+		CFrame.new(0, -0.18 * s, 0),
+		nil,
+		Enum.Material.SmoothPlastic,
+		0.32
+	)
+	-- Extended turnout coat skirt on LowerTorso with lower reflective band
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"FireTurnoutSkirt",
+		Vector3.new(1.56 * s, 0.56 * s, 0.92 * s),
+		coatColor,
+		CFrame.new(0, 0.06 * s, 0),
+		nil,
+		Enum.Material.Fabric
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"FireHiVisHemLime",
+		Vector3.new(1.59 * s, 0.16 * s, 0.95 * s),
+		hiVisLime,
+		CFrame.new(0, -0.04 * s, 0),
+		nil,
+		Enum.Material.SmoothPlastic,
+		0.18
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"FireHiVisHemSilver",
+		Vector3.new(1.605 * s, 0.06 * s, 0.965 * s),
+		silverReflect,
+		CFrame.new(0, -0.04 * s, 0),
+		nil,
+		Enum.Material.SmoothPlastic,
+		0.32
+	)
+
+	-- Reflective sleeve bands on both arms & reflective trouser cuff bands on both legs
+	for _, arm in ipairs({ leftArm, rightArm }) do
+		makeCosmeticPart(
+			container,
+			arm,
+			"FireSleeveLime",
+			Vector3.new(0.62 * s, 0.16 * s, 0.62 * s),
+			hiVisLime,
+			CFrame.new(0, -0.36 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.18
+		)
+		makeCosmeticPart(
+			container,
+			arm,
+			"FireSleeveSilver",
+			Vector3.new(0.635 * s, 0.06 * s, 0.635 * s),
+			silverReflect,
+			CFrame.new(0, -0.36 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.32
+		)
+	end
+	for _, leg in ipairs({ leftLeg, rightLeg }) do
+		makeCosmeticPart(
+			container,
+			leg,
+			"FirePantLime",
+			Vector3.new(0.74 * s, 0.16 * s, 0.74 * s),
+			hiVisLime,
+			CFrame.new(0, -0.58 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.18
+		)
+		makeCosmeticPart(
+			container,
+			leg,
+			"FirePantSilver",
+			Vector3.new(0.755 * s, 0.06 * s, 0.755 * s),
+			silverReflect,
+			CFrame.new(0, -0.58 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.32
+		)
+	end
+
+	-- Back-mounted SCBA Oxygen Tank + Harness Backplate + Shoulder Straps
+	makeCosmeticPart(
+		container,
+		root,
+		"SCBABackplate",
+		Vector3.new(0.92 * s, 1.12 * s, 0.16 * s),
+		darkTrim,
+		CFrame.new(0, 0.04 * s, 0.50 * s)
+	)
+	for _, sx in ipairs({ -1, 1 }) do
+		makeCosmeticPart(
+			container,
+			root,
+			if sx < 0 then "SCBAStrapL" else "SCBAStrapR",
+			Vector3.new(0.16 * s, 1.24 * s, 0.98 * s),
+			darkTrim,
+			CFrame.new(sx * 0.48 * s, 0.08 * s, 0)
+		)
+	end
+	makeCosmeticPart(
+		container,
+		root,
+		"SCBATankCylinder",
+		Vector3.new(1.14 * s, 0.52 * s, 0.52 * s),
+		Color3.fromRGB(238, 194, 38),
+		CFrame.new(0, 0.08 * s, 0.78 * s) * CFrame.Angles(0, 0, math.rad(90)),
+		Enum.PartType.Cylinder,
+		Enum.Material.Metal,
+		0.14
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"SCBATankBand",
+		Vector3.new(0.55 * s, 0.14 * s, 0.55 * s),
+		darkTrim,
+		CFrame.new(0, 0.08 * s, 0.78 * s),
+		Enum.PartType.Ball
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"SCBAValveDome",
+		Vector3.new(0.46 * s, 0.24 * s, 0.46 * s),
+		Color3.fromRGB(186, 196, 208),
+		CFrame.new(0, 0.66 * s, 0.78 * s),
+		Enum.PartType.Ball,
+		Enum.Material.Metal,
+		0.20
+	)
+
+	-- Sculpted 3D Brimmed Firefighter Helmet + Rear Neck Guard + Front Gold/Leather Badge Shield
+	attachUnderHatHairRim(container, head, s, hairColor)
+	local helmetCol = if rng:NextNumber() < 0.72
+		then Color3.fromRGB(198, 34, 36) -- Classic fire-engine red
+		else Color3.fromRGB(228, 182, 34) -- Battalion chief yellow
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetDome",
+		Vector3.new(1.36 * s, 0.70 * s, 1.44 * s),
+		helmetCol,
+		CFrame.new(0, 0.46 * s, 0.03 * s),
+		Enum.PartType.Ball,
+		Enum.Material.SmoothPlastic,
+		0.10
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetCombRidge",
+		Vector3.new(0.18 * s, 0.26 * s, 1.18 * s),
+		helmetCol,
+		CFrame.new(0, 0.76 * s, 0.02 * s),
+		Enum.PartType.Ball,
+		Enum.Material.SmoothPlastic,
+		0.10
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetBrim",
+		Vector3.new(1.66 * s, 0.11 * s, 1.96 * s),
+		helmetCol,
+		CFrame.new(0, 0.28 * s, 0.12 * s) * CFrame.Angles(math.rad(-7), 0, 0),
+		Enum.PartType.Ball,
+		Enum.Material.SmoothPlastic,
+		0.08
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetNeckGuard",
+		Vector3.new(1.26 * s, 0.46 * s, 0.14 * s),
+		darkTrim,
+		CFrame.new(0, 0.02 * s, 0.78 * s) * CFrame.Angles(math.rad(24), 0, 0),
+		nil,
+		Enum.Material.Fabric
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetFrontShield",
+		Vector3.new(0.42 * s, 0.44 * s, 0.12 * s),
+		darkTrim,
+		CFrame.new(0, 0.52 * s, -0.68 * s) * CFrame.Angles(math.rad(10), 0, 0)
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"FireHelmetGoldCrest",
+		Vector3.new(0.28 * s, 0.30 * s, 0.08 * s),
+		brassCol,
+		CFrame.new(0, 0.52 * s, -0.73 * s) * CFrame.Angles(math.rad(10), 0, 0),
+		nil,
+		Enum.Material.Metal,
+		0.22
+	)
+end
+
+-- 2. POLICE / COP: Dark navy uniform + gold 3D shield badge + epaulets + peaked 3D octagonal visor cap + duty belt with radio & holster
+local function attachPoliceGear(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	head: BasePart,
+	s: number,
+	rng: Random,
+	hairColor: Color3
+)
+	local navyCap = Color3.fromRGB(24, 36, 66)
+	local darkLeather = Color3.fromRGB(22, 24, 30)
+	local goldBadge = Color3.fromRGB(236, 192, 58)
+	local silverCol = Color3.fromRGB(204, 212, 224)
+	local hiVisOption = (rng:NextNumber() < 0.28)
+
+	-- Button placket / dark tie + uniform collar + shoulder epaulets
+	makeCosmeticPart(
+		container,
+		root,
+		"PoliceTiePlacket",
+		Vector3.new(0.18 * s, 1.16 * s, 0.07 * s),
+		Color3.fromRGB(16, 22, 36),
+		CFrame.new(0, 0.04 * s, -0.45 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"PoliceUniformCollar",
+		Vector3.new(0.96 * s, 0.22 * s, 0.94 * s),
+		navyCap,
+		CFrame.new(0, 0.64 * s, 0.01 * s),
+		Enum.PartType.Ball
+	)
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		makeCosmeticPart(
+			container,
+			root,
+			"PoliceEpaulet_" .. tag,
+			Vector3.new(0.52 * s, 0.08 * s, 0.30 * s),
+			if hiVisOption then Color3.fromRGB(214, 240, 56) else Color3.fromRGB(18, 28, 52),
+			CFrame.new(sx * 0.64 * s, 0.68 * s, 0) * CFrame.Angles(0, 0, math.rad(-sx * 6))
+		)
+		makeCosmeticPart(
+			container,
+			root,
+			"PolicePocket_" .. tag,
+			Vector3.new(0.36 * s, 0.32 * s, 0.06 * s),
+			Color3.fromRGB(20, 32, 58),
+			CFrame.new(sx * 0.44 * s, 0.14 * s, -0.45 * s)
+		)
+	end
+	if hiVisOption then
+		makeCosmeticPart(
+			container,
+			root,
+			"PoliceHiVisBand",
+			Vector3.new(1.68 * s, 0.16 * s, 0.96 * s),
+			Color3.fromRGB(214, 240, 56),
+			CFrame.new(0, -0.26 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.16
+		)
+	end
+
+	-- Gold 3D Shield Badge on Left Chest + Silver Nameplate on Right Chest
+	makeCosmeticPart(
+		container,
+		root,
+		"PoliceGoldShield",
+		Vector3.new(0.22 * s, 0.27 * s, 0.08 * s),
+		goldBadge,
+		CFrame.new(-0.44 * s, 0.34 * s, -0.47 * s),
+		Enum.PartType.Ball,
+		Enum.Material.Metal,
+		0.25
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"PoliceNameplate",
+		Vector3.new(0.28 * s, 0.07 * s, 0.06 * s),
+		silverCol,
+		CFrame.new(0.44 * s, 0.34 * s, -0.47 * s),
+		nil,
+		Enum.Material.Metal,
+		0.20
+	)
+
+	-- Police Duty Belt with Silver Buckle, Hip Holster, Utility Pouch & Radio
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"PoliceDutyBelt",
+		Vector3.new(1.56 * s, 0.20 * s, 0.94 * s),
+		darkLeather,
+		CFrame.new(0, 0.20 * s, 0)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"PoliceBeltBuckle",
+		Vector3.new(0.24 * s, 0.21 * s, 0.08 * s),
+		silverCol,
+		CFrame.new(0, 0.20 * s, -0.45 * s),
+		nil,
+		Enum.Material.Metal,
+		0.22
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"PoliceHipHolster",
+		Vector3.new(0.22 * s, 0.44 * s, 0.32 * s),
+		darkLeather,
+		CFrame.new(0.82 * s, 0.06 * s, -0.04 * s) * CFrame.Angles(math.rad(10), 0, 0)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"PoliceDutyRadio",
+		Vector3.new(0.18 * s, 0.36 * s, 0.22 * s),
+		darkLeather,
+		CFrame.new(-0.80 * s, 0.14 * s, 0.12 * s)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"PoliceRadioAntenna",
+		Vector3.new(0.04 * s, 0.32 * s, 0.04 * s),
+		darkLeather,
+		CFrame.new(-0.80 * s, 0.44 * s, 0.16 * s)
+	)
+
+	-- Peaked 3D Octagonal Police Visor Cap with Gold Front Shield Emblem
+	attachUnderHatHairRim(container, head, s, hairColor)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapBand",
+		Vector3.new(1.24 * s, 0.26 * s, 1.24 * s),
+		darkLeather,
+		CFrame.new(0, 0.40 * s, 0),
+		Enum.PartType.Ball
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapOctCrownA",
+		Vector3.new(1.42 * s, 0.26 * s, 1.44 * s),
+		navyCap,
+		CFrame.new(0, 0.58 * s, -0.02 * s) * CFrame.Angles(math.rad(5), 0, 0)
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapOctCrownB",
+		Vector3.new(1.38 * s, 0.26 * s, 1.38 * s),
+		navyCap,
+		CFrame.new(0, 0.58 * s, -0.02 * s) * CFrame.Angles(math.rad(5), math.rad(45), 0)
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapVisorPeak",
+		Vector3.new(1.16 * s, 0.09 * s, 0.64 * s),
+		darkLeather,
+		CFrame.new(0, 0.32 * s, -0.66 * s) * CFrame.Angles(math.rad(14), 0, 0),
+		Enum.PartType.Ball,
+		Enum.Material.SmoothPlastic,
+		0.16
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapGoldStrap",
+		Vector3.new(1.04 * s, 0.06 * s, 0.14 * s),
+		goldBadge,
+		CFrame.new(0, 0.36 * s, -0.58 * s),
+		nil,
+		Enum.Material.Metal
+	)
+	makeCosmeticPart(
+		container,
+		head,
+		"PoliceCapGoldEmblem",
+		Vector3.new(0.24 * s, 0.26 * s, 0.10 * s),
+		goldBadge,
+		CFrame.new(0, 0.54 * s, -0.68 * s) * CFrame.Angles(math.rad(6), 0, 0),
+		Enum.PartType.Ball,
+		Enum.Material.Metal,
+		0.25
+	)
+end
+
+-- 3. PARAMEDIC / MEDIC / NURSE: Crisp white/teal trauma jacket + 3D Medical Cross emblem + stethoscope + trauma satchel + reflective sleeve bands
+local function attachMedicGear(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	leftArm: BasePart,
+	rightArm: BasePart,
+	s: number,
+	role: string
+)
+	local isParamedic = (role == "Paramedic")
+	local crossColor = if isParamedic then Color3.fromRGB(224, 38, 44) else Color3.fromRGB(32, 162, 118)
+	local badgeBack = Color3.fromRGB(246, 250, 255)
+	local silverReflect = Color3.fromRGB(222, 232, 242)
+	local tubeDark = Color3.fromRGB(34, 40, 48)
+	local satchelCol = if isParamedic then Color3.fromRGB(204, 38, 44) else Color3.fromRGB(28, 134, 116)
+
+	-- Trauma jacket front zip + contrasting upper chest yoke
+	makeCosmeticPart(
+		container,
+		root,
+		"MedicYokePanel",
+		Vector3.new(1.66 * s, 0.42 * s, 0.94 * s),
+		if isParamedic then Color3.fromRGB(242, 248, 252) else Color3.fromRGB(32, 148, 126),
+		CFrame.new(0, 0.46 * s, 0)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"MedicFrontZipper",
+		Vector3.new(0.10 * s, 1.32 * s, 0.06 * s),
+		tubeDark,
+		CFrame.new(0, 0, -0.45 * s)
+	)
+
+	-- 3D Medical Cross Emblem on Left Chest
+	makeCosmeticPart(
+		container,
+		root,
+		"MedCrossBacking",
+		Vector3.new(0.34 * s, 0.34 * s, 0.06 * s),
+		badgeBack,
+		CFrame.new(-0.44 * s, 0.34 * s, -0.47 * s),
+		Enum.PartType.Ball
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"MedCrossVert",
+		Vector3.new(0.09 * s, 0.24 * s, 0.08 * s),
+		crossColor,
+		CFrame.new(-0.44 * s, 0.34 * s, -0.48 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"MedCrossHoriz",
+		Vector3.new(0.24 * s, 0.09 * s, 0.08 * s),
+		crossColor,
+		CFrame.new(-0.44 * s, 0.34 * s, -0.48 * s)
+	)
+
+	-- Draped 3D Stethoscope around neck & chest
+	for _, sx in ipairs({ -1, 1 }) do
+		makeCosmeticPart(
+			container,
+			root,
+			if sx < 0 then "StethoscopeTubeL" else "StethoscopeTubeR",
+			Vector3.new(0.08 * s, 0.62 * s, 0.10 * s),
+			tubeDark,
+			CFrame.new(sx * 0.30 * s, 0.36 * s, -0.46 * s) * CFrame.Angles(0, 0, math.rad(sx * 12))
+		)
+	end
+	makeCosmeticPart(
+		container,
+		root,
+		"StethoscopeDisc",
+		Vector3.new(0.16 * s, 0.16 * s, 0.09 * s),
+		silverReflect,
+		CFrame.new(0.34 * s, 0.04 * s, -0.48 * s),
+		Enum.PartType.Ball,
+		Enum.Material.Metal,
+		0.24
+	)
+
+	-- Crossbody Trauma Pouch Satchel on Hip + Waist Belt
+	makeCosmeticPart(
+		container,
+		root,
+		"TraumaSatchelStrap",
+		Vector3.new(0.14 * s, 1.56 * s, 0.96 * s),
+		tubeDark,
+		CFrame.new(0, -0.04 * s, 0) * CFrame.Angles(0, 0, math.rad(34))
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"TraumaSatchelBag",
+		Vector3.new(0.36 * s, 0.48 * s, 0.64 * s),
+		satchelCol,
+		CFrame.new(0.84 * s, 0.04 * s, 0.02 * s)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"TraumaSatchelCrossV",
+		Vector3.new(0.06 * s, 0.22 * s, 0.08 * s),
+		badgeBack,
+		CFrame.new(1.01 * s, 0.04 * s, 0.02 * s)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"TraumaSatchelCrossH",
+		Vector3.new(0.06 * s, 0.08 * s, 0.22 * s),
+		badgeBack,
+		CFrame.new(1.01 * s, 0.04 * s, 0.02 * s)
+	)
+
+	-- Reflective EMS bands on both sleeves
+	for _, arm in ipairs({ leftArm, rightArm }) do
+		makeCosmeticPart(
+			container,
+			arm,
+			"MedicSleeveReflect",
+			Vector3.new(0.62 * s, 0.14 * s, 0.62 * s),
+			silverReflect,
+			CFrame.new(0, 0.18 * s, 0),
+			nil,
+			Enum.Material.SmoothPlastic,
+			0.28
+		)
+	end
+end
+
+-- 4. SCIENTIST: Tailored white 3D lab coat with open lapels over colored dress shirt & tie + ID badge lanyard + pocket pens + 3D Eyeglasses / Lab Goggles
+local function attachScientistGear(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	head: BasePart,
+	s: number,
+	rng: Random,
+	shirtColor: Color3
+)
+	local labWhite = Color3.fromRGB(244, 248, 252)
+	local coatShadow = Color3.fromRGB(220, 228, 238)
+	local tieColor = pick(rng, {
+		Color3.fromRGB(168, 38, 48),
+		Color3.fromRGB(28, 62, 124),
+		Color3.fromRGB(32, 118, 92),
+		Color3.fromRGB(92, 54, 134),
+	})
+
+	-- Colored inner dress shirt V-insert + 3D Necktie + Open White Lab Coat Lapels
+	makeCosmeticPart(
+		container,
+		root,
+		"LabInnerShirt",
+		Vector3.new(0.66 * s, 1.28 * s, 0.06 * s),
+		shirtColor,
+		CFrame.new(0, 0.02 * s, -0.45 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"LabTieBlade",
+		Vector3.new(0.15 * s, 0.88 * s, 0.08 * s),
+		tieColor,
+		CFrame.new(0, 0.10 * s, -0.47 * s)
+	)
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		makeCosmeticPart(
+			container,
+			root,
+			"LabCoatLapel_" .. tag,
+			Vector3.new(0.22 * s, 1.18 * s, 0.10 * s),
+			coatShadow,
+			CFrame.new(sx * 0.36 * s, 0.06 * s, -0.47 * s) * CFrame.Angles(0, 0, math.rad(-sx * 8))
+		)
+		-- Extended open white lab coat lower skirt flaps framing trousers
+		makeCosmeticPart(
+			container,
+			lowerTorso,
+			"LabCoatSkirt_" .. tag,
+			Vector3.new(0.58 * s, 0.78 * s, 0.92 * s),
+			labWhite,
+			CFrame.new(sx * 0.48 * s, -0.06 * s, 0.02 * s)
+		)
+	end
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"LabCoatSkirtBack",
+		Vector3.new(1.52 * s, 0.78 * s, 0.22 * s),
+		labWhite,
+		CFrame.new(0, -0.06 * s, 0.38 * s)
+	)
+
+	-- Left breast pocket + 2 colored pocket pens
+	makeCosmeticPart(
+		container,
+		root,
+		"LabBreastPocket",
+		Vector3.new(0.32 * s, 0.34 * s, 0.07 * s),
+		coatShadow,
+		CFrame.new(-0.54 * s, 0.16 * s, -0.47 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"LabPocketPenBlue",
+		Vector3.new(0.045 * s, 0.16 * s, 0.045 * s),
+		Color3.fromRGB(36, 118, 224),
+		CFrame.new(-0.49 * s, 0.34 * s, -0.48 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"LabPocketPenRed",
+		Vector3.new(0.045 * s, 0.15 * s, 0.045 * s),
+		Color3.fromRGB(218, 48, 52),
+		CFrame.new(-0.57 * s, 0.33 * s, -0.48 * s)
+	)
+
+	-- Hanging ID Badge Lanyard
+	for _, sx in ipairs({ -1, 1 }) do
+		makeCosmeticPart(
+			container,
+			root,
+			if sx < 0 then "LabLanyardL" else "LabLanyardR",
+			Vector3.new(0.055 * s, 0.68 * s, 0.06 * s),
+			Color3.fromRGB(36, 134, 214),
+			CFrame.new(sx * 0.16 * s, 0.28 * s, -0.48 * s) * CFrame.Angles(0, 0, math.rad(-sx * 13))
+		)
+	end
+	makeCosmeticPart(
+		container,
+		root,
+		"LabIDCard",
+		Vector3.new(0.24 * s, 0.32 * s, 0.05 * s),
+		Color3.fromRGB(246, 250, 255),
+		CFrame.new(0, -0.14 * s, -0.49 * s)
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"LabIDHeader",
+		Vector3.new(0.24 * s, 0.08 * s, 0.055 * s),
+		Color3.fromRGB(36, 168, 232),
+		CFrame.new(0, -0.02 * s, -0.495 * s)
+	)
+
+	-- 3D Rimmed Eyeglasses (55%) or Protective Translucent Lab Goggles (45%)
+	local frameDark = Color3.fromRGB(28, 32, 40)
+	local eyeY = 0.08 * s
+	if rng:NextNumber() < 0.55 then
+		makeCosmeticPart(
+			container,
+			head,
+			"GlassesBridge",
+			Vector3.new(0.14 * s, 0.04 * s, 0.05 * s),
+			frameDark,
+			CFrame.new(0, eyeY + 0.02 * s, -0.64 * s)
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			makeCosmeticPart(
+				container,
+				head,
+				"GlassesLens_" .. tag,
+				Vector3.new(0.24 * s, 0.20 * s, 0.03 * s),
+				Color3.fromRGB(186, 230, 255),
+				CFrame.new(sx * 0.205 * s, eyeY, -0.645 * s),
+				nil,
+				Enum.Material.Glass,
+				0.15,
+				0.60
+			)
+			makeCosmeticPart(
+				container,
+				head,
+				"GlassesTopRim_" .. tag,
+				Vector3.new(0.26 * s, 0.042 * s, 0.05 * s),
+				frameDark,
+				CFrame.new(sx * 0.205 * s, eyeY + 0.10 * s, -0.645 * s)
+			)
+			makeCosmeticPart(
+				container,
+				head,
+				"GlassesArm_" .. tag,
+				Vector3.new(0.04 * s, 0.04 * s, 0.62 * s),
+				frameDark,
+				CFrame.new(sx * 0.48 * s, eyeY + 0.06 * s, -0.32 * s) * CFrame.Angles(0, math.rad(-sx * 12), 0)
+			)
+		end
+	else
+		-- Protective Wrap-Around Lab Goggles
+		makeCosmeticPart(
+			container,
+			head,
+			"GoggleVisorGlass",
+			Vector3.new(0.84 * s, 0.26 * s, 0.22 * s),
+			Color3.fromRGB(118, 224, 255),
+			CFrame.new(0, eyeY + 0.01 * s, -0.58 * s),
+			Enum.PartType.Ball,
+			Enum.Material.Glass,
+			0.22,
+			0.46
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"GoggleTopFrame",
+			Vector3.new(0.88 * s, 0.055 * s, 0.24 * s),
+			frameDark,
+			CFrame.new(0, eyeY + 0.13 * s, -0.57 * s),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"GoggleHeadStrap",
+			Vector3.new(1.25 * s, 0.10 * s, 1.24 * s),
+			frameDark,
+			CFrame.new(0, eyeY + 0.02 * s, 0.01 * s),
+			Enum.PartType.Ball
+		)
+	end
+end
+
+-- 5. MILITARY / COMMANDER: Contoured 3D armored chest rig plates + shoulder pauldrons + tactical NVG helmet or slanted officer beret
+local function attachMilitaryOrCommanderGear(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	head: BasePart,
+	rightLeg: BasePart,
+	s: number,
+	role: string,
+	hairColor: Color3
+)
+	local isCommander = (role == "Commander")
+	local armorCol = if isCommander then Color3.fromRGB(26, 32, 46) else Color3.fromRGB(46, 54, 42)
+	local trimCol = if isCommander then Color3.fromRGB(228, 182, 58) else Color3.fromRGB(78, 88, 68)
+	local webDark = Color3.fromRGB(24, 26, 30)
+
+	-- Contoured 3D Ballistic Chest Plate + Back Plate + 3 Tactical Mag Pouches
+	makeCosmeticPart(
+		container,
+		root,
+		"ArmorChestPlate",
+		Vector3.new(1.36 * s, 1.06 * s, 0.18 * s),
+		armorCol,
+		CFrame.new(0, 0.08 * s, -0.46 * s) * CFrame.Angles(math.rad(-4), 0, 0),
+		nil,
+		Enum.Material.Metal,
+		0.08
+	)
+	makeCosmeticPart(
+		container,
+		root,
+		"ArmorBackPlate",
+		Vector3.new(1.32 * s, 1.04 * s, 0.18 * s),
+		armorCol,
+		CFrame.new(0, 0.08 * s, 0.46 * s),
+		nil,
+		Enum.Material.Metal,
+		0.08
+	)
+	for i = -1, 1 do
+		makeCosmeticPart(
+			container,
+			root,
+			"ArmorMagPouch_" .. tostring(i + 2),
+			Vector3.new(0.28 * s, 0.36 * s, 0.14 * s),
+			trimCol,
+			CFrame.new(i * 0.36 * s, -0.18 * s, -0.56 * s)
+		)
+	end
+	if isCommander then
+		makeCosmeticPart(
+			container,
+			root,
+			"CommanderMedalRibbon",
+			Vector3.new(0.34 * s, 0.10 * s, 0.06 * s),
+			trimCol,
+			CFrame.new(-0.36 * s, 0.36 * s, -0.56 * s),
+			nil,
+			Enum.Material.Metal,
+			0.25
+		)
+	end
+
+	-- Sculpted 3D Rounded Shoulder Pauldrons
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "L" else "R"
+		makeCosmeticPart(
+			container,
+			root,
+			"TacticalPauldron_" .. tag,
+			Vector3.new(0.68 * s, 0.56 * s, 0.72 * s),
+			armorCol,
+			CFrame.new(sx * 1.05 * s, 0.54 * s, 0) * CFrame.Angles(0, 0, math.rad(-sx * 14)),
+			Enum.PartType.Ball,
+			Enum.Material.Metal,
+			0.10
+		)
+		makeCosmeticPart(
+			container,
+			root,
+			"PauldronRim_" .. tag,
+			Vector3.new(0.54 * s, 0.12 * s, 0.56 * s),
+			trimCol,
+			CFrame.new(sx * 0.94 * s, 0.72 * s, 0),
+			Enum.PartType.Ball,
+			Enum.Material.Metal
+		)
+	end
+
+	-- Tactical Web Belt + Right-Thigh Drop Holster
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"TacBelt",
+		Vector3.new(1.56 * s, 0.20 * s, 0.94 * s),
+		webDark,
+		CFrame.new(0, 0.18 * s, 0)
+	)
+	makeCosmeticPart(
+		container,
+		rightLeg,
+		"TacThighHolster",
+		Vector3.new(0.20 * s, 0.44 * s, 0.34 * s),
+		webDark,
+		CFrame.new(0.36 * s, 0.38 * s, -0.02 * s)
+	)
+
+	attachUnderHatHairRim(container, head, s, hairColor)
+	if isCommander then
+		-- Slanted 3D Officer Beret with Gold Crest Emblem
+		local beretCol = Color3.fromRGB(132, 24, 36)
+		makeCosmeticPart(
+			container,
+			head,
+			"OfficerBeretBand",
+			Vector3.new(1.25 * s, 0.18 * s, 1.25 * s),
+			webDark,
+			CFrame.new(0, 0.38 * s, 0),
+			Enum.PartType.Ball
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"OfficerBeretCrown",
+			Vector3.new(1.44 * s, 0.42 * s, 1.38 * s),
+			beretCol,
+			CFrame.new(0.10 * s, 0.54 * s, 0.02 * s) * CFrame.Angles(math.rad(4), 0, math.rad(-14)),
+			Enum.PartType.Ball,
+			Enum.Material.Fabric
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"OfficerBeretCrest",
+			Vector3.new(0.22 * s, 0.26 * s, 0.08 * s),
+			trimCol,
+			CFrame.new(-0.22 * s, 0.52 * s, -0.62 * s),
+			Enum.PartType.Ball,
+			Enum.Material.Metal,
+			0.25
+		)
+	else
+		-- Sculpted 3D Tactical Combat Helmet with Side Rails & Dual NVG Optics Mount
+		makeCosmeticPart(
+			container,
+			head,
+			"TacHelmetDome",
+			Vector3.new(1.38 * s, 0.72 * s, 1.42 * s),
+			armorCol,
+			CFrame.new(0, 0.44 * s, 0.04 * s),
+			Enum.PartType.Ball,
+			Enum.Material.Metal,
+			0.06
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"TacNVGShroud",
+			Vector3.new(0.32 * s, 0.26 * s, 0.16 * s),
+			webDark,
+			CFrame.new(0, 0.48 * s, -0.66 * s)
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				head,
+				if sx < 0 then "TacNVGLensL" else "TacNVGLensR",
+				Vector3.new(0.32 * s, 0.17 * s, 0.17 * s),
+				Color3.fromRGB(48, 224, 132),
+				CFrame.new(sx * 0.14 * s, 0.44 * s, -0.80 * s) * CFrame.Angles(0, math.rad(90), 0),
+				Enum.PartType.Cylinder,
+				Enum.Material.Glass,
+				0.24
+			)
+		end
+	end
+end
+
+-- 6. CIVILIAN LAYERED OUTERWEAR & OPTIONAL 3D BASEBALL CAP:
+-- Adds waist belt + metallic buckle + open blazer/trench lapels OR zipped hoodie with back hood OR cardigan vest + crossbody satchel
+local function attachCivilianLayeredClothing(
+	container: Instance,
+	root: BasePart,
+	lowerTorso: BasePart,
+	head: BasePart,
+	s: number,
+	rng: Random,
+	role: string,
+	coatColor: Color3,
+	accentColor: Color3,
+	hairColor: Color3,
+	hasBackPack: boolean,
+	isUnhatted: boolean,
+	indoorCozy: boolean
+): boolean
+	local darkBelt = Color3.fromRGB(36, 30, 28)
+	local buckleMetal = if rng:NextNumber() < 0.5 then Color3.fromRGB(198, 206, 218) else Color3.fromRGB(212, 174, 82)
+	local coatShade = coatColor:Lerp(Color3.fromRGB(16, 18, 26), 0.24)
+	local innerShirt = accentColor:Lerp(Color3.fromRGB(246, 244, 238), 0.35)
+
+	-- Waist belt + metallic buckle on LowerTorso
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"CivilianWaistBelt",
+		Vector3.new(1.52 * s, 0.16 * s, 0.90 * s),
+		darkBelt,
+		CFrame.new(0, 0.18 * s, 0)
+	)
+	makeCosmeticPart(
+		container,
+		lowerTorso,
+		"CivilianBeltBuckle",
+		Vector3.new(0.22 * s, 0.18 * s, 0.07 * s),
+		buckleMetal,
+		CFrame.new(0, 0.18 * s, -0.43 * s),
+		nil,
+		Enum.Material.Metal,
+		0.18
+	)
+
+	-- Choose clothing layering archetype by role/seed
+	local styleIdx = if role == "Businessman"
+		then 1
+		elseif role == "Kid" or role == "Teen" or role == "Student" or role == "DJ" or role == "FamilyKid" or role == "FamilyGirl"
+		then 2
+		elseif role == "Elderly" or role == "FamilyMom"
+		then 3
+		else rng:NextInteger(1, 3)
+
+	if styleIdx == 1 then
+		-- Tailored Open Trench Coat / Wool Blazer over Inner Shirt (+ Tie for Businessman)
+		makeCosmeticPart(
+			container,
+			root,
+			"BlazerInnerShirt",
+			Vector3.new(0.56 * s, 1.24 * s, 0.06 * s),
+			innerShirt,
+			CFrame.new(0, 0.04 * s, -0.44 * s)
+		)
+		if role == "Businessman" then
+			makeCosmeticPart(
+				container,
+				root,
+				"ExecNecktie",
+				Vector3.new(0.14 * s, 0.86 * s, 0.08 * s),
+				accentColor,
+				CFrame.new(0, 0.10 * s, -0.46 * s)
+			)
+		end
+		for _, sx in ipairs({ -1, 1 }) do
+			local tag = if sx < 0 then "L" else "R"
+			makeCosmeticPart(
+				container,
+				root,
+				"BlazerLapel_" .. tag,
+				Vector3.new(0.20 * s, 1.14 * s, 0.09 * s),
+				coatShade,
+				CFrame.new(sx * 0.34 * s, 0.06 * s, -0.46 * s) * CFrame.Angles(0, 0, math.rad(-sx * 8)),
+				nil,
+				if indoorCozy then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+			)
+			makeCosmeticPart(
+				container,
+				lowerTorso,
+				"CoatLowerHem_" .. tag,
+				Vector3.new(0.54 * s, 0.54 * s, 0.90 * s),
+				coatColor,
+				CFrame.new(sx * 0.48 * s, 0.04 * s, 0.01 * s),
+				nil,
+				if indoorCozy then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+			)
+		end
+	elseif styleIdx == 2 then
+		-- Streetwear Zipped Hoodie / Varsity Jacket with 3D Folded Back Hood & Kangaroo Pockets
+		makeCosmeticPart(
+			container,
+			root,
+			"HoodieZipPlacket",
+			Vector3.new(0.11 * s, 1.28 * s, 0.07 * s),
+			innerShirt,
+			CFrame.new(0, 0, -0.45 * s)
+		)
+		makeCosmeticPart(
+			container,
+			root,
+			"HoodieWaistRib",
+			Vector3.new(1.68 * s, 0.18 * s, 0.95 * s),
+			coatShade,
+			CFrame.new(0, -0.58 * s, 0)
+		)
+		for _, sx in ipairs({ -1, 1 }) do
+			makeCosmeticPart(
+				container,
+				root,
+				if sx < 0 then "HoodiePocketL" else "HoodiePocketR",
+				Vector3.new(0.42 * s, 0.34 * s, 0.07 * s),
+				coatShade,
+				CFrame.new(sx * 0.36 * s, -0.28 * s, -0.45 * s)
+			)
+		end
+		if not hasBackPack then
+			makeCosmeticPart(
+				container,
+				root,
+				"HoodieBackHood",
+				Vector3.new(1.06 * s, 0.38 * s, 0.48 * s),
+				coatColor,
+				CFrame.new(0, 0.54 * s, 0.42 * s) * CFrame.Angles(math.rad(-14), 0, 0),
+				Enum.PartType.Ball,
+				if indoorCozy then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+			)
+		end
+	else
+		-- Layered Buttoned Cardigan / Puffer Vest + Optional Crossbody Satchel
+		makeCosmeticPart(
+			container,
+			root,
+			"CardiganPlacket",
+			Vector3.new(0.20 * s, 1.26 * s, 0.07 * s),
+			coatShade,
+			CFrame.new(0, 0, -0.45 * s)
+		)
+		makeCosmeticPart(
+			container,
+			root,
+			"CardiganCollarTrim",
+			Vector3.new(1.06 * s, 0.24 * s, 0.98 * s),
+			accentColor,
+			CFrame.new(0, 0.64 * s, 0.01 * s),
+			Enum.PartType.Ball,
+			if indoorCozy then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+		)
+		if not indoorCozy and not hasBackPack and rng:NextNumber() < 0.48 then
+			local bagLeather = Color3.fromRGB(98, 58, 38)
+			makeCosmeticPart(
+				container,
+				root,
+				"SatchelCrossStrap",
+				Vector3.new(0.12 * s, 1.52 * s, 0.95 * s),
+				bagLeather,
+				CFrame.new(0, -0.04 * s, 0) * CFrame.Angles(0, 0, math.rad(-32))
+			)
+			makeCosmeticPart(
+				container,
+				lowerTorso,
+				"SatchelHipBag",
+				Vector3.new(0.28 * s, 0.46 * s, 0.58 * s),
+				bagLeather,
+				CFrame.new(-0.82 * s, 0.02 * s, 0.02 * s),
+				nil,
+				BOOT_LEATHER_MAT
+			)
+		end
+	end
+
+	-- ~22% of unhatted outdoor casual civilians/students/teens/tourists sport a 3D Curved-Brim Baseball Cap (with hair peeking underneath!)
+	local addedBaseballCap = false
+	if (not indoorCozy) and isUnhatted and (role == "Civilian" or role == "Teen" or role == "Student" or role == "Tourist") and rng:NextNumber() < 0.22 then
+		addedBaseballCap = true
+		local capColor = pick(rng, WINTER_HAT_PALETTE)
+		attachUnderHatHairRim(container, head, s, hairColor)
+		makeCosmeticPart(
+			container,
+			head,
+			"BaseballCapCrown",
+			Vector3.new(1.28 * s, 0.56 * s, 1.30 * s),
+			capColor,
+			CFrame.new(0, 0.44 * s, 0.02 * s),
+			Enum.PartType.Ball,
+			Enum.Material.Fabric
+		)
+		makeCosmeticPart(
+			container,
+			head,
+			"BaseballCapVisor",
+			Vector3.new(1.06 * s, 0.08 * s, 0.64 * s),
+			capColor:Lerp(Color3.fromRGB(16, 18, 24), 0.22),
+			CFrame.new(0, 0.34 * s, -0.66 * s) * CFrame.Angles(math.rad(10), 0, 0),
+			Enum.PartType.Ball
+		)
+	end
+
+	return addedBaseballCap
 end
 
 function NPCAppearanceFactory.GetRoleForIndex(idx: number): string
@@ -23460,11 +25174,15 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	local seed = sp.Seed or math.random(1, 1_000_000)
 	local rng = Random.new(seed)
 	local role = sp.Role or pick(rng, NPCAppearanceFactory.Roles)
-	local roleSpec = ROLE_SPECS[role] or ROLE_SPECS.Adult
+	local roleSpec = ROLE_SPECS[role] or ROLE_SPECS.Civilian
+	local baseRole = roleSpec.BaseRole
 	local s = math.clamp(sp.Scale or (roleSpec.Scale * (0.96 + rng:NextNumber() * 0.08)), 0.6, 1.3)
 
-	local indoorCozy = (sp.IndoorCozyStyle == true)
-	local clothMat = if indoorCozy then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+	local isFamilyAlias = (role == "FamilyDad" or role == "FamilyMom" or role == "FamilyKid" or role == "FamilyGirl")
+	local indoorCozy = (sp.IndoorCozyStyle == true) or isFamilyAlias
+	local clothMat = if indoorCozy or role == "Paramedic" or role == "Medic" or role == "Scientist"
+		then Enum.Material.SmoothPlastic
+		else Enum.Material.Fabric
 
 	local loadout: AvatarCatalog.AvatarLoadout = {
 		Outfit = pick(rng, roleSpec.Outfits),
@@ -23478,21 +25196,22 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	local model = Instance.new("Model")
 	model.Name = sp.Name or ("Citizen_" .. role)
 	model:SetAttribute("NPCRole", role)
+	model:SetAttribute("NPCBaseRole", baseRole)
 	model:SetAttribute("NPCSeed", seed)
 	model:SetAttribute("NPCScale", s)
 
 	local skinItem = AvatarCatalog.Items[loadout.SkinTone] or AvatarCatalog.Items.SkinWarmTan
-	local skin = skinItem.PrimaryColor
+	local skin = sp.SkinColor or skinItem.PrimaryColor
 	local baseCloth = sp.ShirtColor or (if indoorCozy then pick(rng, COZY_INDOOR_SWEATER_PALETTE) else Color3.fromRGB(70, 74, 86))
 
-	-- Root = upper torso (anchored; the AI moves this part)
+	-- Root = upper torso (anchored by default; AI / MissionService moves this PrimaryPart)
 	local root = makeRigPart(model, "Torso", Vector3.new(1.64 * s, 1.35 * s, 0.92 * s), baseCloth, clothMat)
 	root.Anchored = if sp.Anchored == nil then true else sp.Anchored
 	root.CFrame = sp.CFrame or CFrame.new(0, 2.9 * s, 0)
 	model.PrimaryPart = root
 
-	-- R15-style named limbs with natural human torso/waist taper so clothing drapes realistically
-	local lowerTorso = makeRigPart(model, "LowerTorso", Vector3.new(1.48 * s, 0.76 * s, 0.86 * s), baseCloth, clothMat)
+	-- Contoured waist/pelvis taper
+	local lowerTorso = makeRigPart(model, "LowerTorso", Vector3.new(1.46 * s, 0.76 * s, 0.86 * s), baseCloth, clothMat)
 	weldToRoot(root, lowerTorso, CFrame.new(0, -1.05 * s, 0))
 
 	local head = makeRigPart(model, "Head", Vector3.new(1.2 * s, 1.2 * s, 1.2 * s), skin, Enum.Material.SmoothPlastic)
@@ -23500,7 +25219,8 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	headMesh.MeshType = Enum.MeshType.Head
 	headMesh.Scale = Vector3.new(1.94, 0.97, 0.97)
 	headMesh.Parent = head
-	weldToRoot(root, head, CFrame.new(0, 1.3 * s, 0))
+	local headWeld = weldToRoot(root, head, CFrame.new(0, 1.3 * s, 0))
+
 	local neck = makeRigPart(
 		model,
 		"Neck",
@@ -23512,13 +25232,13 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	weldToRoot(root, neck, CFrame.new(0, 0.74 * s, 0) * CFrame.Angles(0, 0, math.rad(90)))
 
 	local armLength = 1.80 * s
-	local armSize = Vector3.new(0.58 * s, armLength, 0.58 * s)
+	local armSize = Vector3.new(0.56 * s, armLength, 0.56 * s)
 	local leftShoulderC0 = CFrame.new(-1.10 * s, 0.55 * s, 0)
 	local rightShoulderC0 = CFrame.new(1.10 * s, 0.55 * s, 0)
 	local leftArmRest = leftShoulderC0 * CFrame.new(0, -armLength * 0.5, 0)
 	local rightArmRest = rightShoulderC0 * CFrame.new(0, -armLength * 0.5, 0)
 
-	-- Rounded shoulder caps on the torso so swung/raised arms stay visually socketed at all angles
+	-- Rounded shoulder deltoid caps so swung/raised arms stay organically socketed at every angle
 	for _, sx in ipairs({ -1, 1 }) do
 		local shoulderCap = makeRigPart(
 			model,
@@ -23540,24 +25260,42 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	local leftArmWeld = weldToRoot(root, leftArm, leftArmRest)
 	local rightArmWeld = weldToRoot(root, rightArm, rightArmRest)
 
-	-- Subtle wrist cuffs + articulated hands (held gear attaches to RightHand)
-	local cuffColor = Color3.fromRGB(48, 52, 62)
-	local leftCuff = makeRigPart(model, "LeftHandCuff", Vector3.new(0.64 * s, 0.18 * s, 0.64 * s), cuffColor, clothMat)
-	weldToRoot(leftArm, leftCuff, CFrame.new(0, -armLength * 0.5 + 0.08 * s, 0))
-	local rightCuff = makeRigPart(model, "RightHandCuff", Vector3.new(0.64 * s, 0.18 * s, 0.64 * s), cuffColor, clothMat)
-	weldToRoot(rightArm, rightCuff, CFrame.new(0, -armLength * 0.5 + 0.08 * s, 0))
+	-- Rolled/layered sleeve cuffs + distinct skin-toned (or tactical gloved) wrists + contoured 3D palms & thumbs
+	local wearsGloves = (role == "Firefighter" or role == "Military" or role == "Santa")
+	local handTone = if role == "Firefighter"
+		then Color3.fromRGB(72, 54, 38)
+		elseif role == "Military" then Color3.fromRGB(38, 42, 36)
+		elseif role == "Santa" then Color3.fromRGB(240, 242, 246)
+		else skin
 
-	local leftHand = makeRigPart(model, "LeftHand", Vector3.new(0.52 * s, 0.40 * s, 0.52 * s), skin, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	local cuffColor = Color3.fromRGB(48, 52, 62)
+	local leftCuff = makeRigPart(model, "LeftHandCuff", Vector3.new(0.63 * s, 0.17 * s, 0.63 * s), cuffColor, clothMat)
+	weldToRoot(leftArm, leftCuff, CFrame.new(0, -armLength * 0.5 + 0.13 * s, 0))
+	local rightCuff = makeRigPart(model, "RightHandCuff", Vector3.new(0.63 * s, 0.17 * s, 0.63 * s), cuffColor, clothMat)
+	weldToRoot(rightArm, rightCuff, CFrame.new(0, -armLength * 0.5 + 0.13 * s, 0))
+
+	local leftWrist = makeRigPart(model, "LeftWristSkin", Vector3.new(0.42 * s, 0.14 * s, 0.42 * s), if wearsGloves then handTone else skin, Enum.Material.SmoothPlastic)
+	weldToRoot(leftArm, leftWrist, CFrame.new(0, -armLength * 0.5 + 0.01 * s, 0))
+	local rightWrist = makeRigPart(model, "RightWristSkin", Vector3.new(0.42 * s, 0.14 * s, 0.42 * s), if wearsGloves then handTone else skin, Enum.Material.SmoothPlastic)
+	weldToRoot(rightArm, rightWrist, CFrame.new(0, -armLength * 0.5 + 0.01 * s, 0))
+
+	local leftHand = makeRigPart(model, "LeftHand", Vector3.new(0.46 * s, 0.40 * s, 0.50 * s), handTone, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
 	weldToRoot(leftArm, leftHand, CFrame.new(0, -(armLength * 0.5 + 0.15 * s), 0))
-	local rightHand = makeRigPart(model, "RightHand", Vector3.new(0.52 * s, 0.40 * s, 0.52 * s), skin, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	local rightHand = makeRigPart(model, "RightHand", Vector3.new(0.46 * s, 0.40 * s, 0.50 * s), handTone, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
 	weldToRoot(rightArm, rightHand, CFrame.new(0, -(armLength * 0.5 + 0.15 * s), 0))
 
-	local legLength = 1.9 * s
-	local legSize = Vector3.new(0.68 * s, legLength, 0.68 * s)
+	-- Sculpted 3D inner-front thumbs welded directly to LeftHand / RightHand
+	local leftThumb = makeRigPart(model, "LeftThumb", Vector3.new(0.16 * s, 0.23 * s, 0.18 * s), handTone, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	weldToRoot(leftHand, leftThumb, CFrame.new(0.19 * s, 0.04 * s, -0.17 * s) * CFrame.Angles(math.rad(28), 0, math.rad(-18)))
+	local rightThumb = makeRigPart(model, "RightThumb", Vector3.new(0.16 * s, 0.23 * s, 0.18 * s), handTone, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	weldToRoot(rightHand, rightThumb, CFrame.new(-0.19 * s, 0.04 * s, -0.17 * s) * CFrame.Angles(math.rad(28), 0, math.rad(18)))
+
+	local legLength = 1.90 * s
+	local legSize = Vector3.new(0.66 * s, legLength, 0.66 * s)
 	local leftHipC0 = CFrame.new(-0.41 * s, -1.40 * s, 0)
 	local rightHipC0 = CFrame.new(0.41 * s, -1.40 * s, 0)
-	local leftLegRest = leftHipC0 * CFrame.new(0, -legLength * 0.5, 0) -- (-0.42*s, -2.35*s, 0)
-	local rightLegRest = rightHipC0 * CFrame.new(0, -legLength * 0.5, 0) -- (0.42*s, -2.35*s, 0)
+	local leftLegRest = leftHipC0 * CFrame.new(0, -legLength * 0.5, 0) -- (-0.41*s, -2.35*s, 0)
+	local rightLegRest = rightHipC0 * CFrame.new(0, -legLength * 0.5, 0) -- (0.41*s, -2.35*s, 0)
 	local leftLeg = makeRigPart(model, "LeftLowerLeg", legSize, baseCloth, clothMat)
 	local rightLeg = makeRigPart(model, "RightLowerLeg", legSize, baseCloth, clothMat)
 	leftLeg:SetAttribute("JointC0", leftHipC0)
@@ -23567,9 +25305,24 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	local leftLegWeld = weldToRoot(root, leftLeg, leftLegRest)
 	local rightLegWeld = weldToRoot(root, rightLeg, rightLegRest)
 
-	-- Subtle articulated knee caps + leather winter boots with matte sole contrast (sole stays at exact -3.57 * s)
-	local shoeColor = pick(rng, WINTER_BOOT_PALETTE)
-	local soleColor = Color3.fromRGB(26, 28, 32)
+	-- Contoured knee caps, trouser cuffs & sculpted 3D two-tone shoes/boots (sole bottom = exact -3.57 * s)
+	local isSneakerRole = SNEAKER_ROLES[role] == true
+	local shoeColor = if role == "Firefighter" or role == "Police" or role == "Cop" or role == "Military" or role == "Commander"
+		then Color3.fromRGB(28, 30, 36)
+		elseif role == "Paramedic" or role == "Medic" then Color3.fromRGB(36, 42, 52)
+		elseif role == "FamilyKid" then Color3.fromRGB(218, 56, 52)
+		elseif role == "FamilyGirl" then Color3.fromRGB(168, 72, 194)
+		else pick(rng, WINTER_BOOT_PALETTE)
+	local toeCapColor = if isSneakerRole
+		then Color3.fromRGB(242, 246, 252)
+		elseif role == "Firefighter" then Color3.fromRGB(48, 52, 58)
+		else shoeColor:Lerp(Color3.fromRGB(18, 16, 16), 0.22)
+	local soleColor = if isSneakerRole
+		then Color3.fromRGB(238, 242, 248)
+		elseif role == "Firefighter" then Color3.fromRGB(216, 184, 42)
+		else Color3.fromRGB(24, 26, 30)
+	local heelColor = shoeColor:Lerp(Color3.fromRGB(14, 16, 20), 0.32)
+
 	for _, legEntry in ipairs({
 		{ Leg = leftLeg, Prefix = "Left" },
 		{ Leg = rightLeg, Prefix = "Right" },
@@ -23577,29 +25330,70 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 		local kneeCap = makeRigPart(
 			model,
 			legEntry.Prefix .. "KneeCap",
-			Vector3.new(0.68 * s, 0.34 * s, 0.22 * s),
+			Vector3.new(0.64 * s, 0.30 * s, 0.20 * s),
 			baseCloth:Lerp(Color3.fromRGB(20, 22, 28), 0.18),
-			Enum.Material.Fabric
+			clothMat,
+			Enum.PartType.Ball
 		)
-		weldToRoot(legEntry.Leg, kneeCap, CFrame.new(0, 0.06 * s, -0.30 * s))
+		weldToRoot(legEntry.Leg, kneeCap, CFrame.new(0, 0.08 * s, -0.28 * s))
 
-		local foot = makeRigPart(model, legEntry.Prefix .. "Foot", Vector3.new(0.76 * s, 0.34 * s, 1.05 * s), shoeColor, BOOT_LEATHER_MAT)
+		local trouserCuff = makeRigPart(
+			model,
+			legEntry.Prefix .. "TrouserCuff",
+			Vector3.new(0.71 * s, 0.16 * s, 0.71 * s),
+			baseCloth,
+			clothMat
+		)
+		weldToRoot(legEntry.Leg, trouserCuff, CFrame.new(0, -0.80 * s, 0))
+
+		local bootCollar = makeRigPart(
+			model,
+			legEntry.Prefix .. "BootCollar",
+			Vector3.new(0.68 * s, 0.18 * s, 0.72 * s),
+			heelColor,
+			BOOT_LEATHER_MAT
+		)
+		weldToRoot(legEntry.Leg, bootCollar, CFrame.new(0, -0.91 * s, -0.02 * s))
+
+		local foot = makeRigPart(
+			model,
+			legEntry.Prefix .. "Foot",
+			Vector3.new(0.74 * s, 0.30 * s, 1.02 * s),
+			shoeColor,
+			BOOT_LEATHER_MAT
+		)
 		foot.Reflectance = 0.04
-		weldToRoot(legEntry.Leg, foot, CFrame.new(0, -1.05 * s, -0.12 * s))
+		weldToRoot(legEntry.Leg, foot, CFrame.new(0, -1.03 * s, -0.12 * s))
 
 		local toeCap = makeRigPart(
 			model,
 			legEntry.Prefix .. "ShoeToeCap",
-			Vector3.new(0.74 * s, 0.26 * s, 0.42 * s),
-			shoeColor,
+			Vector3.new(0.72 * s, 0.24 * s, 0.44 * s),
+			toeCapColor,
 			BOOT_LEATHER_MAT,
 			Enum.PartType.Ball
 		)
-		toeCap.Reflectance = 0.04
-		weldToRoot(foot, toeCap, CFrame.new(0, -0.03 * s, -0.42 * s))
+		toeCap.Reflectance = 0.05
+		weldToRoot(foot, toeCap, CFrame.new(0, -0.02 * s, -0.40 * s))
 
-		local sole = makeRigPart(model, legEntry.Prefix .. "ShoeSole", Vector3.new(0.78 * s, 0.08 * s, 1.08 * s), soleColor, Enum.Material.Plastic)
-		weldToRoot(foot, sole, CFrame.new(0, -0.13 * s, 0))
+		local heelCounter = makeRigPart(
+			model,
+			legEntry.Prefix .. "ShoeHeel",
+			Vector3.new(0.73 * s, 0.24 * s, 0.28 * s),
+			heelColor,
+			BOOT_LEATHER_MAT
+		)
+		weldToRoot(foot, heelCounter, CFrame.new(0, -0.01 * s, 0.37 * s))
+
+		-- Sole bottom: -2.35 (leg) - 1.03 (foot) - 0.14 (sole offset) - 0.05 (half sole height) = exact -3.57 * s
+		local sole = makeRigPart(
+			model,
+			legEntry.Prefix .. "ShoeSole",
+			Vector3.new(0.78 * s, 0.10 * s, 1.08 * s),
+			soleColor,
+			Enum.Material.Plastic
+		)
+		weldToRoot(foot, sole, CFrame.new(0, -0.14 * s, -0.01 * s))
 	end
 
 	-- Dress the rig with the shared clothing system using a local override table (NEVER mutating AvatarCatalog.Items)
@@ -23608,10 +25402,15 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	local scarfAccent = pick(rng, WINTER_SCARF_PALETTE)
 	local hatTone = pick(rng, WINTER_HAT_PALETTE)
 	local packTone = pick(rng, WINTER_PACK_PALETTE)
+	local scientistShirtTone = pick(rng, SCIENTIST_SHIRT_PALETTE)
+
+	local firefighterTurnoutTone = if rng:NextNumber() < 0.65
+		then Color3.fromRGB(168, 134, 82) -- Authentic bunker tan
+		else Color3.fromRGB(48, 50, 58) -- Heavy charcoal turnout
 
 	local baseOutfit = AvatarCatalog.Items[loadout.Outfit]
 	if baseOutfit then
-		if indoorCozy or sp.ShirtColor ~= nil or sp.PantsColor ~= nil then
+		if sp.ShirtColor ~= nil or sp.PantsColor ~= nil or (indoorCozy and not ROLE_COLOR_OVERRIDES[role]) then
 			local clone = table.clone(baseOutfit)
 			local chosenShirt = sp.ShirtColor or pick(rng, COZY_INDOOR_SWEATER_PALETTE)
 			local chosenPants = sp.PantsColor or pick(rng, COZY_INDOOR_PANT_PALETTE)
@@ -23624,8 +25423,15 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 			local override = ROLE_COLOR_OVERRIDES[role]
 			if override then
 				local clone = table.clone(baseOutfit)
-				clone.PrimaryColor = override.Primary or baseOutfit.PrimaryColor
-				clone.AccentColor = if role == "Businessman" then scarfAccent else (override.Accent or baseOutfit.AccentColor)
+				if role == "Firefighter" then
+					clone.PrimaryColor = firefighterTurnoutTone
+				else
+					clone.PrimaryColor = override.Primary or baseOutfit.PrimaryColor
+				end
+				clone.AccentColor = if role == "Businessman"
+					then scarfAccent
+					elseif role == "Scientist" then scientistShirtTone
+					else (override.Accent or baseOutfit.AccentColor)
 				clone.SecondaryColor = override.Secondary or baseOutfit.SecondaryColor
 				itemOverrides[loadout.Outfit] = clone
 				hasOverrides = true
@@ -23640,7 +25446,6 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 		end
 	end
 
-	-- Cohesive muted knit beanies, hardhats, backpacks & shopping bags (no neon toy clutter)
 	local baseHead = AvatarCatalog.Items[loadout.Headgear]
 	if baseHead then
 		if loadout.Headgear == "WinterBeanie" or loadout.Headgear == "PurpleBeanie" then
@@ -23651,7 +25456,7 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 			hasOverrides = true
 		elseif loadout.Headgear == "HardHatYellow" then
 			local clone = table.clone(baseHead)
-			clone.PrimaryColor = Color3.fromRGB(218, 166, 36)
+			clone.PrimaryColor = Color3.fromRGB(224, 172, 34)
 			clone.AccentColor = Color3.fromRGB(162, 118, 22)
 			itemOverrides[loadout.Headgear] = clone
 			hasOverrides = true
@@ -23681,141 +25486,102 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 		end
 	end
 
-	AvatarCatalog.ApplyLoadoutToCharacter(model, loadout, if hasOverrides then itemOverrides else nil)
+	-- Pass a clean catalogLoadout so roles with bespoke 3D helmets/caps don't spawn legacy catalog domes
+	local catalogLoadout: AvatarCatalog.AvatarLoadout = if BESPOKE_HEADGEAR_ROLES[role]
+		then {
+			Outfit = loadout.Outfit,
+			Headgear = "NoneHeadgear",
+			BackAccessory = loadout.BackAccessory,
+			HeldGear = loadout.HeldGear,
+			AuraTrail = loadout.AuraTrail,
+			SkinTone = loadout.SkinTone,
+		}
+		else loadout
 
-	-- Match shoulder & knee caps + refine material contrast (leather boots, fabric packs, satin hardhat, zero neon backpack strips)
+	AvatarCatalog.ApplyLoadoutToCharacter(model, catalogLoadout, if hasOverrides then itemOverrides else nil)
+
+	-- Match shoulder caps, cuffs, knee caps & trouser cuffs to the applied outfit palette
 	local appliedOutfit = itemOverrides[loadout.Outfit] or AvatarCatalog.Items[loadout.Outfit]
-	if appliedOutfit then
-		local coatTint = appliedOutfit.PrimaryColor
-		local pantTint = appliedOutfit.SecondaryColor or coatTint:Lerp(Color3.fromRGB(20, 24, 32), 0.35)
-		for _, capName in ipairs({ "LeftShoulderCap", "RightShoulderCap" }) do
-			local cap = model:FindFirstChild(capName)
-			if cap and cap:IsA("BasePart") then
-				cap.Color = coatTint
-				cap.Material = clothMat
-			end
+	local coatTint = if appliedOutfit then appliedOutfit.PrimaryColor else baseCloth
+	local accentTint = if appliedOutfit then appliedOutfit.AccentColor else scarfAccent
+	local pantTint = if appliedOutfit and appliedOutfit.SecondaryColor
+		then appliedOutfit.SecondaryColor
+		else coatTint:Lerp(Color3.fromRGB(20, 24, 32), 0.35)
+
+	if role == "Scientist" then
+		-- Scientist wears tailored white lab coat over colored inner shirt; trousers stay dark charcoal slacks
+		lowerTorso.Color = pantTint
+		leftLeg.Color = pantTint
+		rightLeg.Color = pantTint
+	end
+
+	for _, capName in ipairs({ "LeftShoulderCap", "RightShoulderCap" }) do
+		local cap = model:FindFirstChild(capName)
+		if cap and cap:IsA("BasePart") then
+			cap.Color = coatTint
+			cap.Material = clothMat
 		end
-		for _, cuffName in ipairs({ "LeftHandCuff", "RightHandCuff" }) do
-			local cuff = model:FindFirstChild(cuffName)
-			if cuff and cuff:IsA("BasePart") then
-				cuff.Color = appliedOutfit.AccentColor
-				cuff.Material = clothMat
-			end
+	end
+	for _, cuffName in ipairs({ "LeftHandCuff", "RightHandCuff" }) do
+		local cuff = model:FindFirstChild(cuffName)
+		if cuff and cuff:IsA("BasePart") then
+			cuff.Color = if role == "Scientist" then Color3.fromRGB(232, 238, 246) else coatTint:Lerp(accentTint, 0.35)
+			cuff.Material = clothMat
 		end
-		for _, kneeName in ipairs({ "LeftKneeCap", "RightKneeCap" }) do
-			local knee = model:FindFirstChild(kneeName)
-			if knee and knee:IsA("BasePart") then
-				knee.Color = pantTint:Lerp(Color3.fromRGB(16, 18, 24), 0.15)
-				knee.Material = clothMat
-			end
+	end
+	for _, kneeName in ipairs({ "LeftKneeCap", "RightKneeCap" }) do
+		local knee = model:FindFirstChild(kneeName)
+		if knee and knee:IsA("BasePart") then
+			knee.Color = pantTint:Lerp(Color3.fromRGB(16, 18, 24), 0.16)
+			knee.Material = clothMat
+		end
+	end
+	for _, tcName in ipairs({ "LeftTrouserCuff", "RightTrouserCuff" }) do
+		local tc = model:FindFirstChild(tcName)
+		if tc and tc:IsA("BasePart") then
+			tc.Color = pantTint:Lerp(Color3.fromRGB(14, 16, 22), 0.22)
+			tc.Material = clothMat
 		end
 	end
 
+	-- Refine catalog attachments and clear boxy WinterBoot / WinterGlove blocks so our sculpted 3D hands & two-tone boots show cleanly
 	local attachments = model:FindFirstChild("WODAvatarAttachments")
-	if attachments then
-		for _, d in ipairs(attachments:GetChildren()) do
-			if d:IsA("BasePart") then
-				if indoorCozy then
-					if d.Name == "WinterScarf" or d.Name == "WinterScarfTail" or d.Name == "WinterGlove" then
-						d:Destroy()
-					else
-						d.Material = Enum.Material.SmoothPlastic
-						d.Reflectance = 0
-					end
-				elseif d.Name == "BackpackMain" or d.Name == "BackpackTrim" then
-					d.Material = Enum.Material.Fabric
-					d.Reflectance = 0
-				elseif d.Name == "WinterBoot" then
-					d.Color = shoeColor
-					d.Material = BOOT_LEATHER_MAT
-					d.Reflectance = 0.04
-				elseif d.Name == "BootCuff" then
-					d.Material = Enum.Material.Fabric
-					d.Reflectance = 0
-				elseif d.Name == "HiVisStripe" then
+	if not attachments then
+		local created = Instance.new("Folder")
+		created.Name = "WODAvatarAttachments"
+		created.Parent = model
+		attachments = created
+	end
+	local detailContainer = attachments :: Instance
+
+	for _, d in ipairs(detailContainer:GetChildren()) do
+		if d:IsA("BasePart") then
+			if d.Name == "WinterBoot" or d.Name == "BootCuff" or d.Name == "WinterGlove" then
+				d:Destroy()
+			elseif (indoorCozy or BESPOKE_UNIFORM_ROLES[role]) and (d.Name == "WinterScarf" or d.Name == "WinterScarfTail") then
+				d:Destroy()
+			elseif role == "Firefighter" and d.Name == "HiVisStripe" then
+				d:Destroy()
+			elseif indoorCozy then
+				d.Material = Enum.Material.SmoothPlastic
+				d.Reflectance = 0
+			elseif d.Name == "BackpackMain" or d.Name == "BackpackTrim" or d.Name == "GiftBag_1" or d.Name == "GiftBag_2" then
+				d.Material = Enum.Material.Fabric
+				d.Reflectance = 0
+			elseif d.Name == "HiVisStripe" then
+				d.Material = Enum.Material.SmoothPlastic
+				d.Color = Color3.fromRGB(208, 228, 84)
+				d.Reflectance = 0.18
+			elseif d.Name == "HatDome" or d.Name == "HatBrim" then
+				if loadout.Headgear == "HardHatYellow" then
 					d.Material = Enum.Material.SmoothPlastic
-					d.Color = Color3.fromRGB(196, 206, 114)
-					d.Reflectance = 0.18
-				elseif d.Name == "EqualizerPrint" or d.Name == "EqualizerPrint2" or d.Name == "EqualizerPrint3" or d.Name == "HeadphoneGlowL" or d.Name == "HeadphoneGlowR" then
-					d.Material = Enum.Material.SmoothPlastic
-					d.Reflectance = 0.12
-				elseif d.Name == "HatDome" or d.Name == "HatBrim" then
-					if loadout.Headgear == "HardHatYellow" then
-						d.Material = Enum.Material.SmoothPlastic
-						d.Reflectance = 0.08
-					end
-				elseif d.Name == "GiftBag_1" or d.Name == "GiftBag_2" then
-					d.Material = Enum.Material.Fabric
+					d.Reflectance = 0.08
 				end
 			end
 		end
 	end
 
-	-- Ensure every unhatted citizen (NoneHeadgear) & open-band headgear citizen gets sculpted 3D SmoothPlastic hair
-	-- with deterministic varied styles ("DadParted", "MomWavy", "KidTousled", "ShortClean") so zero bald cue-ball heads walk the streets!
-	local chosenHairCol = sp.HairColor or pick(rng, NATURAL_HAIR_PALETTE)
-	local detailContainer: Instance = attachments or model
-	local isUnhatted = (loadout.Headgear == "NoneHeadgear" or loadout.Headgear == "None" or loadout.Headgear == nil or loadout.Headgear == "")
-	if isUnhatted then
-		local stylePool = ROLE_HAIR_STYLES[role] or HAIR_STYLES_ALL
-		local chosenHairStyle = sp.HairStyle or pick(rng, stylePool)
-		attachSculpted3DHair(detailContainer, head, s, chosenHairCol, chosenHairStyle)
-	elseif loadout.Headgear == "GreyEarmuffs" or loadout.Headgear == "DJHeadphones" then
-		attachSculpted3DHair(detailContainer, head, s, chosenHairCol, sp.HairStyle or "ShortClean")
-	end
-
-	if indoorCozy then
-		local browCol = sp.HairColor or chosenHairCol
-		attachExpressive3DFace(detailContainer, head, s, skin, browCol, if role == "Kid" then "KidLeo" else "Dad")
-	else
-		-- Subtle 3D expressive eyebrows (LeftEyebrow, RightEyebrow) + 3D FaceMouth + winter coat collar/scarf wrap detail
-		-- (+4 lightweight CastShadow=false, CanQuery=false parts on NearRigs so total pedestrian budget stays ~1,100-1,450 << 5,000!)
-		local browTint = chosenHairCol:Lerp(Color3.fromRGB(20, 14, 10), 0.18)
-		makeCosmeticPart(
-			detailContainer,
-			head,
-			"LeftEyebrow",
-			Vector3.new(0.20 * s, 0.052 * s, 0.074 * s),
-			browTint,
-			CFrame.new(-0.195 * s, 0.22 * s, -0.580 * s) * CFrame.Angles(0, math.rad(11), math.rad(-3))
-		)
-		makeCosmeticPart(
-			detailContainer,
-			head,
-			"RightEyebrow",
-			Vector3.new(0.20 * s, 0.052 * s, 0.074 * s),
-			browTint,
-			CFrame.new(0.195 * s, 0.22 * s, -0.580 * s) * CFrame.Angles(0, math.rad(-11), math.rad(3))
-		)
-		local calmMouthColor = skin:Lerp(Color3.fromRGB(142, 66, 58), 0.52)
-		local faceMouth = makeCosmeticPart(
-			detailContainer,
-			head,
-			"FaceMouth",
-			Vector3.new(0.18 * s, 0.045 * s, 0.068 * s),
-			calmMouthColor,
-			CFrame.new(0, -0.205 * s, -0.582 * s)
-		)
-		faceMouth:SetAttribute("BaseMouthColor", calmMouthColor)
-
-		local coatCol = if appliedOutfit then appliedOutfit.PrimaryColor else baseCloth
-		local collarWrapCol = if UNIFORM_COLLAR_ROLES[role]
-			then coatCol:Lerp(Color3.fromRGB(24, 28, 36), 0.28)
-			else scarfAccent
-		local collarWrap = makeCosmeticPart(
-			detailContainer,
-			root,
-			"WinterCollarWrap",
-			Vector3.new(1.16 * s, 0.28 * s, 1.06 * s),
-			collarWrapCol,
-			CFrame.new(0, 0.68 * s, 0.02 * s),
-			Enum.PartType.Ball
-		)
-		collarWrap.Material = Enum.Material.Fabric
-	end
-	model:SetAttribute("EmotionalExpression", "Calm")
-
-	-- Keep feet leather color unified even after ApplyLoadoutToCharacter recolored "*Foot" parts to trousers
+	-- Restore unified two-tone footwear color after ApplyLoadoutToCharacter recolored "*Foot" parts
 	for _, footName in ipairs({ "LeftFoot", "RightFoot" }) do
 		local foot = model:FindFirstChild(footName)
 		if foot and foot:IsA("BasePart") then
@@ -23825,9 +25591,100 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 		end
 	end
 
-	-- Briefcase prop in LeftHand for Businessman role (distinct urban commuter silhouette)
+	-- Hair Palette & Bespoke 3D Role Gear / Layered Civilian Clothing
+	local chosenHairCol = sp.HairColor
+		or (if role == "Santa"
+			then Color3.fromRGB(242, 244, 248)
+			elseif role == "Elderly" then pick(rng, ELDERLY_HAIR_PALETTE)
+			else pick(rng, NATURAL_HAIR_PALETTE))
+
+	local hasBackPack = (loadout.BackAccessory ~= "NoneBack" and loadout.BackAccessory ~= "None" and loadout.BackAccessory ~= "")
+	local isUnhatted = (not BESPOKE_HEADGEAR_ROLES[role])
+		and (loadout.Headgear == "NoneHeadgear" or loadout.Headgear == "None" or loadout.Headgear == nil or loadout.Headgear == "")
+
+	local addedBaseballCap = false
+	if role == "Firefighter" then
+		attachFirefighterGear(detailContainer, root, lowerTorso, head, leftArm, rightArm, leftLeg, rightLeg, s, rng, coatTint, chosenHairCol)
+	elseif role == "Police" or role == "Cop" then
+		attachPoliceGear(detailContainer, root, lowerTorso, head, s, rng, chosenHairCol)
+	elseif role == "Paramedic" or role == "Medic" or role == "Nurse" then
+		attachMedicGear(detailContainer, root, lowerTorso, leftArm, rightArm, s, role)
+	elseif role == "Scientist" then
+		attachScientistGear(detailContainer, root, lowerTorso, head, s, rng, scientistShirtTone)
+	elseif role == "Military" or role == "Commander" then
+		attachMilitaryOrCommanderGear(detailContainer, root, lowerTorso, head, rightLeg, s, role, chosenHairCol)
+	else
+		addedBaseballCap = attachCivilianLayeredClothing(
+			detailContainer,
+			root,
+			lowerTorso,
+			head,
+			s,
+			rng,
+			role,
+			coatTint,
+			accentTint,
+			chosenHairCol,
+			hasBackPack,
+			isUnhatted,
+			indoorCozy
+		)
+	end
+
+	-- Attach 9-style Sculpted 3D Hair on unhatted citizens, or under-hat hair rim on catalog hats
+	local chosenHairStyle = sp.HairStyle or pick(rng, ROLE_HAIR_STYLES[role] or HAIR_STYLES_ALL)
+	if isUnhatted and not addedBaseballCap then
+		attachSculpted3DHair(detailContainer, head, s, chosenHairCol, chosenHairStyle, accentTint)
+	elseif (not BESPOKE_HEADGEAR_ROLES[role]) and (not addedBaseballCap) then
+		if loadout.Headgear == "GreyEarmuffs" or loadout.Headgear == "DJHeadphones" then
+			attachSculpted3DHair(detailContainer, head, s, chosenHairCol, sp.HairStyle or "ShortClean", accentTint)
+		else
+			attachUnderHatHairRim(detailContainer, head, s, chosenHairCol)
+		end
+	end
+
+	-- Multi-layered Expressive 3D Sculpted Face on ALL NPCs!
+	local facePreset = if role == "Kid" or role == "Elf" or role == "FamilyKid"
+		then "KidLeo"
+		elseif role == "FamilyGirl" then "Girl"
+		elseif role == "FamilyMom" then "Mom"
+		elseif HEROIC_BROW_ROLES[role] then "Heroic"
+		else "Warm"
+
+	local isFeminineHair = (chosenHairStyle == "MomWavy" or chosenHairStyle == "HighPonytail" or chosenHairStyle == "SculptedBun")
+	local facialHairMode: string? = "None"
+	if role == "Santa" then
+		facialHairMode = "SantaBeard"
+	elseif not isFeminineHair and role ~= "Kid" and role ~= "Elf" and role ~= "Teen" and role ~= "FamilyKid" and role ~= "FamilyGirl" and role ~= "FamilyMom" then
+		local fhRoll = rng:NextNumber()
+		if role == "Firefighter" or role == "ConstructionWorker" then
+			facialHairMode = if fhRoll < 0.34 then "Mustache" elseif fhRoll < 0.54 then "Beard" else "None"
+		elseif role == "Elderly" then
+			facialHairMode = if fhRoll < 0.36 then "Mustache" elseif fhRoll < 0.56 then "Beard" else "None"
+		elseif role == "Commander" or role == "Military" or role == "Police" or role == "Cop" or role == "Adult" or role == "Civilian" or role == "Businessman" or role == "Scientist" then
+			facialHairMode = if fhRoll < 0.16 then "Mustache" elseif fhRoll < 0.28 then "Beard" else "None"
+		end
+	end
+
+	local hasCommsMic = (role == "Military" or role == "Commander")
+		or ((role == "Police" or role == "Cop") and rng:NextNumber() < 0.45)
+
+	attachExpressive3DFace(detailContainer, head, s, skin, chosenHairCol, {
+		Preset = facePreset,
+		IrisColor = sp.EyeColor or pick(rng, EYE_IRIS_PALETTE),
+		FacialHair = facialHairMode,
+		HasCommsMic = hasCommsMic,
+		RosyCheeks = (role == "Kid" or role == "Elf" or role == "FamilyKid" or role == "FamilyGirl" or isFeminineHair),
+	})
+
+	model:SetAttribute("EmotionalExpression", "Calm")
+	if sp.Expression and sp.Expression ~= "Calm" then
+		NPCAppearanceFactory.ApplyEmotionalExpression(model, sp.Expression)
+	end
+
+	-- Briefcase prop in LeftHand for Businessman role
 	if role == "Businessman" then
-		local caseColor = pick(rng, { Color3.fromRGB(62, 42, 30), Color3.fromRGB(38, 40, 46) })
+		local caseColor = pick(rng, { Color3.fromRGB(62, 42, 30), Color3.fromRGB(36, 38, 46) })
 		local briefcase = makeRigPart(model, "BriefcaseBody", Vector3.new(0.28 * s, 0.92 * s, 1.18 * s), caseColor, BOOT_LEATHER_MAT)
 		briefcase.Reflectance = 0.05
 		briefcase:SetAttribute("AvatarCustomAccessory", true)
@@ -23837,18 +25694,21 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 		weldToRoot(briefcase, handle, CFrame.new(0, 0.50 * s, 0))
 	end
 
-	-- Stroller prop for some adults / shoppers
+	-- Stroller prop for some adults / shoppers / civilians
 	local hasStroller = (not indoorCozy)
 		and (sp.WithStroller == true or (sp.WithStroller == nil and rng:NextNumber() < roleSpec.StrollerChance))
 	if hasStroller then
 		attachStroller(model, root, s, rng)
 	end
 
-	-- Rig parts are massless & non-colliding; the root is anchored (or physics-driven if requested)
+	-- Guarantee every non-root BasePart is unanchored, massless, non-colliding, non-querying, non-touching & shadowless for 60 FPS!
 	for _, d in ipairs(model:GetDescendants()) do
 		if d:IsA("BasePart") and d ~= root then
 			d.Anchored = false
 			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+			d.CastShadow = false
 			d.Massless = true
 		end
 	end
@@ -23860,10 +25720,20 @@ function NPCAppearanceFactory.Build(spec: BuildSpec?): NPCRig
 	return {
 		Model = model,
 		Root = root,
+		Torso = root,
+		LowerTorso = lowerTorso,
 		Head = head,
+		LeftArm = leftArm,
+		RightArm = rightArm,
+		LeftLeg = leftLeg,
+		RightLeg = rightLeg,
+		LeftHand = leftHand,
+		RightHand = rightHand,
 		Role = role,
+		BaseRole = baseRole,
 		Scale = s,
-		GroundOffset = (2.35 + 1.05 + 0.17) * s, -- leg weld drop + foot weld drop + half foot height (sole)
+		GroundOffset = (2.35 + 1.05 + 0.17) * s, -- exact 3.57 * s to bottom of ShoeSole
+		HeadWeld = headWeld,
 		LeftArmWeld = leftArmWeld,
 		RightArmWeld = rightArmWeld,
 		LeftLegWeld = leftLegWeld,
@@ -23898,15 +25768,19 @@ function NPCAppearanceFactory.SetWalkPose(rig: NPCRig, phase: number, amplitudeD
 
 	local swing = math.sin(phase) * math.rad(amplitudeDeg or 28)
 	if rig.HasStroller then
-		-- Hands stay planted on the stroller handle while rotating cleanly from the shoulder socket
 		rig.LeftArmWeld.C0 = pivotLimbC0(leftShoulder, armLen, math.rad(35), 0, 0)
 		rig.RightArmWeld.C0 = pivotLimbC0(rightShoulder, armLen, math.rad(35), 0, 0)
 	else
-		rig.LeftArmWeld.C0 = pivotLimbC0(leftShoulder, armLen, swing, 0, math.rad(-3))
-		rig.RightArmWeld.C0 = pivotLimbC0(rightShoulder, armLen, -swing, 0, math.rad(3))
+		rig.LeftArmWeld.C0 = pivotLimbC0(leftShoulder, armLen, swing, swing * 0.08, math.rad(-4))
+		rig.RightArmWeld.C0 = pivotLimbC0(rightShoulder, armLen, -swing, swing * 0.08, math.rad(4))
 	end
 	rig.LeftLegWeld.C0 = pivotLimbC0(leftHip, legLen, -swing, 0, 0)
 	rig.RightLegWeld.C0 = pivotLimbC0(rightHip, legLen, swing, 0, 0)
+
+	local hw = rig.HeadWeld
+	if hw then
+		hw.C0 = CFrame.new(0, 1.30 * s, 0) * CFrame.Angles(math.sin(phase * 2.0) * math.rad(1.6), math.sin(phase) * math.rad(2.2), 0)
+	end
 end
 
 function NPCAppearanceFactory.SetWavePose(rig: NPCRig, phase: number)
@@ -23923,6 +25797,11 @@ function NPCAppearanceFactory.SetWavePose(rig: NPCRig, phase: number)
 	rig.RightArmWeld.C0 = pivotLimbC0(rightShoulder, armLen, math.rad(148) - wave * 0.35, 0, math.rad(18) - wave * 0.65)
 	rig.LeftLegWeld.C0 = pivotLimbC0(leftHip, legLen, 0, 0, 0)
 	rig.RightLegWeld.C0 = pivotLimbC0(rightHip, legLen, 0, 0, 0)
+
+	local hw = rig.HeadWeld
+	if hw then
+		hw.C0 = CFrame.new(0, 1.30 * s, 0) * CFrame.Angles(math.rad(-4), 0, math.sin(phase * 1.4) * math.rad(4.0))
+	end
 end
 
 -- Adjusts 3D eyebrow tilt & height (LeftEyebrow / RightEyebrow) and 3D mouth shape (FaceMouth)
@@ -23982,44 +25861,64 @@ function NPCAppearanceFactory.ApplyEmotionalExpression(model: Model, mood: strin
 		or headScale
 		or 1.0
 
-	local browY = 0.22 * s
-	local leftRollDeg = -3.0
-	local rightRollDeg = 3.0
-	local browW = 0.20 * s
-	local browH = 0.052 * s
+	local restBrowYL = if leftBrow and type(leftBrow:GetAttribute("RestBrowY")) == "number"
+		then (leftBrow:GetAttribute("RestBrowY") :: number)
+		else (0.24 * s)
+	local restBrowYR = if rightBrow and type(rightBrow:GetAttribute("RestBrowY")) == "number"
+		then (rightBrow:GetAttribute("RestBrowY") :: number)
+		else (0.24 * s)
+	local restRollL = if leftBrow and type(leftBrow:GetAttribute("RestBrowRollDeg")) == "number"
+		then (leftBrow:GetAttribute("RestBrowRollDeg") :: number)
+		else -3.0
+	local restRollR = if rightBrow and type(rightBrow:GetAttribute("RestBrowRollDeg")) == "number"
+		then (rightBrow:GetAttribute("RestBrowRollDeg") :: number)
+		else 3.0
+	local restBrowH = if leftBrow and type(leftBrow:GetAttribute("RestBrowH")) == "number"
+		then (leftBrow:GetAttribute("RestBrowH") :: number)
+		else (0.056 * s)
+
+	local browYL = restBrowYL
+	local browYR = restBrowYR
+	local leftRollDeg = restRollL
+	local rightRollDeg = restRollR
+	local browW = 0.21 * s
+	local browH = restBrowH
 
 	if normalized == "Shock" then
-		browY = 0.30 * s
+		browYL = 0.30 * s
+		browYR = 0.30 * s
 		leftRollDeg = 13.0
 		rightRollDeg = -13.0
 		browW = 0.21 * s
 		browH = 0.058 * s
 	elseif normalized == "Panic" then
-		browY = 0.28 * s
+		browYL = 0.28 * s
+		browYR = 0.28 * s
 		leftRollDeg = 22.0
 		rightRollDeg = -22.0
 		browW = 0.22 * s
 		browH = 0.060 * s
 	elseif normalized == "Relief" then
-		browY = 0.25 * s
+		browYL = 0.26 * s
+		browYR = 0.26 * s
 		leftRollDeg = 8.0
 		rightRollDeg = -8.0
 		browW = 0.20 * s
-		browH = 0.050 * s
+		browH = 0.052 * s
 	end
 
 	if leftBrow then
-		leftBrow.Size = Vector3.new(browW, browH, 0.074 * s)
+		leftBrow.Size = Vector3.new(browW, browH, 0.078 * s)
 		local w = leftBrow:FindFirstChildOfClass("Weld")
 		if w then
-			w.C0 = CFrame.new(-0.195 * s, browY, -0.580 * s) * CFrame.Angles(0, math.rad(11), math.rad(leftRollDeg))
+			w.C0 = CFrame.new(-0.205 * s, browYL, -0.585 * s) * CFrame.Angles(0, math.rad(11), math.rad(leftRollDeg))
 		end
 	end
 	if rightBrow then
-		rightBrow.Size = Vector3.new(browW, browH, 0.074 * s)
+		rightBrow.Size = Vector3.new(browW, browH, 0.078 * s)
 		local w = rightBrow:FindFirstChildOfClass("Weld")
 		if w then
-			w.C0 = CFrame.new(0.195 * s, browY, -0.580 * s) * CFrame.Angles(0, math.rad(-11), math.rad(rightRollDeg))
+			w.C0 = CFrame.new(0.205 * s, browYR, -0.585 * s) * CFrame.Angles(0, math.rad(-11), math.rad(rightRollDeg))
 		end
 	end
 
@@ -24032,31 +25931,34 @@ function NPCAppearanceFactory.ApplyEmotionalExpression(model: Model, mood: strin
 			mouth:SetAttribute("BaseMouthColor", mouth.Color)
 			baseMouthCol = mouth.Color
 		end
+		local restMouthY = if type(mouth:GetAttribute("RestMouthY")) == "number"
+			then (mouth:GetAttribute("RestMouthY") :: number)
+			else (-0.18 * s)
 
 		local mw = mouth:FindFirstChildOfClass("Weld")
 		if normalized == "Shock" then
 			mouth.Size = Vector3.new(0.15 * s, 0.145 * s, 0.076 * s)
 			mouth.Color = Color3.fromRGB(36, 20, 24)
 			if mw then
-				mw.C0 = CFrame.new(0, -0.215 * s, -0.586 * s)
+				mw.C0 = CFrame.new(0, restMouthY - 0.012 * s, -0.598 * s)
 			end
 		elseif normalized == "Panic" then
 			mouth.Size = Vector3.new(0.22 * s, 0.135 * s, 0.078 * s)
 			mouth.Color = Color3.fromRGB(32, 18, 22)
 			if mw then
-				mw.C0 = CFrame.new(0, -0.218 * s, -0.588 * s)
+				mw.C0 = CFrame.new(0, restMouthY - 0.015 * s, -0.600 * s)
 			end
 		elseif normalized == "Relief" then
 			mouth.Size = Vector3.new(0.24 * s, 0.064 * s, 0.074 * s)
 			mouth.Color = baseMouthCol:Lerp(Color3.fromRGB(204, 84, 80), 0.45)
 			if mw then
-				mw.C0 = CFrame.new(0, -0.192 * s, -0.585 * s)
+				mw.C0 = CFrame.new(0, restMouthY + 0.010 * s, -0.598 * s)
 			end
 		else
-			mouth.Size = Vector3.new(0.18 * s, 0.045 * s, 0.068 * s)
+			mouth.Size = Vector3.new(0.18 * s, 0.048 * s, 0.074 * s)
 			mouth.Color = baseMouthCol
 			if mw then
-				mw.C0 = CFrame.new(0, -0.205 * s, -0.582 * s)
+				mw.C0 = CFrame.new(0, restMouthY, -0.598 * s)
 			end
 		end
 
@@ -24071,66 +25973,94 @@ function NPCAppearanceFactory.ApplyEmotionalExpression(model: Model, mood: strin
 end
 
 -- Builds a true 15-limb R15 family story rig (Humanoid + Animator + HumanoidRootPart + 15 R15 limbs
--- connected by all 15 canonical R15 Motor6D joints) wearing bright SmoothPlastic cozy home clothing,
--- sculpted 3D hair, and expressive 3D eyes/eyebrows/smile on the -Z front face.
+-- connected by all 15 canonical R15 Motor6D joints) wearing layered indoor sweaters/cardigans/hoodies,
+-- sculpted palms + thumbs, contoured two-tone shoes, sculpted 3D hair, and multi-layered 3D faces.
 function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpec?): FamilyMemberRig
 	local sp: FamilyMemberSpec = spec or {}
-	local preset = sp.Preset or "Dad"
-	if sp.Name == "FamilyMom" and sp.Preset == nil then
-		preset = "Mom"
-	elseif sp.Name == "FamilyKidLeo" and sp.Preset == nil then
-		preset = "KidLeo"
+	local rawPreset = sp.Preset
+	if rawPreset == nil then
+		if sp.Name == "FamilyMom" then
+			rawPreset = "Mom"
+		elseif sp.Name == "FamilyKidLeo" or sp.Name == "FamilyKid" then
+			rawPreset = "KidLeo"
+		elseif sp.Name == "FamilyGirl" then
+			rawPreset = "Girl"
+		else
+			rawPreset = "Dad"
+		end
 	end
+	local preset = if rawPreset == "FamilyMom"
+		then "Mom"
+		elseif rawPreset == "FamilyKid" or rawPreset == "Kid" then "KidLeo"
+		elseif rawPreset == "FamilyGirl" then "Girl"
+		elseif rawPreset == "FamilyDad" then "Dad"
+		else (rawPreset :: string)
 
-	local defaultScale = if preset == "KidLeo" then 0.78 elseif preset == "Mom" then 0.96 else 1.02
+	local defaultScale = if preset == "KidLeo"
+		then 0.78
+		elseif preset == "Girl" then 0.80
+		elseif preset == "Mom" then 0.96
+		else 1.02
 	local s = math.clamp(sp.Scale or defaultScale, 0.60, 1.30)
 
 	local defaultName = if preset == "Mom"
 		then "FamilyMom"
 		elseif preset == "KidLeo" then "FamilyKidLeo"
+		elseif preset == "Girl" then "FamilyGirl"
 		else "FamilyDad"
 
 	local skinColor = sp.SkinColor
 		or (if preset == "Mom"
 			then Color3.fromRGB(244, 202, 170)
-			elseif preset == "KidLeo" then Color3.fromRGB(246, 206, 174)
+			elseif preset == "KidLeo" or preset == "Girl" then Color3.fromRGB(246, 206, 174)
 			else Color3.fromRGB(238, 194, 158))
 
 	local sweaterColor = sp.SweaterColor
 		or (if preset == "Mom"
 			then Color3.fromRGB(46, 184, 142) -- Warm coral-emerald cardigan
 			elseif preset == "KidLeo" then Color3.fromRGB(236, 72, 64) -- Bright hero red-gold hoodie
+			elseif preset == "Girl" then Color3.fromRGB(168, 86, 206) -- Cozy berry-violet hoodie
 			else Color3.fromRGB(58, 132, 224)) -- Warm cobalt-blue sweater
 
 	local accentColor = sp.AccentColor
 		or (if preset == "Mom"
-			then Color3.fromRGB(248, 226, 214) -- Soft cream-coral blouse
-			elseif preset == "KidLeo" then Color3.fromRGB(252, 198, 48) -- Hero golden trim
-			else Color3.fromRGB(238, 242, 248)) -- Soft cream crew-neck collar
+			then Color3.fromRGB(248, 226, 214)
+			elseif preset == "KidLeo" then Color3.fromRGB(252, 198, 48)
+			elseif preset == "Girl" then Color3.fromRGB(252, 226, 128)
+			else Color3.fromRGB(238, 242, 248))
 
 	local pantsColor = sp.PantsColor
 		or (if preset == "Mom"
-			then Color3.fromRGB(232, 222, 206) -- Cream slacks
-			elseif preset == "KidLeo" then Color3.fromRGB(54, 98, 172) -- Classic blue denim jeans
-			else Color3.fromRGB(168, 146, 114)) -- Warm khaki pants
+			then Color3.fromRGB(232, 222, 206)
+			elseif preset == "KidLeo" or preset == "Girl" then Color3.fromRGB(54, 98, 172)
+			else Color3.fromRGB(168, 146, 114))
 
 	local shoeColor = sp.ShoeColor
 		or (if preset == "Mom"
 			then Color3.fromRGB(148, 106, 78)
 			elseif preset == "KidLeo" then Color3.fromRGB(218, 58, 52)
+			elseif preset == "Girl" then Color3.fromRGB(174, 72, 196)
 			else Color3.fromRGB(92, 64, 44))
 
 	local hairColor = sp.HairColor
 		or (if preset == "Mom"
-			then Color3.fromRGB(128, 58, 36) -- Chestnut auburn
-			elseif preset == "KidLeo" then Color3.fromRGB(68, 44, 28) -- Tousled dark-brown
-			else Color3.fromRGB(56, 38, 26)) -- Sculpted dark-brown
+			then Color3.fromRGB(128, 58, 36)
+			elseif preset == "KidLeo" then Color3.fromRGB(68, 44, 28)
+			elseif preset == "Girl" then Color3.fromRGB(116, 56, 36)
+			else Color3.fromRGB(56, 38, 26))
 
 	local hairStyle = sp.HairStyle
 		or (if preset == "Mom"
 			then "MomWavy"
 			elseif preset == "KidLeo" then "KidTousled"
+			elseif preset == "Girl" then "HighPonytail"
 			else "DadParted")
+
+	local irisColor = if preset == "Mom"
+		then Color3.fromRGB(42, 124, 86)
+		elseif preset == "KidLeo" then Color3.fromRGB(46, 108, 184)
+		elseif preset == "Girl" then Color3.fromRGB(118, 94, 48)
+		else Color3.fromRGB(60, 40, 28)
 
 	local model = Instance.new("Model")
 	model.Name = sp.Name or defaultName
@@ -24138,15 +26068,9 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 	model:SetAttribute("NPCScale", s)
 	model:SetAttribute("IndoorCozyStyle", true)
 
-	local function makeR15Limb(name: string, size: Vector3, color: Color3): Part
-		local p = makeRigPart(model, name, size, color, Enum.Material.SmoothPlastic)
+	local function makeR15Limb(name: string, size: Vector3, color: Color3, shape: Enum.PartType?): Part
+		local p = makeRigPart(model, name, size, color, Enum.Material.SmoothPlastic, shape)
 		p.Reflectance = 0
-		p.CastShadow = false
-		p.CanCollide = false
-		p.CanQuery = false
-		p.CanTouch = false
-		p.Massless = true
-		p.Anchored = false
 		return p
 	end
 
@@ -24170,8 +26094,8 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 	model.PrimaryPart = hrp
 
 	-- 15 Canonical R15 Body Limbs
-	local lowerTorso = makeR15Limb("LowerTorso", Vector3.new(1.78 * s, 0.46 * s, 0.92 * s), pantsColor)
-	local upperTorso = makeR15Limb("UpperTorso", Vector3.new(1.88 * s, 1.48 * s, 0.96 * s), sweaterColor)
+	local lowerTorso = makeR15Limb("LowerTorso", Vector3.new(1.74 * s, 0.46 * s, 0.90 * s), pantsColor)
+	local upperTorso = makeR15Limb("UpperTorso", Vector3.new(1.86 * s, 1.48 * s, 0.96 * s), sweaterColor)
 
 	local head = makeR15Limb("Head", Vector3.new(1.20 * s, 1.20 * s, 1.20 * s), skinColor)
 	local headMesh = Instance.new("SpecialMesh")
@@ -24181,11 +26105,11 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 
 	local leftUpperArm = makeR15Limb("LeftUpperArm", Vector3.new(0.58 * s, 0.96 * s, 0.58 * s), sweaterColor)
 	local leftLowerArm = makeR15Limb("LeftLowerArm", Vector3.new(0.54 * s, 0.88 * s, 0.54 * s), sweaterColor)
-	local leftHand = makeR15Limb("LeftHand", Vector3.new(0.50 * s, 0.38 * s, 0.52 * s), skinColor)
+	local leftHand = makeR15Limb("LeftHand", Vector3.new(0.46 * s, 0.38 * s, 0.50 * s), skinColor, Enum.PartType.Ball)
 
 	local rightUpperArm = makeR15Limb("RightUpperArm", Vector3.new(0.58 * s, 0.96 * s, 0.58 * s), sweaterColor)
 	local rightLowerArm = makeR15Limb("RightLowerArm", Vector3.new(0.54 * s, 0.88 * s, 0.54 * s), sweaterColor)
-	local rightHand = makeR15Limb("RightHand", Vector3.new(0.50 * s, 0.38 * s, 0.52 * s), skinColor)
+	local rightHand = makeR15Limb("RightHand", Vector3.new(0.46 * s, 0.38 * s, 0.50 * s), skinColor, Enum.PartType.Ball)
 
 	local leftUpperLeg = makeR15Limb("LeftUpperLeg", Vector3.new(0.72 * s, 1.02 * s, 0.72 * s), pantsColor)
 	local leftLowerLeg = makeR15Limb("LeftLowerLeg", Vector3.new(0.68 * s, 0.98 * s, 0.68 * s), pantsColor)
@@ -24230,7 +26154,7 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 	animator.Name = "Animator"
 	animator.Parent = humanoid
 
-	-- Cozy Indoor SmoothPlastic Sweater / Cardigan / Hoodie Details, Sculpted 3D Hair & Expressive Face
+	-- Contoured Cozy Indoor Clothing, Wrists, Thumbs, Two-Tone Footwear, 3D Hair & Expressive 3D Face
 	local cosmetics = Instance.new("Folder")
 	cosmetics.Name = "WODFamilyCosmetics"
 	cosmetics.Parent = model
@@ -24261,52 +26185,108 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 		cosmetics,
 		upperTorso,
 		"SweaterHemBand",
-		Vector3.new(1.94 * s, 0.18 * s, 1.02 * s),
+		Vector3.new(1.92 * s, 0.18 * s, 1.00 * s),
 		ribTrimCol,
 		CFrame.new(0, -0.68 * s, 0)
 	)
+	makeCosmeticPart(
+		cosmetics,
+		lowerTorso,
+		"FamilyBeltBand",
+		Vector3.new(1.78 * s, 0.14 * s, 0.94 * s),
+		Color3.fromRGB(62, 44, 34),
+		CFrame.new(0, 0.14 * s, 0)
+	)
+	makeCosmeticPart(
+		cosmetics,
+		lowerTorso,
+		"FamilyBeltBuckle",
+		Vector3.new(0.22 * s, 0.16 * s, 0.06 * s),
+		Color3.fromRGB(214, 182, 92),
+		CFrame.new(0, 0.14 * s, -0.46 * s),
+		nil,
+		Enum.Material.Metal
+	)
 
+	-- Rolled/ribbed wrist cuffs + exposed skin wrists + sculpted 3D thumbs
+	local isKidPreset = (preset == "KidLeo" or preset == "Girl")
 	for _, armEntry in ipairs({
-		{ Arm = leftLowerArm, Tag = "L" },
-		{ Arm = rightLowerArm, Tag = "R" },
+		{ Arm = leftLowerArm, Hand = leftHand, Tag = "L", ThumbX = 0.18 },
+		{ Arm = rightLowerArm, Hand = rightHand, Tag = "R", ThumbX = -0.18 },
 	}) do
-		local cuffCol = if preset == "KidLeo" then accentColor else ribTrimCol
+		local cuffCol = if isKidPreset then accentColor else ribTrimCol
 		makeCosmeticPart(
 			cosmetics,
 			armEntry.Arm,
 			"SweaterWristCuff_" .. armEntry.Tag,
 			Vector3.new(0.58 * s, 0.16 * s, 0.58 * s),
 			cuffCol,
-			CFrame.new(0, -0.36 * s, 0)
+			CFrame.new(0, -0.32 * s, 0)
+		)
+		makeCosmeticPart(
+			cosmetics,
+			armEntry.Arm,
+			"WristSkin_" .. armEntry.Tag,
+			Vector3.new(0.42 * s, 0.12 * s, 0.42 * s),
+			skinColor,
+			CFrame.new(0, -0.42 * s, 0)
+		)
+		local signT = if armEntry.ThumbX > 0 then -1 else 1
+		makeCosmeticPart(
+			cosmetics,
+			armEntry.Hand,
+			"HandThumb_" .. armEntry.Tag,
+			Vector3.new(0.15 * s, 0.22 * s, 0.17 * s),
+			skinColor,
+			CFrame.new(armEntry.ThumbX * s, 0.04 * s, -0.16 * s) * CFrame.Angles(math.rad(28), 0, math.rad(signT * 18)),
+			Enum.PartType.Ball
 		)
 	end
 
+	-- Trouser cuffs + two-tone contoured shoes (toe cap + heel counter + contrast rubber sole)
 	for _, footEntry in ipairs({
-		{ Foot = leftFoot, Tag = "L" },
-		{ Foot = rightFoot, Tag = "R" },
+		{ Leg = leftLowerLeg, Foot = leftFoot, Tag = "L" },
+		{ Leg = rightLowerLeg, Foot = rightFoot, Tag = "R" },
 	}) do
-		local soleCol = if preset == "KidLeo" then Color3.fromRGB(244, 246, 250) else Color3.fromRGB(36, 32, 30)
+		local soleCol = if isKidPreset then Color3.fromRGB(244, 246, 250) else Color3.fromRGB(36, 32, 30)
+		local toeCol = if isKidPreset then Color3.fromRGB(246, 248, 252) else shoeColor:Lerp(Color3.fromRGB(24, 18, 16), 0.18)
+		local heelCol = shoeColor:Lerp(Color3.fromRGB(18, 16, 18), 0.28)
+		makeCosmeticPart(
+			cosmetics,
+			footEntry.Leg,
+			"TrouserCuff_" .. footEntry.Tag,
+			Vector3.new(0.72 * s, 0.14 * s, 0.72 * s),
+			pantsColor:Lerp(Color3.fromRGB(18, 20, 26), 0.18),
+			CFrame.new(0, -0.40 * s, 0)
+		)
 		makeCosmeticPart(
 			cosmetics,
 			footEntry.Foot,
 			"ShoeToeCap_" .. footEntry.Tag,
 			Vector3.new(0.70 * s, 0.24 * s, 0.42 * s),
-			shoeColor,
+			toeCol,
 			CFrame.new(0, -0.02 * s, -0.38 * s),
 			Enum.PartType.Ball
 		)
 		makeCosmeticPart(
 			cosmetics,
 			footEntry.Foot,
+			"ShoeHeel_" .. footEntry.Tag,
+			Vector3.new(0.71 * s, 0.22 * s, 0.26 * s),
+			heelCol,
+			CFrame.new(0, -0.01 * s, 0.36 * s)
+		)
+		makeCosmeticPart(
+			cosmetics,
+			footEntry.Foot,
 			"ShoeSole_" .. footEntry.Tag,
-			Vector3.new(0.74 * s, 0.08 * s, 1.04 * s),
+			Vector3.new(0.75 * s, 0.08 * s, 1.04 * s),
 			soleCol,
 			CFrame.new(0, -0.13 * s, -0.04 * s)
 		)
 	end
 
 	if preset == "Mom" then
-		-- Open emerald cardigan lapels over warm cream-coral blouse insert
 		makeCosmeticPart(
 			cosmetics,
 			upperTorso,
@@ -24328,13 +26308,12 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 				cosmetics,
 				upperTorso,
 				if sx < 0 then "CardiganLapelL" else "CardiganLapelR",
-				Vector3.new(0.16 * s, 1.36 * s, 0.11 * s),
+				Vector3.new(0.18 * s, 1.36 * s, 0.11 * s),
 				ribTrimCol,
 				CFrame.new(sx * 0.36 * s, 0.02 * s, -0.47 * s)
 			)
 		end
-	elseif preset == "KidLeo" then
-		-- Hero red-gold hoodie: golden chest stripe, star diamond emblem, kangaroo pocket & folded back hood
+	elseif isKidPreset then
 		makeCosmeticPart(
 			cosmetics,
 			upperTorso,
@@ -24369,12 +26348,11 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 			Enum.PartType.Ball
 		)
 	else
-		-- Dad warm cobalt-blue crew-neck sweater with soft cream collar & subtle chest knit detail
 		makeCosmeticPart(
 			cosmetics,
 			upperTorso,
 			"SweaterCrewCollar",
-			Vector3.new(0.84 * s, 0.16 * s, 0.84 * s),
+			Vector3.new(0.86 * s, 0.18 * s, 0.86 * s),
 			accentColor,
 			CFrame.new(0, 0.70 * s, -0.02 * s),
 			Enum.PartType.Ball
@@ -24382,15 +26360,29 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 		makeCosmeticPart(
 			cosmetics,
 			upperTorso,
+			"SweaterZipPlacket",
+			Vector3.new(0.14 * s, 0.46 * s, 0.08 * s),
+			ribTrimCol,
+			CFrame.new(0, 0.46 * s, -0.47 * s)
+		)
+		makeCosmeticPart(
+			cosmetics,
+			upperTorso,
 			"SweaterChestPanel",
-			Vector3.new(1.56 * s, 0.14 * s, 0.06 * s),
+			Vector3.new(1.58 * s, 0.14 * s, 0.06 * s),
 			sweaterColor:Lerp(Color3.fromRGB(255, 255, 255), 0.18),
-			CFrame.new(0, 0.24 * s, -0.47 * s)
+			CFrame.new(0, 0.22 * s, -0.47 * s)
 		)
 	end
 
-	attachSculpted3DHair(cosmetics, head, s, hairColor, hairStyle)
-	attachExpressive3DFace(cosmetics, head, s, skinColor, hairColor, preset)
+	attachSculpted3DHair(cosmetics, head, s, hairColor, hairStyle, accentColor)
+	attachExpressive3DFace(cosmetics, head, s, skinColor, hairColor, {
+		Preset = preset,
+		IrisColor = irisColor,
+		FacialHair = "None",
+		HasCommsMic = false,
+		RosyCheeks = (preset == "Mom" or isKidPreset),
+	})
 
 	if sp.Parent then
 		model.Parent = sp.Parent
@@ -24413,7 +26405,7 @@ function NPCAppearanceFactory.BuildAnimatedR15FamilyMember(spec: FamilyMemberSpe
 		RootPart = hrp,
 		Head = head,
 		Scale = s,
-		HipHeight = 2.94 * s,
+		HipHeight = 1.94 * s,
 		SeatedHipHeight = 2.34 * s,
 	}
 end
@@ -28371,6 +30363,957 @@ function W18.spawnEmergencyMedRegenPod(parentModel: Model, podCF: CFrame)
 	medLight.Range = 13
 	medLight.Shadows = false
 	medLight.Parent = halo
+end
+
+W18.SAFE_HOUSE_SPECS = {
+	{
+		Id = "HQMainShelter",
+		HouseX = 34.8,
+		HouseZ = 22.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(212, 202, 186),
+		RoofColor = Color3.fromRGB(54, 60, 70),
+		SignText = "SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "MidtownShelter",
+		HouseX = 34.8,
+		HouseZ = -191.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(186, 198, 208),
+		RoofColor = Color3.fromRGB(58, 54, 64),
+		SignText = "MIDTOWN SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "ParkShelter",
+		HouseX = -517.5,
+		HouseZ = 173.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(198, 204, 184),
+		RoofColor = Color3.fromRGB(64, 52, 46),
+		SignText = "PARK SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "HarborShelter",
+		HouseX = 563.5,
+		HouseZ = -360.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(182, 194, 204),
+		RoofColor = Color3.fromRGB(50, 58, 68),
+		SignText = "HARBOR SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "FinancialShelter",
+		HouseX = -383.5,
+		HouseZ = -540.0,
+		YawDeg = -90,
+		ClapboardColor = Color3.fromRGB(214, 198, 178),
+		RoofColor = Color3.fromRGB(56, 52, 58),
+		SignText = "VAULT SAFE HOUSE - REST & GEAR UP",
+	},
+}
+
+function W18.attachWoodenShingleSign(signPart: BasePart, headerText: string, subText: string?, bothFaces: boolean?)
+	local faces = if bothFaces then { Enum.NormalId.Front, Enum.NormalId.Back } else { Enum.NormalId.Front }
+	local warmGold = Color3.fromRGB(252, 208, 116)
+	local warmIvory = Color3.fromRGB(252, 246, 232)
+	local darkOak = Color3.fromRGB(48, 32, 20)
+	local brassRim = Color3.fromRGB(198, 152, 74)
+	for _, face in ipairs(faces) do
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = if face == Enum.NormalId.Back then "ShingleSignBack" else "ShingleSignFront"
+		sg.Face = face
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 42
+		sg.MaxDistance = 420
+		sg.LightInfluence = 0.08
+		sg.Brightness = 1.2
+		sg.Parent = signPart
+
+		local bg = Instance.new("Frame")
+		bg.Name = "TimberPlaque"
+		bg.Size = UDim2.fromScale(0.96, 0.88)
+		bg.Position = UDim2.fromScale(0.02, 0.06)
+		bg.BackgroundColor3 = darkOak
+		bg.BorderSizePixel = 0
+		bg.Parent = sg
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 6)
+		corner.Parent = bg
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = brassRim
+		stroke.Thickness = 3
+		stroke.Parent = bg
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "TitleLabel"
+		lbl.Size = if subText then UDim2.fromScale(0.94, 0.56) else UDim2.fromScale(0.94, 0.82)
+		lbl.Position = if subText then UDim2.fromScale(0.03, 0.06) else UDim2.fromScale(0.03, 0.09)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = headerText
+		lbl.TextColor3 = warmIvory
+		lbl.TextScaled = true
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextStrokeColor3 = Color3.fromRGB(22, 14, 8)
+		lbl.TextStrokeTransparency = 0.12
+		lbl.Parent = bg
+
+		if subText then
+			local sub = Instance.new("TextLabel")
+			sub.Name = "SubLabel"
+			sub.Size = UDim2.fromScale(0.92, 0.30)
+			sub.Position = UDim2.fromScale(0.04, 0.64)
+			sub.BackgroundTransparency = 1
+			sub.Text = subText
+			sub.TextColor3 = warmGold
+			sub.TextScaled = true
+			sub.Font = Enum.Font.GothamBold
+			sub.TextStrokeColor3 = Color3.fromRGB(22, 14, 8)
+			sub.TextStrokeTransparency = 0.18
+			sub.Parent = bg
+		end
+	end
+end
+
+function W18.attachSafeHouseBroadcastScreen(screenPart: BasePart)
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "SafeHouseEmergencyBroadcastGui"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 48
+	sg.MaxDistance = 120
+	sg.LightInfluence = 0
+	sg.Brightness = 1.25
+	sg.Parent = screenPart
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(16, 26, 38)
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+
+	local banner = Instance.new("Frame")
+	banner.Size = UDim2.fromScale(1, 0.28)
+	banner.BackgroundColor3 = Color3.fromRGB(186, 54, 42)
+	banner.BorderSizePixel = 0
+	banner.Parent = bg
+
+	local bLbl = Instance.new("TextLabel")
+	bLbl.Size = UDim2.fromScale(0.94, 0.86)
+	bLbl.Position = UDim2.fromScale(0.03, 0.07)
+	bLbl.BackgroundTransparency = 1
+	bLbl.Font = Enum.Font.GothamBlack
+	bLbl.Text = "LEO'S CITY CIVIL DEFENSE"
+	bLbl.TextColor3 = Color3.fromRGB(255, 248, 232)
+	bLbl.TextScaled = true
+	bLbl.Parent = banner
+
+	local mainLbl = Instance.new("TextLabel")
+	mainLbl.Size = UDim2.fromScale(0.92, 0.62)
+	mainLbl.Position = UDim2.fromScale(0.04, 0.33)
+	mainLbl.BackgroundTransparency = 1
+	mainLbl.Font = Enum.Font.GothamBlack
+	mainLbl.Text = "SAFE HOUSE SECURE\nALIENS BLOCKED OUTSIDE"
+	mainLbl.TextColor3 = Color3.fromRGB(118, 244, 174)
+	mainLbl.TextScaled = true
+	mainLbl.Parent = bg
+end
+
+function W18.buildAbandonedSafeHouse(spec: any)
+	local baseGroundY = math.max(0.16, getExactGroundTopY(spec.HouseX, spec.HouseZ, SIDEWALK_TOP))
+	local floorY = baseGroundY + 0.42
+	local houseRot = CFrame.new(spec.HouseX, floorY, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0)
+
+	local house = Instance.new("Model")
+	house.Name = "SafeShelterHouse_" .. tostring(spec.Id)
+	house:SetAttribute("ShelterId", tostring(spec.Id))
+	house:SetAttribute("IsSafeShelterHouse", true)
+
+	local heritageBrick = Color3.fromRGB(142, 74, 58)
+	local chimneyBrick = Color3.fromRGB(128, 64, 50)
+	local foundationStone = Color3.fromRGB(108, 106, 102)
+	local limestoneTrim = Color3.fromRGB(204, 198, 186)
+	local clapboardCol = spec.ClapboardColor or Color3.fromRGB(208, 200, 184)
+	local trimWhite = Color3.fromRGB(234, 228, 216)
+	local weatheredCedar = Color3.fromRGB(128, 88, 56)
+	local darkOak = Color3.fromRGB(78, 52, 34)
+	local stormPlankWood = Color3.fromRGB(148, 108, 68)
+	local roofSlate = spec.RoofColor or Color3.fromRGB(54, 60, 70)
+	local warmAmberGlass = Color3.fromRGB(255, 198, 112)
+	local warm2900K = Color3.fromRGB(255, 204, 136)
+	local sandbagTan = Color3.fromRGB(168, 150, 116)
+	local brassCol = Color3.fromRGB(196, 154, 72)
+
+	-- Helpers (STRICT Gate 7 Assertion 6 compliance: ZERO names containing Tree, Fence, Pillar, Post, or Bollard!)
+	local function hSolid(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, castShad: boolean?): Part
+		local p = makePart(house, name, size, houseRot * relCF, col, mat, true)
+		p.CanCollide = true
+		p.CastShadow = (castShad == true)
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	local function hDecor(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(house, name, size, houseRot * relCF, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	-- 1. Flush Grounded Stone Foundation Plinths (bottom strictly at world Y = 0.0 -> 0.000 float!)
+	local mainFound = makePart(
+		house,
+		"HouseStoneFoundation",
+		Vector3.new(26.2, floorY, 22.2),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, floorY * 0.5, 1.0),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	mainFound.CanCollide = true
+	mainFound.CastShadow = false
+	registerGroundSlab(mainFound, false)
+	house.PrimaryPart = mainFound
+
+	local woodFloor = hSolid("HouseHardwoodFloor", Vector3.new(24.6, 0.08, 20.6), CFrame.new(0, 0.04, 1.0), weatheredCedar, Enum.Material.WoodPlanks, false)
+	registerGroundSlab(woodFloor, false)
+
+	local porchFound = makePart(
+		house,
+		"FrontPorchFoundation",
+		Vector3.new(26.0, floorY, 3.8),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, floorY * 0.5, -11.9),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	porchFound.CanCollide = true
+	porchFound.CastShadow = false
+	registerGroundSlab(porchFound, false)
+
+	local porchDeck = hSolid("FrontPorchWoodDeck", Vector3.new(26.2, 0.10, 3.9), CFrame.new(0, 0.05, -11.9), weatheredCedar, Enum.Material.WoodPlanks, false)
+	registerGroundSlab(porchDeck, false)
+
+	-- Walkable 2-Step Front Porch Stairs & Rear Doorway Step (bottom flush at world Y = 0.0!)
+	local step1H = baseGroundY + 0.16
+	local step2H = baseGroundY + 0.30
+	local frontStepLow = makePart(
+		house,
+		"FrontPorchStepLower",
+		Vector3.new(10.8, step1H, 1.15),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step1H * 0.5, -14.55),
+		weatheredCedar,
+		Enum.Material.WoodPlanks,
+		true
+	)
+	frontStepLow.CastShadow = false
+	registerGroundSlab(frontStepLow, false)
+
+	local frontStepHigh = makePart(
+		house,
+		"FrontPorchStepUpper",
+		Vector3.new(10.8, step2H, 0.95),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step2H * 0.5, -13.95),
+		weatheredCedar,
+		Enum.Material.WoodPlanks,
+		true
+	)
+	frontStepHigh.CastShadow = false
+	registerGroundSlab(frontStepHigh, false)
+
+	local rearStep = makePart(
+		house,
+		"RearEntryStepSlab",
+		Vector3.new(9.8, step2H, 1.4),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step2H * 0.5, 12.7),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	rearStep.CastShadow = false
+	registerGroundSlab(rearStep, false)
+
+	-- Welcome Doormat right outside the 10-stud open front doorway
+	hDecor("WelcomeCoirDoormat", Vector3.new(4.2, 0.05, 2.2), CFrame.new(0, 0.11, -11.1), Color3.fromRGB(158, 116, 72), Enum.Material.Fabric)
+	hDecor("WelcomeDoormatBorder", Vector3.new(4.4, 0.04, 2.4), CFrame.new(0, 0.105, -11.1), darkOak, Enum.Material.Fabric)
+
+	-- 2. Exterior Walls: Weathered Heritage Brick Lower Wainscot (0..4.2) + Cream/Slate Clapboard Upper Walls (4.2..10.6)
+	--    Front Wall (local Z = -10.0) has a 10.0-stud wide x 8.6-stud tall open doorway (local X in [-5.0, +5.0])!
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "FL" else "FR"
+		local bayX = sx * 9.0 -- spans [-13.0, -5.0] and [+5.0, +13.0], width 8.0
+		hSolid("HouseWallBrickLower_" .. tag, Vector3.new(8.0, 4.2, 0.85), CFrame.new(bayX, 2.1, -10.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. tag, Vector3.new(8.16, 0.24, 0.98), CFrame.new(bayX, 4.26, -10.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. tag, Vector3.new(8.0, 6.3, 0.82), CFrame.new(bayX, 7.45, -10.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+	hSolid("HouseDoorHeaderClapboard_Front", Vector3.new(10.0, 2.0, 0.82), CFrame.new(0, 9.6, -10.0), clapboardCol, Enum.Material.WoodPlanks, false)
+	hDecor("DoorFrameJamb_FL", Vector3.new(0.42, 8.6, 0.98), CFrame.new(-4.85, 4.3, -10.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameJamb_FR", Vector3.new(0.42, 8.6, 0.98), CFrame.new(4.85, 4.3, -10.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameHeader_Front", Vector3.new(10.4, 0.46, 1.02), CFrame.new(0, 8.72, -10.0), trimWhite, Enum.Material.Wood)
+
+	-- Ajar Weathered Wooden Front Door propped welcomingly open onto the front porch (CanCollide = false)
+	local ajarDoorCF = CFrame.new(-4.65, 4.1, -11.35) * CFrame.Angles(0, math.rad(72), 0)
+	hDecor("AjarWoodenDoorPanel_Front", Vector3.new(3.1, 8.1, 0.22), ajarDoorCF, darkOak, Enum.Material.Wood)
+	hDecor("DoorBrassKnob_Front", Vector3.new(0.22, 0.22, 0.36), ajarDoorCF * CFrame.new(1.22, -0.3, 0), brassCol, Enum.Material.Metal, nil, Enum.PartType.Ball)
+
+	-- Rear Wall (local Z = +12.0) has a 9.0-stud wide x 8.4-stud tall open back doorway (local X in [-4.5, +4.5])!
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "RL" else "RR"
+		local bayX = sx * 8.75 -- spans [-13.0, -4.5] and [+4.5, +13.0], width 8.5
+		hSolid("HouseWallBrickLower_" .. tag, Vector3.new(8.5, 4.2, 0.85), CFrame.new(bayX, 2.1, 12.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. tag, Vector3.new(8.64, 0.24, 0.98), CFrame.new(bayX, 4.26, 12.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. tag, Vector3.new(8.5, 6.3, 0.82), CFrame.new(bayX, 7.45, 12.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+	hSolid("HouseDoorHeaderClapboard_Rear", Vector3.new(9.0, 2.2, 0.82), CFrame.new(0, 9.5, 12.0), clapboardCol, Enum.Material.WoodPlanks, false)
+	hDecor("DoorFrameJamb_RL", Vector3.new(0.38, 8.4, 0.96), CFrame.new(-4.35, 4.2, 12.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameJamb_RR", Vector3.new(0.38, 8.4, 0.96), CFrame.new(4.35, 4.2, 12.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameHeader_Rear", Vector3.new(9.4, 0.44, 1.00), CFrame.new(0, 8.52, 12.0), trimWhite, Enum.Material.Wood)
+
+	-- Left & Right Side Walls (local X = -12.58 and +12.58, spanning Z in [-9.6, +11.6], length 21.2)
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "WestSide" else "EastSide"
+		local wallX = sx * 12.58
+		hSolid("HouseWallBrickLower_" .. sideTag, Vector3.new(0.85, 4.2, 21.2), CFrame.new(wallX, 2.1, 1.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. sideTag, Vector3.new(0.98, 0.24, 21.4), CFrame.new(wallX, 4.26, 1.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. sideTag, Vector3.new(0.82, 6.3, 21.2), CFrame.new(wallX, 7.45, 1.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+
+	-- 4 White Painted Corner Trim Quoins
+	for cIdx, corner in ipairs({
+		{ x = -12.88, z = -10.28 },
+		{ x = 12.88, z = -10.28 },
+		{ x = -12.88, z = 12.28 },
+		{ x = 12.88, z = 12.28 },
+	}) do
+		hDecor("CornerTimberQuoin_" .. tostring(cIdx), Vector3.new(0.54, 10.6, 0.54), CFrame.new(corner.x, 5.3, corner.z), trimWhite, Enum.Material.Wood)
+	end
+
+	-- Multi-Pane Warm Golden-Amber Glowing Cottage Windows + Tilted Wooden Storm Planks + Front Sandbag Barricades!
+	local function addBoardedWarmWindow(winTag: string, winCF: CFrame, wWidth: number, wHeight: number, withLight: boolean)
+		hDecor("CottageWindowSill_" .. winTag, Vector3.new(wWidth + 0.56, 0.24, 0.36), winCF * CFrame.new(0, -wHeight * 0.5 - 0.10, -0.14), trimWhite, Enum.Material.Wood)
+		hDecor("CottageWindowHeader_" .. winTag, Vector3.new(wWidth + 0.48, 0.26, 0.30), winCF * CFrame.new(0, wHeight * 0.5 + 0.12, -0.10), trimWhite, Enum.Material.Wood)
+		local glowPane = hDecor("CottageWindowAmberGlow_" .. winTag, Vector3.new(wWidth, wHeight, 0.10), winCF * CFrame.new(0, 0, -0.04), warmAmberGlass, Enum.Material.Neon, 0.18)
+		hDecor("CottageWindowGlass_" .. winTag, Vector3.new(wWidth + 0.08, wHeight + 0.08, 0.08), winCF * CFrame.new(0, 0, -0.10), Color3.fromRGB(255, 224, 162), Enum.Material.Glass, 0.42)
+		hDecor("CottageWindowMullionH_" .. winTag, Vector3.new(wWidth, 0.14, 0.16), winCF * CFrame.new(0, 0.15, -0.13), trimWhite, Enum.Material.Wood)
+		hDecor("CottageWindowMullionV_" .. winTag, Vector3.new(0.14, wHeight, 0.16), winCF * CFrame.new(0, 0, -0.13), trimWhite, Enum.Material.Wood)
+		-- Partially boarded storm planks tilted across the glass so warm golden home light spills out between boards!
+		hDecor("WindowStormPlankA_" .. winTag, Vector3.new(wWidth + 0.72, 0.44, 0.14), winCF * CFrame.new(0, -0.58, -0.22) * CFrame.Angles(0, 0, math.rad(11)), stormPlankWood, Enum.Material.WoodPlanks)
+		hDecor("WindowStormPlankB_" .. winTag, Vector3.new(wWidth + 0.66, 0.42, 0.14), winCF * CFrame.new(0, 0.68, -0.24) * CFrame.Angles(0, 0, math.rad(-8)), weatheredCedar, Enum.Material.WoodPlanks)
+		if withLight then
+			local wLight = Instance.new("PointLight")
+			wLight.Name = "WarmHomeWindowGlow"
+			wLight.Color = warm2900K
+			wLight.Brightness = 0.85
+			wLight.Range = 14
+			wLight.Shadows = false
+			wLight.Parent = glowPane
+		end
+	end
+
+	addBoardedWarmWindow("FrontL", CFrame.new(-9.0, 5.85, -10.42), 4.2, 3.3, true)
+	addBoardedWarmWindow("FrontR", CFrame.new(9.0, 5.85, -10.42), 4.2, 3.3, true)
+	addBoardedWarmWindow("RearL", CFrame.new(-8.8, 5.85, 12.42) * CFrame.Angles(0, math.rad(180), 0), 3.8, 3.1, false)
+	addBoardedWarmWindow("RearR", CFrame.new(8.8, 5.85, 12.42) * CFrame.Angles(0, math.rad(180), 0), 3.8, 3.1, false)
+	addBoardedWarmWindow("SideR", CFrame.new(13.00, 5.95, 1.0) * CFrame.Angles(0, math.rad(-90), 0), 4.4, 3.2, false)
+	addBoardedWarmWindow("SideL", CFrame.new(-13.00, 5.95, -4.6) * CFrame.Angles(0, math.rad(90), 0), 3.4, 3.0, false)
+
+	-- Neatly Stacked Sandbag Barricades under the Left & Right Front Windows on the Porch
+	local hasSandbagMesh = (getMeshTemplate("Prop_MilitarySandbagBunker") ~= nil)
+	for _, sx in ipairs({ -1, 1 }) do
+		local sbTag = if sx < 0 then "L" else "R"
+		local sbCF = CFrame.new(sx * 9.0, 1.15, -11.15)
+		if hasSandbagMesh then
+			local sbMesh = spawnScaledMesh(
+				house,
+				"Prop_MilitarySandbagBunker",
+				"PorchSandbagBarricade_" .. sbTag,
+				Vector3.new(4.6, 2.2, 1.65),
+				houseRot * sbCF,
+				true,
+				false
+			)
+			if sbMesh then
+				sbMesh.CastShadow = false
+			end
+		else
+			for row = 1, 3 do
+				hDecor(
+					string.format("SandbagSackRow_%s_%d", sbTag, row),
+					Vector3.new(4.5 - (row - 1) * 0.35, 0.64, 1.35 - (row - 1) * 0.10),
+					CFrame.new(sx * 9.0, 0.38 + (row - 1) * 0.60, -11.10),
+					sandbagTan,
+					Enum.Material.Fabric
+				)
+			end
+		end
+	end
+
+	-- 3. Pitched Dark-Slate / Cedar-Shingle Gable Roof + Overhanging Eaves + Front Dormer + Covered Porch + Smoking Brick Chimney!
+	for _, sx in ipairs({ -1, 1 }) do
+		local gTag = if sx < 0 then "L" else "R"
+		local gx = sx * 12.56
+		local wFront = makeWedge(house, "GableEndSlopeF_" .. gTag, Vector3.new(0.80, 5.8, 11.0), houseRot * CFrame.new(gx, 13.5, -4.5), clapboardCol, Enum.Material.WoodPlanks)
+		wFront.CanCollide = false
+		wFront.CastShadow = false
+		local wRear = makeWedge(house, "GableEndSlopeR_" .. gTag, Vector3.new(0.80, 5.8, 11.0), houseRot * CFrame.new(gx, 13.5, 6.5) * CFrame.Angles(0, math.rad(180), 0), clapboardCol, Enum.Material.WoodPlanks)
+		wRear.CanCollide = false
+		wRear.CastShadow = false
+		hDecor("GableAtticWindow_" .. gTag, Vector3.new(0.14, 1.55, 1.45), CFrame.new(gx + sx * 0.42, 12.6, 1.0), warmAmberGlass, Enum.Material.Neon, 0.24)
+	end
+
+	local pitchRad = math.atan2(5.8, 11.0)
+	hDecor("RoofSlopeShingle_Front", Vector3.new(27.8, 0.44, 13.75), CFrame.new(0, 13.42, -5.05) * CFrame.Angles(-pitchRad, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("RoofSlopeShingle_Rear", Vector3.new(27.8, 0.44, 13.75), CFrame.new(0, 13.42, 7.05) * CFrame.Angles(pitchRad, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("RoofRidgeTimberCap", Vector3.new(28.0, 0.46, 0.72), CFrame.new(0, 16.52, 1.0), darkOak, Enum.Material.Wood)
+
+	-- Charming 3D Front Roof Dormer Accent above the front porch
+	hDecor("DormerCheekBody", Vector3.new(4.2, 2.5, 3.6), CFrame.new(0, 13.45, -6.2), clapboardCol, Enum.Material.WoodPlanks)
+	hDecor("DormerRoofCapL", Vector3.new(2.5, 0.28, 4.1), CFrame.new(-1.12, 14.95, -6.2) * CFrame.Angles(0, 0, math.rad(24)), roofSlate, Enum.Material.Slate)
+	hDecor("DormerRoofCapR", Vector3.new(2.5, 0.28, 4.1), CFrame.new(1.12, 14.95, -6.2) * CFrame.Angles(0, 0, math.rad(-24)), roofSlate, Enum.Material.Slate)
+	hDecor("DormerAtticGlass", Vector3.new(2.1, 1.55, 0.14), CFrame.new(0, 13.45, -8.04), warmAmberGlass, Enum.Material.Neon, 0.22)
+	hDecor("DormerAtticTrim", Vector3.new(2.45, 1.85, 0.10), CFrame.new(0, 13.45, -8.01), trimWhite, Enum.Material.Wood)
+
+	-- Covered Front Porch Roof + PorchTimberColumns + PicketRailSegments + Porch Rocking Bench + Lantern Sconces + Shingle Sign!
+	local porchPitch = math.atan2(1.50, 4.2)
+	hDecor("PorchLeanToRoof", Vector3.new(27.0, 0.34, 4.55), CFrame.new(0, 9.28, -12.0) * CFrame.Angles(-porchPitch, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("PorchHeaderTimberBeam", Vector3.new(26.4, 0.48, 0.48), CFrame.new(0, 8.38, -13.45), trimWhite, Enum.Material.Wood)
+
+	for cIdx, cx in ipairs({ -12.2, -5.45, 5.45, 12.2 }) do
+		hDecor("PorchTimberColumn_" .. tostring(cIdx), Vector3.new(0.56, 8.35, 0.56), CFrame.new(cx, 4.22, -13.45), trimWhite, Enum.Material.Wood)
+		hDecor("PorchColumnPlinth_" .. tostring(cIdx), Vector3.new(0.78, 0.65, 0.78), CFrame.new(cx, 0.38, -13.45), limestoneTrim, Enum.Material.Limestone)
+	end
+
+	for _, sx in ipairs({ -1, 1 }) do
+		local rTag = if sx < 0 then "L" else "R"
+		local railX = sx * 8.82
+		hDecor("PicketRailSegmentTop_" .. rTag, Vector3.new(6.2, 0.18, 0.24), CFrame.new(railX, 2.72, -13.45), trimWhite, Enum.Material.Wood)
+		hDecor("PicketRailSegmentBot_" .. rTag, Vector3.new(6.2, 0.16, 0.20), CFrame.new(railX, 0.72, -13.45), trimWhite, Enum.Material.Wood)
+		for sp = -2, 2 do
+			hDecor(string.format("PorchBalusterSpindle_%s_%d", rTag, sp + 3), Vector3.new(0.14, 1.92, 0.14), CFrame.new(railX + sp * 1.15, 1.72, -13.45), trimWhite, Enum.Material.Wood)
+		end
+	end
+
+	-- Porch Rocking Bench on the left covered porch + Warm Brass Lantern Sconces flanking the front door
+	if getMeshTemplate("Prop_ParkBench") ~= nil then
+		local benchMesh = spawnScaledMesh(
+			house,
+			"Prop_ParkBench",
+			"PorchRockingBench",
+			Vector3.new(4.1, 2.4, 1.75),
+			houseRot * CFrame.new(-8.8, 1.25, -12.35),
+			true,
+			false
+		)
+		if benchMesh then
+			benchMesh.CastShadow = false
+		end
+	else
+		hDecor("PorchRockingBench", Vector3.new(4.0, 0.22, 1.45), CFrame.new(-8.8, 1.25, -12.35), darkOak, Enum.Material.WoodPlanks)
+		hDecor("BenchBackSlats", Vector3.new(4.0, 1.25, 0.18), CFrame.new(-8.8, 1.95, -11.72), darkOak, Enum.Material.WoodPlanks)
+		hDecor("BenchRockerRunnerL", Vector3.new(0.18, 0.22, 1.85), CFrame.new(-10.5, 0.22, -12.35), darkOak, Enum.Material.Wood)
+		hDecor("BenchRockerRunnerR", Vector3.new(0.18, 0.22, 1.85), CFrame.new(-7.1, 0.22, -12.35), darkOak, Enum.Material.Wood)
+	end
+
+	for _, sx in ipairs({ -5.55, 5.55 }) do
+		local lTag = if sx < 0 then "L" else "R"
+		hDecor("PorchBrassLanternBracket_" .. lTag, Vector3.new(0.24, 0.56, 0.42), CFrame.new(sx, 6.45, -10.54), brassCol, Enum.Material.Metal)
+		local lanternGlass = hDecor("PorchLanternGlass_" .. lTag, Vector3.new(0.46, 0.72, 0.46), CFrame.new(sx, 6.32, -10.82), warmAmberGlass, Enum.Material.Neon, 0.12)
+		hDecor("PorchLanternCap_" .. lTag, Vector3.new(0.62, 0.16, 0.62), CFrame.new(sx, 6.74, -10.82), darkOak, Enum.Material.Metal)
+		local pLight = Instance.new("PointLight")
+		pLight.Name = "PorchLanternWarmLight"
+		pLight.Color = warm2900K
+		pLight.Brightness = 1.15
+		pLight.Range = 16
+		pLight.Shadows = false
+		pLight.Parent = lanternGlass
+	end
+
+	-- Weathered Wooden Shingle Sign mounted on the Front Porch Brow ("SAFE HOUSE - REST & GEAR UP")
+	local shingleSign = hDecor("SafeHouseShingleSign", Vector3.new(13.6, 1.95, 0.34), CFrame.new(0, 9.55, -14.12), darkOak, Enum.Material.WoodPlanks)
+	W18.attachWoodenShingleSign(shingleSign, tostring(spec.SignText or "SAFE HOUSE - REST & GEAR UP"), "100% HEAL & SHIELD  |  4 GEAR STATIONS INSIDE", false)
+
+	-- Tall Exterior Brick ChimneyStack (aligned behind the Left Hearth Wall at local X = -13.05, local Z = 0.9) gently puffing white hearth smoke!
+	hDecor("ChimneyStackLower", Vector3.new(1.85, 11.2, 3.2), CFrame.new(-13.10, 5.6, 0.9), chimneyBrick, Enum.Material.Brick)
+	hDecor("ChimneyStackUpper", Vector3.new(1.55, 7.2, 2.5), CFrame.new(-13.02, 14.6, 0.9), chimneyBrick, Enum.Material.Brick)
+	hDecor("ChimneyStoneCrown", Vector3.new(1.85, 0.36, 2.8), CFrame.new(-13.02, 18.28, 0.9), limestoneTrim, Enum.Material.Limestone)
+	local fluePot = hDecor("ChimneyClayFlue", Vector3.new(0.85, 0.72, 0.72), CFrame.new(-13.02, 18.78, 0.9) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(164, 88, 62), Enum.Material.Brick, nil, Enum.PartType.Cylinder)
+	local chimneySmoke = Instance.new("ParticleEmitter")
+	chimneySmoke.Name = "HearthChimneySmoke"
+	chimneySmoke.Rate = 5
+	chimneySmoke.Lifetime = NumberRange.new(2.8, 4.4)
+	chimneySmoke.Speed = NumberRange.new(1.1, 2.0)
+	chimneySmoke.SpreadAngle = Vector2.new(14, 14)
+	chimneySmoke.Acceleration = Vector3.new(0.28, 0.52, 0.12)
+	chimneySmoke.Color = ColorSequence.new(Color3.fromRGB(246, 244, 240), Color3.fromRGB(212, 214, 220))
+	chimneySmoke.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.5, 1.45),
+		NumberSequenceKeypoint.new(1, 2.65),
+	})
+	chimneySmoke.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.55, 0.72),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	chimneySmoke.RotSpeed = NumberRange.new(-16, 16)
+	chimneySmoke.Rotation = NumberRange.new(0, 360)
+	chimneySmoke.LightInfluence = 0.45
+	chimneySmoke.Parent = fluePot
+
+	-- 4. Cozy Lived-In Personal Household Items Inside (leaving the 4 interior corners [+-9.1, -6.4 / +8.2] & centralrug open!)
+	-- 4A. Warm Woven Living-Room Area Rug + Warm Ceiling Pendant Lamp
+	hDecor("LivingRoomWovenRugOuter", Vector3.new(8.6, 0.03, 7.2), CFrame.new(-0.4, 0.095, 0.9), Color3.fromRGB(142, 52, 46), Enum.Material.Fabric)
+	hDecor("LivingRoomWovenRugBorder", Vector3.new(7.8, 0.035, 6.4), CFrame.new(-0.4, 0.098, 0.9), Color3.fromRGB(224, 196, 144), Enum.Material.Fabric)
+	hDecor("LivingRoomWovenRugInner", Vector3.new(6.8, 0.04, 5.4), CFrame.new(-0.4, 0.102, 0.9), Color3.fromRGB(164, 72, 54), Enum.Material.Fabric)
+
+	hDecor("CeilingPendantCord", Vector3.new(2.2, 0.08, 0.08), CFrame.new(0, 10.2, 0.9) * CFrame.Angles(0, 0, math.rad(90)), darkOak, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("CeilingPendantShade", Vector3.new(0.65, 1.65, 1.65), CFrame.new(0, 9.05, 0.9) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(218, 172, 108), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	local pendantBulb = hDecor("CeilingPendantBulb", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 8.72, 0.9), warm2900K, Enum.Material.Neon, 0.08, Enum.PartType.Ball)
+	local roomLight = Instance.new("PointLight")
+	roomLight.Name = "SafeHouseLivingRoomWarmLight"
+	roomLight.Color = warm2900K
+	roomLight.Brightness = 1.45
+	roomLight.Range = 24
+	roomLight.Shadows = false
+	roomLight.Parent = pendantBulb
+
+	-- 4B. 3D Brick Hearth Fireplace (Left Mid-Wall at local X = -11.4, local Z = 0.9, facing +X across the rug!)
+	hDecor("HearthStoneApron", Vector3.new(2.1, 0.16, 5.0), CFrame.new(-11.15, 0.16, 0.9), limestoneTrim, Enum.Material.Limestone)
+	hDecor("FireplaceBrickSurroundL", Vector3.new(1.35, 3.85, 1.15), CFrame.new(-11.48, 2.0, -0.95), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceBrickSurroundR", Vector3.new(1.35, 3.85, 1.15), CFrame.new(-11.48, 2.0, 2.75), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceBrickHeader", Vector3.new(1.35, 1.05, 4.85), CFrame.new(-11.48, 3.45, 0.9), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceDarkFirebox", Vector3.new(0.55, 2.45, 2.65), CFrame.new(-11.88, 1.38, 0.9), Color3.fromRGB(24, 20, 18), Enum.Material.Slate)
+	local emberBed = hDecor("FireplaceEmberBed", Vector3.new(0.76, 0.22, 2.15), CFrame.new(-11.55, 0.34, 0.9), Color3.fromRGB(255, 116, 28), Enum.Material.Neon, 0.08)
+	for logIdx, lz in ipairs({ -0.52, 0.0, 0.52 }) do
+		hDecor(
+			"FireplaceSplitLog_" .. tostring(logIdx),
+			Vector3.new(1.45, 0.32, 0.32),
+			CFrame.new(-11.50, 0.54 + (logIdx % 2) * 0.16, 0.9 + lz) * CFrame.Angles(math.rad(12 * (logIdx - 2)), math.rad(78), 0),
+			darkOak,
+			Enum.Material.Wood,
+			nil,
+			Enum.PartType.Cylinder
+		)
+	end
+	-- Extra stacked firewood logs neatly piled beside the hearth
+	for stackIdx = 1, 3 do
+		hDecor(
+			"HearthFirewoodReserve_" .. tostring(stackIdx),
+			Vector3.new(1.35, 0.30, 0.30),
+			CFrame.new(-11.35, 0.38 + (stackIdx - 1) * 0.28, -2.05) * CFrame.Angles(0, 0, math.rad(90)),
+			weatheredCedar,
+			Enum.Material.Wood,
+			nil,
+			Enum.PartType.Cylinder
+		)
+	end
+
+	local hearthGlow = Instance.new("PointLight")
+	hearthGlow.Name = "HearthCracklingGlow"
+	hearthGlow.Color = Color3.fromRGB(255, 152, 54)
+	hearthGlow.Brightness = 1.65
+	hearthGlow.Range = 16
+	hearthGlow.Shadows = false
+	hearthGlow.Parent = emberBed
+
+	local hearthSparks = Instance.new("ParticleEmitter")
+	hearthSparks.Name = "HearthWarmFlames"
+	hearthSparks.Rate = 9
+	hearthSparks.Lifetime = NumberRange.new(0.55, 1.05)
+	hearthSparks.Speed = NumberRange.new(1.1, 2.2)
+	hearthSparks.SpreadAngle = Vector2.new(18, 18)
+	hearthSparks.Acceleration = Vector3.new(0, 1.4, 0)
+	hearthSparks.LightEmission = 0.95
+	hearthSparks.Color = ColorSequence.new(Color3.fromRGB(255, 214, 96), Color3.fromRGB(255, 92, 24))
+	hearthSparks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0.6, 0.28),
+		NumberSequenceKeypoint.new(1, 0.0),
+	})
+	hearthSparks.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	hearthSparks.Parent = emberBed
+	pcall(function()
+		local fireInst = Instance.new("Fire")
+		fireInst.Name = "HearthCozyFire"
+		fireInst.Size = 2.4
+		fireInst.Heat = 3
+		fireInst.Color = Color3.fromRGB(255, 156, 48)
+		fireInst.SecondaryColor = Color3.fromRGB(255, 88, 24)
+		fireInst.Parent = emberBed
+	end)
+
+	-- Walnut Wooden Mantelpiece + 3 Tiny Framed Family Photographs + Vintage Round Brass Wall Clock above!
+	hDecor("FireplaceWalnutMantel", Vector3.new(1.65, 0.26, 5.25), CFrame.new(-11.38, 4.10, 0.9), darkOak, Enum.Material.Wood)
+	local photoColors = {
+		Color3.fromRGB(132, 186, 224),
+		Color3.fromRGB(238, 188, 124),
+		Color3.fromRGB(154, 206, 158),
+	}
+	for pIdx, pz in ipairs({ -1.25, 0.0, 1.25 }) do
+		local frameCF = CFrame.new(-11.18, 4.54, 0.9 + pz) * CFrame.Angles(0, math.rad((2 - pIdx) * 14), math.rad(-10))
+		hDecor("MantelFamilyPhotoFrame_" .. tostring(pIdx), Vector3.new(0.10, 0.68, 0.56), frameCF, brassCol, Enum.Material.Metal)
+		hDecor("MantelFamilyPhotoCanvas_" .. tostring(pIdx), Vector3.new(0.12, 0.52, 0.42), frameCF * CFrame.new(0.01, 0, 0), photoColors[pIdx], Enum.Material.SmoothPlastic)
+	end
+
+	hDecor("WallClockBrassRim", Vector3.new(0.12, 1.55, 1.55), CFrame.new(-12.08, 6.65, 0.9), brassCol, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("WallClockIvoryDial", Vector3.new(0.14, 1.32, 1.32), CFrame.new(-12.06, 6.65, 0.9), Color3.fromRGB(248, 242, 226), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+	hDecor("WallClockHourHand", Vector3.new(0.06, 0.42, 0.08), CFrame.new(-11.98, 6.80, 0.98) * CFrame.Angles(math.rad(35), 0, 0), darkOak, Enum.Material.Metal)
+	hDecor("WallClockMinuteHand", Vector3.new(0.06, 0.56, 0.06), CFrame.new(-11.97, 6.86, 0.84) * CFrame.Angles(math.rad(-25), 0, 0), darkOak, Enum.Material.Metal)
+
+	-- 4C. Home_ModernSofaLamp (Cozy Living-Room Couch + Standing Warm Floor Lamp facing the Hearth & TV!)
+	local sofaSize = Vector3.new(6.46, 2.18, 2.35)
+	local sofaLocalCF = CFrame.new(-2.8, 0.08 + sofaSize.Y * 0.5, 3.0) * CFrame.Angles(0, math.rad(180), 0)
+	local sofaMesh = spawnScaledMesh(house, "Home_ModernSofaLamp", "Home_ModernSofaLamp", sofaSize, houseRot * sofaLocalCF, true, false)
+	if sofaMesh then
+		sofaMesh.CastShadow = false
+	else
+		hDecor("FallbackLivingRoomSofaBase", Vector3.new(5.4, 0.88, 2.2), CFrame.new(-2.8, 0.52, 3.0), Color3.fromRGB(162, 146, 128), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaBack", Vector3.new(5.4, 1.85, 0.48), CFrame.new(-2.8, 1.18, 3.88), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaArmL", Vector3.new(0.48, 1.35, 2.2), CFrame.new(-5.28, 0.82, 3.0), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaArmR", Vector3.new(0.48, 1.35, 2.2), CFrame.new(-0.32, 0.82, 3.0), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackFloorLampStem", Vector3.new(3.8, 0.14, 0.14), CFrame.new(-6.0, 2.0, 3.2) * CFrame.Angles(0, 0, math.rad(90)), brassCol, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+		hDecor("FallbackFloorLampShade", Vector3.new(0.76, 1.15, 1.15), CFrame.new(-6.0, 4.05, 3.2) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(244, 224, 178), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	end
+	hDecor("SofaThrowCushionA", Vector3.new(0.85, 0.72, 0.36), CFrame.new(-4.35, 1.36, 3.32) * CFrame.Angles(0, math.rad(14), math.rad(12)), Color3.fromRGB(184, 72, 58), Enum.Material.Fabric)
+	hDecor("SofaThrowCushionB", Vector3.new(0.85, 0.72, 0.36), CFrame.new(-1.35, 1.36, 3.32) * CFrame.Angles(0, math.rad(-14), math.rad(-10)), Color3.fromRGB(218, 168, 76), Enum.Material.Fabric)
+	pcall(function()
+		local sofaSeat = Instance.new("Seat")
+		sofaSeat.Name = "SafeHouseRestCouchSeat"
+		sofaSeat.Size = Vector3.new(1.8, 0.25, 1.4)
+		sofaSeat.CFrame = houseRot * CFrame.new(-2.8, 1.05, 2.95) * CFrame.Angles(0, math.rad(180), 0)
+		sofaSeat.Anchored = true
+		sofaSeat.CanCollide = false
+		sofaSeat.Transparency = 1
+		sofaSeat.Parent = house
+	end)
+
+	-- Low Coffee Table with Open Survivor Journal & Steaming Ceramic Mug in front of the Sofa
+	hDecor("LivingRoomCoffeeTable", Vector3.new(3.2, 0.82, 1.55), CFrame.new(-2.8, 0.49, 0.55), darkOak, Enum.Material.Wood)
+	hDecor("CoffeeTableOpenBook", Vector3.new(0.86, 0.08, 0.62), CFrame.new(-3.25, 0.94, 0.52) * CFrame.Angles(0, math.rad(16), 0), Color3.fromRGB(244, 238, 222), Enum.Material.SmoothPlastic)
+	hDecor("CoffeeTableWarmMug", Vector3.new(0.32, 0.26, 0.26), CFrame.new(-2.10, 1.05, 0.58) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(204, 68, 54), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+
+	-- 4D. Home_LivingRoomTV showing Emergency Leo's City Broadcast ("SAFE HOUSE SECURE - ALIENS BLOCKED OUTSIDE")
+	local tvSize = Vector3.new(3.95, 3.72, 1.56)
+	local tvLocalCF = CFrame.new(-5.85, 0.08 + tvSize.Y * 0.5, -8.55)
+	local tvMesh = spawnScaledMesh(house, "Home_LivingRoomTV", "Home_LivingRoomTV", tvSize, houseRot * tvLocalCF * CFrame.Angles(0, math.rad(180), 0), true, false)
+	if tvMesh then
+		tvMesh.CastShadow = false
+	else
+		hDecor("FallbackTVConsoleBase", Vector3.new(3.9, 1.45, 1.45), CFrame.new(-5.85, 0.80, -8.55), darkOak, Enum.Material.Wood)
+	end
+	hDecor("SafeHouseTVScreenBezel", Vector3.new(3.52, 2.05, 0.10), CFrame.new(-5.85, 2.62, -7.82) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(36, 42, 52), Enum.Material.Metal)
+	local tvScreen = hDecor("SafeHouseTVBroadcastScreen", Vector3.new(3.34, 1.88, 0.08), CFrame.new(-5.85, 2.62, -7.76) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(16, 26, 38), Enum.Material.SmoothPlastic)
+	W18.attachSafeHouseBroadcastScreen(tvScreen)
+
+	-- 4E. Home_DiningBookshelfHutch & Home_LunchTableSet (Right Mid-Wall Family Dining & Supply Nook!)
+	local hutchSize = Vector3.new(4.04, 5.38, 1.96)
+	local hutchLocalCF = CFrame.new(11.05, 0.08 + hutchSize.Y * 0.5, 0.9) * CFrame.Angles(0, math.rad(90), 0)
+	local hutchMesh = spawnScaledMesh(house, "Home_DiningBookshelfHutch", "Home_DiningBookshelfHutch", hutchSize, houseRot * hutchLocalCF, true, false)
+	if hutchMesh then
+		hutchMesh.CastShadow = false
+	else
+		hDecor("FallbackBookshelfCabinet", hutchSize, hutchLocalCF, darkOak, Enum.Material.Wood)
+		hDecor("BookshelfBookClusterA", Vector3.new(0.65, 0.85, 2.8), CFrame.new(10.8, 3.35, 0.9), Color3.fromRGB(168, 62, 52), Enum.Material.SmoothPlastic)
+		hDecor("BookshelfBookClusterB", Vector3.new(0.65, 0.82, 2.4), CFrame.new(10.8, 4.45, 0.8), Color3.fromRGB(58, 112, 162), Enum.Material.SmoothPlastic)
+	end
+
+	local tableSize = Vector3.new(4.10, 2.68, 4.10)
+	local tableLocalCF = CFrame.new(6.2, 0.08 + tableSize.Y * 0.5, 0.9)
+	local tableMesh = spawnScaledMesh(house, "Home_LunchTableSet", "Home_LunchTableSet", tableSize, houseRot * tableLocalCF, true, false)
+	if tableMesh then
+		tableMesh.CastShadow = false
+	else
+		hDecor("FallbackDiningTableTop", Vector3.new(3.6, 0.20, 3.6), CFrame.new(6.2, 2.25, 0.9), weatheredCedar, Enum.Material.Wood)
+		for lIdx, lOff in ipairs({ { -1.5, -1.5 }, { 1.5, -1.5 }, { -1.5, 1.5 }, { 1.5, 1.5 } }) do
+			hDecor("FallbackDiningTableLeg_" .. tostring(lIdx), Vector3.new(0.24, 2.15, 0.24), CFrame.new(6.2 + lOff[1], 1.12, 0.9 + lOff[2]), darkOak, Enum.Material.Wood)
+		end
+	end
+	local tableTopY = 2.22
+	hDecor("DiningCeramicPlateA", Vector3.new(0.06, 0.68, 0.68), CFrame.new(5.55, tableTopY + 0.05, 0.28) * CFrame.Angles(0, 0, math.rad(90)), trimWhite, Enum.Material.Marble, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCeramicPlateB", Vector3.new(0.06, 0.68, 0.68), CFrame.new(6.85, tableTopY + 0.05, 1.52) * CFrame.Angles(0, 0, math.rad(90)), trimWhite, Enum.Material.Marble, nil, Enum.PartType.Cylinder)
+	hDecor("DiningWarmMugA", Vector3.new(0.30, 0.24, 0.24), CFrame.new(5.85, tableTopY + 0.16, -0.25) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(72, 146, 188), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+	hDecor("DiningSteelThermos", Vector3.new(0.86, 0.34, 0.34), CFrame.new(6.20, tableTopY + 0.44, 0.90) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(196, 48, 44), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCannedSupplyTinA", Vector3.new(0.38, 0.28, 0.28), CFrame.new(6.82, tableTopY + 0.20, 0.32) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(224, 174, 62), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCannedSupplyTinB", Vector3.new(0.38, 0.28, 0.28), CFrame.new(6.52, tableTopY + 0.20, 0.16) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(92, 158, 86), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+
+	-- 4F. Personal Lived-In Survivor Touches: Vintage Suitcases & Coat Hooks, Child's 3D Teddy Bear & Toy Blocks, Cot/Bedroll, Potted Houseplant!
+	-- Packed Vintage Leather Suitcases & Wall Coat Hooks by the Front Door (local X = +5.85, local Z = -8.85)
+	hDecor("VintageLeatherSuitcaseLower", Vector3.new(1.85, 0.62, 1.22), CFrame.new(5.85, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), Color3.fromRGB(108, 62, 38), Enum.Material.Leather)
+	hDecor("SuitcaseBrassStrapA", Vector3.new(0.14, 0.64, 1.26), CFrame.new(5.38, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), brassCol, Enum.Material.Metal)
+	hDecor("SuitcaseBrassStrapB", Vector3.new(0.14, 0.64, 1.26), CFrame.new(6.32, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), brassCol, Enum.Material.Metal)
+	hDecor("VintageLeatherSuitcaseUpper", Vector3.new(1.48, 0.50, 0.98), CFrame.new(5.88, 0.95, -8.82) * CFrame.Angles(0, math.rad(8), 0), Color3.fromRGB(138, 84, 48), Enum.Material.Leather)
+	hDecor("WallCoatHookBoard", Vector3.new(2.2, 0.34, 0.14), CFrame.new(6.0, 5.15, -9.48), darkOak, Enum.Material.Wood)
+	hDecor("HangingSurvivorJacket", Vector3.new(0.92, 1.85, 0.28), CFrame.new(5.65, 4.10, -9.36) * CFrame.Angles(0, 0, math.rad(4)), Color3.fromRGB(54, 82, 108), Enum.Material.Fabric)
+	hDecor("HangingWarmScarf", Vector3.new(0.36, 1.45, 0.24), CFrame.new(6.38, 4.28, -9.36) * CFrame.Angles(0, 0, math.rad(-5)), Color3.fromRGB(186, 62, 54), Enum.Material.Fabric)
+
+	-- Child's 3D Teddy Bear & Colorful Wooden Toy Blocks on a Corner Quilt Blanket beside the Hearth (local X = -6.7, local Z = 4.55)
+	hDecor("KidsPlayQuiltBlanket", Vector3.new(2.6, 0.04, 2.4), CFrame.new(-6.65, 0.10, 4.55) * CFrame.Angles(0, math.rad(12), 0), Color3.fromRGB(136, 178, 214), Enum.Material.Fabric)
+	local bearBase = CFrame.new(-6.85, 0.12, 4.65) * CFrame.Angles(0, math.rad(132), 0)
+	local bearFur = Color3.fromRGB(156, 102, 58)
+	local bearMuzzle = Color3.fromRGB(218, 182, 138)
+	hDecor("TeddyBearTorso", Vector3.new(0.76, 0.86, 0.72), bearBase * CFrame.new(0, 0.42, 0), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearHead", Vector3.new(0.64, 0.62, 0.62), bearBase * CFrame.new(0, 1.02, -0.04), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearSnout", Vector3.new(0.28, 0.24, 0.26), bearBase * CFrame.new(0, 0.96, -0.32), bearMuzzle, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearEarL", Vector3.new(0.24, 0.24, 0.18), bearBase * CFrame.new(-0.24, 1.28, -0.02), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearEarR", Vector3.new(0.24, 0.24, 0.18), bearBase * CFrame.new(0.24, 1.28, -0.02), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearArmL", Vector3.new(0.26, 0.46, 0.26), bearBase * CFrame.new(-0.42, 0.54, -0.14) * CFrame.Angles(math.rad(35), 0, math.rad(18)), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearArmR", Vector3.new(0.26, 0.46, 0.26), bearBase * CFrame.new(0.42, 0.54, -0.14) * CFrame.Angles(math.rad(35), 0, math.rad(-18)), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearLegL", Vector3.new(0.30, 0.30, 0.52), bearBase * CFrame.new(-0.26, 0.18, -0.32), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearLegR", Vector3.new(0.30, 0.30, 0.52), bearBase * CFrame.new(0.26, 0.18, -0.32), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearRedBow", Vector3.new(0.34, 0.14, 0.12), bearBase * CFrame.new(0, 0.76, -0.30), Color3.fromRGB(214, 48, 48), Enum.Material.Fabric)
+
+	hDecor("WoodenToyBlock_Red", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.05, 0.29, 4.35) * CFrame.Angles(0, math.rad(22), 0), Color3.fromRGB(218, 62, 54), Enum.Material.Wood)
+	hDecor("WoodenToyBlock_Gold", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.38, 0.29, 4.10) * CFrame.Angles(0, math.rad(-16), 0), Color3.fromRGB(238, 186, 52), Enum.Material.Wood)
+	hDecor("WoodenToyBlock_Blue", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.22, 0.63, 4.22) * CFrame.Angles(0, math.rad(8), 0), Color3.fromRGB(64, 146, 224), Enum.Material.Wood)
+
+	-- Survivor Sleeping Cot / Rolled Bedroll (local X = +5.95, local Z = +10.55 beside the rear wall pier!)
+	hDecor("SurvivorSleepingCotFrame", Vector3.new(3.6, 0.42, 1.65), CFrame.new(6.05, 0.30, 10.55), weatheredCedar, Enum.Material.Wood)
+	hDecor("SurvivorSleepingCotCanvas", Vector3.new(3.45, 0.14, 1.52), CFrame.new(6.05, 0.54, 10.55), Color3.fromRGB(84, 102, 76), Enum.Material.Fabric)
+	hDecor("SurvivorRolledBedroll", Vector3.new(1.48, 0.52, 0.52), CFrame.new(4.85, 0.80, 10.55) * CFrame.Angles(0, math.rad(90), math.rad(90)), Color3.fromRGB(154, 64, 54), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	hDecor("SurvivorCotPillow", Vector3.new(0.76, 0.24, 1.12), CFrame.new(7.25, 0.70, 10.55), trimWhite, Enum.Material.Fabric)
+
+	-- Potted Terracotta Houseplant beside the Rear Doorway (local X = -5.45, local Z = +10.65; 100% spherical leaves, ZERO cube foliage!)
+	hDecor("HouseplantTerracottaPot", Vector3.new(1.05, 1.08, 1.08), CFrame.new(-5.45, 0.62, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(182, 96, 62), Enum.Material.Brick, nil, Enum.PartType.Cylinder)
+	hDecor("HouseplantSoilTop", Vector3.new(0.10, 0.94, 0.94), CFrame.new(-5.45, 1.14, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(58, 42, 30), Enum.Material.Ground, nil, Enum.PartType.Cylinder)
+	hDecor("HouseplantStem", Vector3.new(1.25, 0.16, 0.16), CFrame.new(-5.45, 1.68, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(78, 98, 56), Enum.Material.Wood, nil, Enum.PartType.Cylinder)
+	for fIdx, fOff in ipairs({
+		{ 0.0, 2.35, 0.0, 1.15 },
+		{ -0.36, 2.05, 0.28, 0.88 },
+		{ 0.38, 2.10, -0.26, 0.90 },
+		{ 0.05, 2.75, -0.10, 0.82 },
+	}) do
+		hDecor(
+			"HouseplantFoliageLeaf_" .. tostring(fIdx),
+			Vector3.new(fOff[4], fOff[4], fOff[4]),
+			CFrame.new(-5.45 + fOff[1], fOff[2], 10.65 + fOff[3]),
+			if fIdx % 2 == 0 then Color3.fromRGB(72, 134, 78) else Color3.fromRGB(56, 112, 64),
+			Enum.Material.Grass,
+			nil,
+			Enum.PartType.Ball
+		)
+	end
+
+	house.Parent = localZonesFolder
+end
+
+function W18.buildHQWestSurvivorGazebo()
+	-- Cozy Fortified Garden Gazebo / Survivor Porch Annex on HQ West Sidewalk (X in [-35.6, -20.8], Z in [12.0, 32.0])
+	-- Connected high overhead (Y = 19.5..21.2, CanCollide = false!) to the East Safe House by warm festoon string-lights & timber sign!
+	local baseGroundY = math.max(0.16, getExactGroundTopY(-28.2, 22.0, SIDEWALK_TOP))
+	local deckTopY = baseGroundY + 0.34
+	local gaz = Instance.new("Model")
+	gaz.Name = "SafeShelterWestPorchAnnex_HQMainShelter"
+	gaz:SetAttribute("ShelterId", "HQMainShelter")
+
+	local weatheredCedar = Color3.fromRGB(128, 88, 56)
+	local darkOak = Color3.fromRGB(78, 52, 34)
+	local trimWhite = Color3.fromRGB(234, 228, 216)
+	local roofSlate = Color3.fromRGB(54, 60, 70)
+	local foundationStone = Color3.fromRGB(108, 106, 102)
+	local sandbagTan = Color3.fromRGB(168, 150, 116)
+	local warm2900K = Color3.fromRGB(255, 204, 136)
+	local brassCol = Color3.fromRGB(196, 154, 72)
+
+	-- Grounded Stone Base & Cedar Deck (bottom flush at world Y = 0.0; Chief Sparks at (-24.5, y, 21.0) stands cleanly on the front deck!)
+	local gazBase = makePart(gaz, "GazeboStoneBase", Vector3.new(14.8, deckTopY - 0.08, 20.0), CFrame.new(-28.2, (deckTopY - 0.08) * 0.5, 22.0), foundationStone, Enum.Material.Cobblestone, true)
+	gazBase.CastShadow = false
+	registerGroundSlab(gazBase, false)
+	gaz.PrimaryPart = gazBase
+
+	local gazDeck = makePart(gaz, "GazeboWoodDeck", Vector3.new(15.0, 0.08, 20.2), CFrame.new(-28.2, deckTopY - 0.04, 22.0), weatheredCedar, Enum.Material.WoodPlanks, true)
+	gazDeck.CastShadow = false
+	registerGroundSlab(gazDeck, false)
+
+	local function gDecor(name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(gaz, name, size, cf, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	-- 6 Open-Sided Gazebo Timber Columns (strictly at X = -21.2 and -35.2, 100% clear of |X| <= 16!)
+	for cIdx, pt in ipairs({
+		{ -21.2, 12.6 },
+		{ -21.2, 22.0 },
+		{ -21.2, 31.4 },
+		{ -35.2, 12.6 },
+		{ -35.2, 22.0 },
+		{ -35.2, 31.4 },
+	}) do
+		gDecor("GazeboTimberColumn_" .. tostring(cIdx), Vector3.new(0.62, 9.2, 0.62), CFrame.new(pt[1], deckTopY + 4.6, pt[2]), trimWhite, Enum.Material.Wood)
+	end
+
+	gDecor("GazeboEaveBeamEast", Vector3.new(0.48, 0.48, 20.6), CFrame.new(-21.2, deckTopY + 9.35, 22.0), trimWhite, Enum.Material.Wood)
+	gDecor("GazeboEaveBeamWest", Vector3.new(0.48, 0.48, 20.6), CFrame.new(-35.2, deckTopY + 9.35, 22.0), trimWhite, Enum.Material.Wood)
+
+	local gPitch = math.atan2(3.1, 7.6)
+	gDecor("GazeboRoofSlopeEast", Vector3.new(8.5, 0.34, 21.4), CFrame.new(-24.5, deckTopY + 11.0, 22.0) * CFrame.Angles(0, 0, gPitch), roofSlate, Enum.Material.Slate)
+	gDecor("GazeboRoofSlopeWest", Vector3.new(8.5, 0.34, 21.4), CFrame.new(-31.9, deckTopY + 11.0, 22.0) * CFrame.Angles(0, 0, -gPitch), roofSlate, Enum.Material.Slate)
+	gDecor("GazeboRidgeCap", Vector3.new(0.68, 0.42, 21.6), CFrame.new(-28.2, deckTopY + 12.62, 22.0), darkOak, Enum.Material.Wood)
+
+	-- Fortified Sandbag Parapet along outer West/North/South flanks (leaving East Grand-Avenue front wide open!)
+	if getMeshTemplate("Prop_MilitarySandbagBunker") ~= nil then
+		for sIdx, sbCF in ipairs({
+			CFrame.new(-34.6, deckTopY + 1.05, 17.2) * CFrame.Angles(0, math.rad(90), 0),
+			CFrame.new(-34.6, deckTopY + 1.05, 26.8) * CFrame.Angles(0, math.rad(90), 0),
+			CFrame.new(-28.2, deckTopY + 1.05, 12.5),
+			CFrame.new(-28.2, deckTopY + 1.05, 31.5),
+		}) do
+			local sb = spawnScaledMesh(gaz, "Prop_MilitarySandbagBunker", "GazeboSandbagWall_" .. tostring(sIdx), Vector3.new(5.2, 2.1, 1.6), sbCF, true, false)
+			if sb then
+				sb.CastShadow = false
+			end
+		end
+	else
+		gDecor("GazeboSandbagWall_W", Vector3.new(1.35, 1.85, 15.6), CFrame.new(-34.8, deckTopY + 0.92, 22.0), sandbagTan, Enum.Material.Fabric)
+		gDecor("GazeboSandbagWall_N", Vector3.new(11.4, 1.85, 1.35), CFrame.new(-28.2, deckTopY + 0.92, 12.5), sandbagTan, Enum.Material.Fabric)
+		gDecor("GazeboSandbagWall_S", Vector3.new(11.4, 1.85, 1.35), CFrame.new(-28.2, deckTopY + 0.92, 31.5), sandbagTan, Enum.Material.Fabric)
+	end
+
+	-- Cozy Survivor Bench, Supply Barrel Table, Thermos & Warm Hanging Lantern inside the West Porch Annex
+	gDecor("GazeboSurvivorBench", Vector3.new(1.5, 0.24, 5.4), CFrame.new(-32.4, deckTopY + 1.25, 25.4), darkOak, Enum.Material.WoodPlanks)
+	gDecor("GazeboSurvivorBenchBack", Vector3.new(0.20, 1.25, 5.4), CFrame.new(-33.05, deckTopY + 1.95, 25.4), darkOak, Enum.Material.WoodPlanks)
+	gDecor("GazeboSupplyBarrel", Vector3.new(2.2, 1.65, 1.65), CFrame.new(-31.8, deckTopY + 1.1, 17.8) * CFrame.Angles(0, 0, math.rad(90)), weatheredCedar, Enum.Material.Wood, nil, Enum.PartType.Cylinder)
+	gDecor("GazeboThermosJug", Vector3.new(0.82, 0.36, 0.36), CFrame.new(-31.8, deckTopY + 2.62, 17.8) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(196, 48, 44), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+
+	local gazLantern = gDecor("GazeboHangingLantern", Vector3.new(0.68, 0.92, 0.68), CFrame.new(-28.2, deckTopY + 8.6, 22.0), warm2900K, Enum.Material.Neon, 0.12)
+	local gazLight = Instance.new("PointLight")
+	gazLight.Name = "GazeboWarmLanternGlow"
+	gazLight.Color = warm2900K
+	gazLight.Brightness = 1.25
+	gazLight.Range = 20
+	gazLight.Shadows = false
+	gazLight.Parent = gazLantern
+
+	-- High Overhead Festoon String-Lights & Weathered Timber Beam Sign (Y = 19.5..21.2, 100% CanCollide = false, well above tallest truck!)
+	-- Connects West Gazebo (-21.2) & East Safe House (+21.2) with warm Edison bulbs & clear survivor welcome banner!
+	for _, sx in ipairs({ -21.0, 21.0 }) do
+		local mTag = if sx < 0 then "West" else "East"
+		gDecor("HQFestoonMastTimber_" .. mTag, Vector3.new(0.54, 10.6, 0.54), CFrame.new(sx, deckTopY + 14.8, 33.4), darkOak, Enum.Material.Wood)
+	end
+	gDecor("HQOverheadSignCrossCable", Vector3.new(42.4, 0.14, 0.14), CFrame.new(0, 20.85, 33.4), brassCol, Enum.Material.Metal)
+	local overheadTimberSign = gDecor("HQOverheadTimberBeamSign", Vector3.new(27.5, 2.75, 0.58), CFrame.new(0, 19.55, 33.4), darkOak, Enum.Material.WoodPlanks)
+	W18.attachWoodenShingleSign(overheadTimberSign, "SAFE HOUSE - REST, HEAL & PREPARE", "EAST HOUSE: 4 SHOP STATIONS & HEARTH  |  100% SAFE ZONE", true)
+
+	for strandIdx, strandZ in ipairs({ 13.6, 30.6 }) do
+		for bIdx = 1, 9 do
+			local frac = (bIdx - 1) / 8
+			local bx = -20.4 + frac * 40.8
+			local sag = math.sin(frac * math.pi) * 1.15
+			local by = 20.45 - sag
+			if bIdx < 9 then
+				local nextFrac = bIdx / 8
+				local nx = -20.4 + nextFrac * 40.8
+				local ny = 20.45 - math.sin(nextFrac * math.pi) * 1.15
+				local pA = Vector3.new(bx, by, strandZ)
+				local pB = Vector3.new(nx, ny, strandZ)
+				local segLen = (pB - pA).Magnitude
+				gDecor(
+					string.format("HQFestoonCable_%d_%d", strandIdx, bIdx),
+					Vector3.new(0.08, 0.08, segLen),
+					CFrame.lookAt((pA + pB) * 0.5, pB),
+					Color3.fromRGB(38, 34, 30),
+					Enum.Material.Metal
+				)
+			end
+			gDecor(
+				string.format("HQFestoonWarmBulb_%d_%d", strandIdx, bIdx),
+				Vector3.new(0.38, 0.46, 0.38),
+				CFrame.new(bx, by - 0.24, strandZ),
+				warm2900K,
+				Enum.Material.Neon,
+				0.08,
+				Enum.PartType.Ball
+			)
+		end
+	end
+
+	gaz.Parent = localZonesFolder
+end
+
+function W18.clearPropsOverlappingSafeHouses()
+	local houseFrames: { CFrame } = {}
+	for _, spec in ipairs(W18.SAFE_HOUSE_SPECS) do
+		table.insert(houseFrames, CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0))
+	end
+
+	local function overlapsAnySafeHouseXZ(wx: number, wz: number): boolean
+		-- HQ West Survivor Gazebo footprint (X in [-37.0, -19.5], Z in [10.5, 33.5])
+		if wx >= -37.0 and wx <= -19.5 and wz >= 10.5 and wz <= 33.5 then
+			return true
+		end
+		local pt = Vector3.new(wx, 0, wz)
+		for _, hf in ipairs(houseFrames) do
+			local rel = hf:PointToObjectSpace(pt)
+			if math.abs(rel.X) <= 16.2 and rel.Z >= -17.2 and rel.Z <= 14.2 then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function itemOverlapsSafeHouse(inst: Instance): boolean
+		if inst:IsA("BasePart") then
+			local p = inst.Position
+			return overlapsAnySafeHouseXZ(p.X, p.Z)
+		end
+		for _, sub in ipairs(inst:GetDescendants()) do
+			if sub:IsA("BasePart") then
+				local p = sub.Position
+				if overlapsAnySafeHouseXZ(p.X, p.Z) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	for _, container in ipairs(CityRoot:GetChildren()) do
+		if container ~= RoadsFolder
+			and container ~= GroundSlabsFolder
+			and container ~= BuildingsFolder
+			and container ~= LandmarksFolder
+			and container ~= localZonesFolder
+			and container ~= W18.SideStoryFolder
+		then
+			for _, child in ipairs(container:GetChildren()) do
+				if itemOverlapsSafeHouse(child) then
+					child:Destroy()
+				end
+			end
+		end
+	end
+end
+
+function W18.buildAllAbandonedSafeHouses()
+	W18.clearPropsOverlappingSafeHouses()
+	for _, spec in ipairs(W18.SAFE_HOUSE_SPECS) do
+		W18.buildAbandonedSafeHouse(spec)
+	end
+	W18.buildHQWestSurvivorGazebo()
 end
 
 local function buildMechanicRepairBay(pos: Vector3, yawDeg: number)
@@ -33109,10 +36052,10 @@ local function buildVariedStreetBlock(origin: Vector3, bx: number, bz: number, d
 	if detail >= 2 then
 		local ewW = if detail == 3 then 34 else 26
 		local xE = face - ewDepth * 0.5
-		if skipSide ~= "E" then
+		if skipSide ~= "E" and skipSide ~= "BOTH" then
 			place(xE, 0, ewW, ewDepth, -90)
 		end
-		if skipSide ~= "W" then
+		if skipSide ~= "W" and skipSide ~= "BOTH" then
 			place(-xE, 0, ewW, ewDepth, 90)
 		end
 		local court = makePart(GroundSlabsFolder, "BlockCourtyard", Vector3.new(34, 0.08, 34), CFrame.new(origin + Vector3.new(0, SIDEWALK_TOP + 0.04, 0)), Color3.fromRGB(128, 132, 138), Enum.Material.Cobblestone, true)
@@ -37597,12 +40540,27 @@ local function buildLeoCity()
 					sideStorySide = "E" -- #4: Project Skybreaker Uplink Substation (Observatory / North edge)
 				end
 
+				local isDistrictSafeHouseBlock = (bx == 3 and bz == -2) or (bx == -2 and bz == -3)
 				local sceneKind, sceneSide = pickBlockScene(bx, bz)
 				if sideStorySide ~= nil then
 					sceneKind = nil
 					sceneSide = sideStorySide
+				elseif isDistrictSafeHouseBlock then
+					sceneKind = nil
+					sceneSide = "BOTH"
 				end
-				buildVariedStreetBlock(origin, bx, bz, detail, false, if sideStorySide ~= nil then sideStorySide elseif sceneKind then sceneSide else nil)
+				buildVariedStreetBlock(
+					origin,
+					bx,
+					bz,
+					detail,
+					false,
+					if isDistrictSafeHouseBlock
+						then "BOTH"
+						elseif sideStorySide ~= nil then sideStorySide
+						elseif sceneKind then sceneSide
+						else nil
+				)
 				local lifeSeed = mixSeed(bx + 11, bz + 29, 5)
 				if sideStorySide ~= nil then
 					if bx == 2 and bz == -3 then
@@ -37616,11 +40574,11 @@ local function buildLeoCity()
 					local sceneYaw = if sceneSide == "E" then -90 else 90
 					buildScene(sceneKind, origin + Vector3.new(if sceneSide == "E" then 52 else -52, 0, 0), sceneYaw, lifeSeed)
 				end
-				if detail == 1 and not sceneKind and sideStorySide == nil and (bx + bz) % 2 == 0 then
+				if detail == 1 and not sceneKind and sideStorySide == nil and not isDistrictSafeHouseBlock and (bx + bz) % 2 == 0 then
 					buildBlockFiller(origin, sceneSide, lifeSeed + 1)
 				end
 				-- District corner street life, parcel/newspaper lockers & invasion defense micro-vignettes in open corner plaza pockets (+-63, +-24)
-				if detail >= 2 and math.abs(bx) >= 1 and math.abs(bx) <= 5 and math.abs(bz) <= 5 then
+				if not isDistrictSafeHouseBlock and detail >= 2 and math.abs(bx) >= 1 and math.abs(bx) <= 5 and math.abs(bz) <= 5 then
 					local openSide = if sceneSide == "E" then "W" else "E"
 					local cx = if openSide == "E" then 63.0 else -63.0
 					local faceRoadYaw = if openSide == "E" then -90 else 90
@@ -37923,158 +40881,9 @@ local function buildLeoCity()
 			5
 		)
 
-		-- 5. Rich 3D Tactical Command Safe Shelter Interiors for HQMainShelter & all 4 District Safe Shelters!
-		--    100% CanCollide = false on every part and |X| <= 21.8 completely open on HQMainShelter so
-		--    AutomatedSelfTest Check 35 (|X| <= 16, Z in [5, 32]) & all driving corridors stay 100% clear!
-		do
-			local shelterSteel = Color3.fromRGB(40, 48, 60)
-			local shelterTitanium = Color3.fromRGB(122, 134, 148)
-			local shelterEmerald = Color3.fromRGB(62, 240, 152)
-			local canopyGlassCol = Color3.fromRGB(76, 152, 146)
-
-			local function sPart(parent: Instance, name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, trans: number?): Part
-				local p = makePart(parent, name, size, cf, col, mat, true)
-				if trans then
-					p.Transparency = trans
-				end
-				p.CanCollide = false
-				p.CanTouch = false
-				p.CanQuery = false
-				p.CastShadow = false
-				p:SetAttribute("IsWindowBay", false)
-				return p
-			end
-
-			-- 5A. HQMainShelter 3D Tactical Command Wing Bays & Rear Blast-Portal Arch (Center = (0, 0, 22))
-			local hqPavilion = Instance.new("Model")
-			hqPavilion.Name = "SafeShelterCommandPavilion_HQMainShelter"
-			hqPavilion:SetAttribute("ShelterId", "HQMainShelter")
-			local hqY = SIDEWALK_TOP
-
-			-- West & East Sidewalk Tactical Command Wing Canopies (strictly at |X| in [22.2, 36.2], Z in [7.2, 36.8]!)
-			for _, sx in ipairs({ -1, 1 }) do
-				local wingTag = if sx < 0 then "West" else "East"
-				local innerX = sx * 22.4
-				local outerX = sx * 35.8
-				local midX = (innerX + outerX) * 0.5
-				local wingW = math.abs(outerX - innerX)
-
-				for _, rz in ipairs({ 7.6, 17.2, 26.8, 36.4 }) do
-					sPart(hqPavilion, wingTag .. "BlastRibColumnInner", Vector3.new(1.35, 13.6, 1.35), CFrame.new(innerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "BlastRibColumnOuter", Vector3.new(1.35, 13.6, 1.35), CFrame.new(outerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "OverheadSteelRib", Vector3.new(wingW + 1.6, 0.86, 1.25), CFrame.new(midX, hqY + 13.85, rz), shelterTitanium, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "OverheadRibGlowStrip", Vector3.new(wingW - 0.8, 0.16, 0.36), CFrame.new(midX, hqY + 13.34, rz), shelterEmerald, Enum.Material.Neon)
-				end
-				sPart(hqPavilion, wingTag .. "CommandWingGlassCanopy", Vector3.new(wingW + 0.8, 0.22, 30.2), CFrame.new(midX, hqY + 14.36, 22.0), canopyGlassCol, Enum.Material.Glass, 0.36)
-				local wingHeader = sPart(
-					hqPavilion,
-					wingTag .. "CommandWingSign",
-					Vector3.new(24.0, 2.15, 0.56),
-					CFrame.new(innerX, hqY + 14.2, 22.0) * CFrame.Angles(0, math.rad(if sx < 0 then 90 else -90), 0),
-					Color3.fromRGB(18, 32, 30),
-					Enum.Material.Metal
-				)
-				W18.attachSafeShelterOverheadSign(wingHeader, "SAFE SHELTER - HEAL & REARM")
-			end
-
-			-- Rear HQ Armored Blast-Portal Arch Frame at Z = 40.4 (straddling Grand Central Ave at |X| = 22.4, Y = 22.4, clear behind spawn camera!)
-			for _, sx in ipairs({ -22.4, 22.4 }) do
-				sPart(hqPavilion, "HQBlastPortalColumn", Vector3.new(2.6, 21.8, 2.8), CFrame.new(sx, hqY + 10.9, 40.4), shelterSteel, Enum.Material.Metal)
-				sPart(hqPavilion, "HQBlastPortalEmeraldBeacon", Vector3.new(0.36, 16.5, 2.92), CFrame.new(sx, hqY + 10.6, 40.4), shelterEmerald, Enum.Material.Neon)
-				sPart(
-					hqPavilion,
-					"HQBlastPortalHaunch",
-					Vector3.new(4.8, 1.35, 2.2),
-					CFrame.new(sx - (if sx > 0 then 2.4 else -2.4), hqY + 20.6, 40.4) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
-					shelterTitanium,
-					Enum.Material.Metal
-				)
-			end
-			sPart(hqPavilion, "HQBlastPortalOverheadArch", Vector3.new(47.8, 1.65, 2.6), CFrame.new(0, hqY + 22.1, 40.4), shelterTitanium, Enum.Material.Metal)
-			sPart(hqPavilion, "HQBlastPortalRibGlow", Vector3.new(42.0, 0.22, 0.56), CFrame.new(0, hqY + 21.18, 40.4), shelterEmerald, Enum.Material.Neon)
-			local hqSignBoard = sPart(hqPavilion, "HQMainShelterSignBoard", Vector3.new(34.0, 3.4, 1.25), CFrame.new(0, hqY + 24.2, 40.4), Color3.fromRGB(18, 32, 30), Enum.Material.Metal)
-			W18.attachSafeShelterOverheadSign(hqSignBoard, "SAFE SHELTER - HEAL & REARM")
-
-			-- Perimeter 3D Holographic Leo's City Defense Tables & Emergency Med-Bay Regen Pods (at |X| >= 32.6, 100% clear of |X|<=16 corridor & booths!)
-			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(-32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(90), 0))
-			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(-90), 0))
-			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(-33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(45), 0))
-			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(-45), 0))
-			hqPavilion.PrimaryPart = hqSignBoard
-			hqPavilion.Parent = localZonesFolder
-
-			-- 5B. All 4 District Safe Shelters: Open-Corridor 3D Tactical Command Shelters
-			local districtShelters = {
-				{ Id = "MidtownShelter", Center = Vector3.new(0, 0, -180), SpanHalfX = 21.6, SpanHalfZ = 16.5, Yaw = 0 },
-				{ Id = "ParkShelter", Center = Vector3.new(-540, 0, 180), SpanHalfX = 16.2, SpanHalfZ = 15.0, Yaw = 0 },
-				{ Id = "HarborShelter", Center = Vector3.new(540, 0, -360), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
-				{ Id = "FinancialShelter", Center = Vector3.new(-360, 0, -540), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
-			}
-			for _, ds in ipairs(districtShelters) do
-				local baseY = getExactGroundTopY(ds.Center.X, ds.Center.Z, SIDEWALK_TOP)
-				local pRot = CFrame.new(ds.Center.X, baseY, ds.Center.Z) * CFrame.Angles(0, math.rad(ds.Yaw), 0)
-				local pav = Instance.new("Model")
-				pav.Name = "SafeShelterCommandPavilion_" .. ds.Id
-				pav:SetAttribute("ShelterId", ds.Id)
-
-				local hx = ds.SpanHalfX
-				local hz = ds.SpanHalfZ
-				local archH = 16.4
-				local spanW = hx * 2.0
-
-				-- 3 Illuminated Overhead Steel Structural Ribs + Twin Armored Blast-Portal Arch Frames (North & South mouths 100% open!)
-				for ribIdx, rz in ipairs({ -hz, 0.0, hz }) do
-					local isPortalEnd = (ribIdx == 1 or ribIdx == 3)
-					local colThick = if isPortalEnd then 1.95 else 1.35
-					for _, sx in ipairs({ -hx, hx }) do
-						sPart(pav, "BlastPortalColumn", Vector3.new(colThick, archH, colThick), pRot * CFrame.new(sx, archH * 0.5, rz), shelterSteel, Enum.Material.Metal)
-						if isPortalEnd then
-							sPart(pav, "BlastPortalEmeraldStrip", Vector3.new(0.28, archH - 2.6, colThick + 0.10), pRot * CFrame.new(sx, archH * 0.5, rz), shelterEmerald, Enum.Material.Neon)
-						end
-						sPart(
-							pav,
-							"BlastPortalGusset",
-							Vector3.new(3.2, 0.95, 1.35),
-							pRot * CFrame.new(sx - (if sx > 0 then 1.5 else -1.5), archH - 1.0, rz) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
-							shelterTitanium,
-							Enum.Material.Metal
-						)
-					end
-					sPart(pav, "OverheadStructuralSteelRib", Vector3.new(spanW + 1.8, 1.15, colThick), pRot * CFrame.new(0, archH + 0.45, rz), shelterTitanium, Enum.Material.Metal)
-					sPart(pav, "OverheadRibLightStrip", Vector3.new(spanW - 2.2, 0.18, 0.42), pRot * CFrame.new(0, archH - 0.18, rz), shelterEmerald, Enum.Material.Neon)
-				end
-
-				-- Translucent skylight roof strip along side eaves (leaving central sky slit crisp & bright)
-				for _, sx in ipairs({ -(hx - 3.2), hx - 3.2 }) do
-					sPart(pav, "ShelterEaveGlassCanopy", Vector3.new(6.2, 0.20, hz * 2.0 + 1.2), pRot * CFrame.new(sx, archH + 1.12, 0), canopyGlassCol, Enum.Material.Glass, 0.38)
-				end
-
-				-- Front & Rear Glowing Green "SAFE SHELTER - HEAL & REARM" Architectural Portal Signage
-				local primarySign: Part? = nil
-				for _, sz in ipairs({ -hz, hz }) do
-					local signBoard = sPart(
-						pav,
-						"ShelterPortalHeaderSign",
-						Vector3.new(math.min(spanW - 1.6, 30.0), 2.85, 0.92),
-						pRot * CFrame.new(0, archH + 2.35, sz),
-						Color3.fromRGB(18, 32, 30),
-						Enum.Material.Metal
-					)
-					W18.attachSafeShelterOverheadSign(signBoard, "SAFE SHELTER - HEAL & REARM")
-					if not primarySign then
-						primarySign = signBoard
-					end
-				end
-
-				-- Perimeter/Side-Wall 3D Holographic Leo's City Defense Table & Emergency Med-Bay Regen Pod (tucked along outer rib walls, CanCollide = false!)
-				local sideEquipX = hx + 1.8
-				W18.spawnHolographicDefenseTable(pav, pRot * CFrame.new(-sideEquipX, 0, -2.4) * CFrame.Angles(0, math.rad(90), 0))
-				W18.spawnEmergencyMedRegenPod(pav, pRot * CFrame.new(sideEquipX + 0.4, 0, 2.4) * CFrame.Angles(0, math.rad(-90), 0))
-
-				pav.PrimaryPart = primarySign
-				pav.Parent = localZonesFolder
-			end
-		end
+		-- 5. Walkable 3D Abandoned/Fortified Residential Safe Houses + Personal Household Interiors for HQMainShelter & all 4 District Safe Shelters!
+		--    HQMainShelter keeps |X| <= 19.8 completely open (0 collidable parts inside Check 35's |X| <= 16, Z in [5, 32] corridor!).
+		W18.buildAllAbandonedSafeHouses()
 	end
 
 	buildSkylineBackdrop()

@@ -1179,15 +1179,24 @@ local function buildTieredCourtyard(zonesFolder: Folder, spec: CourtyardSpec)
 end
 
 --------------------------------------------------------------------------------
--- 3. 5 BLUE SAFE SHELTER ENERGY DOMES & 4-PLAYER HQ DEFENDER LOBBY BOOTHS
+-- 3. 5 FORTIFIED RESIDENTIAL SAFE HOUSES & 4 INDOOR MINI-LOBBY SHOP STATIONS
 --------------------------------------------------------------------------------
+type ShelterSafeBox = {
+	MinX: number,
+	MaxX: number,
+	MinZ: number,
+	MaxZ: number,
+}
+
 type ShelterRuntimeRecord = {
 	Id: string,
 	Name: string,
 	Center: Vector3,
+	HouseCenter: Vector3,
 	GroundY: number,
 	Radius: number,
 	IsMainLobby: boolean,
+	ExtraBoxes: { ShelterSafeBox },
 }
 
 type SpinningBoothPropPart = {
@@ -1230,6 +1239,8 @@ type ShopBoothPadRecord = {
 	GroundY: number,
 	NeonRing: BasePart,
 	AccentColor: Color3,
+	TriggerRadius: number?,
+	ReleaseRadius: number?,
 }
 
 type SquadReadyCircleVisual = {
@@ -1431,798 +1442,464 @@ local function attachMilitaryStencilPlaca(signBoard: BasePart, stencilHeader: st
 	end
 end
 
-local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder, meshTemplates: Instance?)
-	local rawBooths = if type(GameConfig) == "table" and type(GameConfig.LobbyBooths) == "table"
-		then GameConfig.LobbyBooths
-		else {}
+local SAFE_HOUSE_LAYOUT_BY_ID: {
+	[string]: {
+		HouseX: number,
+		HouseZ: number,
+		YawDeg: number,
+		ExtraBoxes: { ShelterSafeBox },
+	}
+} = {
+	HQMainShelter = {
+		HouseX = 34.8,
+		HouseZ = 22.0,
+		YawDeg = 90,
+		ExtraBoxes = {
+			{ MinX = 18.0, MaxX = 50.0, MinZ = 5.0, MaxZ = 39.0 },
+			{ MinX = -38.0, MaxX = -18.0, MinZ = 10.0, MaxZ = 34.0 },
+		},
+	},
+	MidtownShelter = {
+		HouseX = 34.8,
+		HouseZ = -191.0,
+		YawDeg = 90,
+		ExtraBoxes = {
+			{ MinX = -22.0, MaxX = 50.0, MinZ = -208.0, MaxZ = -174.0 },
+		},
+	},
+	ParkShelter = {
+		HouseX = -517.5,
+		HouseZ = 173.0,
+		YawDeg = 90,
+		ExtraBoxes = {
+			{ MinX = -564.0, MaxX = -501.0, MinZ = 157.0, MaxZ = 198.0 },
+		},
+	},
+	HarborShelter = {
+		HouseX = 563.5,
+		HouseZ = -360.0,
+		YawDeg = 90,
+		ExtraBoxes = {
+			{ MinX = 514.0, MaxX = 580.0, MinZ = -377.0, MaxZ = -343.0 },
+		},
+	},
+	FinancialShelter = {
+		HouseX = -383.5,
+		HouseZ = -540.0,
+		YawDeg = -90,
+		ExtraBoxes = {
+			{ MinX = -400.0, MaxX = -334.0, MinZ = -557.0, MaxZ = -523.0 },
+		},
+	},
+}
+
+local function attachSafeHouseMatGui(matPart: BasePart, labelText: string, accentColor: Color3)
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "StationMatGui"
+	sg.Face = Enum.NormalId.Right
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 36
+	sg.MaxDistance = 75
+	sg.LightInfluence = 0.05
+	sg.AlwaysOnTop = false
+	sg.Parent = matPart
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.fromScale(0.84, 0.34)
+	lbl.Position = UDim2.fromScale(0.08, 0.33)
+	lbl.BackgroundTransparency = 1
+	lbl.Font = Enum.Font.GothamBlack
+	lbl.Text = labelText
+	lbl.TextColor3 = accentColor
+	lbl.TextScaled = true
+	lbl.TextStrokeColor3 = Color3.fromRGB(8, 12, 18)
+	lbl.TextStrokeTransparency = 0.12
+	lbl.Parent = sg
+end
+
+local function attachCityEvacMapGui(boardPart: BasePart)
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "EvacRouteMapGui"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 48
+	sg.MaxDistance = 85
+	sg.LightInfluence = 0.05
+	sg.AlwaysOnTop = false
+	sg.Parent = boardPart
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(234, 224, 198)
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(92, 66, 42)
+	stroke.Thickness = 3
+	stroke.Parent = bg
+
+	local hdr = Instance.new("TextLabel")
+	hdr.Size = UDim2.fromScale(0.92, 0.28)
+	hdr.Position = UDim2.fromScale(0.04, 0.05)
+	hdr.BackgroundTransparency = 1
+	hdr.Font = Enum.Font.GothamBlack
+	hdr.Text = "LEO'S CITY EVAC ROUTES"
+	hdr.TextColor3 = Color3.fromRGB(48, 34, 22)
+	hdr.TextScaled = true
+	hdr.Parent = bg
+
+	for rIdx, rPos in ipairs({ 0.42, 0.62, 0.80 }) do
+		local roadLine = Instance.new("Frame")
+		roadLine.Name = "MapRoute_" .. tostring(rIdx)
+		roadLine.Size = UDim2.fromScale(0.84, 0.05)
+		roadLine.Position = UDim2.fromScale(0.08, rPos)
+		roadLine.BackgroundColor3 = if rIdx == 2 then Color3.fromRGB(22, 168, 108) else Color3.fromRGB(142, 128, 104)
+		roadLine.BorderSizePixel = 0
+		roadLine.Parent = bg
+	end
+end
+
+local function buildSafeHouseIndoorShopStations(
+	shelterModel: Model,
+	shelterId: string,
+	sheltersFolder: Folder,
+	meshTemplates: Instance?,
+	shelterIndex: number
+)
+	local layout = SAFE_HOUSE_LAYOUT_BY_ID[shelterId] or SAFE_HOUSE_LAYOUT_BY_ID.HQMainShelter
+	local baseGroundY = math.max(0.16, sampleShelterGroundY(layout.HouseX, layout.HouseZ, sheltersFolder, 0.40))
+	local houseFloorTopY = baseGroundY + 0.50
+	local houseFloorRot = CFrame.new(layout.HouseX, houseFloorTopY, layout.HouseZ)
+		* CFrame.Angles(0, math.rad(layout.YawDeg), 0)
+
 	local fpsRifleTemplate = findWODMeshTemplate(meshTemplates, "Weapon_FPSAssaultRifle")
 	local fpsShotgunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_FPSPlasmaShotgun")
-	local railgunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_TeslaRailgun")
-	local plasmaTemplate = findWODMeshTemplate(meshTemplates, "Weapon_HeavyPlasmaCannon")
 	local pulseTemplate = findWODMeshTemplate(meshTemplates, "Weapon_PulseRifle")
-	local blasterTemplate = findWODMeshTemplate(meshTemplates, "Weapon_StarterBlaster")
-	local supercarTemplate = findWODMeshTemplate(meshTemplates, "CarBody_Supercar")
-	local hoverExoticTemplate = findWODMeshTemplate(meshTemplates, "CarBody_CyberHoverInterceptor")
+	local railgunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_TeslaRailgun")
+	local kevlarVestTemplate = findWODMeshTemplate(meshTemplates, "Gear_TacticalKevlarVest")
+	local exoVestTemplate = findWODMeshTemplate(meshTemplates, "Gear_ExoShieldReactorVest")
 	local energyCoreTemplate = findWODMeshTemplate(meshTemplates, "Alien_EnergyCorePickup")
-	local domeGenTemplate = findWODMeshTemplate(meshTemplates, "Shelter_DomeGenerator")
-	local armoryBoothTemplate = findWODMeshTemplate(meshTemplates, "Shelter_ArmoryBooth")
-	local sandbagBunkerTemplate = findWODMeshTemplate(meshTemplates, "Prop_MilitarySandbagBunker")
 
-	-- Aligned strictly at |X| >= 21.5 on the wide West (X = -25.8) and East (X = +25.8) sidewalks facing X = 0,
-	-- keeping Check 35's |X| <= 16, Z in [5, 32] central corridor (and entire |X| <= 19 roadway) 100% unobstructed!
-	local CANONICAL_BOOTH_COORDS: { [string]: Vector3 } = {
-		Weapons = Vector3.new(-25.8, 0, 12.8),
-		Upgrades = Vector3.new(-25.8, 0, 24.6),
-		Vehicles = Vector3.new(25.8, 0, 12.8),
-		VIP = Vector3.new(25.8, 0, 24.6),
-	}
+	local INDOOR_TRIGGER_RADIUS = 2.95
+	local INDOOR_RELEASE_RADIUS = 3.85
 
-	local SHOP_SIGN_SPECS: { [string]: { Header: string, Sub: string, PromptAction: string, Accent: Color3 } } = {
-		Weapons = {
+	local STATIONS = {
+		{
+			Key = "Weapons",
+			ModalTarget = "Booth_Weapons",
 			Header = "WEAPONS",
-			Sub = "STEP ON PAD TO OPEN",
+			Sub = "RIFLES & AMMO",
+			ObjectName = "TACTICAL GUN CABINET",
 			PromptAction = "OPEN WEAPONS",
-			Accent = Color3.fromRGB(245, 158, 11),
+			Accent = Color3.fromRGB(245, 182, 38),
+			WallLocalCF = CFrame.new(-11.35, 0, -6.05) * CFrame.Angles(0, math.rad(90), 0),
+			MatLocalPos = Vector3.new(-9.15, 0.015, -6.05),
 		},
-		Upgrades = {
-			Header = "UPGRADES & ARMOR",
-			Sub = "STEP ON PAD TO OPEN",
-			PromptAction = "OPEN UPGRADES & ARMOR",
-			Accent = Color3.fromRGB(245, 158, 11),
+		{
+			Key = "Vests",
+			ModalTarget = "Booth_Vests",
+			Header = "ARMOR & MEDS",
+			Sub = "VESTS & MEDKITS",
+			ObjectName = "ARMOR & MEDKIT CLOSET",
+			PromptAction = "OPEN ARMOR & MEDS",
+			Accent = Color3.fromRGB(38, 214, 242),
+			WallLocalCF = CFrame.new(11.35, 0, -6.05) * CFrame.Angles(0, math.rad(-90), 0),
+			MatLocalPos = Vector3.new(9.15, 0.015, -6.05),
 		},
-		Vehicles = {
+		{
+			Key = "Upgrades",
+			ModalTarget = "Booth_Upgrades",
+			Header = "UPGRADES",
+			Sub = "TINKERER BENCH",
+			ObjectName = "TINKERER WORKBENCH",
+			PromptAction = "OPEN UPGRADES",
+			Accent = Color3.fromRGB(168, 85, 247),
+			WallLocalCF = CFrame.new(-11.20, 0, 8.15) * CFrame.Angles(0, math.rad(90), 0),
+			MatLocalPos = Vector3.new(-9.15, 0.015, 8.15),
+		},
+		{
+			Key = "Vehicles",
+			ModalTarget = "Booth_Vehicles",
 			Header = "VEHICLES",
-			Sub = "STEP ON PAD TO OPEN",
+			Sub = "KEYS & DISPATCH",
+			ObjectName = "GARAGE KEY BOARD",
 			PromptAction = "OPEN VEHICLES",
-			Accent = Color3.fromRGB(245, 158, 11),
-		},
-		VIP = {
-			Header = "VIP STORE",
-			Sub = "STEP ON PAD TO OPEN",
-			PromptAction = "OPEN VIP STORE",
-			Accent = Color3.fromRGB(245, 158, 11),
+			Accent = Color3.fromRGB(16, 198, 129),
+			WallLocalCF = CFrame.new(11.25, 0, 7.75) * CFrame.Angles(0, math.rad(-90), 0),
+			MatLocalPos = Vector3.new(9.15, 0.015, 7.75),
 		},
 	}
 
-	local deckGunmetal = Color3.fromRGB(92, 100, 114)
-	local trussTitanium = Color3.fromRGB(106, 116, 130)
-	local slateOliveCanopy = Color3.fromRGB(76, 88, 72)
-	local oliveArmorConsole = Color3.fromRGB(66, 78, 64)
-	local oliveAmmoCase = Color3.fromRGB(84, 96, 70)
-	local brushedCounterSteel = Color3.fromRGB(122, 132, 144)
-	local hazardYellow = Color3.fromRGB(242, 186, 34)
-	local hazardCharcoal = Color3.fromRGB(36, 40, 48)
-	local sandbagTan = Color3.fromRGB(168, 150, 116)
+	local darkOak = Color3.fromRGB(78, 52, 34)
+	local warmCedar = Color3.fromRGB(132, 92, 58)
+	local gunmetal = Color3.fromRGB(48, 56, 68)
+	local brushedSteel = Color3.fromRGB(116, 128, 142)
+	local oliveTin = Color3.fromRGB(78, 92, 66)
+	local medWhite = Color3.fromRGB(242, 244, 248)
+	local medCrossRed = Color3.fromRGB(218, 48, 48)
+	local brassCol = Color3.fromRGB(198, 156, 74)
 
-	for idx, booth in ipairs(rawBooths) do
-		local modalTarget = tostring(booth.ModalTarget or "Weapons")
-		local rawOff: Vector3 = CANONICAL_BOOTH_COORDS[modalTarget] or Vector3.new(-25.8, 0, 12.8)
-		local bx = rawOff.X
-		local bz = rawOff.Z
-		local groundY = sampleShelterGroundY(bx, bz, sheltersFolder, 0.40)
-		-- Local +Z is the FOB command bay front; +90 deg faces +X (toward X = 0), -90 deg faces -X (toward X = 0)
-		local yawDeg = if bx < 0 then 90 else -90
-		local boothTitle = tostring(booth.Title or "ARMORY")
-		local shopSpec = SHOP_SIGN_SPECS[modalTarget]
-		local accent: Color3 = if shopSpec then shopSpec.Accent else (booth.AccentColor or SHELTER_CYAN)
-		local stencilSpec = if shopSpec
-			then { Header = shopSpec.Header, Sub = shopSpec.Sub, PromptAction = shopSpec.PromptAction }
-			else {
-				Header = string.upper(boothTitle) .. " SHOP",
-				Sub = "STEP IN RING TO OPEN",
-				PromptAction = "OPEN " .. string.upper(boothTitle),
-			}
-
+	for stIdx, st in ipairs(STATIONS) do
 		local boothModel = Instance.new("Model")
-		boothModel.Name = tostring(booth.Id or ("DefenderBooth_" .. tostring(idx)))
-		boothModel:SetAttribute("ModalTarget", modalTarget)
-		boothModel:SetAttribute("BoothModalTarget", modalTarget)
-		boothModel:SetAttribute("BoothTitle", boothTitle)
-		boothModel.Parent = hqModel
+		boothModel.Name = string.format("%s_IndoorStation_%s", shelterId, st.Key)
+		boothModel:SetAttribute("ModalTarget", st.ModalTarget)
+		boothModel:SetAttribute("BoothModalTarget", st.ModalTarget)
+		boothModel:SetAttribute("BoothTitle", st.Header)
+		boothModel:SetAttribute("TriggerRadius", INDOOR_TRIGGER_RADIUS)
+		boothModel.Parent = shelterModel
 
-		local baseRot = CFrame.new(bx, groundY, bz) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		-- Station local space: +Z points OUTWARD into the room toward the player!
+		local stationRot = houseFloorRot * st.WallLocalCF
 
-		-- 1) Brushed Gunmetal Steel DiamondPlate Deck Platform + Yellow-Black Hazard Chevron Border Strips
-		local deck = makeAnchoredPart(
-			boothModel,
-			"FOBDiamondPlateDeck",
-			Vector3.new(8.2, 0.34, 5.2),
-			baseRot * CFrame.new(0, 0.17, 0),
-			deckGunmetal,
-			Enum.Material.DiamondPlate
-		)
-		deck.Reflectance = 0.14
-		deck.CanCollide = false
-
-		for chevronIdx = 1, 8 do
-			local segW = 8.2 / 8
-			local cx = -4.1 + (chevronIdx - 0.5) * segW
-			local isYellow = (chevronIdx % 2 == 1)
-			local frontStrip = makeAnchoredPart(
-				boothModel,
-				"DeckHazardChevronFront_" .. tostring(chevronIdx),
-				Vector3.new(segW, 0.35, 0.20),
-				baseRot * CFrame.new(cx, 0.175, 2.66),
-				if isYellow then hazardYellow else hazardCharcoal,
-				Enum.Material.Metal
-			)
-			frontStrip.Reflectance = 0.10
-			frontStrip.CanCollide = false
-			frontStrip.CanQuery = false
-			frontStrip.CastShadow = false
-		end
-
-		for _, sx in ipairs({ -1, 1 }) do
-			local sideTag = if sx < 0 then "L" else "R"
-			for sideSeg = 1, 4 do
-				local segL = 5.2 / 4
-				local cz = -2.6 + (sideSeg - 0.5) * segL
-				local sideStrip = makeAnchoredPart(
-					boothModel,
-					string.format("DeckHazardChevron%s_%d", sideTag, sideSeg),
-					Vector3.new(0.18, 0.35, segL),
-					baseRot * CFrame.new(sx * 4.16, 0.175, cz),
-					if sideSeg % 2 == 1 then hazardYellow else hazardCharcoal,
-					Enum.Material.Metal
-				)
-				sideStrip.CanCollide = false
-				sideStrip.CanQuery = false
-				sideStrip.CastShadow = false
+		local function stPart(
+			name: string,
+			size: Vector3,
+			relCF: CFrame,
+			col: Color3,
+			mat: Enum.Material,
+			shape: Enum.PartType?,
+			trans: number?
+		): Part
+			local p = makeAnchoredPart(boothModel, name, size, stationRot * relCF, col, mat)
+			if shape then
+				p.Shape = shape
 			end
+			if trans then
+				p.Transparency = trans
+			end
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.CastShadow = false
+			return p
 		end
 
-		-- 2) Flanking 3D Prop_MilitarySandbagBunker Fortifications (at world |X| >= 24.2, CanCollide = false)
-		for _, sx in ipairs({ -1, 1 }) do
-			local sideTag = if sx < 0 then "L" else "R"
-			local sbSize = Vector3.new(3.1, 2.65, 2.15)
-			local sbCF = baseRot * CFrame.new(sx * 4.35, sbSize.Y * 0.5, 1.38) * CFrame.Angles(0, math.rad(-sx * 16), 0)
-			if sandbagBunkerTemplate then
-				local sbMesh = spawnStaticMeshShell(
-					sandbagBunkerTemplate,
-					boothModel,
-					"Prop_MilitarySandbagBunker_" .. sideTag,
-					sbSize,
-					sbCF
-				)
-				sbMesh.CanCollide = false
-				sbMesh.CanQuery = false
-			else
-				for row = 1, 3 do
-					local bagRow = makeAnchoredPart(
+		if st.Key == "Weapons" then
+			-- 1) Tactical Gun Cabinet: Open wooden & gunmetal rifle rack with 3D blasters & olive ammo tins!
+			local cabBack = stPart("GunCabinetBackboard", Vector3.new(3.5, 5.8, 0.22), CFrame.new(0, 2.9, -0.45), darkOak, Enum.Material.Wood)
+			boothModel.PrimaryPart = cabBack
+			stPart("GunCabinetSideL", Vector3.new(0.22, 5.8, 1.15), CFrame.new(-1.64, 2.9, 0.02), darkOak, Enum.Material.Wood)
+			stPart("GunCabinetSideR", Vector3.new(0.22, 5.8, 1.15), CFrame.new(1.64, 2.9, 0.02), darkOak, Enum.Material.Wood)
+			stPart("GunCabinetBaseChest", Vector3.new(3.5, 1.35, 1.22), CFrame.new(0, 0.68, 0.05), warmCedar, Enum.Material.Wood)
+			stPart("GunCabinetCrown", Vector3.new(3.7, 0.26, 1.32), CFrame.new(0, 5.88, 0.08), darkOak, Enum.Material.Wood)
+			stPart("GunCabinetShelfMid", Vector3.new(3.2, 0.14, 1.05), CFrame.new(0, 2.15, 0.0), gunmetal, Enum.Material.Metal)
+
+			local weaponRows = {
+				{ Y = 4.65, Tpl = fpsRifleTemplate or railgunTemplate, Tag = "RifleTop" },
+				{ Y = 3.55, Tpl = fpsShotgunTemplate or pulseTemplate, Tag = "ShotgunMid" },
+				{ Y = 2.65, Tpl = pulseTemplate or fpsRifleTemplate, Tag = "CarbineLow" },
+			}
+			for _, wRow in ipairs(weaponRows) do
+				stPart("RackSteelBracketL_" .. wRow.Tag, Vector3.new(0.12, 0.18, 0.38), CFrame.new(-0.78, wRow.Y - 0.14, -0.18), brushedSteel, Enum.Material.Metal)
+				stPart("RackSteelBracketR_" .. wRow.Tag, Vector3.new(0.12, 0.18, 0.38), CFrame.new(0.78, wRow.Y - 0.14, -0.18), brushedSteel, Enum.Material.Metal)
+				if wRow.Tpl then
+					local wMesh = spawnStaticMeshShell(
+						wRow.Tpl,
 						boothModel,
-						string.format("FallbackSandbagRow_%s_%d", sideTag, row),
-						Vector3.new(2.9 - (row - 1) * 0.22, 0.72, 1.65 - (row - 1) * 0.12),
-						sbCF * CFrame.new(0, -0.88 + (row - 1) * 0.70, 0),
-						sandbagTan,
-						Enum.Material.Fabric
+						"CabinetMountedWeapon_" .. wRow.Tag,
+						Vector3.new(0.36, 0.92, 2.55),
+						stationRot * CFrame.new(0, wRow.Y, -0.06) * CFrame.Angles(0, math.rad(90), 0)
 					)
-					bagRow.CanCollide = false
-					bagRow.CanQuery = false
-				end
-			end
-		end
-
-		-- 3) Rear 3D Shelter_ArmoryBooth Terminal Console + Forward Brushed-Titanium Showcase Workbench & Ammo Cases
-		if armoryBoothTemplate then
-			local consoleMesh = spawnStaticMeshShell(
-				armoryBoothTemplate,
-				boothModel,
-				"Shelter_ArmoryBooth",
-				Vector3.new(5.4, 5.4, 2.7),
-				baseRot * CFrame.new(0, 0.34 + 2.70, -1.25)
-			)
-			consoleMesh.CanCollide = false
-			consoleMesh.CanQuery = false
-		else
-			local rearConsole = makeAnchoredPart(
-				boothModel,
-				"FOBRearConsoleWall",
-				Vector3.new(5.2, 5.0, 1.1),
-				baseRot * CFrame.new(0, 2.84, -1.85),
-				oliveArmorConsole,
-				Enum.Material.Metal
-			)
-			rearConsole.Reflectance = 0.12
-			rearConsole.CanCollide = false
-		end
-
-		local primaryPart = makeAnchoredPart(
-			boothModel,
-			"ArmoryBoothCabinet",
-			Vector3.new(4.8, 3.15, 1.85),
-			baseRot * CFrame.new(0, 1.92, 0.42),
-			oliveArmorConsole,
-			Enum.Material.Metal
-		)
-		primaryPart.Reflectance = 0.14
-		boothModel.PrimaryPart = primaryPart
-
-		local frontArmorRib = makeAnchoredPart(
-			boothModel,
-			"WorkbenchTitaniumFrontPlate",
-			Vector3.new(4.5, 2.15, 0.14),
-			baseRot * CFrame.new(0, 1.95, 1.38),
-			deckGunmetal,
-			Enum.Material.DiamondPlate
-		)
-		frontArmorRib.Reflectance = 0.16
-		frontArmorRib.CanCollide = false
-		frontArmorRib.CanQuery = false
-
-		local counterTop = makeAnchoredPart(
-			boothModel,
-			"TerminalCounterTop",
-			Vector3.new(5.1, 0.24, 2.15),
-			baseRot * CFrame.new(0, 3.62, 0.44),
-			brushedCounterSteel,
-			Enum.Material.Metal
-		)
-		counterTop.Reflectance = 0.20
-
-		local counterTrim = makeAnchoredPart(
-			boothModel,
-			"TerminalCounterCyanTrim",
-			Vector3.new(5.12, 0.08, 0.10),
-			baseRot * CFrame.new(0, 3.65, 1.54),
-			accent,
-			Enum.Material.Neon
-		)
-		counterTrim.CanCollide = false
-		counterTrim.CanQuery = false
-		counterTrim.CastShadow = false
-
-		-- Tactical Olive Ammo & Field Supply Cases stacked beside the console
-		for _, sx in ipairs({ -1, 1 }) do
-			local sideTag = if sx < 0 then "L" else "R"
-			local lowerCase = makeAnchoredPart(
-				boothModel,
-				"FOBTacticalAmmoCase_" .. sideTag,
-				Vector3.new(1.25, 0.86, 1.68),
-				baseRot * CFrame.new(sx * 3.16, 0.77, 0.48) * CFrame.Angles(0, math.rad(sx * 8), 0),
-				oliveAmmoCase,
-				Enum.Material.Metal
-			)
-			lowerCase.Reflectance = 0.10
-			lowerCase.CanCollide = false
-			lowerCase.CanQuery = false
-
-			local caseLid = makeAnchoredPart(
-				boothModel,
-				"FOBTacticalAmmoCaseLid_" .. sideTag,
-				Vector3.new(1.31, 0.14, 1.74),
-				lowerCase.CFrame * CFrame.new(0, 0.46, 0),
-				trussTitanium,
-				Enum.Material.Metal
-			)
-			caseLid.Reflectance = 0.18
-			caseLid.CanCollide = false
-			caseLid.CanQuery = false
-
-			local latchStrip = makeAnchoredPart(
-				boothModel,
-				"FOBAmmoCaseHazardBand_" .. sideTag,
-				Vector3.new(1.27, 0.12, 0.34),
-				lowerCase.CFrame * CFrame.new(0, 0.06, 0.70),
-				hazardYellow,
-				Enum.Material.Metal
-			)
-			latchStrip.CanCollide = false
-			latchStrip.CanQuery = false
-			latchStrip.CastShadow = false
-		end
-
-		-- 4) 4 Structural Steel Truss Stanchions + Angled Military Slate-Olive Canopy Roof + Warm Under-Canopy SpotLight
-		local stanchionOffsets = {
-			{ Tag = "FL", X = -3.78, Z = 2.15, H = 7.45 },
-			{ Tag = "FR", X = 3.78, Z = 2.15, H = 7.45 },
-			{ Tag = "RL", X = -3.78, Z = -2.18, H = 6.75 },
-			{ Tag = "RR", X = 3.78, Z = -2.18, H = 6.75 },
-		}
-		for _, st in ipairs(stanchionOffsets) do
-			local post = makeAnchoredPart(
-				boothModel,
-				"FOBTrussStanchion_" .. st.Tag,
-				Vector3.new(0.36, st.H, 0.36),
-				baseRot * CFrame.new(st.X, 0.34 + st.H * 0.5, st.Z),
-				trussTitanium,
-				Enum.Material.Metal
-			)
-			post.Reflectance = 0.18
-			post.CanCollide = false
-			post.CanQuery = false
-
-			local baseFoot = makeAnchoredPart(
-				boothModel,
-				"FOBStanchionFoot_" .. st.Tag,
-				Vector3.new(0.66, 0.18, 0.66),
-				baseRot * CFrame.new(st.X, 0.43, st.Z),
-				hazardCharcoal,
-				Enum.Material.Metal
-			)
-			baseFoot.CanCollide = false
-			baseFoot.CanQuery = false
-		end
-
-		for _, sx in ipairs({ -3.78, 3.78 }) do
-			local sideTag = if sx < 0 then "L" else "R"
-			local sideTieBeam = makeAnchoredPart(
-				boothModel,
-				"FOBCanopySideTruss_" .. sideTag,
-				Vector3.new(0.26, 0.28, 4.75),
-				baseRot * CFrame.new(sx, 7.36, -0.02) * CFrame.Angles(math.rad(-8.5), 0, 0),
-				trussTitanium,
-				Enum.Material.Metal
-			)
-			sideTieBeam.Reflectance = 0.16
-			sideTieBeam.CanCollide = false
-			sideTieBeam.CanQuery = false
-
-			local kneeBrace = makeAnchoredPart(
-				boothModel,
-				"FOBFrontKneeBrace_" .. sideTag,
-				Vector3.new(0.18, 1.45, 0.18),
-				baseRot * CFrame.new(sx * 0.88, 6.95, 2.15) * CFrame.Angles(0, 0, math.rad(if sx < 0 then -38 else 38)),
-				trussTitanium,
-				Enum.Material.Metal
-			)
-			kneeBrace.Reflectance = 0.16
-			kneeBrace.CanCollide = false
-			kneeBrace.CanQuery = false
-		end
-
-		local canopyCF = baseRot * CFrame.new(0, 7.62, 0.08) * CFrame.Angles(math.rad(-8.5), 0, 0)
-		local canopyRoof = makeAnchoredPart(
-			boothModel,
-			"FOBSlateOliveCanopyRoof",
-			Vector3.new(8.6, 0.28, 5.5),
-			canopyCF,
-			slateOliveCanopy,
-			Enum.Material.Metal
-		)
-		canopyRoof.Reflectance = 0.14
-		canopyRoof.CanCollide = false
-		canopyRoof.CanQuery = false
-
-		for ribIdx = -3, 3 do
-			local roofRib = makeAnchoredPart(
-				boothModel,
-				"FOBCanopyCorrugation_" .. tostring(ribIdx + 4),
-				Vector3.new(0.22, 0.10, 5.46),
-				canopyCF * CFrame.new(ribIdx * 1.18, 0.18, 0),
-				oliveArmorConsole,
-				Enum.Material.Metal
-			)
-			roofRib.Reflectance = 0.16
-			roofRib.CanCollide = false
-			roofRib.CanQuery = false
-			roofRib.CastShadow = false
-		end
-
-		-- Warm under-canopy SpotLight illuminating the spinning 3D showcase model & counter
-		local lampFixture = makeAnchoredPart(
-			boothModel,
-			"FOBUnderCanopyLampBar",
-			Vector3.new(3.2, 0.10, 0.32),
-			baseRot * CFrame.new(0, 7.36, 0.48),
-			Color3.fromRGB(255, 238, 206),
-			Enum.Material.Neon
-		)
-		lampFixture.CanCollide = false
-		lampFixture.CanQuery = false
-		lampFixture.CastShadow = false
-
-		local warmSpot = Instance.new("SpotLight")
-		warmSpot.Name = "FOBUnderCanopySpotLight"
-		warmSpot.Face = Enum.NormalId.Bottom
-		warmSpot.Color = Color3.fromRGB(255, 232, 194)
-		warmSpot.Brightness = 2.4
-		warmSpot.Range = 16
-		warmSpot.Angle = 78
-		warmSpot.Shadows = false
-		warmSpot.Parent = lampFixture
-
-		-- 5) Huge, Kid-Friendly High-Contrast Header Sign + Overhead 3D Billboard mounted on the front canopy brow facing X = 0
-		local fascia = makeAnchoredPart(
-			boothModel,
-			"BoothHeaderSign",
-			Vector3.new(8.8, 2.16, 0.30),
-			baseRot * CFrame.new(0, 8.48, 2.68),
-			Color3.fromRGB(12, 18, 26),
-			Enum.Material.Metal
-		)
-		fascia.Reflectance = 0.12
-		fascia.CanCollide = false
-		fascia.CanQuery = false
-		fascia.CastShadow = false
-		attachMilitaryStencilPlaca(fascia, stencilSpec.Header, stencilSpec.Sub, accent)
-
-		-- Sleek counter showcase turntable plinth on the brushed titanium workbench
-		local plinthBase = makeAnchoredPart(
-			boothModel,
-			"BoothCounterPlinth",
-			Vector3.new(0.14, 2.55, 2.55),
-			baseRot * CFrame.new(0, 3.80, 0.48) * CFrame.Angles(0, 0, math.rad(90)),
-			Color3.fromRGB(48, 56, 68),
-			Enum.Material.Metal
-		)
-		plinthBase.Shape = Enum.PartType.Cylinder
-		plinthBase.Reflectance = 0.18
-		plinthBase.CanCollide = false
-		plinthBase.CanQuery = false
-		plinthBase.CanTouch = false
-		plinthBase.CastShadow = false
-
-		local plinthRing = makeAnchoredPart(
-			boothModel,
-			"BoothCounterPlinthRing",
-			Vector3.new(0.06, 2.74, 2.74),
-			baseRot * CFrame.new(0, 3.83, 0.48) * CFrame.Angles(0, 0, math.rad(90)),
-			accent,
-			Enum.Material.Neon
-		)
-		plinthRing.Shape = Enum.PartType.Cylinder
-		plinthRing.Transparency = 0.22
-		plinthRing.CanCollide = false
-		plinthRing.CanQuery = false
-		plinthRing.CanTouch = false
-		plinthRing.CastShadow = false
-
-		-- Populate 3D Counter Showcase Props across ALL 4 FOB tactical bays (WEAPONS, VIP, VEHICLES, UPGRADES)
-		if modalTarget == "Weapons" or modalTarget == "VIP" then
-			local chosenWeaponTpl = if modalTarget == "VIP"
-				then (railgunTemplate or hoverExoticTemplate or fpsShotgunTemplate or plasmaTemplate)
-				else (fpsRifleTemplate or plasmaTemplate or railgunTemplate)
-			if chosenWeaponTpl then
-				local wSize = if chosenWeaponTpl == hoverExoticTemplate
-					then Vector3.new(1.85, 1.05, 3.30)
-					elseif chosenWeaponTpl == railgunTemplate
-					then Vector3.new(0.55, 1.55, 4.1)
-					elseif chosenWeaponTpl == fpsRifleTemplate or chosenWeaponTpl == fpsShotgunTemplate
-						then Vector3.new(0.48, 1.55, 3.2)
-					else Vector3.new(1.25, 1.60, 3.2)
-				local spinBaseCF = baseRot * CFrame.new(0, 4.66, 0.48)
-				local weaponDisplay = spawnStaticMeshShell(
-					chosenWeaponTpl,
-					boothModel,
-					"BoothShowcaseWeapon",
-					wSize,
-					spinBaseCF * CFrame.Angles(0, math.rad(90), math.rad(-10))
-				)
-				weaponDisplay.CastShadow = false
-				table.insert(spinningBoothWeapons, {
-					Parts = {
-						{ Part = weaponDisplay, RelOffset = CFrame.identity },
-					},
-					BaseCF = spinBaseCF,
-					PhaseOffset = idx * 1.4,
-					TiltZRad = math.rad(-10),
-				})
-			end
-		elseif modalTarget == "Vehicles" then
-			-- Scaled mini 3D showcase Supercar + Roof Turret trophy model inside the VEHICLES terminal!
-			local trophyModel = Instance.new("Model")
-			trophyModel.Name = "BoothShowcaseVehicleTrophy"
-			trophyModel:SetAttribute("IsShowcaseDisplay", true)
-			trophyModel:SetAttribute("IsPodiumStatue", true)
-			trophyModel.Parent = boothModel
-
-			local spinBaseCF = baseRot * CFrame.new(0, 4.54, 0.48)
-			local trophyParts: { SpinningBoothPropPart } = {}
-			local function addTrophyPart(part: BasePart, relCF: CFrame)
-				part.Anchored = true
-				part.CanCollide = false
-				part.CanQuery = false
-				part.CanTouch = false
-				part.CastShadow = false
-				part.CFrame = spinBaseCF * relCF
-				part.Parent = trophyModel
-				table.insert(trophyParts, { Part = part, RelOffset = relCF })
-			end
-
-			if supercarTemplate then
-				local miniCar = supercarTemplate:Clone()
-				miniCar.Name = "MiniShowcaseSupercar"
-				miniCar.Size = Vector3.new(1.92, 1.10, 3.45)
-				miniCar.Material = Enum.Material.SmoothPlastic
-				miniCar.Reflectance = 0.22
-				addTrophyPart(miniCar, CFrame.identity)
-				trophyModel.PrimaryPart = miniCar
-			else
-				local hull = Instance.new("Part")
-				hull.Name = "MiniShowcaseSupercar"
-				hull.Size = Vector3.new(1.86, 0.56, 3.36)
-				hull.Color = Color3.fromRGB(48, 215, 160)
-				hull.Material = Enum.Material.Metal
-				hull.Reflectance = 0.26
-				addTrophyPart(hull, CFrame.new(0, -0.14, 0))
-				trophyModel.PrimaryPart = hull
-
-				local canopy = Instance.new("Part")
-				canopy.Name = "MiniSupercarCanopy"
-				canopy.Size = Vector3.new(1.42, 0.42, 1.65)
-				canopy.Color = Color3.fromRGB(24, 32, 44)
-				canopy.Material = Enum.Material.Glass
-				canopy.Transparency = 0.18
-				addTrophyPart(canopy, CFrame.new(0, 0.26, -0.05))
-
-				local wing = Instance.new("Part")
-				wing.Name = "MiniSupercarWing"
-				wing.Size = Vector3.new(1.82, 0.08, 0.42)
-				wing.Color = Color3.fromRGB(28, 34, 46)
-				wing.Material = Enum.Material.Metal
-				addTrophyPart(wing, CFrame.new(0, 0.36, 1.48))
-			end
-
-			-- Mini 3D Defender Roof Turret mounted atop the mini Supercar roof
-			local miniPedestal = Instance.new("Part")
-			miniPedestal.Name = "MiniRoofTurretPedestal"
-			miniPedestal.Shape = Enum.PartType.Cylinder
-			miniPedestal.Size = Vector3.new(0.14, 0.68, 0.68)
-			miniPedestal.Color = Color3.fromRGB(32, 38, 50)
-			miniPedestal.Material = Enum.Material.Metal
-			addTrophyPart(miniPedestal, CFrame.new(0, 0.60, 0.06) * CFrame.Angles(0, 0, math.rad(90)))
-
-			local miniHalo = Instance.new("Part")
-			miniHalo.Name = "MiniRoofTurretHalo"
-			miniHalo.Shape = Enum.PartType.Cylinder
-			miniHalo.Size = Vector3.new(0.07, 0.78, 0.78)
-			miniHalo.Color = SHELTER_CYAN
-			miniHalo.Material = Enum.Material.Neon
-			addTrophyPart(miniHalo, CFrame.new(0, 0.64, 0.06) * CFrame.Angles(0, 0, math.rad(90)))
-
-			local miniTurretTpl = pulseTemplate or blasterTemplate or plasmaTemplate
-			if miniTurretTpl then
-				local miniCannon = miniTurretTpl:Clone()
-				miniCannon.Name = "MiniRoofTurretCannon"
-				miniCannon.Size = Vector3.new(0.32, 0.44, 1.38)
-				addTrophyPart(miniCannon, CFrame.new(0, 0.86, -0.10))
-			else
-				local miniCannon = Instance.new("Part")
-				miniCannon.Name = "MiniRoofTurretCannon"
-				miniCannon.Size = Vector3.new(0.28, 0.34, 1.32)
-				miniCannon.Color = Color3.fromRGB(42, 50, 64)
-				miniCannon.Material = Enum.Material.Metal
-				addTrophyPart(miniCannon, CFrame.new(0, 0.84, -0.10))
-			end
-
-			local miniMuzzle = Instance.new("Part")
-			miniMuzzle.Name = "MiniRoofTurretMuzzle"
-			miniMuzzle.Size = Vector3.new(0.14, 0.14, 0.18)
-			miniMuzzle.Color = SHELTER_CYAN
-			miniMuzzle.Material = Enum.Material.Neon
-			addTrophyPart(miniMuzzle, CFrame.new(0, 0.88, -0.84))
-
-			table.insert(spinningBoothWeapons, {
-				Parts = trophyParts,
-				BaseCF = spinBaseCF,
-				PhaseOffset = idx * 1.4,
-				TiltZRad = 0,
-			})
-		elseif modalTarget == "Upgrades" then
-			-- Glowing 3D Alien_EnergyCorePickup + twin flanking Shield Generator coils on the UPGRADES counter!
-			local upgradeDisplayModel = Instance.new("Model")
-			upgradeDisplayModel.Name = "BoothShowcaseUpgradeCore"
-			upgradeDisplayModel.Parent = boothModel
-
-			local spinBaseCF = baseRot * CFrame.new(0, 4.76, 0.48)
-			local coreSpinParts: { SpinningBoothPropPart } = {}
-
-			if energyCoreTemplate then
-				local coreClone = energyCoreTemplate:Clone()
-				coreClone.Name = "Alien_EnergyCorePickup"
-				coreClone.Size = Vector3.new(1.68, 1.68, 0.88)
-				coreClone.Anchored = true
-				coreClone.CanCollide = false
-				coreClone.CanQuery = false
-				coreClone.CanTouch = false
-				coreClone.CastShadow = false
-				coreClone.CFrame = spinBaseCF
-				coreClone.Parent = upgradeDisplayModel
-				upgradeDisplayModel.PrimaryPart = coreClone
-				table.insert(coreSpinParts, { Part = coreClone, RelOffset = CFrame.identity })
-			else
-				local fallbackCore = makeAnchoredPart(
-					upgradeDisplayModel,
-					"Alien_EnergyCorePickup",
-					Vector3.new(1.15, 1.15, 1.15),
-					spinBaseCF,
-					Color3.fromRGB(85, 245, 255),
-					Enum.Material.Neon
-				)
-				fallbackCore.CanCollide = false
-				fallbackCore.CanQuery = false
-				fallbackCore.CanTouch = false
-				fallbackCore.CastShadow = false
-				upgradeDisplayModel.PrimaryPart = fallbackCore
-				table.insert(coreSpinParts, {
-					Part = fallbackCore,
-					RelOffset = CFrame.Angles(math.rad(35), 0, math.rad(45)),
-				})
-			end
-
-			local orbitRing = makeAnchoredPart(
-				upgradeDisplayModel,
-				"EnergyCoreGyroRing",
-				Vector3.new(0.08, 2.05, 2.05),
-				spinBaseCF,
-				accent,
-				Enum.Material.Neon
-			)
-			orbitRing.Shape = Enum.PartType.Cylinder
-			orbitRing.Transparency = 0.22
-			orbitRing.CanCollide = false
-			orbitRing.CanQuery = false
-			orbitRing.CanTouch = false
-			orbitRing.CastShadow = false
-			table.insert(coreSpinParts, {
-				Part = orbitRing,
-				RelOffset = CFrame.Angles(math.rad(28), 0, math.rad(90)),
-			})
-
-			table.insert(spinningBoothWeapons, {
-				Parts = coreSpinParts,
-				BaseCF = spinBaseCF,
-				PhaseOffset = idx * 1.4,
-				TiltZRad = 0,
-			})
-
-			-- Twin flanking 3D Shield Generator Coils on the UPGRADES counter
-			for _, sideX in ipairs({ -1.38, 1.38 }) do
-				local tag = if sideX < 0 then "L" else "R"
-				local coilBaseCF = baseRot * CFrame.new(sideX, 4.58, 0.48)
-				if domeGenTemplate then
-					local miniGen = spawnStaticMeshShell(
-						domeGenTemplate,
-						upgradeDisplayModel,
-						"ShieldGeneratorCoilBody_" .. tag,
-						Vector3.new(0.76, 1.48, 0.76),
-						coilBaseCF
-					)
-					miniGen.CastShadow = false
+					wMesh.CastShadow = false
 				else
-					local cyl = makeAnchoredPart(
-						upgradeDisplayModel,
-						"ShieldGeneratorCoilBody_" .. tag,
-						Vector3.new(1.42, 0.56, 0.56),
-						coilBaseCF * CFrame.Angles(0, 0, math.rad(90)),
-						SHELTER_SLATE,
-						Enum.Material.Metal
-					)
-					cyl.Shape = Enum.PartType.Cylinder
-					cyl.CanCollide = false
-					cyl.CanQuery = false
-					cyl.CanTouch = false
-					cyl.CastShadow = false
+					stPart("FallbackRifleBody_" .. wRow.Tag, Vector3.new(2.35, 0.32, 0.22), CFrame.new(0, wRow.Y, -0.06), gunmetal, Enum.Material.Metal)
+					stPart("FallbackRifleBarrel_" .. wRow.Tag, Vector3.new(0.85, 0.12, 0.12), CFrame.new(1.15, wRow.Y + 0.06, -0.06), brushedSteel, Enum.Material.Metal)
 				end
-
-				for ringIdx = 1, 3 do
-					local ry = -0.42 + (ringIdx - 1) * 0.42
-					local coilRing = makeAnchoredPart(
-						upgradeDisplayModel,
-						string.format("ShieldGeneratorCoilRing_%s_%d", tag, ringIdx),
-						Vector3.new(0.08, 0.92, 0.92),
-						coilBaseCF * CFrame.new(0, ry, 0) * CFrame.Angles(0, 0, math.rad(90)),
-						SHELTER_CYAN,
-						Enum.Material.Neon
-					)
-					coilRing.Shape = Enum.PartType.Cylinder
-					coilRing.Transparency = 0.16
-					coilRing.CanCollide = false
-					coilRing.CanQuery = false
-					coilRing.CanTouch = false
-					coilRing.CastShadow = false
-				end
-
-				local coilOrb = makeAnchoredPart(
-					upgradeDisplayModel,
-					"ShieldGeneratorCoilOrb_" .. tag,
-					Vector3.new(0.42, 0.42, 0.42),
-					coilBaseCF * CFrame.new(0, 0.88, 0),
-					SHELTER_CYAN,
-					Enum.Material.Neon
-				)
-				coilOrb.Shape = Enum.PartType.Ball
-				coilOrb.Transparency = 0.14
-				coilOrb.CanCollide = false
-				coilOrb.CanQuery = false
-				coilOrb.CanTouch = false
-				coilOrb.CastShadow = false
 			end
+
+			for tIdx, tx in ipairs({ -0.95, 0.0, 0.95 }) do
+				stPart("GunCabinetAmmoTin_" .. tostring(tIdx), Vector3.new(0.74, 0.56, 0.86), CFrame.new(tx, 1.64, 0.05), oliveTin, Enum.Material.Metal)
+				stPart("AmmoTinStripe_" .. tostring(tIdx), Vector3.new(0.76, 0.10, 0.88), CFrame.new(tx, 1.72, 0.05), st.Accent, Enum.Material.SmoothPlastic)
+			end
+		elseif st.Key == "Vests" then
+			-- 2) Armor & Medkit Closet: Fortified wooden hall closet with tactical vest stands & red-cross first-aid shelves!
+			local closetBack = stPart("ArmorClosetBackboard", Vector3.new(3.5, 5.8, 0.22), CFrame.new(0, 2.9, -0.45), darkOak, Enum.Material.Wood)
+			boothModel.PrimaryPart = closetBack
+			stPart("ArmorClosetSideL", Vector3.new(0.22, 5.8, 1.20), CFrame.new(-1.64, 2.9, 0.04), darkOak, Enum.Material.Wood)
+			stPart("ArmorClosetSideR", Vector3.new(0.22, 5.8, 1.20), CFrame.new(1.64, 2.9, 0.04), darkOak, Enum.Material.Wood)
+			stPart("ArmorClosetBase", Vector3.new(3.5, 0.55, 1.24), CFrame.new(0, 0.28, 0.05), warmCedar, Enum.Material.Wood)
+			stPart("ArmorClosetTopShelf", Vector3.new(3.26, 0.16, 1.12), CFrame.new(0, 4.18, 0.02), warmCedar, Enum.Material.Wood)
+			stPart("ArmorClosetCrown", Vector3.new(3.7, 0.26, 1.32), CFrame.new(0, 5.88, 0.08), darkOak, Enum.Material.Wood)
+
+			for vIdx, vSpec in ipairs({
+				{ X = -0.82, Tpl = kevlarVestTemplate, Col = Color3.fromRGB(52, 74, 92) },
+				{ X = 0.82, Tpl = exoVestTemplate or kevlarVestTemplate, Col = Color3.fromRGB(38, 138, 168) },
+			}) do
+				stPart("VestStandRod_" .. tostring(vIdx), Vector3.new(2.2, 0.14, 0.14), CFrame.new(vSpec.X, 1.65, 0.08) * CFrame.Angles(0, 0, math.rad(90)), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder)
+				if vSpec.Tpl then
+					local vestClone = spawnStaticMeshShell(
+						vSpec.Tpl,
+						boothModel,
+						"ClosetVestDisplay_" .. tostring(vIdx),
+						Vector3.new(1.32, 1.68, 0.84),
+						stationRot * CFrame.new(vSpec.X, 2.65, 0.10)
+					)
+					vestClone.CastShadow = false
+				else
+					stPart("ClosetVestDisplay_" .. tostring(vIdx), Vector3.new(1.24, 1.54, 0.68), CFrame.new(vSpec.X, 2.65, 0.10), vSpec.Col, Enum.Material.Fabric)
+				end
+			end
+
+			for mIdx, mx in ipairs({ -0.88, 0.88 }) do
+				stPart("FirstAidMedkitBox_" .. tostring(mIdx), Vector3.new(1.12, 0.84, 0.66), CFrame.new(mx, 4.68, 0.08), medWhite, Enum.Material.SmoothPlastic)
+				stPart("MedkitRedCrossH_" .. tostring(mIdx), Vector3.new(0.46, 0.14, 0.06), CFrame.new(mx, 4.68, 0.42), medCrossRed, Enum.Material.SmoothPlastic)
+				stPart("MedkitRedCrossV_" .. tostring(mIdx), Vector3.new(0.14, 0.46, 0.06), CFrame.new(mx, 4.68, 0.42), medCrossRed, Enum.Material.SmoothPlastic)
+			end
+		elseif st.Key == "Upgrades" then
+			-- 3) Survivor Tinkerer Workbench: Heavy timber bench, pegboard wall tools, desk lamp & glowing Alien Core Analyzer!
+			local benchTop = stPart("TinkerWorkbenchTableTop", Vector3.new(3.6, 0.24, 1.48), CFrame.new(0, 2.55, 0.15), warmCedar, Enum.Material.Wood)
+			boothModel.PrimaryPart = benchTop
+			for lIdx, lx in ipairs({ -1.55, 1.55 }) do
+				stPart("TinkerWorkbenchLegF_" .. tostring(lIdx), Vector3.new(0.24, 2.45, 0.24), CFrame.new(lx, 1.22, 0.72), darkOak, Enum.Material.Wood)
+				stPart("TinkerWorkbenchLegR_" .. tostring(lIdx), Vector3.new(0.24, 2.45, 0.24), CFrame.new(lx, 1.22, -0.42), darkOak, Enum.Material.Wood)
+			end
+			stPart("WorkbenchLowerShelf", Vector3.new(3.2, 0.14, 1.15), CFrame.new(0, 0.75, 0.15), darkOak, Enum.Material.WoodPlanks)
+			stPart("WorkbenchPegboardBack", Vector3.new(3.5, 2.75, 0.14), CFrame.new(0, 4.15, -0.48), Color3.fromRGB(112, 82, 54), Enum.Material.Wood)
+			stPart("PegboardToolWrench", Vector3.new(0.18, 1.15, 0.08), CFrame.new(-1.05, 4.25, -0.38) * CFrame.Angles(0, 0, math.rad(18)), brushedSteel, Enum.Material.Metal)
+			stPart("PegboardToolHammerHandle", Vector3.new(0.12, 1.05, 0.08), CFrame.new(-0.35, 4.18, -0.38), warmCedar, Enum.Material.Wood)
+			stPart("PegboardToolHammerHead", Vector3.new(0.52, 0.20, 0.14), CFrame.new(-0.35, 4.68, -0.38), gunmetal, Enum.Material.Metal)
+			stPart("PegboardToolDriver", Vector3.new(0.12, 0.92, 0.08), CFrame.new(0.32, 4.25, -0.38), Color3.fromRGB(218, 158, 38), Enum.Material.SmoothPlastic)
+
+			-- Gooseneck Brass Desk Lamp with downward warm SpotLight
+			stPart("WorkbenchDeskLampBase", Vector3.new(0.14, 0.56, 0.56), CFrame.new(1.18, 2.74, -0.05) * CFrame.Angles(0, 0, math.rad(90)), brassCol, Enum.Material.Metal, Enum.PartType.Cylinder)
+			stPart("WorkbenchDeskLampArm", Vector3.new(1.25, 0.10, 0.10), CFrame.new(1.06, 3.32, 0.05) * CFrame.Angles(0, 0, math.rad(72)), brassCol, Enum.Material.Metal, Enum.PartType.Cylinder)
+			local lampShade = stPart("WorkbenchDeskLampShade", Vector3.new(0.38, 0.62, 0.62), CFrame.new(0.76, 3.78, 0.15) * CFrame.Angles(0, 0, math.rad(115)), brassCol, Enum.Material.Metal, Enum.PartType.Cylinder)
+			local benchSpot = Instance.new("SpotLight")
+			benchSpot.Face = Enum.NormalId.Bottom
+			benchSpot.Color = Color3.fromRGB(255, 224, 168)
+			benchSpot.Brightness = 1.8
+			benchSpot.Range = 10
+			benchSpot.Angle = 68
+			benchSpot.Shadows = false
+			benchSpot.Parent = lampShade
+
+			-- Glowing Spinning Alien Core Analyzer Cradle on the Workbench
+			stPart("CoreAnalyzerCradle", Vector3.new(0.18, 1.15, 1.15), CFrame.new(-0.35, 2.76, 0.22) * CFrame.Angles(0, 0, math.rad(90)), gunmetal, Enum.Material.Metal, Enum.PartType.Cylinder)
+			local coreSpinCF = stationRot * CFrame.new(-0.35, 3.46, 0.22)
+			local coreParts: { SpinningBoothPropPart } = {}
+			if energyCoreTemplate then
+				local coreClone = spawnStaticMeshShell(
+					energyCoreTemplate,
+					boothModel,
+					"Alien_EnergyCorePickup",
+					Vector3.new(0.96, 0.96, 0.56),
+					coreSpinCF
+				)
+				coreClone.CastShadow = false
+				table.insert(coreParts, { Part = coreClone, RelOffset = CFrame.identity })
+			else
+				local fallbackCore = stPart("Alien_EnergyCorePickup", Vector3.new(0.72, 0.72, 0.72), CFrame.new(-0.35, 3.46, 0.22), st.Accent, Enum.Material.Neon, Enum.PartType.Ball, 0.12)
+				table.insert(coreParts, { Part = fallbackCore, RelOffset = CFrame.identity })
+			end
+			local gyro = stPart("CoreAnalyzerGyroRing", Vector3.new(0.06, 1.28, 1.28), CFrame.new(-0.35, 3.46, 0.22), st.Accent, Enum.Material.Neon, Enum.PartType.Cylinder, 0.22)
+			table.insert(coreParts, { Part = gyro, RelOffset = CFrame.Angles(math.rad(28), 0, math.rad(90)) })
+			table.insert(spinningBoothWeapons, {
+				Parts = coreParts,
+				BaseCF = coreSpinCF,
+				PhaseOffset = shelterIndex * 1.1 + stIdx * 0.9,
+				TiltZRad = 0,
+			})
+		else
+			-- 4) Garage Key Board & Dispatch Radio (0 vehicle models -> 100% safe for Frostpeak Park & indoor living rooms!):
+			--    Wall key-hook board with dangling car keys, Leo's City Evacuation Route Map, CB Dispatch Radio & red tool chest!
+			local toolChest = stPart("GarageToolChestCabinet", Vector3.new(3.3, 2.25, 1.28), CFrame.new(0, 1.12, 0.10), Color3.fromRGB(178, 44, 42), Enum.Material.Metal)
+			boothModel.PrimaryPart = toolChest
+			for dIdx = 1, 3 do
+				stPart("GarageToolChestDrawer_" .. tostring(dIdx), Vector3.new(2.85, 0.42, 0.08), CFrame.new(0, 0.48 + (dIdx - 1) * 0.56, 0.76), brushedSteel, Enum.Material.Metal)
+			end
+			stPart("GarageDeskCounterTop", Vector3.new(3.45, 0.16, 1.38), CFrame.new(0, 2.32, 0.10), darkOak, Enum.Material.Wood)
+
+			-- Vintage CB Dispatch Radio with glowing emerald frequency dial & whip antenna
+			stPart("DispatchRadioConsole", Vector3.new(1.38, 0.68, 0.88), CFrame.new(0.76, 2.74, 0.12), gunmetal, Enum.Material.Metal)
+			stPart("DispatchRadioDial", Vector3.new(0.78, 0.24, 0.06), CFrame.new(0.62, 2.78, 0.58), st.Accent, Enum.Material.Neon, nil, 0.12)
+			stPart("DispatchRadioWhipAntenna", Vector3.new(2.15, 0.06, 0.06), CFrame.new(1.32, 4.10, -0.18) * CFrame.Angles(0, 0, math.rad(86)), brushedSteel, Enum.Material.Metal, Enum.PartType.Cylinder)
+
+			-- Wall-Mounted Wooden Key-Hook Pegboard with 4 Hanging Brass/Steel Vehicle Keys
+			stPart("GarageKeyBoardPlaque", Vector3.new(1.65, 1.35, 0.14), CFrame.new(-0.85, 4.35, -0.46), darkOak, Enum.Material.Wood)
+			for kIdx = 1, 4 do
+				local kx = -1.42 + (kIdx - 1) * 0.38
+				stPart("KeyHookPeg_" .. tostring(kIdx), Vector3.new(0.08, 0.08, 0.18), CFrame.new(kx, 4.62, -0.34), brassCol, Enum.Material.Metal)
+				stPart("HangingVehicleKeyFob_" .. tostring(kIdx), Vector3.new(0.18, 0.36, 0.06), CFrame.new(kx, 4.36, -0.28), if kIdx % 2 == 0 then st.Accent else brassCol, Enum.Material.Metal)
+			end
+
+			-- Framed Leo's City Evacuation Route Map beside the Key Board
+			local mapBoard = stPart("CityEvacMapBoard", Vector3.new(1.68, 1.35, 0.12), CFrame.new(0.92, 4.35, -0.46), Color3.fromRGB(234, 224, 198), Enum.Material.SmoothPlastic)
+			attachCityEvacMapGui(mapBoard)
 		end
 
-		-- Walk-in floor ring with subtle brushed-steel outer rim + soft warm-amber inner rim (Transparency = 0.28)
-		local padPos = (baseRot * CFrame.new(0, 0.03, 4.15)).Position
-		local steelOuter = makeAnchoredPart(
+		-- Mounted Station Header Plaque above the station (clear, warm, readable at a glance!)
+		local plaque = stPart("StationWoodenPlaque", Vector3.new(3.55, 1.05, 0.18), CFrame.new(0, 6.58, 0.18), Color3.fromRGB(16, 22, 32), Enum.Material.Metal)
+		attachMilitaryStencilPlaca(plaque, st.Header, st.Sub, st.Accent)
+
+		-- Cozy Color-Coded Indoor Floor Mat (TriggerRadius = 2.95, ReleaseRadius = 3.85; spaced >= 13.8 studs apart!)
+		local padPos = (houseFloorRot * CFrame.new(st.MatLocalPos)).Position
+		local steelOuterRing = makeAnchoredPart(
 			boothModel,
 			"BoothFloorSteelOuterRing",
-			Vector3.new(0.06, 6.22, 6.22),
+			Vector3.new(0.05, 4.65, 4.65),
 			CFrame.new(padPos) * CFrame.Angles(0, 0, math.rad(90)),
-			Color3.fromRGB(88, 98, 114),
+			brushedSteel,
 			Enum.Material.Metal
 		)
-		steelOuter.Shape = Enum.PartType.Cylinder
-		steelOuter.Reflectance = 0.16
-		steelOuter.CanCollide = false
-		steelOuter.CanQuery = false
-		steelOuter.CanTouch = false
-		steelOuter.CastShadow = false
-		steelOuter:SetAttribute("ModalTarget", modalTarget)
-		steelOuter:SetAttribute("BoothModalTarget", modalTarget)
+		steelOuterRing.Shape = Enum.PartType.Cylinder
+		steelOuterRing.Reflectance = 0.14
+		steelOuterRing.CanCollide = false
+		steelOuterRing.CanQuery = false
+		steelOuterRing.CanTouch = false
+		steelOuterRing.CastShadow = false
+		steelOuterRing:SetAttribute("ModalTarget", st.ModalTarget)
+		steelOuterRing:SetAttribute("BoothModalTarget", st.ModalTarget)
+		steelOuterRing:SetAttribute("TriggerRadius", INDOOR_TRIGGER_RADIUS)
 
 		local neonOuterRing = makeAnchoredPart(
 			boothModel,
 			"BoothFloorNeonRing",
-			Vector3.new(0.08, 5.76, 5.76),
+			Vector3.new(0.065, 4.28, 4.28),
 			CFrame.new(padPos + Vector3.new(0, 0.005, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			accent,
+			st.Accent,
 			Enum.Material.Neon
 		)
 		neonOuterRing.Shape = Enum.PartType.Cylinder
-		neonOuterRing.Transparency = 0.28
+		neonOuterRing.Transparency = 0.24
 		neonOuterRing.CanCollide = false
 		neonOuterRing.CanQuery = false
 		neonOuterRing.CanTouch = false
 		neonOuterRing.CastShadow = false
 
-		local floorPad = makeAnchoredPart(
-			boothModel,
-			"BoothFloorPad",
-			Vector3.new(0.07, 5.6, 5.6),
-			CFrame.new(padPos + Vector3.new(0, 0.006, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			accent,
-			Enum.Material.SmoothPlastic
-		)
-		floorPad.Shape = Enum.PartType.Cylinder
-		floorPad.Transparency = 0.36
-		floorPad.CanCollide = false
-		floorPad.CanQuery = false
-		floorPad.CanTouch = false
-		floorPad.CastShadow = false
-
 		local padInner = makeAnchoredPart(
 			boothModel,
 			"BoothFloorPadInner",
-			Vector3.new(0.09, 4.66, 4.66),
-			CFrame.new(padPos + Vector3.new(0, 0.014, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			Color3.fromRGB(16, 22, 32),
-			Enum.Material.Slate
+			Vector3.new(0.08, 3.76, 3.76),
+			CFrame.new(padPos + Vector3.new(0, 0.012, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(26, 30, 38),
+			Enum.Material.Fabric
 		)
 		padInner.Shape = Enum.PartType.Cylinder
 		padInner.CanCollide = false
 		padInner.CanQuery = false
 		padInner.CanTouch = false
 		padInner.CastShadow = false
+		attachSafeHouseMatGui(padInner, st.Header, st.Accent)
 
-		local boothLight = Instance.new("PointLight")
-		boothLight.Color = accent
-		boothLight.Brightness = 1.05
-		boothLight.Range = 14
-		boothLight.Shadows = false
-		boothLight.Parent = fascia
+		local stationLight = Instance.new("PointLight")
+		stationLight.Color = st.Accent
+		stationLight.Brightness = 0.75
+		stationLight.Range = 9
+		stationLight.Shadows = false
+		stationLight.Parent = plaque
 
-		-- Dedicated non-colliding prompt host positioned at chest height in front of the FOB workbench
-		local promptHost = makeAnchoredPart(
-			boothModel,
-			"BoothPromptAnchor",
-			Vector3.new(1.0, 1.0, 1.0),
-			baseRot * CFrame.new(0, 3.8, 2.85),
-			accent,
-			Enum.Material.SmoothPlastic
-		)
-		promptHost.Transparency = 1
-		promptHost.CanCollide = false
-		promptHost.CanQuery = false
-		promptHost.CanTouch = false
-		promptHost.CastShadow = false
-
+		-- Zero-Hold ProximityPrompt for effortless click / controller / mobile tap access
+		local promptHost = stPart("BoothPromptAnchor", Vector3.new(0.8, 0.8, 0.8), CFrame.new(0, 3.4, 1.15), st.Accent, Enum.Material.SmoothPlastic, nil, 1.0)
+		local modalTarget = st.ModalTarget
 		local prompt = Instance.new("ProximityPrompt")
-		prompt.Name = "DefenderBoothPrompt"
+		prompt.Name = "SafeHouseStationPrompt"
 		prompt.Enabled = true
-		prompt.ActionText = stencilSpec.PromptAction
-		prompt.ObjectText = stencilSpec.Header
+		prompt.ActionText = st.PromptAction
+		prompt.ObjectText = st.ObjectName
 		prompt.KeyboardKeyCode = Enum.KeyCode.E
 		prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
-		prompt.MaxActivationDistance = 12
+		prompt.MaxActivationDistance = 6.4
 		prompt.RequiresLineOfSight = false
 		prompt.HoldDuration = 0
 		prompt.Exclusivity = Enum.ProximityPromptExclusivity.OnePerButton
@@ -2236,19 +1913,12 @@ local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder
 			Remotes.OpenSpeedShop:FireClient(player, modalTarget)
 		end)
 
-		-- Guarantee 100% CanCollide = false across EVERY BasePart of all 4 Shop Booths
-		for _, desc in ipairs(boothModel:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				desc.CanCollide = false
-			end
-		end
-
 		local groundShopSensor = makeAnchoredPart(
 			boothModel,
 			"ShopBoothSensorZone",
-			Vector3.new(7.5, 10.6, 10.6),
-			CFrame.new(padPos + Vector3.new(0, 3.8, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			accent,
+			Vector3.new(6.2, 5.8, 5.8),
+			CFrame.new(padPos + Vector3.new(0, 3.1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			st.Accent,
 			Enum.Material.SmoothPlastic
 		)
 		groundShopSensor.Shape = Enum.PartType.Cylinder
@@ -2269,11 +1939,13 @@ local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder
 		table.insert(activeShopBoothPads, {
 			Id = boothModel.Name,
 			ModalTarget = modalTarget,
-			Header = stencilSpec.Header,
+			Header = st.Header,
 			PadCenter = padPos,
-			GroundY = groundY,
+			GroundY = houseFloorTopY,
 			NeonRing = neonOuterRing,
-			AccentColor = accent,
+			AccentColor = st.Accent,
+			TriggerRadius = INDOOR_TRIGGER_RADIUS,
+			ReleaseRadius = INDOOR_RELEASE_RADIUS,
 		})
 	end
 end
@@ -6386,93 +6058,44 @@ type ShelterCitizenPlacement = {
 	Name: string,
 	Role: string,
 	ActionMode: string,
-	Offset: Vector3,
-	LookOffset: Vector3,
+	WorldPos: Vector3,
+	WorldLook: Vector3,
+	FixedFloorY: number?,
 }
 
 local function buildShelterEmergencyVignetteProps(
 	shelterModel: Model,
 	sheltersFolder: Folder,
+	shelterId: string,
 	center: Vector3,
 	groundY: number,
 	radius: number,
 	isMainLobby: boolean,
-	medStationTemplate: BasePart?,
 	policeBarricadeTemplate: BasePart?
 )
-	-- Outer-sidewalk Emergency Evacuation Med Station (Size 7.4 x 4.6 x 5.2, CanCollide=false, CanQuery=false, CastShadow=false)
-	-- For HQMainShelter, strictly placed at |X| >= 26.5, Z in [14, 34] so |X| <= 16, Z in [5, 32] HQ corridor stays 100% clear!
-	local medSize = Vector3.new(7.4, 4.6, 5.2)
-	local medX = if isMainLobby then 32.4 else (center.X - math.max(22.5, radius - 1.5))
-	local medZ = if isMainLobby then 33.4 else (center.Z + 8.5)
-	local medGroundY = sampleShelterGroundY(medX, medZ, sheltersFolder, groundY)
-	local medCenter = Vector3.new(medX, medGroundY + medSize.Y * 0.5, medZ)
-	local medLookAt = if isMainLobby
-		then Vector3.new(0, medCenter.Y, 24.0)
-		else Vector3.new(center.X, medCenter.Y, center.Z)
-	local medCF = CFrame.lookAt(medCenter, medLookAt)
-
-	local medStationPart: BasePart
-	if medStationTemplate then
-		medStationPart = spawnStaticMeshShell(
-			medStationTemplate,
-			shelterModel,
-			"Shelter_EmergencyEvacMedStation",
-			medSize,
-			medCF
-		)
-	else
-		local fallbackMed = makeAnchoredPart(
-			shelterModel,
-			"Shelter_EmergencyEvacMedStation",
-			medSize,
-			medCF,
-			Color3.fromRGB(236, 240, 246),
-			Enum.Material.SmoothPlastic
-		)
-		local crossBar = makeAnchoredPart(
-			shelterModel,
-			"EmergencyMedStationCross",
-			Vector3.new(2.2, 0.55, 0.14),
-			medCF * CFrame.new(0, 0.65, -medSize.Z * 0.5 - 0.04),
-			Color3.fromRGB(218, 56, 52),
-			Enum.Material.SmoothPlastic
-		)
-		crossBar.CanCollide = false
-		crossBar.CanQuery = false
-		crossBar.CanTouch = false
-		crossBar.CastShadow = false
-		medStationPart = fallbackMed
-	end
-	medStationPart.CanCollide = false
-	medStationPart.CanQuery = false
-	medStationPart.CanTouch = false
-	medStationPart.CastShadow = false
-
-	local triageLight = Instance.new("PointLight")
-	triageLight.Name = "MedicalTriageWarmLight"
-	triageLight.Color = Color3.fromRGB(255, 214, 158)
-	triageLight.Brightness = 0.95
-	triageLight.Range = 14
-	triageLight.Shadows = false
-	triageLight.Parent = medStationPart
-
-	-- 2 Angled Prop_EmergencyPoliceBarricades (Size 6.6 x 3.4 x 2.4, CanCollide=false) guarding outer sidewalk approaches!
-	local barSize = Vector3.new(6.6, 3.4, 2.4)
+	-- Warm Survivor Civil-Defense Barricades & Hurricane Lantern Cairns guarding outer approaches (CanCollide = false!)
+	-- Strictly clear of HQMainShelter |X| <= 16, Z in [5, 32] corridor and clear of Safe House porches!
+	local barSize = Vector3.new(6.2, 3.2, 2.2)
+	local layout = SAFE_HOUSE_LAYOUT_BY_ID[shelterId] or SAFE_HOUSE_LAYOUT_BY_ID.HQMainShelter
+	local houseRot = CFrame.new(layout.HouseX, groundY, layout.HouseZ) * CFrame.Angles(0, math.rad(layout.YawDeg), 0)
 	local barricadeSpecs: { { X: number, Z: number, YawDeg: number, Suffix: string } }
 	if isMainLobby then
-		-- Both strictly at |X| >= 26.5, clear of FOB command bays
 		barricadeSpecs = {
-			{ X = -30.6, Z = 33.6, YawDeg = 28, Suffix = "W" },
-			{ X = 32.4, Z = 6.6, YawDeg = -152, Suffix = "E" },
+			{ X = -30.6, Z = 33.8, YawDeg = 28, Suffix = "W" },
+			{ X = 23.6, Z = 6.2, YawDeg = -148, Suffix = "E" },
 		}
 	else
-		local outerX = math.max(22.8, radius - 1.2)
+		local pL = (houseRot * CFrame.new(-14.2, 0, -14.8)).Position
+		local pR = (houseRot * CFrame.new(14.2, 0, -14.8)).Position
 		barricadeSpecs = {
-			{ X = center.X - outerX, Z = center.Z - 9.2, YawDeg = 148, Suffix = "W" },
-			{ X = center.X + outerX, Z = center.Z - 9.2, YawDeg = -148, Suffix = "E" },
+			{ X = pL.X, Z = pL.Z, YawDeg = layout.YawDeg + 25, Suffix = "L" },
+			{ X = pR.X, Z = pR.Z, YawDeg = layout.YawDeg - 25, Suffix = "R" },
 		}
 	end
+
+	local warmAmber = Color3.fromRGB(255, 198, 114)
+	local stoneCol = Color3.fromRGB(106, 104, 98)
+	local _ = radius
 
 	for _, bSpec in ipairs(barricadeSpecs) do
 		local bGroundY = sampleShelterGroundY(bSpec.X, bSpec.Z, sheltersFolder, groundY)
@@ -6493,7 +6116,7 @@ local function buildShelterEmergencyVignetteProps(
 				"Prop_EmergencyPoliceBarricade_" .. bSpec.Suffix,
 				barSize,
 				bCF,
-				Color3.fromRGB(38, 62, 108),
+				Color3.fromRGB(58, 72, 96),
 				Enum.Material.Metal
 			)
 		end
@@ -6501,102 +6124,163 @@ local function buildShelterEmergencyVignetteProps(
 		barPart.CanQuery = false
 		barPart.CanTouch = false
 		barPart.CastShadow = false
+
+		-- Warm Hurricane Lantern Cairn beside each outer civil-defense barricade
+		local cairnBase = makeAnchoredPart(
+			shelterModel,
+			"SurvivorLanternCairn_" .. bSpec.Suffix,
+			Vector3.new(1.15, 0.95, 1.15),
+			bCF * CFrame.new(3.6, -barSize.Y * 0.5 + 0.48, 0),
+			stoneCol,
+			Enum.Material.Cobblestone
+		)
+		cairnBase.CanCollide = false
+		cairnBase.CanQuery = false
+		cairnBase.CanTouch = false
+		cairnBase.CastShadow = false
+
+		local lanternOrb = makeAnchoredPart(
+			shelterModel,
+			"SurvivorHurricaneLantern_" .. bSpec.Suffix,
+			Vector3.new(0.48, 0.68, 0.48),
+			cairnBase.CFrame * CFrame.new(0, 0.80, 0),
+			warmAmber,
+			Enum.Material.Neon
+		)
+		lanternOrb.Transparency = 0.14
+		lanternOrb.CanCollide = false
+		lanternOrb.CanQuery = false
+		lanternOrb.CanTouch = false
+		lanternOrb.CastShadow = false
+
+		local lGlow = Instance.new("PointLight")
+		lGlow.Color = warmAmber
+		lGlow.Brightness = 0.75
+		lGlow.Range = 12
+		lGlow.Shadows = false
+		lGlow.Parent = lanternOrb
 	end
+	local _ = center
 end
 
 local function populateRescuedShelterCitizens(
 	shelterModel: Model,
 	sheltersFolder: Folder,
+	shelterId: string,
 	center: Vector3,
 	groundY: number,
 	isMainLobby: boolean,
 	shelterSeedBase: number
 )
-	-- Expressive survivor triage vignette + outward-facing Civil-Defense Officer:
-	--   1) Nurse/Medic tending rescued Parent + Child beside Shelter_EmergencyEvacMedStation
-	--   2) Civil-Defense Cop/Officer facing outward behind Prop_EmergencyPoliceBarricade
-	-- For HQMainShelter, all 4 stand strictly on the outer sidewalks at |X| >= 27.4, Z in [30.4, 32.8]!
+	-- Friendly Safe House Caretaker inside the cozy living room + Rescued Family & Civil-Defense Officer:
+	--   1) Safe House Caretaker inside the house welcoming players near the hearth/dining nook!
+	--   2) Rescued Parent + Waving Child relaxing on the covered porch (or HQ West Survivor Gazebo)!
+	--   3) Civil-Defense Officer facing outward on perimeter watch!
+	local layout = SAFE_HOUSE_LAYOUT_BY_ID[shelterId] or SAFE_HOUSE_LAYOUT_BY_ID.HQMainShelter
+	local houseBaseY = math.max(0.16, sampleShelterGroundY(layout.HouseX, layout.HouseZ, sheltersFolder, 0.40))
+	local houseFloorY = houseBaseY + 0.50
+	local houseRot = CFrame.new(layout.HouseX, houseFloorY, layout.HouseZ) * CFrame.Angles(0, math.rad(layout.YawDeg), 0)
+
+	local caretakerPos = (houseRot * CFrame.new(2.35, 0, -3.65)).Position
+	local caretakerLook = (houseRot * CFrame.new(-1.2, 0, -8.5)).Position
+
 	local placements: { ShelterCitizenPlacement }
 	if isMainLobby then
+		local gazBaseY = math.max(0.16, sampleShelterGroundY(-28.2, 22.0, sheltersFolder, 0.40)) + 0.34
 		placements = {
 			{
-				Name = "RescuedShelterCitizen_1",
-				Role = "Nurse",
+				Name = "SafeHouseCaretaker_1",
+				Role = "Adult",
 				ActionMode = "MedicComfort",
-				Offset = Vector3.new(28.4, 0, 10.8), -- World (28.4, y, 32.8)
-				LookOffset = Vector3.new(27.4, 0, 8.8),
+				WorldPos = caretakerPos,
+				WorldLook = caretakerLook,
+				FixedFloorY = houseFloorY,
 			},
 			{
 				Name = "RescuedShelterCitizen_2",
 				Role = "Adult",
 				ActionMode = "ParentComfort",
-				Offset = Vector3.new(27.4, 0, 8.8), -- World (27.4, y, 30.8)
-				LookOffset = Vector3.new(28.5, 0, 9.8),
+				WorldPos = Vector3.new(-29.6, gazBaseY, 26.2),
+				WorldLook = Vector3.new(-24.0, gazBaseY, 22.0),
+				FixedFloorY = gazBaseY,
 			},
 			{
 				Name = "RescuedShelterCitizen_3",
 				Role = "Kid",
 				ActionMode = "KidWave",
-				Offset = Vector3.new(28.8, 0, 8.4), -- World (28.8, y, 30.4)
-				LookOffset = Vector3.new(27.9, 0, 9.9),
+				WorldPos = Vector3.new(-28.3, gazBaseY, 24.6),
+				WorldLook = Vector3.new(-20.0, gazBaseY, 22.0),
+				FixedFloorY = gazBaseY,
 			},
 			{
 				Name = "RescuedShelterCitizen_4",
 				Role = "Cop",
 				ActionMode = "OfficerGuard",
-				Offset = Vector3.new(-28.2, 0, 9.6), -- World (-28.2, y, 31.6)
-				LookOffset = Vector3.new(-32.5, 0, 18.0), -- Facing outward guarding north-west approach
+				WorldPos = Vector3.new(-28.8, groundY, 33.0),
+				WorldLook = Vector3.new(-33.5, groundY, 40.0),
 			},
 		}
 	else
+		local porchParentPos = (houseRot * CFrame.new(7.8, 0, -12.1)).Position
+		local porchKidPos = (houseRot * CFrame.new(9.3, 0, -12.3)).Position
+		local porchOutLook = (houseRot * CFrame.new(4.5, 0, -20.0)).Position
+		local copPos = (houseRot * CFrame.new(-13.2, 0, -15.8)).Position
+		local copLook = (houseRot * CFrame.new(-18.0, 0, -24.0)).Position
 		placements = {
 			{
-				Name = "RescuedShelterCitizen_1",
-				Role = "Nurse",
+				Name = "SafeHouseCaretaker_1",
+				Role = "Adult",
 				ActionMode = "MedicComfort",
-				Offset = Vector3.new(-18.2, 0, 8.6),
-				LookOffset = Vector3.new(-16.2, 0, 6.4),
+				WorldPos = caretakerPos,
+				WorldLook = caretakerLook,
+				FixedFloorY = houseFloorY,
 			},
 			{
 				Name = "RescuedShelterCitizen_2",
 				Role = "Adult",
 				ActionMode = "ParentComfort",
-				Offset = Vector3.new(-16.2, 0, 6.4),
-				LookOffset = Vector3.new(-17.8, 0, 7.8),
+				WorldPos = porchParentPos,
+				WorldLook = porchOutLook,
+				FixedFloorY = houseFloorY,
 			},
 			{
 				Name = "RescuedShelterCitizen_3",
 				Role = "Kid",
 				ActionMode = "KidWave",
-				Offset = Vector3.new(-17.6, 0, 5.4),
-				LookOffset = Vector3.new(-17.4, 0, 7.8),
+				WorldPos = porchKidPos,
+				WorldLook = porchOutLook,
+				FixedFloorY = houseFloorY,
 			},
 			{
 				Name = "RescuedShelterCitizen_4",
 				Role = "Cop",
 				ActionMode = "OfficerGuard",
-				Offset = Vector3.new(20.4, 0, -7.8),
-				LookOffset = Vector3.new(27.5, 0, -16.5), -- Facing outward guarding shelter approach
+				WorldPos = copPos,
+				WorldLook = copLook,
 			},
 		}
 	end
+	local _ = center
 
 	for cIdx, spec in ipairs(placements) do
-		local cx = center.X + spec.Offset.X
-		local cz = center.Z + spec.Offset.Z
-		local cGroundY = sampleShelterGroundY(cx, cz, sheltersFolder, groundY)
+		local cx = spec.WorldPos.X
+		local cz = spec.WorldPos.Z
+		local cGroundY = if spec.FixedFloorY ~= nil
+			then spec.FixedFloorY
+			else sampleShelterGroundY(cx, cz, sheltersFolder, groundY)
 		local okBuild, rig = pcall(function()
 			return NPCAppearanceFactory.Build({
 				Role = spec.Role,
 				Seed = shelterSeedBase * 97 + cIdx * 31,
 				Anchored = true,
+				IndoorCozyStyle = (cIdx <= 3),
 				WithStroller = false,
 				Name = spec.Name,
 			})
 		end)
 		if okBuild and type(rig) == "table" and rig.Model and rig.Root then
 			local rootY = cGroundY + (tonumber(rig.GroundOffset) or 3.2)
-			local lookTarget = Vector3.new(center.X + spec.LookOffset.X, rootY, center.Z + spec.LookOffset.Z)
+			local lookTarget = Vector3.new(spec.WorldLook.X, rootY, spec.WorldLook.Z)
 			if (lookTarget - Vector3.new(cx, rootY, cz)).Magnitude < 0.35 then
 				lookTarget = Vector3.new(cx, rootY, cz - 5.0)
 			end
@@ -6648,27 +6332,33 @@ local function buildAllSafeSheltersAndLobbyBooths(): Folder
 	sheltersFolder.Parent = Workspace
 
 	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
-	local generatorTemplate = findWODMeshTemplate(meshTemplates, "Shelter_DomeGenerator")
-	local medStationTemplate = findWODMeshTemplate(meshTemplates, "Shelter_EmergencyEvacMedStation")
 	local policeBarricadeTemplate = findWODMeshTemplate(meshTemplates, "Prop_EmergencyPoliceBarricade")
 	local shelterConfigs = if type(GameConfig) == "table" and type(GameConfig.SafeShelters) == "table"
 		then GameConfig.SafeShelters
 		else {}
 
-	for _, cfg in ipairs(shelterConfigs) do
+	local warmHomesteadAmber = Color3.fromRGB(238, 182, 92)
+
+	for sIdx, cfg in ipairs(shelterConfigs) do
 		local shelterId = tostring(cfg.Id or "SafeShelter")
 		local shelterName = tostring(cfg.Name or "SAFE SHELTER")
 		local center: Vector3 = cfg.Center or Vector3.new(0, 0, 22)
 		local radius = math.max(16, tonumber(cfg.Radius) or 24)
 		local isMainLobby = (cfg.IsMainLobby == true)
+		local layout = SAFE_HOUSE_LAYOUT_BY_ID[shelterId] or SAFE_HOUSE_LAYOUT_BY_ID.HQMainShelter
 		local fallbackY = if math.abs(center.X) < 19 then 0.16 else 0.40
 		local groundY = sampleShelterGroundY(center.X, center.Z, sheltersFolder, fallbackY)
 
-		-- Remove small street-clutter destructibles inside non-HQ district shelter footprints so domes look crisp
+		-- Clear small street-clutter destructibles around non-HQ district shelter parking aprons & Safe House porches
 		if not isMainLobby then
 			clearOverlappingSmallClutter(
 				CFrame.new(center.X, groundY, center.Z),
 				Vector3.new(radius * 1.6, 10, radius * 1.6),
+				sheltersFolder
+			)
+			clearOverlappingSmallClutter(
+				CFrame.new(layout.HouseX, groundY, layout.HouseZ),
+				Vector3.new(30.0, 12.0, 30.0),
 				sheltersFolder
 			)
 		end
@@ -6682,13 +6372,13 @@ local function buildAllSafeSheltersAndLobbyBooths(): Folder
 		shelterModel.Parent = sheltersFolder
 
 		-- 1) Standalone Floor Zone tagged "SafeShelter" + "MechanicSpot" (repairs & banks bounty as a Safe Bay!)
-		--    Kept invisible (Transparency = 0.98) so the central asphalt street stays 100% clean and untinted!
+		--    Kept invisible (Transparency = 0.98) so the central asphalt street & yard stay 100% clean!
 		local floorZone = makeAnchoredPart(
 			shelterModel,
 			"ShelterFloorZone",
 			Vector3.new(radius * 1.4, 0.06, radius * 1.4),
 			CFrame.new(center.X, groundY + 0.02, center.Z),
-			SHELTER_CYAN,
+			warmHomesteadAmber,
 			Enum.Material.SmoothPlastic
 		)
 		floorZone.Transparency = 0.98
@@ -6706,196 +6396,71 @@ local function buildAllSafeSheltersAndLobbyBooths(): Folder
 		CollectionService:AddTag(floorZone, "SafeShelter")
 		CollectionService:AddTag(floorZone, "MechanicSpot")
 
-		-- 2) Open-Sky Tactical Shield Perimeter (ZERO overhead ShelterEnergyDome Glass/ForceField sphere blocking the sky!):
-		--    Crisp flush ground-perimeter cyan energy ring + 4 corner Shelter_DomeGenerator shield pylons (|X| > 18 on HQ)
-		--    linked by low 2.6-stud translucent cyan energy barrier ribbons around the outer arc (CanCollide = false)!
-		local boundarySegCount = 28
+		-- 2) Subtle Warm Homestead Safe-Apron Cobble Perimeter Markers (ZERO cold sci-fi forcefield domes or cyan energy walls!)
+		local boundarySegCount = 20
 		local boundaryR = if isMainLobby then (radius - 1.5) else (radius - 0.5)
-		local segLen = (2 * math.pi * boundaryR / boundarySegCount) * 0.88
+		local segLen = (2 * math.pi * boundaryR / boundarySegCount) * 0.55
 		for segIdx = 1, boundarySegCount do
 			local theta = ((segIdx - 0.5) / boundarySegCount) * math.pi * 2
 			local sx = center.X + math.cos(theta) * boundaryR
 			local sz = center.Z + math.sin(theta) * boundaryR
-			local segGroundY = sampleShelterGroundY(sx, sz, sheltersFolder, groundY)
-			local arcSeg = makeAnchoredPart(
-				shelterModel,
-				"ShelterPerimeterArc_" .. tostring(segIdx),
-				Vector3.new(0.42, 0.05, segLen),
-				CFrame.new(sx, segGroundY + 0.028, sz) * CFrame.Angles(0, -theta, 0),
-				SHELTER_CYAN,
-				Enum.Material.SmoothPlastic
-			)
-			arcSeg.Transparency = 0.62
-			arcSeg.CanCollide = false
-			arcSeg.CanQuery = false
-			arcSeg.CanTouch = false
-			arcSeg.CastShadow = false
-
-			-- Low 2.6-stud translucent slate-blue barrier ribbon segments around the outer arc (leaving central drive lanes open!)
-			local inDriveCorridor = if isMainLobby
-				then (math.abs(sx - center.X) <= 19.6)
-				else (math.abs(sx - center.X) <= 9.2)
+			local inDriveCorridor = isMainLobby and (math.abs(sx - center.X) <= 18.5)
 			if not inDriveCorridor then
-				local ribbonH = 2.6
-				local ribbonSeg = makeAnchoredPart(
+				local segGroundY = sampleShelterGroundY(sx, sz, sheltersFolder, groundY)
+				local arcSeg = makeAnchoredPart(
 					shelterModel,
-					"ShelterPerimeterRibbon_" .. tostring(segIdx),
-					Vector3.new(0.10, ribbonH, segLen * 1.06),
-					CFrame.new(sx, segGroundY + ribbonH * 0.5 + 0.04, sz) * CFrame.Angles(0, -theta, 0),
-					Color3.fromRGB(82, 118, 152),
+					"SafeHousePerimeterMarker_" .. tostring(segIdx),
+					Vector3.new(0.36, 0.04, segLen),
+					CFrame.new(sx, segGroundY + 0.025, sz) * CFrame.Angles(0, -theta, 0),
+					warmHomesteadAmber,
 					Enum.Material.SmoothPlastic
 				)
-				ribbonSeg.Transparency = 0.78
-				ribbonSeg.CanCollide = false
-				ribbonSeg.CanQuery = false
-				ribbonSeg.CanTouch = false
-				ribbonSeg.CastShadow = false
-
-				local topRail = makeAnchoredPart(
-					shelterModel,
-					"ShelterPerimeterTopRail_" .. tostring(segIdx),
-					Vector3.new(0.14, 0.09, segLen * 1.06),
-					CFrame.new(sx, segGroundY + ribbonH + 0.04, sz) * CFrame.Angles(0, -theta, 0),
-					Color3.fromRGB(122, 160, 194),
-					Enum.Material.SmoothPlastic
-				)
-				topRail.Transparency = 0.60
-				topRail.CanCollide = false
-				topRail.CanQuery = false
-				topRail.CanTouch = false
-				topRail.CastShadow = false
+				arcSeg.Transparency = 0.68
+				arcSeg.CanCollide = false
+				arcSeg.CanQuery = false
+				arcSeg.CanTouch = false
+				arcSeg.CastShadow = false
 			end
 		end
 
-		-- 3) 4 Corner Perimeter Shield Pylons (Shelter_DomeGenerator meshes placed strictly outside drive corridor: |X| >= 21.8 > 18 on HQ!)
-		local pylonCorners: { { Suffix: string, X: number, Z: number } }
-		if isMainLobby then
-			local hqCornerX = math.max(21.8, boundaryR * 0.72)
-			local hqNorthZ = center.Z - 15.8
-			local hqSouthZ = center.Z + 14.8
-			pylonCorners = {
-				{ Suffix = "NW", X = center.X - hqCornerX, Z = hqNorthZ },
-				{ Suffix = "NE", X = center.X + hqCornerX, Z = hqNorthZ },
-				{ Suffix = "SW", X = center.X - hqCornerX, Z = hqSouthZ },
-				{ Suffix = "SE", X = center.X + hqCornerX, Z = hqSouthZ },
-			}
-		else
-			local diag = boundaryR * 0.7071
-			pylonCorners = {
-				{ Suffix = "NW", X = center.X - diag, Z = center.Z - diag },
-				{ Suffix = "NE", X = center.X + diag, Z = center.Z - diag },
-				{ Suffix = "SW", X = center.X - diag, Z = center.Z + diag },
-				{ Suffix = "SE", X = center.X + diag, Z = center.Z + diag },
-			}
-		end
+		-- 3) 4 Cozy Indoor Mini-Lobby Preparation & Shopping Stations inside EVERY Safe House!
+		buildSafeHouseIndoorShopStations(shelterModel, shelterId, sheltersFolder, meshTemplates, sIdx)
 
-		local pylonSize = if isMainLobby then Vector3.new(2.3, 6.6, 2.3) else Vector3.new(2.6, 7.6, 2.6)
-		for _, pCorner in ipairs(pylonCorners) do
-			local px = pCorner.X
-			local pz = pCorner.Z
-			local pGroundY = sampleShelterGroundY(px, pz, sheltersFolder, groundY)
-			local pylonCF = CFrame.new(px, pGroundY + pylonSize.Y * 0.5, pz)
-			if generatorTemplate then
-				local genClone = spawnStaticMeshShell(
-					generatorTemplate,
-					shelterModel,
-					"Shelter_DomeGenerator_" .. pCorner.Suffix,
-					pylonSize,
-					pylonCF
-				)
-				genClone.CanCollide = false
-				genClone.CanQuery = false
-				genClone.CastShadow = false
-			else
-				local fallbackPylon = makeAnchoredPart(
-					shelterModel,
-					"Shelter_DomeGenerator_" .. pCorner.Suffix,
-					Vector3.new(pylonSize.Y, 1.9, 1.9),
-					pylonCF * CFrame.Angles(0, 0, math.rad(90)),
-					SHELTER_SLATE,
-					Enum.Material.Metal
-				)
-				fallbackPylon.Shape = Enum.PartType.Cylinder
-				fallbackPylon.CanCollide = false
-				fallbackPylon.CanQuery = false
-				fallbackPylon.CastShadow = false
-			end
-
-			local emitterOrb = makeAnchoredPart(
-				shelterModel,
-				"GeneratorEmitterOrb_" .. pCorner.Suffix,
-				Vector3.new(0.88, 0.88, 0.88),
-				CFrame.new(px, pGroundY + pylonSize.Y + 0.30, pz),
-				SHELTER_CYAN,
-				Enum.Material.Glass
-			)
-			emitterOrb.Shape = Enum.PartType.Ball
-			emitterOrb.Transparency = 0.58
-			emitterOrb.CanCollide = false
-			emitterOrb.CanQuery = false
-			emitterOrb.CanTouch = false
-			emitterOrb.CastShadow = false
-
-			local orbLight = Instance.new("PointLight")
-			orbLight.Color = SHELTER_CYAN
-			orbLight.Brightness = 0.36
-			orbLight.Range = 11
-			orbLight.Shadows = false
-			orbLight.Parent = emitterOrb
-		end
-
-		-- 5) Distant field shelters keep a compact header sign; HQMainShelter has ZERO floating road banner blocking Grand Avenue!
-		if not isMainLobby then
-			local signY = groundY + 15.5
-			local signZ = center.Z - radius * 0.72
-			local headerBoard = makeAnchoredPart(
-				shelterModel,
-				"ShelterTopHeaderSign",
-				Vector3.new(14.0, 2.4, 0.65),
-				CFrame.new(center.X, signY, signZ),
-				Color3.fromRGB(16, 22, 32),
-				Enum.Material.Metal
-			)
-			headerBoard.CanCollide = false
-			headerBoard.CanQuery = false
-			headerBoard.CanTouch = false
-			headerBoard.CastShadow = false
-			attachCrispShelterSign(headerBoard, "SAFE SHELTER", SHELTER_CYAN)
-		end
-
-		if isMainLobby then
-			buildHQDefenderLobbyBooths(shelterModel, sheltersFolder, meshTemplates)
-		end
-
+		-- 4) Warm Survivor Civil-Defense Barricades & Hurricane Lanterns
 		buildShelterEmergencyVignetteProps(
 			shelterModel,
 			sheltersFolder,
+			shelterId,
 			center,
 			groundY,
 			radius,
 			isMainLobby,
-			medStationTemplate,
 			policeBarricadeTemplate
 		)
 
+		-- 5) Friendly Indoor Safe House Caretaker + Rescued Family & Lookout Officer
 		populateRescuedShelterCitizens(
 			shelterModel,
 			sheltersFolder,
+			shelterId,
 			center,
 			groundY,
 			isMainLobby,
-			#activeShelters + 1
+			sIdx
 		)
 
 		table.insert(activeShelters, {
 			Id = shelterId,
 			Name = shelterName,
 			Center = Vector3.new(center.X, groundY, center.Z),
+			HouseCenter = Vector3.new(layout.HouseX, groundY, layout.HouseZ),
 			GroundY = groundY,
 			Radius = radius,
 			IsMainLobby = isMainLobby,
+			ExtraBoxes = layout.ExtraBoxes,
 		})
 		table.insert(placedCenters, Vector3.new(center.X, groundY, center.Z))
+		table.insert(placedCenters, Vector3.new(layout.HouseX, groundY, layout.HouseZ))
 	end
 
 	return sheltersFolder
@@ -7228,7 +6793,7 @@ local function buildAllViralToyAndCourtyardZones()
 	-- 4) 4 Atmospheric 3D Alien_CrashPodCrater Invasion Battle-Dressing Sites at off-lane plaza/intersection edges
 	buildAlienCrashPodCraters(zonesFolder)
 
-	print("[ViralRetentionAndZonesService] Built 5 Safe Shelter Energy Domes, Triage Vignettes, 4 HQ Defender Booths, Mega Shredder Pit, Tiered Courtyards & 4 Alien Crash Craters.")
+	print("[ViralRetentionAndZonesService] Built 5 Fortified Safe House Mini-Lobbies (20 Indoor Prep Stations), Mega Shredder Pit, Tiered Courtyards & 4 Alien Crash Craters.")
 end
 
 buildSkyCommandLobbyBase()
@@ -7611,7 +7176,7 @@ end
 
 local function resolveLobbySideBayVehicleCFrame(player: Player): CFrame
 	local slotIdx = (math.abs(player.UserId) % 3)
-	local parkPos = Vector3.new(17.5, 2.6, 33.0 + slotIdx * 10.5)
+	local parkPos = Vector3.new(13.5, 2.6, 42.0 + slotIdx * 11.0)
 	return CFrame.lookAt(parkPos, parkPos + Vector3.new(0, 0, -30.0))
 end
 
@@ -8258,7 +7823,8 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 				local dx = pos.X - pad.PadCenter.X
 				local dz = pos.Z - pad.PadCenter.Z
 				local distXZ = math.sqrt(dx * dx + dz * dz)
-				if distXZ <= 8.2 and math.abs(pos.Y - pad.GroundY) <= 11.0 then
+				local maxTouchDist = if pad.TriggerRadius then (pad.TriggerRadius + 1.45) else 8.2
+				if distXZ <= maxTouchDist and math.abs(pos.Y - pad.GroundY) <= 11.0 then
 					clientEnteredBoothHoldUntil[player.UserId] = nil
 					removePlayerFromAllSquadBooths(player)
 					playerActiveShopPad[player.UserId] = pad.ModalTarget
@@ -8648,7 +8214,8 @@ do
 							local dx = pos.X - pad.PadCenter.X
 							local dz = pos.Z - pad.PadCenter.Z
 							local distXZ = math.sqrt(dx * dx + dz * dz)
-							if distXZ <= SHOP_PAD_RELEASE_HYSTERESIS then
+							local relRadius = pad.ReleaseRadius or SHOP_PAD_RELEASE_HYSTERESIS
+							if distXZ <= relRadius then
 								stillNearLatched = true
 								if distXZ < latchedDistXZ then
 									latchedDistXZ = distXZ
@@ -8669,7 +8236,8 @@ do
 								local dx = pos.X - pad.PadCenter.X
 								local dz = pos.Z - pad.PadCenter.Z
 								local distXZ = math.sqrt(dx * dx + dz * dz)
-								if distXZ <= SHOP_PAD_TRIGGER_RADIUS and (distXZ + 0.25) < latchedDistXZ then
+								local trigRadius = pad.TriggerRadius or SHOP_PAD_TRIGGER_RADIUS
+								if distXZ <= trigRadius and (distXZ + 0.25) < latchedDistXZ then
 									curLatched = nil
 									playerActiveShopPad[uid] = nil
 									break
@@ -8687,7 +8255,8 @@ do
 						local dx = pos.X - pad.PadCenter.X
 						local dz = pos.Z - pad.PadCenter.Z
 						local distXZ = math.sqrt(dx * dx + dz * dz)
-						if distXZ <= SHOP_PAD_TRIGGER_RADIUS and math.abs(pos.Y - pad.GroundY) <= 8.0 then
+						local trigRadius = pad.TriggerRadius or SHOP_PAD_TRIGGER_RADIUS
+						if distXZ <= trigRadius and math.abs(pos.Y - pad.GroundY) <= 8.0 then
 							clientEnteredBoothHoldUntil[uid] = nil
 							removePlayerFromAllSquadBooths(plr)
 							playerActiveShopPad[uid] = pad.ModalTarget
@@ -8882,9 +8451,30 @@ do
 	end)
 end
 
--- 0.4s Safe Shelter Protection, +25% Character/Vehicle Heal & ShelterStatusUpdated Sync Loop
+-- 0.4s Safe Shelter Protection, 100% Character HP + Shield + Vehicle Heal, Alien Repulsion & ShelterStatusUpdated Sync Loop
 task.spawn(function()
 	local maxSquad = (type(GameConfig) == "table" and tonumber(GameConfig.MaxSquadPlayers)) or 4
+
+	local function isPosInsideSafeShelter(pos: Vector3, sh: ShelterRuntimeRecord): boolean
+		local dy = math.abs(pos.Y - sh.GroundY)
+		if dy > math.max(24.0, sh.Radius * 1.6) then
+			return false
+		end
+		local dx = pos.X - sh.Center.X
+		local dz = pos.Z - sh.Center.Z
+		if (dx * dx + dz * dz) <= (sh.Radius * sh.Radius) then
+			return true
+		end
+		if sh.ExtraBoxes then
+			for _, box in ipairs(sh.ExtraBoxes) do
+				if pos.X >= box.MinX and pos.X <= box.MaxX and pos.Z >= box.MinZ and pos.Z <= box.MaxZ then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
 	while true do
 		task.wait(0.4)
 		if #activeShelters == 0 then
@@ -8892,6 +8482,45 @@ task.spawn(function()
 		end
 		local onlinePlayers = Players:GetPlayers()
 		local squadCount = #onlinePlayers
+
+		-- Actively repel any roaming AlienMonster attempting to enter any Safe House interior, porch, or shelter perimeter!
+		for _, alien in ipairs(CollectionService:GetTagged("AlienMonster")) do
+			if alien:IsDescendantOf(Workspace) and alien:GetAttribute("Destroyed") ~= true and alien:GetAttribute("IsDead") ~= true then
+				local aPos: Vector3? = if alien:IsA("Model")
+					then alien:GetPivot().Position
+					elseif alien:IsA("BasePart") then alien.Position
+					else nil
+				if aPos and aPos.Y < 60.0 then
+					for _, sh in ipairs(activeShelters) do
+						if isPosInsideSafeShelter(aPos, sh) then
+							local midX = (sh.Center.X + sh.HouseCenter.X) * 0.5
+							local midZ = (sh.Center.Z + sh.HouseCenter.Z) * 0.5
+							local outX = aPos.X - midX
+							local outZ = aPos.Z - midZ
+							local mag = math.sqrt(outX * outX + outZ * outZ)
+							if mag < 0.1 then
+								outX, outZ, mag = 0.0, -1.0, 1.0
+							end
+							local dirX = outX / mag
+							local dirZ = outZ / mag
+							local safeDist = sh.Radius + (sh.HouseCenter - sh.Center).Magnitude * 0.5 + 16.0
+							local targetPos = Vector3.new(midX + dirX * safeDist, aPos.Y, midZ + dirZ * safeDist)
+							if alien:IsA("Model") then
+								local curPivot = alien:GetPivot()
+								alien:PivotTo((curPivot - curPivot.Position) + targetPos)
+								if alien.PrimaryPart then
+									alien.PrimaryPart.AssemblyLinearVelocity = Vector3.zero
+								end
+							elseif alien:IsA("BasePart") then
+								alien.CFrame = (alien.CFrame - alien.Position) + targetPos
+								alien.AssemblyLinearVelocity = Vector3.zero
+							end
+							break
+						end
+					end
+				end
+			end
+		end
 
 		for _, player in ipairs(onlinePlayers) do
 			local veh = findActivePlayerVehicle(player)
@@ -8901,10 +8530,7 @@ task.spawn(function()
 
 			if pos then
 				for _, sh in ipairs(activeShelters) do
-					local dx = pos.X - sh.Center.X
-					local dz = pos.Z - sh.Center.Z
-					local dy = math.abs(pos.Y - sh.GroundY)
-					if (dx * dx + dz * dz) <= (sh.Radius * sh.Radius) and dy <= (sh.Radius * 1.6) then
+					if isPosInsideSafeShelter(pos, sh) then
 						isInside = true
 						shelterName = sh.Name
 						break
@@ -8923,13 +8549,36 @@ task.spawn(function()
 				local char = player.Character
 				local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
 				if hum and hum.Health > 0 and hum.Health < hum.MaxHealth then
-					hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25)
+					hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.35)
 				end
+
+				-- Regenerate Player / Defender / Armor Shields smoothly to 100% while resting inside the Safe House!
+				local maxDefShield = tonumber(player:GetAttribute("PlayerMaxShield") or player:GetAttribute("DefenderMaxShield")) or 0
+				if maxDefShield > 0 then
+					local curDef = tonumber(player:GetAttribute("PlayerShield") or player:GetAttribute("DefenderShield")) or 0
+					if curDef < maxDefShield then
+						local nextDef = math.min(maxDefShield, curDef + maxDefShield * 0.35)
+						player:SetAttribute("DefenderShield", nextDef)
+						player:SetAttribute("PlayerShield", nextDef)
+					end
+				end
+				local maxArmShield = tonumber(player:GetAttribute("MaxArmorShield") or player:GetAttribute("MaxShield")) or 0
+				if maxArmShield > 0 then
+					local curArm = tonumber(player:GetAttribute("ArmorShield") or player:GetAttribute("Shield")) or 0
+					if curArm < maxArmShield then
+						local nextArm = math.min(maxArmShield, curArm + maxArmShield * 0.35)
+						player:SetAttribute("ArmorShield", nextArm)
+						if player:GetAttribute("Shield") ~= nil then
+							player:SetAttribute("Shield", nextArm)
+						end
+					end
+				end
+
 				if veh then
 					local maxHP = math.max(1, tonumber(veh:GetAttribute("MaxHealth")) or 100)
 					local curHP = tonumber(veh:GetAttribute("Health") or veh:GetAttribute("VehicleHealth")) or maxHP
 					if curHP < maxHP then
-						local nextHP = math.min(maxHP, curHP + maxHP * 0.25)
+						local nextHP = math.min(maxHP, curHP + maxHP * 0.35)
 						veh:SetAttribute("Health", nextHP)
 						veh:SetAttribute("VehicleHealth", nextHP)
 						player:SetAttribute("VehicleHealth", nextHP)

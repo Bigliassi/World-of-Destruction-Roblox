@@ -3489,6 +3489,54 @@ local NPC_ROLES: { NPCRoleSpec } = {
 		hatColor = Color3.fromRGB(232, 232, 236),
 		walkSpeed = 7.5,
 	},
+	{
+		role = "CivilianCommuter",
+		scale = 1.0,
+		torsoColor = Color3.fromRGB(58, 86, 118),
+		legsColor = Color3.fromRGB(38, 46, 66),
+		hatColor = nil,
+		walkSpeed = 8.4,
+	},
+	{
+		role = "PoliceOfficer",
+		scale = 1.02,
+		torsoColor = Color3.fromRGB(26, 40, 70),
+		legsColor = Color3.fromRGB(20, 28, 48),
+		hatColor = Color3.fromRGB(24, 36, 66),
+		walkSpeed = 8.8,
+	},
+	{
+		role = "FirefighterResponder",
+		scale = 1.05,
+		torsoColor = Color3.fromRGB(168, 134, 82),
+		legsColor = Color3.fromRGB(42, 44, 50),
+		hatColor = Color3.fromRGB(198, 34, 36),
+		walkSpeed = 8.8,
+	},
+	{
+		role = "ParamedicResponder",
+		scale = 1.0,
+		torsoColor = Color3.fromRGB(24, 132, 142),
+		legsColor = Color3.fromRGB(24, 38, 62),
+		hatColor = nil,
+		walkSpeed = 9.0,
+	},
+	{
+		role = "FieldMedic",
+		scale = 0.99,
+		torsoColor = Color3.fromRGB(238, 246, 250),
+		legsColor = Color3.fromRGB(34, 68, 88),
+		hatColor = nil,
+		walkSpeed = 8.8,
+	},
+	{
+		role = "CityScientist",
+		scale = 1.0,
+		torsoColor = Color3.fromRGB(242, 246, 252),
+		legsColor = Color3.fromRGB(46, 50, 60),
+		hatColor = nil,
+		walkSpeed = 8.2,
+	},
 }
 
 type AIPed = {
@@ -3551,6 +3599,10 @@ local function makeWeldedPedLimb(
 	p.TopSurface = Enum.SurfaceType.Smooth
 	p.BottomSurface = Enum.SurfaceType.Smooth
 	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
+	p.Massless = true
 	if shape then
 		p.Shape = shape
 	end
@@ -3561,8 +3613,8 @@ end
 
 --------------------------------------------------------------------------------
 -- PEDESTRIAN RIGS (Engineer B): shared NPCAppearanceFactory look + distance LOD
---   near  (<= PED_NEAR_LOD_DIST studs from a player): full dressed rig, 31-48 parts, faces/hats/coats/strollers
---   far   (otherwise):                               12-part silhouette with the same height & colours family
+--   near  (<= PED_NEAR_LOD_DIST studs from a player): full contoured 3D rig (~64 parts), sculpted faces/hair/gear
+--   far   (otherwise):                               12-13 part silhouette with matching role colours & height
 -- Both rigs are welded (classic Weld, C0 offset) to one persistent anchored root the AI moves, so the lane /
 -- crosswalk code never sees the swap. Rigs are cached once built; swapping only re-parents.
 --------------------------------------------------------------------------------
@@ -3570,7 +3622,7 @@ local NPCAppearanceFactory = require(ReplicatedStorage:WaitForChild("Shared"):Wa
 
 local PED_NEAR_LOD_DIST = 250 -- promote to the full rig inside this radius of any player
 local PED_FAR_LOD_DIST = 290 -- demote beyond this (hysteresis so boundary walkers don't flicker)
-local PED_NEAR_RIG_CAP = 70 -- hard cap on simultaneous full rigs: 70 x ~45 + 110 x 12 parts ~= 4,500 < 5,000 budget
+local PED_NEAR_RIG_CAP = 46 -- hard cap on simultaneous full 3D rigs: 46 x ~70 + far silhouettes ~= 3,450 << 5,000 budget
 local PED_LOD_CHECK_INTERVAL = 0.8
 local PED_SIDEWALK_TOP_Y = 0.35 -- sidewalk surface the feet stand on
 local nearRigCount = 0
@@ -3580,10 +3632,34 @@ local FACTORY_ROLE_BY_NPC_ROLE: { [string]: string } = {
 	SchoolKid = "Kid",
 	ElderlyCitizen = "Elderly",
 	UniversityStudent = "Student",
-	HospitalDoctor = "Nurse",
+	HospitalDoctor = "Medic",
 	HolidayShopper = "Shopper",
 	BusinessExecutive = "Businessman",
 	HotdogChef = "Chef",
+	CivilianCommuter = "Civilian",
+	PoliceOfficer = "Police",
+	FirefighterResponder = "Firefighter",
+	ParamedicResponder = "Paramedic",
+	FieldMedic = "Medic",
+	CityScientist = "Scientist",
+}
+
+local UNIFORM_FAR_ROLES: { [string]: boolean } = {
+	PoliceOfficer = true,
+	FirefighterResponder = true,
+	ParamedicResponder = true,
+	FieldMedic = true,
+	HospitalDoctor = true,
+	CityScientist = true,
+	HotdogChef = true,
+}
+
+local FAR_HAIR_COLORS = {
+	Color3.fromRGB(48, 32, 22),
+	Color3.fromRGB(84, 54, 34),
+	Color3.fromRGB(128, 58, 36),
+	Color3.fromRGB(28, 26, 30),
+	Color3.fromRGB(162, 120, 68),
 }
 
 local FAR_COAT_COLORS = {
@@ -3609,8 +3685,17 @@ local FAR_HAT_COLORS = {
 -- Feet bottom sits exactly GroundOffset (3.57 * s) below the root, matching NPCAppearanceFactory.
 local function buildFarPedRig(anchorRoot: BasePart, roleSpec: NPCRoleSpec, s: number, seed: number): (Model, Weld, Weld, Weld, Weld)
 	local rng = Random.new(seed)
-	local coat = FAR_COAT_COLORS[rng:NextInteger(1, #FAR_COAT_COLORS)]
-	local hat = FAR_HAT_COLORS[rng:NextInteger(1, #FAR_HAT_COLORS)]
+	local isUniform = UNIFORM_FAR_ROLES[roleSpec.role] == true
+	local coat = if isUniform then roleSpec.torsoColor else FAR_COAT_COLORS[rng:NextInteger(1, #FAR_COAT_COLORS)]
+	local hat = if roleSpec.hatColor ~= nil
+		then roleSpec.hatColor
+		elseif isUniform then FAR_HAIR_COLORS[rng:NextInteger(1, #FAR_HAIR_COLORS)]
+		else FAR_HAT_COLORS[rng:NextInteger(1, #FAR_HAT_COLORS)]
+	local collarCol = if roleSpec.role == "FirefighterResponder"
+		then Color3.fromRGB(220, 246, 54)
+		elseif roleSpec.role == "ParamedicResponder" then Color3.fromRGB(242, 248, 252)
+		elseif roleSpec.role == "PoliceOfficer" then Color3.fromRGB(236, 192, 58)
+		else hat
 	local skin = SKIN_TONES[rng:NextInteger(1, #SKIN_TONES)]
 	local trousers = roleSpec.legsColor
 
@@ -3625,6 +3710,9 @@ local function buildFarPedRig(anchorRoot: BasePart, roleSpec: NPCRoleSpec, s: nu
 	torso.TopSurface = Enum.SurfaceType.Smooth
 	torso.BottomSurface = Enum.SurfaceType.Smooth
 	torso.CanCollide = false
+	torso.CanTouch = false
+	torso.CanQuery = false
+	torso.CastShadow = false
 	torso.Massless = true
 	torso.Anchored = false
 	torso.CFrame = anchorRoot.CFrame
@@ -3638,10 +3726,10 @@ local function buildFarPedRig(anchorRoot: BasePart, roleSpec: NPCRoleSpec, s: nu
 		return p, w
 	end
 
-	limb("LowerTorso", Vector3.new(1.55 * s, 0.75 * s, 0.9 * s), CFrame.new(0, -1.05 * s, 0), coat, Enum.Material.Fabric)
+	limb("LowerTorso", Vector3.new(1.55 * s, 0.75 * s, 0.9 * s), CFrame.new(0, -1.05 * s, 0), if roleSpec.role == "CityScientist" then coat else trousers, Enum.Material.Fabric)
 	limb("Head", Vector3.new(1.2 * s, 1.2 * s, 1.2 * s), CFrame.new(0, 1.3 * s, 0), skin, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
-	limb("WinterScarf", Vector3.new(1.5 * s, 0.3 * s, 1.2 * s), CFrame.new(0, 0.66 * s, 0), hat, Enum.Material.Fabric)
-	limb("HatDome", Vector3.new(1.22 * s, 0.6 * s, 1.22 * s), CFrame.new(0, 1.78 * s, 0), hat, Enum.Material.Fabric)
+	limb("WinterScarf", Vector3.new(1.55 * s, 0.26 * s, 1.12 * s), CFrame.new(0, if roleSpec.role == "FirefighterResponder" then -0.18 * s else 0.66 * s, 0), collarCol, Enum.Material.SmoothPlastic)
+	limb("HatDome", Vector3.new(1.24 * s, 0.56 * s, 1.26 * s), CFrame.new(0, 1.74 * s, 0), hat, Enum.Material.SmoothPlastic)
 
 	local armSize = Vector3.new(0.62 * s, 1.9 * s, 0.62 * s)
 	local _, leftArmWeld = limb("LeftUpperArm", armSize, CFrame.new(-1.18 * s, -0.2 * s, 0), coat, Enum.Material.Fabric)
@@ -3653,7 +3741,7 @@ local function buildFarPedRig(anchorRoot: BasePart, roleSpec: NPCRoleSpec, s: nu
 	local rightLeg, rightLegWeld = limb("RightLowerLeg", legSize, CFrame.new(0.42 * s, -2.35 * s, 0), trousers, Enum.Material.Fabric)
 	-- Boots ride on the legs so they swing with them (the leg already reaches the sole; boots are a dark cap)
 	for _, legPart in ipairs({ leftLeg, rightLeg }) do
-		local boot = makeWeldedPedLimb(rig, legPart, "WinterBoot", Vector3.new(0.8 * s, 0.6 * s, 1.0 * s), CFrame.new(0, -0.92 * s, -0.1 * s), Color3.fromRGB(46, 38, 34), Enum.Material.SmoothPlastic)
+		local boot = makeWeldedPedLimb(rig, legPart, "WinterBoot", Vector3.new(0.8 * s, 0.6 * s, 1.0 * s), CFrame.new(0, -0.92 * s, -0.1 * s), Color3.fromRGB(38, 34, 32), Enum.Material.SmoothPlastic)
 		boot.Massless = true
 	end
 
@@ -3829,6 +3917,9 @@ local function buildPedestrian(idx: number, roleIdx: number, axis: string, dir: 
 	root.CastShadow = false
 	root.Anchored = true
 	root.CanCollide = false
+	root.CanTouch = false
+	root.CanQuery = false
+	root.Massless = true
 	root.Parent = m
 	m.PrimaryPart = root
 
@@ -3910,17 +4001,21 @@ local function triggerPedestrianDodge(ped: AIPed, threatPos: Vector3)
 	ped.leapOffset = rawLeap + Vector3.new(0, 2.8, 0)
 end
 
--- Role mixes that read as real groups: a family (parent + kids), elderly couple, student gang, tourists, office commuters.
+-- Role mixes that read as living Leo's City groups: families, first responders (Firefighter, Paramedic, Police, Medic), scientists, students & commuters.
 local GROUP_ROLE_MIXES: { { number } } = {
+	{ 8, 5, 1 }, -- civilian parent + shopper + kid
+	{ 10, 10 }, -- two firefighters in turnout gear & brimmed helmets
+	{ 9, 9 }, -- two police officers on beat patrol
+	{ 11, 12 }, -- paramedic & medic trauma responder pair
+	{ 3, 3, 8 }, -- university students & civilian friend
+	{ 13, 13 }, -- two research scientists in tailored lab coats
+	{ 6, 8 }, -- executive & commuter
+	{ 10, 11 }, -- firefighter & paramedic joint rescue crew
+	{ 2, 2 }, -- elderly couple with walking canes
 	{ 5, 1, 1 }, -- shopper parent + two kids
-	{ 2, 2 }, -- elderly couple with canes
-	{ 3, 3, 3, 3 }, -- students
-	{ 6, 6 }, -- two executives
-	{ 5, 5, 1 }, -- shoppers + kid
-	{ 4, 4 }, -- doctors on break
-	{ 7 }, -- lone hot-dog chef
-	{ 6 }, -- lone commuter
-	{ 1, 1, 1, 2 }, -- kids with a grandparent
+	{ 9, 8 }, -- police officer talking/walking with citizen
+	{ 7 }, -- hot-dog chef on break
+	{ 1, 1, 2 }, -- kids walking with grandparent
 }
 
 --------------------------------------------------------------------------------

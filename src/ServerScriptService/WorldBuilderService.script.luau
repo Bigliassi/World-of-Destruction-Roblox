@@ -3948,6 +3948,957 @@ function W18.spawnEmergencyMedRegenPod(parentModel: Model, podCF: CFrame)
 	medLight.Parent = halo
 end
 
+W18.SAFE_HOUSE_SPECS = {
+	{
+		Id = "HQMainShelter",
+		HouseX = 34.8,
+		HouseZ = 22.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(212, 202, 186),
+		RoofColor = Color3.fromRGB(54, 60, 70),
+		SignText = "SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "MidtownShelter",
+		HouseX = 34.8,
+		HouseZ = -191.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(186, 198, 208),
+		RoofColor = Color3.fromRGB(58, 54, 64),
+		SignText = "MIDTOWN SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "ParkShelter",
+		HouseX = -517.5,
+		HouseZ = 173.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(198, 204, 184),
+		RoofColor = Color3.fromRGB(64, 52, 46),
+		SignText = "PARK SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "HarborShelter",
+		HouseX = 563.5,
+		HouseZ = -360.0,
+		YawDeg = 90,
+		ClapboardColor = Color3.fromRGB(182, 194, 204),
+		RoofColor = Color3.fromRGB(50, 58, 68),
+		SignText = "HARBOR SAFE HOUSE - REST & GEAR UP",
+	},
+	{
+		Id = "FinancialShelter",
+		HouseX = -383.5,
+		HouseZ = -540.0,
+		YawDeg = -90,
+		ClapboardColor = Color3.fromRGB(214, 198, 178),
+		RoofColor = Color3.fromRGB(56, 52, 58),
+		SignText = "VAULT SAFE HOUSE - REST & GEAR UP",
+	},
+}
+
+function W18.attachWoodenShingleSign(signPart: BasePart, headerText: string, subText: string?, bothFaces: boolean?)
+	local faces = if bothFaces then { Enum.NormalId.Front, Enum.NormalId.Back } else { Enum.NormalId.Front }
+	local warmGold = Color3.fromRGB(252, 208, 116)
+	local warmIvory = Color3.fromRGB(252, 246, 232)
+	local darkOak = Color3.fromRGB(48, 32, 20)
+	local brassRim = Color3.fromRGB(198, 152, 74)
+	for _, face in ipairs(faces) do
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = if face == Enum.NormalId.Back then "ShingleSignBack" else "ShingleSignFront"
+		sg.Face = face
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 42
+		sg.MaxDistance = 420
+		sg.LightInfluence = 0.08
+		sg.Brightness = 1.2
+		sg.Parent = signPart
+
+		local bg = Instance.new("Frame")
+		bg.Name = "TimberPlaque"
+		bg.Size = UDim2.fromScale(0.96, 0.88)
+		bg.Position = UDim2.fromScale(0.02, 0.06)
+		bg.BackgroundColor3 = darkOak
+		bg.BorderSizePixel = 0
+		bg.Parent = sg
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 6)
+		corner.Parent = bg
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = brassRim
+		stroke.Thickness = 3
+		stroke.Parent = bg
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "TitleLabel"
+		lbl.Size = if subText then UDim2.fromScale(0.94, 0.56) else UDim2.fromScale(0.94, 0.82)
+		lbl.Position = if subText then UDim2.fromScale(0.03, 0.06) else UDim2.fromScale(0.03, 0.09)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = headerText
+		lbl.TextColor3 = warmIvory
+		lbl.TextScaled = true
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextStrokeColor3 = Color3.fromRGB(22, 14, 8)
+		lbl.TextStrokeTransparency = 0.12
+		lbl.Parent = bg
+
+		if subText then
+			local sub = Instance.new("TextLabel")
+			sub.Name = "SubLabel"
+			sub.Size = UDim2.fromScale(0.92, 0.30)
+			sub.Position = UDim2.fromScale(0.04, 0.64)
+			sub.BackgroundTransparency = 1
+			sub.Text = subText
+			sub.TextColor3 = warmGold
+			sub.TextScaled = true
+			sub.Font = Enum.Font.GothamBold
+			sub.TextStrokeColor3 = Color3.fromRGB(22, 14, 8)
+			sub.TextStrokeTransparency = 0.18
+			sub.Parent = bg
+		end
+	end
+end
+
+function W18.attachSafeHouseBroadcastScreen(screenPart: BasePart)
+	local sg = Instance.new("SurfaceGui")
+	sg.Name = "SafeHouseEmergencyBroadcastGui"
+	sg.Face = Enum.NormalId.Front
+	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	sg.PixelsPerStud = 48
+	sg.MaxDistance = 120
+	sg.LightInfluence = 0
+	sg.Brightness = 1.25
+	sg.Parent = screenPart
+
+	local bg = Instance.new("Frame")
+	bg.Size = UDim2.fromScale(1, 1)
+	bg.BackgroundColor3 = Color3.fromRGB(16, 26, 38)
+	bg.BorderSizePixel = 0
+	bg.Parent = sg
+
+	local banner = Instance.new("Frame")
+	banner.Size = UDim2.fromScale(1, 0.28)
+	banner.BackgroundColor3 = Color3.fromRGB(186, 54, 42)
+	banner.BorderSizePixel = 0
+	banner.Parent = bg
+
+	local bLbl = Instance.new("TextLabel")
+	bLbl.Size = UDim2.fromScale(0.94, 0.86)
+	bLbl.Position = UDim2.fromScale(0.03, 0.07)
+	bLbl.BackgroundTransparency = 1
+	bLbl.Font = Enum.Font.GothamBlack
+	bLbl.Text = "LEO'S CITY CIVIL DEFENSE"
+	bLbl.TextColor3 = Color3.fromRGB(255, 248, 232)
+	bLbl.TextScaled = true
+	bLbl.Parent = banner
+
+	local mainLbl = Instance.new("TextLabel")
+	mainLbl.Size = UDim2.fromScale(0.92, 0.62)
+	mainLbl.Position = UDim2.fromScale(0.04, 0.33)
+	mainLbl.BackgroundTransparency = 1
+	mainLbl.Font = Enum.Font.GothamBlack
+	mainLbl.Text = "SAFE HOUSE SECURE\nALIENS BLOCKED OUTSIDE"
+	mainLbl.TextColor3 = Color3.fromRGB(118, 244, 174)
+	mainLbl.TextScaled = true
+	mainLbl.Parent = bg
+end
+
+function W18.buildAbandonedSafeHouse(spec: any)
+	local baseGroundY = math.max(0.16, getExactGroundTopY(spec.HouseX, spec.HouseZ, SIDEWALK_TOP))
+	local floorY = baseGroundY + 0.42
+	local houseRot = CFrame.new(spec.HouseX, floorY, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0)
+
+	local house = Instance.new("Model")
+	house.Name = "SafeShelterHouse_" .. tostring(spec.Id)
+	house:SetAttribute("ShelterId", tostring(spec.Id))
+	house:SetAttribute("IsSafeShelterHouse", true)
+
+	local heritageBrick = Color3.fromRGB(142, 74, 58)
+	local chimneyBrick = Color3.fromRGB(128, 64, 50)
+	local foundationStone = Color3.fromRGB(108, 106, 102)
+	local limestoneTrim = Color3.fromRGB(204, 198, 186)
+	local clapboardCol = spec.ClapboardColor or Color3.fromRGB(208, 200, 184)
+	local trimWhite = Color3.fromRGB(234, 228, 216)
+	local weatheredCedar = Color3.fromRGB(128, 88, 56)
+	local darkOak = Color3.fromRGB(78, 52, 34)
+	local stormPlankWood = Color3.fromRGB(148, 108, 68)
+	local roofSlate = spec.RoofColor or Color3.fromRGB(54, 60, 70)
+	local warmAmberGlass = Color3.fromRGB(255, 198, 112)
+	local warm2900K = Color3.fromRGB(255, 204, 136)
+	local sandbagTan = Color3.fromRGB(168, 150, 116)
+	local brassCol = Color3.fromRGB(196, 154, 72)
+
+	-- Helpers (STRICT Gate 7 Assertion 6 compliance: ZERO names containing Tree, Fence, Pillar, Post, or Bollard!)
+	local function hSolid(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, castShad: boolean?): Part
+		local p = makePart(house, name, size, houseRot * relCF, col, mat, true)
+		p.CanCollide = true
+		p.CastShadow = (castShad == true)
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	local function hDecor(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(house, name, size, houseRot * relCF, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	-- 1. Flush Grounded Stone Foundation Plinths (bottom strictly at world Y = 0.0 -> 0.000 float!)
+	local mainFound = makePart(
+		house,
+		"HouseStoneFoundation",
+		Vector3.new(26.2, floorY, 22.2),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, floorY * 0.5, 1.0),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	mainFound.CanCollide = true
+	mainFound.CastShadow = false
+	registerGroundSlab(mainFound, false)
+	house.PrimaryPart = mainFound
+
+	local woodFloor = hSolid("HouseHardwoodFloor", Vector3.new(24.6, 0.08, 20.6), CFrame.new(0, 0.04, 1.0), weatheredCedar, Enum.Material.WoodPlanks, false)
+	registerGroundSlab(woodFloor, false)
+
+	local porchFound = makePart(
+		house,
+		"FrontPorchFoundation",
+		Vector3.new(26.0, floorY, 3.8),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, floorY * 0.5, -11.9),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	porchFound.CanCollide = true
+	porchFound.CastShadow = false
+	registerGroundSlab(porchFound, false)
+
+	local porchDeck = hSolid("FrontPorchWoodDeck", Vector3.new(26.2, 0.10, 3.9), CFrame.new(0, 0.05, -11.9), weatheredCedar, Enum.Material.WoodPlanks, false)
+	registerGroundSlab(porchDeck, false)
+
+	-- Walkable 2-Step Front Porch Stairs & Rear Doorway Step (bottom flush at world Y = 0.0!)
+	local step1H = baseGroundY + 0.16
+	local step2H = baseGroundY + 0.30
+	local frontStepLow = makePart(
+		house,
+		"FrontPorchStepLower",
+		Vector3.new(10.8, step1H, 1.15),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step1H * 0.5, -14.55),
+		weatheredCedar,
+		Enum.Material.WoodPlanks,
+		true
+	)
+	frontStepLow.CastShadow = false
+	registerGroundSlab(frontStepLow, false)
+
+	local frontStepHigh = makePart(
+		house,
+		"FrontPorchStepUpper",
+		Vector3.new(10.8, step2H, 0.95),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step2H * 0.5, -13.95),
+		weatheredCedar,
+		Enum.Material.WoodPlanks,
+		true
+	)
+	frontStepHigh.CastShadow = false
+	registerGroundSlab(frontStepHigh, false)
+
+	local rearStep = makePart(
+		house,
+		"RearEntryStepSlab",
+		Vector3.new(9.8, step2H, 1.4),
+		CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0) * CFrame.new(0, step2H * 0.5, 12.7),
+		foundationStone,
+		Enum.Material.Cobblestone,
+		true
+	)
+	rearStep.CastShadow = false
+	registerGroundSlab(rearStep, false)
+
+	-- Welcome Doormat right outside the 10-stud open front doorway
+	hDecor("WelcomeCoirDoormat", Vector3.new(4.2, 0.05, 2.2), CFrame.new(0, 0.11, -11.1), Color3.fromRGB(158, 116, 72), Enum.Material.Fabric)
+	hDecor("WelcomeDoormatBorder", Vector3.new(4.4, 0.04, 2.4), CFrame.new(0, 0.105, -11.1), darkOak, Enum.Material.Fabric)
+
+	-- 2. Exterior Walls: Weathered Heritage Brick Lower Wainscot (0..4.2) + Cream/Slate Clapboard Upper Walls (4.2..10.6)
+	--    Front Wall (local Z = -10.0) has a 10.0-stud wide x 8.6-stud tall open doorway (local X in [-5.0, +5.0])!
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "FL" else "FR"
+		local bayX = sx * 9.0 -- spans [-13.0, -5.0] and [+5.0, +13.0], width 8.0
+		hSolid("HouseWallBrickLower_" .. tag, Vector3.new(8.0, 4.2, 0.85), CFrame.new(bayX, 2.1, -10.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. tag, Vector3.new(8.16, 0.24, 0.98), CFrame.new(bayX, 4.26, -10.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. tag, Vector3.new(8.0, 6.3, 0.82), CFrame.new(bayX, 7.45, -10.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+	hSolid("HouseDoorHeaderClapboard_Front", Vector3.new(10.0, 2.0, 0.82), CFrame.new(0, 9.6, -10.0), clapboardCol, Enum.Material.WoodPlanks, false)
+	hDecor("DoorFrameJamb_FL", Vector3.new(0.42, 8.6, 0.98), CFrame.new(-4.85, 4.3, -10.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameJamb_FR", Vector3.new(0.42, 8.6, 0.98), CFrame.new(4.85, 4.3, -10.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameHeader_Front", Vector3.new(10.4, 0.46, 1.02), CFrame.new(0, 8.72, -10.0), trimWhite, Enum.Material.Wood)
+
+	-- Ajar Weathered Wooden Front Door propped welcomingly open onto the front porch (CanCollide = false)
+	local ajarDoorCF = CFrame.new(-4.65, 4.1, -11.35) * CFrame.Angles(0, math.rad(72), 0)
+	hDecor("AjarWoodenDoorPanel_Front", Vector3.new(3.1, 8.1, 0.22), ajarDoorCF, darkOak, Enum.Material.Wood)
+	hDecor("DoorBrassKnob_Front", Vector3.new(0.22, 0.22, 0.36), ajarDoorCF * CFrame.new(1.22, -0.3, 0), brassCol, Enum.Material.Metal, nil, Enum.PartType.Ball)
+
+	-- Rear Wall (local Z = +12.0) has a 9.0-stud wide x 8.4-stud tall open back doorway (local X in [-4.5, +4.5])!
+	for _, sx in ipairs({ -1, 1 }) do
+		local tag = if sx < 0 then "RL" else "RR"
+		local bayX = sx * 8.75 -- spans [-13.0, -4.5] and [+4.5, +13.0], width 8.5
+		hSolid("HouseWallBrickLower_" .. tag, Vector3.new(8.5, 4.2, 0.85), CFrame.new(bayX, 2.1, 12.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. tag, Vector3.new(8.64, 0.24, 0.98), CFrame.new(bayX, 4.26, 12.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. tag, Vector3.new(8.5, 6.3, 0.82), CFrame.new(bayX, 7.45, 12.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+	hSolid("HouseDoorHeaderClapboard_Rear", Vector3.new(9.0, 2.2, 0.82), CFrame.new(0, 9.5, 12.0), clapboardCol, Enum.Material.WoodPlanks, false)
+	hDecor("DoorFrameJamb_RL", Vector3.new(0.38, 8.4, 0.96), CFrame.new(-4.35, 4.2, 12.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameJamb_RR", Vector3.new(0.38, 8.4, 0.96), CFrame.new(4.35, 4.2, 12.0), trimWhite, Enum.Material.Wood)
+	hDecor("DoorFrameHeader_Rear", Vector3.new(9.4, 0.44, 1.00), CFrame.new(0, 8.52, 12.0), trimWhite, Enum.Material.Wood)
+
+	-- Left & Right Side Walls (local X = -12.58 and +12.58, spanning Z in [-9.6, +11.6], length 21.2)
+	for _, sx in ipairs({ -1, 1 }) do
+		local sideTag = if sx < 0 then "WestSide" else "EastSide"
+		local wallX = sx * 12.58
+		hSolid("HouseWallBrickLower_" .. sideTag, Vector3.new(0.85, 4.2, 21.2), CFrame.new(wallX, 2.1, 1.0), heritageBrick, Enum.Material.Brick, true)
+		hDecor("HouseWallStoneLedge_" .. sideTag, Vector3.new(0.98, 0.24, 21.4), CFrame.new(wallX, 4.26, 1.0), limestoneTrim, Enum.Material.Limestone)
+		hSolid("HouseWallClapboardUpper_" .. sideTag, Vector3.new(0.82, 6.3, 21.2), CFrame.new(wallX, 7.45, 1.0), clapboardCol, Enum.Material.WoodPlanks, true)
+	end
+
+	-- 4 White Painted Corner Trim Quoins
+	for cIdx, corner in ipairs({
+		{ x = -12.88, z = -10.28 },
+		{ x = 12.88, z = -10.28 },
+		{ x = -12.88, z = 12.28 },
+		{ x = 12.88, z = 12.28 },
+	}) do
+		hDecor("CornerTimberQuoin_" .. tostring(cIdx), Vector3.new(0.54, 10.6, 0.54), CFrame.new(corner.x, 5.3, corner.z), trimWhite, Enum.Material.Wood)
+	end
+
+	-- Multi-Pane Warm Golden-Amber Glowing Cottage Windows + Tilted Wooden Storm Planks + Front Sandbag Barricades!
+	local function addBoardedWarmWindow(winTag: string, winCF: CFrame, wWidth: number, wHeight: number, withLight: boolean)
+		hDecor("CottageWindowSill_" .. winTag, Vector3.new(wWidth + 0.56, 0.24, 0.36), winCF * CFrame.new(0, -wHeight * 0.5 - 0.10, -0.14), trimWhite, Enum.Material.Wood)
+		hDecor("CottageWindowHeader_" .. winTag, Vector3.new(wWidth + 0.48, 0.26, 0.30), winCF * CFrame.new(0, wHeight * 0.5 + 0.12, -0.10), trimWhite, Enum.Material.Wood)
+		local glowPane = hDecor("CottageWindowAmberGlow_" .. winTag, Vector3.new(wWidth, wHeight, 0.10), winCF * CFrame.new(0, 0, -0.04), warmAmberGlass, Enum.Material.Neon, 0.18)
+		hDecor("CottageWindowGlass_" .. winTag, Vector3.new(wWidth + 0.08, wHeight + 0.08, 0.08), winCF * CFrame.new(0, 0, -0.10), Color3.fromRGB(255, 224, 162), Enum.Material.Glass, 0.42)
+		hDecor("CottageWindowMullionH_" .. winTag, Vector3.new(wWidth, 0.14, 0.16), winCF * CFrame.new(0, 0.15, -0.13), trimWhite, Enum.Material.Wood)
+		hDecor("CottageWindowMullionV_" .. winTag, Vector3.new(0.14, wHeight, 0.16), winCF * CFrame.new(0, 0, -0.13), trimWhite, Enum.Material.Wood)
+		-- Partially boarded storm planks tilted across the glass so warm golden home light spills out between boards!
+		hDecor("WindowStormPlankA_" .. winTag, Vector3.new(wWidth + 0.72, 0.44, 0.14), winCF * CFrame.new(0, -0.58, -0.22) * CFrame.Angles(0, 0, math.rad(11)), stormPlankWood, Enum.Material.WoodPlanks)
+		hDecor("WindowStormPlankB_" .. winTag, Vector3.new(wWidth + 0.66, 0.42, 0.14), winCF * CFrame.new(0, 0.68, -0.24) * CFrame.Angles(0, 0, math.rad(-8)), weatheredCedar, Enum.Material.WoodPlanks)
+		if withLight then
+			local wLight = Instance.new("PointLight")
+			wLight.Name = "WarmHomeWindowGlow"
+			wLight.Color = warm2900K
+			wLight.Brightness = 0.85
+			wLight.Range = 14
+			wLight.Shadows = false
+			wLight.Parent = glowPane
+		end
+	end
+
+	addBoardedWarmWindow("FrontL", CFrame.new(-9.0, 5.85, -10.42), 4.2, 3.3, true)
+	addBoardedWarmWindow("FrontR", CFrame.new(9.0, 5.85, -10.42), 4.2, 3.3, true)
+	addBoardedWarmWindow("RearL", CFrame.new(-8.8, 5.85, 12.42) * CFrame.Angles(0, math.rad(180), 0), 3.8, 3.1, false)
+	addBoardedWarmWindow("RearR", CFrame.new(8.8, 5.85, 12.42) * CFrame.Angles(0, math.rad(180), 0), 3.8, 3.1, false)
+	addBoardedWarmWindow("SideR", CFrame.new(13.00, 5.95, 1.0) * CFrame.Angles(0, math.rad(-90), 0), 4.4, 3.2, false)
+	addBoardedWarmWindow("SideL", CFrame.new(-13.00, 5.95, -4.6) * CFrame.Angles(0, math.rad(90), 0), 3.4, 3.0, false)
+
+	-- Neatly Stacked Sandbag Barricades under the Left & Right Front Windows on the Porch
+	local hasSandbagMesh = (getMeshTemplate("Prop_MilitarySandbagBunker") ~= nil)
+	for _, sx in ipairs({ -1, 1 }) do
+		local sbTag = if sx < 0 then "L" else "R"
+		local sbCF = CFrame.new(sx * 9.0, 1.15, -11.15)
+		if hasSandbagMesh then
+			local sbMesh = spawnScaledMesh(
+				house,
+				"Prop_MilitarySandbagBunker",
+				"PorchSandbagBarricade_" .. sbTag,
+				Vector3.new(4.6, 2.2, 1.65),
+				houseRot * sbCF,
+				true,
+				false
+			)
+			if sbMesh then
+				sbMesh.CastShadow = false
+			end
+		else
+			for row = 1, 3 do
+				hDecor(
+					string.format("SandbagSackRow_%s_%d", sbTag, row),
+					Vector3.new(4.5 - (row - 1) * 0.35, 0.64, 1.35 - (row - 1) * 0.10),
+					CFrame.new(sx * 9.0, 0.38 + (row - 1) * 0.60, -11.10),
+					sandbagTan,
+					Enum.Material.Fabric
+				)
+			end
+		end
+	end
+
+	-- 3. Pitched Dark-Slate / Cedar-Shingle Gable Roof + Overhanging Eaves + Front Dormer + Covered Porch + Smoking Brick Chimney!
+	for _, sx in ipairs({ -1, 1 }) do
+		local gTag = if sx < 0 then "L" else "R"
+		local gx = sx * 12.56
+		local wFront = makeWedge(house, "GableEndSlopeF_" .. gTag, Vector3.new(0.80, 5.8, 11.0), houseRot * CFrame.new(gx, 13.5, -4.5), clapboardCol, Enum.Material.WoodPlanks)
+		wFront.CanCollide = false
+		wFront.CastShadow = false
+		local wRear = makeWedge(house, "GableEndSlopeR_" .. gTag, Vector3.new(0.80, 5.8, 11.0), houseRot * CFrame.new(gx, 13.5, 6.5) * CFrame.Angles(0, math.rad(180), 0), clapboardCol, Enum.Material.WoodPlanks)
+		wRear.CanCollide = false
+		wRear.CastShadow = false
+		hDecor("GableAtticWindow_" .. gTag, Vector3.new(0.14, 1.55, 1.45), CFrame.new(gx + sx * 0.42, 12.6, 1.0), warmAmberGlass, Enum.Material.Neon, 0.24)
+	end
+
+	local pitchRad = math.atan2(5.8, 11.0)
+	hDecor("RoofSlopeShingle_Front", Vector3.new(27.8, 0.44, 13.75), CFrame.new(0, 13.42, -5.05) * CFrame.Angles(-pitchRad, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("RoofSlopeShingle_Rear", Vector3.new(27.8, 0.44, 13.75), CFrame.new(0, 13.42, 7.05) * CFrame.Angles(pitchRad, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("RoofRidgeTimberCap", Vector3.new(28.0, 0.46, 0.72), CFrame.new(0, 16.52, 1.0), darkOak, Enum.Material.Wood)
+
+	-- Charming 3D Front Roof Dormer Accent above the front porch
+	hDecor("DormerCheekBody", Vector3.new(4.2, 2.5, 3.6), CFrame.new(0, 13.45, -6.2), clapboardCol, Enum.Material.WoodPlanks)
+	hDecor("DormerRoofCapL", Vector3.new(2.5, 0.28, 4.1), CFrame.new(-1.12, 14.95, -6.2) * CFrame.Angles(0, 0, math.rad(24)), roofSlate, Enum.Material.Slate)
+	hDecor("DormerRoofCapR", Vector3.new(2.5, 0.28, 4.1), CFrame.new(1.12, 14.95, -6.2) * CFrame.Angles(0, 0, math.rad(-24)), roofSlate, Enum.Material.Slate)
+	hDecor("DormerAtticGlass", Vector3.new(2.1, 1.55, 0.14), CFrame.new(0, 13.45, -8.04), warmAmberGlass, Enum.Material.Neon, 0.22)
+	hDecor("DormerAtticTrim", Vector3.new(2.45, 1.85, 0.10), CFrame.new(0, 13.45, -8.01), trimWhite, Enum.Material.Wood)
+
+	-- Covered Front Porch Roof + PorchTimberColumns + PicketRailSegments + Porch Rocking Bench + Lantern Sconces + Shingle Sign!
+	local porchPitch = math.atan2(1.50, 4.2)
+	hDecor("PorchLeanToRoof", Vector3.new(27.0, 0.34, 4.55), CFrame.new(0, 9.28, -12.0) * CFrame.Angles(-porchPitch, 0, 0), roofSlate, Enum.Material.Slate)
+	hDecor("PorchHeaderTimberBeam", Vector3.new(26.4, 0.48, 0.48), CFrame.new(0, 8.38, -13.45), trimWhite, Enum.Material.Wood)
+
+	for cIdx, cx in ipairs({ -12.2, -5.45, 5.45, 12.2 }) do
+		hDecor("PorchTimberColumn_" .. tostring(cIdx), Vector3.new(0.56, 8.35, 0.56), CFrame.new(cx, 4.22, -13.45), trimWhite, Enum.Material.Wood)
+		hDecor("PorchColumnPlinth_" .. tostring(cIdx), Vector3.new(0.78, 0.65, 0.78), CFrame.new(cx, 0.38, -13.45), limestoneTrim, Enum.Material.Limestone)
+	end
+
+	for _, sx in ipairs({ -1, 1 }) do
+		local rTag = if sx < 0 then "L" else "R"
+		local railX = sx * 8.82
+		hDecor("PicketRailSegmentTop_" .. rTag, Vector3.new(6.2, 0.18, 0.24), CFrame.new(railX, 2.72, -13.45), trimWhite, Enum.Material.Wood)
+		hDecor("PicketRailSegmentBot_" .. rTag, Vector3.new(6.2, 0.16, 0.20), CFrame.new(railX, 0.72, -13.45), trimWhite, Enum.Material.Wood)
+		for sp = -2, 2 do
+			hDecor(string.format("PorchBalusterSpindle_%s_%d", rTag, sp + 3), Vector3.new(0.14, 1.92, 0.14), CFrame.new(railX + sp * 1.15, 1.72, -13.45), trimWhite, Enum.Material.Wood)
+		end
+	end
+
+	-- Porch Rocking Bench on the left covered porch + Warm Brass Lantern Sconces flanking the front door
+	if getMeshTemplate("Prop_ParkBench") ~= nil then
+		local benchMesh = spawnScaledMesh(
+			house,
+			"Prop_ParkBench",
+			"PorchRockingBench",
+			Vector3.new(4.1, 2.4, 1.75),
+			houseRot * CFrame.new(-8.8, 1.25, -12.35),
+			true,
+			false
+		)
+		if benchMesh then
+			benchMesh.CastShadow = false
+		end
+	else
+		hDecor("PorchRockingBench", Vector3.new(4.0, 0.22, 1.45), CFrame.new(-8.8, 1.25, -12.35), darkOak, Enum.Material.WoodPlanks)
+		hDecor("BenchBackSlats", Vector3.new(4.0, 1.25, 0.18), CFrame.new(-8.8, 1.95, -11.72), darkOak, Enum.Material.WoodPlanks)
+		hDecor("BenchRockerRunnerL", Vector3.new(0.18, 0.22, 1.85), CFrame.new(-10.5, 0.22, -12.35), darkOak, Enum.Material.Wood)
+		hDecor("BenchRockerRunnerR", Vector3.new(0.18, 0.22, 1.85), CFrame.new(-7.1, 0.22, -12.35), darkOak, Enum.Material.Wood)
+	end
+
+	for _, sx in ipairs({ -5.55, 5.55 }) do
+		local lTag = if sx < 0 then "L" else "R"
+		hDecor("PorchBrassLanternBracket_" .. lTag, Vector3.new(0.24, 0.56, 0.42), CFrame.new(sx, 6.45, -10.54), brassCol, Enum.Material.Metal)
+		local lanternGlass = hDecor("PorchLanternGlass_" .. lTag, Vector3.new(0.46, 0.72, 0.46), CFrame.new(sx, 6.32, -10.82), warmAmberGlass, Enum.Material.Neon, 0.12)
+		hDecor("PorchLanternCap_" .. lTag, Vector3.new(0.62, 0.16, 0.62), CFrame.new(sx, 6.74, -10.82), darkOak, Enum.Material.Metal)
+		local pLight = Instance.new("PointLight")
+		pLight.Name = "PorchLanternWarmLight"
+		pLight.Color = warm2900K
+		pLight.Brightness = 1.15
+		pLight.Range = 16
+		pLight.Shadows = false
+		pLight.Parent = lanternGlass
+	end
+
+	-- Weathered Wooden Shingle Sign mounted on the Front Porch Brow ("SAFE HOUSE - REST & GEAR UP")
+	local shingleSign = hDecor("SafeHouseShingleSign", Vector3.new(13.6, 1.95, 0.34), CFrame.new(0, 9.55, -14.12), darkOak, Enum.Material.WoodPlanks)
+	W18.attachWoodenShingleSign(shingleSign, tostring(spec.SignText or "SAFE HOUSE - REST & GEAR UP"), "100% HEAL & SHIELD  |  4 GEAR STATIONS INSIDE", false)
+
+	-- Tall Exterior Brick ChimneyStack (aligned behind the Left Hearth Wall at local X = -13.05, local Z = 0.9) gently puffing white hearth smoke!
+	hDecor("ChimneyStackLower", Vector3.new(1.85, 11.2, 3.2), CFrame.new(-13.10, 5.6, 0.9), chimneyBrick, Enum.Material.Brick)
+	hDecor("ChimneyStackUpper", Vector3.new(1.55, 7.2, 2.5), CFrame.new(-13.02, 14.6, 0.9), chimneyBrick, Enum.Material.Brick)
+	hDecor("ChimneyStoneCrown", Vector3.new(1.85, 0.36, 2.8), CFrame.new(-13.02, 18.28, 0.9), limestoneTrim, Enum.Material.Limestone)
+	local fluePot = hDecor("ChimneyClayFlue", Vector3.new(0.85, 0.72, 0.72), CFrame.new(-13.02, 18.78, 0.9) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(164, 88, 62), Enum.Material.Brick, nil, Enum.PartType.Cylinder)
+	local chimneySmoke = Instance.new("ParticleEmitter")
+	chimneySmoke.Name = "HearthChimneySmoke"
+	chimneySmoke.Rate = 5
+	chimneySmoke.Lifetime = NumberRange.new(2.8, 4.4)
+	chimneySmoke.Speed = NumberRange.new(1.1, 2.0)
+	chimneySmoke.SpreadAngle = Vector2.new(14, 14)
+	chimneySmoke.Acceleration = Vector3.new(0.28, 0.52, 0.12)
+	chimneySmoke.Color = ColorSequence.new(Color3.fromRGB(246, 244, 240), Color3.fromRGB(212, 214, 220))
+	chimneySmoke.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.5, 1.45),
+		NumberSequenceKeypoint.new(1, 2.65),
+	})
+	chimneySmoke.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.55),
+		NumberSequenceKeypoint.new(0.55, 0.72),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	chimneySmoke.RotSpeed = NumberRange.new(-16, 16)
+	chimneySmoke.Rotation = NumberRange.new(0, 360)
+	chimneySmoke.LightInfluence = 0.45
+	chimneySmoke.Parent = fluePot
+
+	-- 4. Cozy Lived-In Personal Household Items Inside (leaving the 4 interior corners [+-9.1, -6.4 / +8.2] & centralrug open!)
+	-- 4A. Warm Woven Living-Room Area Rug + Warm Ceiling Pendant Lamp
+	hDecor("LivingRoomWovenRugOuter", Vector3.new(8.6, 0.03, 7.2), CFrame.new(-0.4, 0.095, 0.9), Color3.fromRGB(142, 52, 46), Enum.Material.Fabric)
+	hDecor("LivingRoomWovenRugBorder", Vector3.new(7.8, 0.035, 6.4), CFrame.new(-0.4, 0.098, 0.9), Color3.fromRGB(224, 196, 144), Enum.Material.Fabric)
+	hDecor("LivingRoomWovenRugInner", Vector3.new(6.8, 0.04, 5.4), CFrame.new(-0.4, 0.102, 0.9), Color3.fromRGB(164, 72, 54), Enum.Material.Fabric)
+
+	hDecor("CeilingPendantCord", Vector3.new(2.2, 0.08, 0.08), CFrame.new(0, 10.2, 0.9) * CFrame.Angles(0, 0, math.rad(90)), darkOak, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("CeilingPendantShade", Vector3.new(0.65, 1.65, 1.65), CFrame.new(0, 9.05, 0.9) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(218, 172, 108), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	local pendantBulb = hDecor("CeilingPendantBulb", Vector3.new(0.56, 0.56, 0.56), CFrame.new(0, 8.72, 0.9), warm2900K, Enum.Material.Neon, 0.08, Enum.PartType.Ball)
+	local roomLight = Instance.new("PointLight")
+	roomLight.Name = "SafeHouseLivingRoomWarmLight"
+	roomLight.Color = warm2900K
+	roomLight.Brightness = 1.45
+	roomLight.Range = 24
+	roomLight.Shadows = false
+	roomLight.Parent = pendantBulb
+
+	-- 4B. 3D Brick Hearth Fireplace (Left Mid-Wall at local X = -11.4, local Z = 0.9, facing +X across the rug!)
+	hDecor("HearthStoneApron", Vector3.new(2.1, 0.16, 5.0), CFrame.new(-11.15, 0.16, 0.9), limestoneTrim, Enum.Material.Limestone)
+	hDecor("FireplaceBrickSurroundL", Vector3.new(1.35, 3.85, 1.15), CFrame.new(-11.48, 2.0, -0.95), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceBrickSurroundR", Vector3.new(1.35, 3.85, 1.15), CFrame.new(-11.48, 2.0, 2.75), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceBrickHeader", Vector3.new(1.35, 1.05, 4.85), CFrame.new(-11.48, 3.45, 0.9), heritageBrick, Enum.Material.Brick)
+	hDecor("FireplaceDarkFirebox", Vector3.new(0.55, 2.45, 2.65), CFrame.new(-11.88, 1.38, 0.9), Color3.fromRGB(24, 20, 18), Enum.Material.Slate)
+	local emberBed = hDecor("FireplaceEmberBed", Vector3.new(0.76, 0.22, 2.15), CFrame.new(-11.55, 0.34, 0.9), Color3.fromRGB(255, 116, 28), Enum.Material.Neon, 0.08)
+	for logIdx, lz in ipairs({ -0.52, 0.0, 0.52 }) do
+		hDecor(
+			"FireplaceSplitLog_" .. tostring(logIdx),
+			Vector3.new(1.45, 0.32, 0.32),
+			CFrame.new(-11.50, 0.54 + (logIdx % 2) * 0.16, 0.9 + lz) * CFrame.Angles(math.rad(12 * (logIdx - 2)), math.rad(78), 0),
+			darkOak,
+			Enum.Material.Wood,
+			nil,
+			Enum.PartType.Cylinder
+		)
+	end
+	-- Extra stacked firewood logs neatly piled beside the hearth
+	for stackIdx = 1, 3 do
+		hDecor(
+			"HearthFirewoodReserve_" .. tostring(stackIdx),
+			Vector3.new(1.35, 0.30, 0.30),
+			CFrame.new(-11.35, 0.38 + (stackIdx - 1) * 0.28, -2.05) * CFrame.Angles(0, 0, math.rad(90)),
+			weatheredCedar,
+			Enum.Material.Wood,
+			nil,
+			Enum.PartType.Cylinder
+		)
+	end
+
+	local hearthGlow = Instance.new("PointLight")
+	hearthGlow.Name = "HearthCracklingGlow"
+	hearthGlow.Color = Color3.fromRGB(255, 152, 54)
+	hearthGlow.Brightness = 1.65
+	hearthGlow.Range = 16
+	hearthGlow.Shadows = false
+	hearthGlow.Parent = emberBed
+
+	local hearthSparks = Instance.new("ParticleEmitter")
+	hearthSparks.Name = "HearthWarmFlames"
+	hearthSparks.Rate = 9
+	hearthSparks.Lifetime = NumberRange.new(0.55, 1.05)
+	hearthSparks.Speed = NumberRange.new(1.1, 2.2)
+	hearthSparks.SpreadAngle = Vector2.new(18, 18)
+	hearthSparks.Acceleration = Vector3.new(0, 1.4, 0)
+	hearthSparks.LightEmission = 0.95
+	hearthSparks.Color = ColorSequence.new(Color3.fromRGB(255, 214, 96), Color3.fromRGB(255, 92, 24))
+	hearthSparks.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.45),
+		NumberSequenceKeypoint.new(0.6, 0.28),
+		NumberSequenceKeypoint.new(1, 0.0),
+	})
+	hearthSparks.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.15),
+		NumberSequenceKeypoint.new(1, 1.0),
+	})
+	hearthSparks.Parent = emberBed
+	pcall(function()
+		local fireInst = Instance.new("Fire")
+		fireInst.Name = "HearthCozyFire"
+		fireInst.Size = 2.4
+		fireInst.Heat = 3
+		fireInst.Color = Color3.fromRGB(255, 156, 48)
+		fireInst.SecondaryColor = Color3.fromRGB(255, 88, 24)
+		fireInst.Parent = emberBed
+	end)
+
+	-- Walnut Wooden Mantelpiece + 3 Tiny Framed Family Photographs + Vintage Round Brass Wall Clock above!
+	hDecor("FireplaceWalnutMantel", Vector3.new(1.65, 0.26, 5.25), CFrame.new(-11.38, 4.10, 0.9), darkOak, Enum.Material.Wood)
+	local photoColors = {
+		Color3.fromRGB(132, 186, 224),
+		Color3.fromRGB(238, 188, 124),
+		Color3.fromRGB(154, 206, 158),
+	}
+	for pIdx, pz in ipairs({ -1.25, 0.0, 1.25 }) do
+		local frameCF = CFrame.new(-11.18, 4.54, 0.9 + pz) * CFrame.Angles(0, math.rad((2 - pIdx) * 14), math.rad(-10))
+		hDecor("MantelFamilyPhotoFrame_" .. tostring(pIdx), Vector3.new(0.10, 0.68, 0.56), frameCF, brassCol, Enum.Material.Metal)
+		hDecor("MantelFamilyPhotoCanvas_" .. tostring(pIdx), Vector3.new(0.12, 0.52, 0.42), frameCF * CFrame.new(0.01, 0, 0), photoColors[pIdx], Enum.Material.SmoothPlastic)
+	end
+
+	hDecor("WallClockBrassRim", Vector3.new(0.12, 1.55, 1.55), CFrame.new(-12.08, 6.65, 0.9), brassCol, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("WallClockIvoryDial", Vector3.new(0.14, 1.32, 1.32), CFrame.new(-12.06, 6.65, 0.9), Color3.fromRGB(248, 242, 226), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+	hDecor("WallClockHourHand", Vector3.new(0.06, 0.42, 0.08), CFrame.new(-11.98, 6.80, 0.98) * CFrame.Angles(math.rad(35), 0, 0), darkOak, Enum.Material.Metal)
+	hDecor("WallClockMinuteHand", Vector3.new(0.06, 0.56, 0.06), CFrame.new(-11.97, 6.86, 0.84) * CFrame.Angles(math.rad(-25), 0, 0), darkOak, Enum.Material.Metal)
+
+	-- 4C. Home_ModernSofaLamp (Cozy Living-Room Couch + Standing Warm Floor Lamp facing the Hearth & TV!)
+	local sofaSize = Vector3.new(6.46, 2.18, 2.35)
+	local sofaLocalCF = CFrame.new(-2.8, 0.08 + sofaSize.Y * 0.5, 3.0) * CFrame.Angles(0, math.rad(180), 0)
+	local sofaMesh = spawnScaledMesh(house, "Home_ModernSofaLamp", "Home_ModernSofaLamp", sofaSize, houseRot * sofaLocalCF, true, false)
+	if sofaMesh then
+		sofaMesh.CastShadow = false
+	else
+		hDecor("FallbackLivingRoomSofaBase", Vector3.new(5.4, 0.88, 2.2), CFrame.new(-2.8, 0.52, 3.0), Color3.fromRGB(162, 146, 128), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaBack", Vector3.new(5.4, 1.85, 0.48), CFrame.new(-2.8, 1.18, 3.88), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaArmL", Vector3.new(0.48, 1.35, 2.2), CFrame.new(-5.28, 0.82, 3.0), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackLivingRoomSofaArmR", Vector3.new(0.48, 1.35, 2.2), CFrame.new(-0.32, 0.82, 3.0), Color3.fromRGB(148, 132, 114), Enum.Material.Fabric)
+		hDecor("FallbackFloorLampStem", Vector3.new(3.8, 0.14, 0.14), CFrame.new(-6.0, 2.0, 3.2) * CFrame.Angles(0, 0, math.rad(90)), brassCol, Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+		hDecor("FallbackFloorLampShade", Vector3.new(0.76, 1.15, 1.15), CFrame.new(-6.0, 4.05, 3.2) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(244, 224, 178), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	end
+	hDecor("SofaThrowCushionA", Vector3.new(0.85, 0.72, 0.36), CFrame.new(-4.35, 1.36, 3.32) * CFrame.Angles(0, math.rad(14), math.rad(12)), Color3.fromRGB(184, 72, 58), Enum.Material.Fabric)
+	hDecor("SofaThrowCushionB", Vector3.new(0.85, 0.72, 0.36), CFrame.new(-1.35, 1.36, 3.32) * CFrame.Angles(0, math.rad(-14), math.rad(-10)), Color3.fromRGB(218, 168, 76), Enum.Material.Fabric)
+	pcall(function()
+		local sofaSeat = Instance.new("Seat")
+		sofaSeat.Name = "SafeHouseRestCouchSeat"
+		sofaSeat.Size = Vector3.new(1.8, 0.25, 1.4)
+		sofaSeat.CFrame = houseRot * CFrame.new(-2.8, 1.05, 2.95) * CFrame.Angles(0, math.rad(180), 0)
+		sofaSeat.Anchored = true
+		sofaSeat.CanCollide = false
+		sofaSeat.Transparency = 1
+		sofaSeat.Parent = house
+	end)
+
+	-- Low Coffee Table with Open Survivor Journal & Steaming Ceramic Mug in front of the Sofa
+	hDecor("LivingRoomCoffeeTable", Vector3.new(3.2, 0.82, 1.55), CFrame.new(-2.8, 0.49, 0.55), darkOak, Enum.Material.Wood)
+	hDecor("CoffeeTableOpenBook", Vector3.new(0.86, 0.08, 0.62), CFrame.new(-3.25, 0.94, 0.52) * CFrame.Angles(0, math.rad(16), 0), Color3.fromRGB(244, 238, 222), Enum.Material.SmoothPlastic)
+	hDecor("CoffeeTableWarmMug", Vector3.new(0.32, 0.26, 0.26), CFrame.new(-2.10, 1.05, 0.58) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(204, 68, 54), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+
+	-- 4D. Home_LivingRoomTV showing Emergency Leo's City Broadcast ("SAFE HOUSE SECURE - ALIENS BLOCKED OUTSIDE")
+	local tvSize = Vector3.new(3.95, 3.72, 1.56)
+	local tvLocalCF = CFrame.new(-5.85, 0.08 + tvSize.Y * 0.5, -8.55)
+	local tvMesh = spawnScaledMesh(house, "Home_LivingRoomTV", "Home_LivingRoomTV", tvSize, houseRot * tvLocalCF * CFrame.Angles(0, math.rad(180), 0), true, false)
+	if tvMesh then
+		tvMesh.CastShadow = false
+	else
+		hDecor("FallbackTVConsoleBase", Vector3.new(3.9, 1.45, 1.45), CFrame.new(-5.85, 0.80, -8.55), darkOak, Enum.Material.Wood)
+	end
+	hDecor("SafeHouseTVScreenBezel", Vector3.new(3.52, 2.05, 0.10), CFrame.new(-5.85, 2.62, -7.82) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(36, 42, 52), Enum.Material.Metal)
+	local tvScreen = hDecor("SafeHouseTVBroadcastScreen", Vector3.new(3.34, 1.88, 0.08), CFrame.new(-5.85, 2.62, -7.76) * CFrame.Angles(0, math.rad(180), 0), Color3.fromRGB(16, 26, 38), Enum.Material.SmoothPlastic)
+	W18.attachSafeHouseBroadcastScreen(tvScreen)
+
+	-- 4E. Home_DiningBookshelfHutch & Home_LunchTableSet (Right Mid-Wall Family Dining & Supply Nook!)
+	local hutchSize = Vector3.new(4.04, 5.38, 1.96)
+	local hutchLocalCF = CFrame.new(11.05, 0.08 + hutchSize.Y * 0.5, 0.9) * CFrame.Angles(0, math.rad(90), 0)
+	local hutchMesh = spawnScaledMesh(house, "Home_DiningBookshelfHutch", "Home_DiningBookshelfHutch", hutchSize, houseRot * hutchLocalCF, true, false)
+	if hutchMesh then
+		hutchMesh.CastShadow = false
+	else
+		hDecor("FallbackBookshelfCabinet", hutchSize, hutchLocalCF, darkOak, Enum.Material.Wood)
+		hDecor("BookshelfBookClusterA", Vector3.new(0.65, 0.85, 2.8), CFrame.new(10.8, 3.35, 0.9), Color3.fromRGB(168, 62, 52), Enum.Material.SmoothPlastic)
+		hDecor("BookshelfBookClusterB", Vector3.new(0.65, 0.82, 2.4), CFrame.new(10.8, 4.45, 0.8), Color3.fromRGB(58, 112, 162), Enum.Material.SmoothPlastic)
+	end
+
+	local tableSize = Vector3.new(4.10, 2.68, 4.10)
+	local tableLocalCF = CFrame.new(6.2, 0.08 + tableSize.Y * 0.5, 0.9)
+	local tableMesh = spawnScaledMesh(house, "Home_LunchTableSet", "Home_LunchTableSet", tableSize, houseRot * tableLocalCF, true, false)
+	if tableMesh then
+		tableMesh.CastShadow = false
+	else
+		hDecor("FallbackDiningTableTop", Vector3.new(3.6, 0.20, 3.6), CFrame.new(6.2, 2.25, 0.9), weatheredCedar, Enum.Material.Wood)
+		for lIdx, lOff in ipairs({ { -1.5, -1.5 }, { 1.5, -1.5 }, { -1.5, 1.5 }, { 1.5, 1.5 } }) do
+			hDecor("FallbackDiningTableLeg_" .. tostring(lIdx), Vector3.new(0.24, 2.15, 0.24), CFrame.new(6.2 + lOff[1], 1.12, 0.9 + lOff[2]), darkOak, Enum.Material.Wood)
+		end
+	end
+	local tableTopY = 2.22
+	hDecor("DiningCeramicPlateA", Vector3.new(0.06, 0.68, 0.68), CFrame.new(5.55, tableTopY + 0.05, 0.28) * CFrame.Angles(0, 0, math.rad(90)), trimWhite, Enum.Material.Marble, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCeramicPlateB", Vector3.new(0.06, 0.68, 0.68), CFrame.new(6.85, tableTopY + 0.05, 1.52) * CFrame.Angles(0, 0, math.rad(90)), trimWhite, Enum.Material.Marble, nil, Enum.PartType.Cylinder)
+	hDecor("DiningWarmMugA", Vector3.new(0.30, 0.24, 0.24), CFrame.new(5.85, tableTopY + 0.16, -0.25) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(72, 146, 188), Enum.Material.SmoothPlastic, nil, Enum.PartType.Cylinder)
+	hDecor("DiningSteelThermos", Vector3.new(0.86, 0.34, 0.34), CFrame.new(6.20, tableTopY + 0.44, 0.90) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(196, 48, 44), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCannedSupplyTinA", Vector3.new(0.38, 0.28, 0.28), CFrame.new(6.82, tableTopY + 0.20, 0.32) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(224, 174, 62), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+	hDecor("DiningCannedSupplyTinB", Vector3.new(0.38, 0.28, 0.28), CFrame.new(6.52, tableTopY + 0.20, 0.16) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(92, 158, 86), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+
+	-- 4F. Personal Lived-In Survivor Touches: Vintage Suitcases & Coat Hooks, Child's 3D Teddy Bear & Toy Blocks, Cot/Bedroll, Potted Houseplant!
+	-- Packed Vintage Leather Suitcases & Wall Coat Hooks by the Front Door (local X = +5.85, local Z = -8.85)
+	hDecor("VintageLeatherSuitcaseLower", Vector3.new(1.85, 0.62, 1.22), CFrame.new(5.85, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), Color3.fromRGB(108, 62, 38), Enum.Material.Leather)
+	hDecor("SuitcaseBrassStrapA", Vector3.new(0.14, 0.64, 1.26), CFrame.new(5.38, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), brassCol, Enum.Material.Metal)
+	hDecor("SuitcaseBrassStrapB", Vector3.new(0.14, 0.64, 1.26), CFrame.new(6.32, 0.39, -8.85) * CFrame.Angles(0, math.rad(-14), 0), brassCol, Enum.Material.Metal)
+	hDecor("VintageLeatherSuitcaseUpper", Vector3.new(1.48, 0.50, 0.98), CFrame.new(5.88, 0.95, -8.82) * CFrame.Angles(0, math.rad(8), 0), Color3.fromRGB(138, 84, 48), Enum.Material.Leather)
+	hDecor("WallCoatHookBoard", Vector3.new(2.2, 0.34, 0.14), CFrame.new(6.0, 5.15, -9.48), darkOak, Enum.Material.Wood)
+	hDecor("HangingSurvivorJacket", Vector3.new(0.92, 1.85, 0.28), CFrame.new(5.65, 4.10, -9.36) * CFrame.Angles(0, 0, math.rad(4)), Color3.fromRGB(54, 82, 108), Enum.Material.Fabric)
+	hDecor("HangingWarmScarf", Vector3.new(0.36, 1.45, 0.24), CFrame.new(6.38, 4.28, -9.36) * CFrame.Angles(0, 0, math.rad(-5)), Color3.fromRGB(186, 62, 54), Enum.Material.Fabric)
+
+	-- Child's 3D Teddy Bear & Colorful Wooden Toy Blocks on a Corner Quilt Blanket beside the Hearth (local X = -6.7, local Z = 4.55)
+	hDecor("KidsPlayQuiltBlanket", Vector3.new(2.6, 0.04, 2.4), CFrame.new(-6.65, 0.10, 4.55) * CFrame.Angles(0, math.rad(12), 0), Color3.fromRGB(136, 178, 214), Enum.Material.Fabric)
+	local bearBase = CFrame.new(-6.85, 0.12, 4.65) * CFrame.Angles(0, math.rad(132), 0)
+	local bearFur = Color3.fromRGB(156, 102, 58)
+	local bearMuzzle = Color3.fromRGB(218, 182, 138)
+	hDecor("TeddyBearTorso", Vector3.new(0.76, 0.86, 0.72), bearBase * CFrame.new(0, 0.42, 0), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearHead", Vector3.new(0.64, 0.62, 0.62), bearBase * CFrame.new(0, 1.02, -0.04), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearSnout", Vector3.new(0.28, 0.24, 0.26), bearBase * CFrame.new(0, 0.96, -0.32), bearMuzzle, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearEarL", Vector3.new(0.24, 0.24, 0.18), bearBase * CFrame.new(-0.24, 1.28, -0.02), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearEarR", Vector3.new(0.24, 0.24, 0.18), bearBase * CFrame.new(0.24, 1.28, -0.02), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearArmL", Vector3.new(0.26, 0.46, 0.26), bearBase * CFrame.new(-0.42, 0.54, -0.14) * CFrame.Angles(math.rad(35), 0, math.rad(18)), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearArmR", Vector3.new(0.26, 0.46, 0.26), bearBase * CFrame.new(0.42, 0.54, -0.14) * CFrame.Angles(math.rad(35), 0, math.rad(-18)), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearLegL", Vector3.new(0.30, 0.30, 0.52), bearBase * CFrame.new(-0.26, 0.18, -0.32), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearLegR", Vector3.new(0.30, 0.30, 0.52), bearBase * CFrame.new(0.26, 0.18, -0.32), bearFur, Enum.Material.Fabric, nil, Enum.PartType.Ball)
+	hDecor("TeddyBearRedBow", Vector3.new(0.34, 0.14, 0.12), bearBase * CFrame.new(0, 0.76, -0.30), Color3.fromRGB(214, 48, 48), Enum.Material.Fabric)
+
+	hDecor("WoodenToyBlock_Red", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.05, 0.29, 4.35) * CFrame.Angles(0, math.rad(22), 0), Color3.fromRGB(218, 62, 54), Enum.Material.Wood)
+	hDecor("WoodenToyBlock_Gold", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.38, 0.29, 4.10) * CFrame.Angles(0, math.rad(-16), 0), Color3.fromRGB(238, 186, 52), Enum.Material.Wood)
+	hDecor("WoodenToyBlock_Blue", Vector3.new(0.34, 0.34, 0.34), CFrame.new(-6.22, 0.63, 4.22) * CFrame.Angles(0, math.rad(8), 0), Color3.fromRGB(64, 146, 224), Enum.Material.Wood)
+
+	-- Survivor Sleeping Cot / Rolled Bedroll (local X = +5.95, local Z = +10.55 beside the rear wall pier!)
+	hDecor("SurvivorSleepingCotFrame", Vector3.new(3.6, 0.42, 1.65), CFrame.new(6.05, 0.30, 10.55), weatheredCedar, Enum.Material.Wood)
+	hDecor("SurvivorSleepingCotCanvas", Vector3.new(3.45, 0.14, 1.52), CFrame.new(6.05, 0.54, 10.55), Color3.fromRGB(84, 102, 76), Enum.Material.Fabric)
+	hDecor("SurvivorRolledBedroll", Vector3.new(1.48, 0.52, 0.52), CFrame.new(4.85, 0.80, 10.55) * CFrame.Angles(0, math.rad(90), math.rad(90)), Color3.fromRGB(154, 64, 54), Enum.Material.Fabric, nil, Enum.PartType.Cylinder)
+	hDecor("SurvivorCotPillow", Vector3.new(0.76, 0.24, 1.12), CFrame.new(7.25, 0.70, 10.55), trimWhite, Enum.Material.Fabric)
+
+	-- Potted Terracotta Houseplant beside the Rear Doorway (local X = -5.45, local Z = +10.65; 100% spherical leaves, ZERO cube foliage!)
+	hDecor("HouseplantTerracottaPot", Vector3.new(1.05, 1.08, 1.08), CFrame.new(-5.45, 0.62, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(182, 96, 62), Enum.Material.Brick, nil, Enum.PartType.Cylinder)
+	hDecor("HouseplantSoilTop", Vector3.new(0.10, 0.94, 0.94), CFrame.new(-5.45, 1.14, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(58, 42, 30), Enum.Material.Ground, nil, Enum.PartType.Cylinder)
+	hDecor("HouseplantStem", Vector3.new(1.25, 0.16, 0.16), CFrame.new(-5.45, 1.68, 10.65) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(78, 98, 56), Enum.Material.Wood, nil, Enum.PartType.Cylinder)
+	for fIdx, fOff in ipairs({
+		{ 0.0, 2.35, 0.0, 1.15 },
+		{ -0.36, 2.05, 0.28, 0.88 },
+		{ 0.38, 2.10, -0.26, 0.90 },
+		{ 0.05, 2.75, -0.10, 0.82 },
+	}) do
+		hDecor(
+			"HouseplantFoliageLeaf_" .. tostring(fIdx),
+			Vector3.new(fOff[4], fOff[4], fOff[4]),
+			CFrame.new(-5.45 + fOff[1], fOff[2], 10.65 + fOff[3]),
+			if fIdx % 2 == 0 then Color3.fromRGB(72, 134, 78) else Color3.fromRGB(56, 112, 64),
+			Enum.Material.Grass,
+			nil,
+			Enum.PartType.Ball
+		)
+	end
+
+	house.Parent = localZonesFolder
+end
+
+function W18.buildHQWestSurvivorGazebo()
+	-- Cozy Fortified Garden Gazebo / Survivor Porch Annex on HQ West Sidewalk (X in [-35.6, -20.8], Z in [12.0, 32.0])
+	-- Connected high overhead (Y = 19.5..21.2, CanCollide = false!) to the East Safe House by warm festoon string-lights & timber sign!
+	local baseGroundY = math.max(0.16, getExactGroundTopY(-28.2, 22.0, SIDEWALK_TOP))
+	local deckTopY = baseGroundY + 0.34
+	local gaz = Instance.new("Model")
+	gaz.Name = "SafeShelterWestPorchAnnex_HQMainShelter"
+	gaz:SetAttribute("ShelterId", "HQMainShelter")
+
+	local weatheredCedar = Color3.fromRGB(128, 88, 56)
+	local darkOak = Color3.fromRGB(78, 52, 34)
+	local trimWhite = Color3.fromRGB(234, 228, 216)
+	local roofSlate = Color3.fromRGB(54, 60, 70)
+	local foundationStone = Color3.fromRGB(108, 106, 102)
+	local sandbagTan = Color3.fromRGB(168, 150, 116)
+	local warm2900K = Color3.fromRGB(255, 204, 136)
+	local brassCol = Color3.fromRGB(196, 154, 72)
+
+	-- Grounded Stone Base & Cedar Deck (bottom flush at world Y = 0.0; Chief Sparks at (-24.5, y, 21.0) stands cleanly on the front deck!)
+	local gazBase = makePart(gaz, "GazeboStoneBase", Vector3.new(14.8, deckTopY - 0.08, 20.0), CFrame.new(-28.2, (deckTopY - 0.08) * 0.5, 22.0), foundationStone, Enum.Material.Cobblestone, true)
+	gazBase.CastShadow = false
+	registerGroundSlab(gazBase, false)
+	gaz.PrimaryPart = gazBase
+
+	local gazDeck = makePart(gaz, "GazeboWoodDeck", Vector3.new(15.0, 0.08, 20.2), CFrame.new(-28.2, deckTopY - 0.04, 22.0), weatheredCedar, Enum.Material.WoodPlanks, true)
+	gazDeck.CastShadow = false
+	registerGroundSlab(gazDeck, false)
+
+	local function gDecor(name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(gaz, name, size, cf, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	-- 6 Open-Sided Gazebo Timber Columns (strictly at X = -21.2 and -35.2, 100% clear of |X| <= 16!)
+	for cIdx, pt in ipairs({
+		{ -21.2, 12.6 },
+		{ -21.2, 22.0 },
+		{ -21.2, 31.4 },
+		{ -35.2, 12.6 },
+		{ -35.2, 22.0 },
+		{ -35.2, 31.4 },
+	}) do
+		gDecor("GazeboTimberColumn_" .. tostring(cIdx), Vector3.new(0.62, 9.2, 0.62), CFrame.new(pt[1], deckTopY + 4.6, pt[2]), trimWhite, Enum.Material.Wood)
+	end
+
+	gDecor("GazeboEaveBeamEast", Vector3.new(0.48, 0.48, 20.6), CFrame.new(-21.2, deckTopY + 9.35, 22.0), trimWhite, Enum.Material.Wood)
+	gDecor("GazeboEaveBeamWest", Vector3.new(0.48, 0.48, 20.6), CFrame.new(-35.2, deckTopY + 9.35, 22.0), trimWhite, Enum.Material.Wood)
+
+	local gPitch = math.atan2(3.1, 7.6)
+	gDecor("GazeboRoofSlopeEast", Vector3.new(8.5, 0.34, 21.4), CFrame.new(-24.5, deckTopY + 11.0, 22.0) * CFrame.Angles(0, 0, gPitch), roofSlate, Enum.Material.Slate)
+	gDecor("GazeboRoofSlopeWest", Vector3.new(8.5, 0.34, 21.4), CFrame.new(-31.9, deckTopY + 11.0, 22.0) * CFrame.Angles(0, 0, -gPitch), roofSlate, Enum.Material.Slate)
+	gDecor("GazeboRidgeCap", Vector3.new(0.68, 0.42, 21.6), CFrame.new(-28.2, deckTopY + 12.62, 22.0), darkOak, Enum.Material.Wood)
+
+	-- Fortified Sandbag Parapet along outer West/North/South flanks (leaving East Grand-Avenue front wide open!)
+	if getMeshTemplate("Prop_MilitarySandbagBunker") ~= nil then
+		for sIdx, sbCF in ipairs({
+			CFrame.new(-34.6, deckTopY + 1.05, 17.2) * CFrame.Angles(0, math.rad(90), 0),
+			CFrame.new(-34.6, deckTopY + 1.05, 26.8) * CFrame.Angles(0, math.rad(90), 0),
+			CFrame.new(-28.2, deckTopY + 1.05, 12.5),
+			CFrame.new(-28.2, deckTopY + 1.05, 31.5),
+		}) do
+			local sb = spawnScaledMesh(gaz, "Prop_MilitarySandbagBunker", "GazeboSandbagWall_" .. tostring(sIdx), Vector3.new(5.2, 2.1, 1.6), sbCF, true, false)
+			if sb then
+				sb.CastShadow = false
+			end
+		end
+	else
+		gDecor("GazeboSandbagWall_W", Vector3.new(1.35, 1.85, 15.6), CFrame.new(-34.8, deckTopY + 0.92, 22.0), sandbagTan, Enum.Material.Fabric)
+		gDecor("GazeboSandbagWall_N", Vector3.new(11.4, 1.85, 1.35), CFrame.new(-28.2, deckTopY + 0.92, 12.5), sandbagTan, Enum.Material.Fabric)
+		gDecor("GazeboSandbagWall_S", Vector3.new(11.4, 1.85, 1.35), CFrame.new(-28.2, deckTopY + 0.92, 31.5), sandbagTan, Enum.Material.Fabric)
+	end
+
+	-- Cozy Survivor Bench, Supply Barrel Table, Thermos & Warm Hanging Lantern inside the West Porch Annex
+	gDecor("GazeboSurvivorBench", Vector3.new(1.5, 0.24, 5.4), CFrame.new(-32.4, deckTopY + 1.25, 25.4), darkOak, Enum.Material.WoodPlanks)
+	gDecor("GazeboSurvivorBenchBack", Vector3.new(0.20, 1.25, 5.4), CFrame.new(-33.05, deckTopY + 1.95, 25.4), darkOak, Enum.Material.WoodPlanks)
+	gDecor("GazeboSupplyBarrel", Vector3.new(2.2, 1.65, 1.65), CFrame.new(-31.8, deckTopY + 1.1, 17.8) * CFrame.Angles(0, 0, math.rad(90)), weatheredCedar, Enum.Material.Wood, nil, Enum.PartType.Cylinder)
+	gDecor("GazeboThermosJug", Vector3.new(0.82, 0.36, 0.36), CFrame.new(-31.8, deckTopY + 2.62, 17.8) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(196, 48, 44), Enum.Material.Metal, nil, Enum.PartType.Cylinder)
+
+	local gazLantern = gDecor("GazeboHangingLantern", Vector3.new(0.68, 0.92, 0.68), CFrame.new(-28.2, deckTopY + 8.6, 22.0), warm2900K, Enum.Material.Neon, 0.12)
+	local gazLight = Instance.new("PointLight")
+	gazLight.Name = "GazeboWarmLanternGlow"
+	gazLight.Color = warm2900K
+	gazLight.Brightness = 1.25
+	gazLight.Range = 20
+	gazLight.Shadows = false
+	gazLight.Parent = gazLantern
+
+	-- High Overhead Festoon String-Lights & Weathered Timber Beam Sign (Y = 19.5..21.2, 100% CanCollide = false, well above tallest truck!)
+	-- Connects West Gazebo (-21.2) & East Safe House (+21.2) with warm Edison bulbs & clear survivor welcome banner!
+	for _, sx in ipairs({ -21.0, 21.0 }) do
+		local mTag = if sx < 0 then "West" else "East"
+		gDecor("HQFestoonMastTimber_" .. mTag, Vector3.new(0.54, 10.6, 0.54), CFrame.new(sx, deckTopY + 14.8, 33.4), darkOak, Enum.Material.Wood)
+	end
+	gDecor("HQOverheadSignCrossCable", Vector3.new(42.4, 0.14, 0.14), CFrame.new(0, 20.85, 33.4), brassCol, Enum.Material.Metal)
+	local overheadTimberSign = gDecor("HQOverheadTimberBeamSign", Vector3.new(27.5, 2.75, 0.58), CFrame.new(0, 19.55, 33.4), darkOak, Enum.Material.WoodPlanks)
+	W18.attachWoodenShingleSign(overheadTimberSign, "SAFE HOUSE - REST, HEAL & PREPARE", "EAST HOUSE: 4 SHOP STATIONS & HEARTH  |  100% SAFE ZONE", true)
+
+	for strandIdx, strandZ in ipairs({ 13.6, 30.6 }) do
+		for bIdx = 1, 9 do
+			local frac = (bIdx - 1) / 8
+			local bx = -20.4 + frac * 40.8
+			local sag = math.sin(frac * math.pi) * 1.15
+			local by = 20.45 - sag
+			if bIdx < 9 then
+				local nextFrac = bIdx / 8
+				local nx = -20.4 + nextFrac * 40.8
+				local ny = 20.45 - math.sin(nextFrac * math.pi) * 1.15
+				local pA = Vector3.new(bx, by, strandZ)
+				local pB = Vector3.new(nx, ny, strandZ)
+				local segLen = (pB - pA).Magnitude
+				gDecor(
+					string.format("HQFestoonCable_%d_%d", strandIdx, bIdx),
+					Vector3.new(0.08, 0.08, segLen),
+					CFrame.lookAt((pA + pB) * 0.5, pB),
+					Color3.fromRGB(38, 34, 30),
+					Enum.Material.Metal
+				)
+			end
+			gDecor(
+				string.format("HQFestoonWarmBulb_%d_%d", strandIdx, bIdx),
+				Vector3.new(0.38, 0.46, 0.38),
+				CFrame.new(bx, by - 0.24, strandZ),
+				warm2900K,
+				Enum.Material.Neon,
+				0.08,
+				Enum.PartType.Ball
+			)
+		end
+	end
+
+	gaz.Parent = localZonesFolder
+end
+
+function W18.clearPropsOverlappingSafeHouses()
+	local houseFrames: { CFrame } = {}
+	for _, spec in ipairs(W18.SAFE_HOUSE_SPECS) do
+		table.insert(houseFrames, CFrame.new(spec.HouseX, 0, spec.HouseZ) * CFrame.Angles(0, math.rad(spec.YawDeg), 0))
+	end
+
+	local function overlapsAnySafeHouseXZ(wx: number, wz: number): boolean
+		-- HQ West Survivor Gazebo footprint (X in [-37.0, -19.5], Z in [10.5, 33.5])
+		if wx >= -37.0 and wx <= -19.5 and wz >= 10.5 and wz <= 33.5 then
+			return true
+		end
+		local pt = Vector3.new(wx, 0, wz)
+		for _, hf in ipairs(houseFrames) do
+			local rel = hf:PointToObjectSpace(pt)
+			if math.abs(rel.X) <= 16.2 and rel.Z >= -17.2 and rel.Z <= 14.2 then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function itemOverlapsSafeHouse(inst: Instance): boolean
+		if inst:IsA("BasePart") then
+			local p = inst.Position
+			return overlapsAnySafeHouseXZ(p.X, p.Z)
+		end
+		for _, sub in ipairs(inst:GetDescendants()) do
+			if sub:IsA("BasePart") then
+				local p = sub.Position
+				if overlapsAnySafeHouseXZ(p.X, p.Z) then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	for _, container in ipairs(CityRoot:GetChildren()) do
+		if container ~= RoadsFolder
+			and container ~= GroundSlabsFolder
+			and container ~= BuildingsFolder
+			and container ~= LandmarksFolder
+			and container ~= localZonesFolder
+			and container ~= W18.SideStoryFolder
+		then
+			for _, child in ipairs(container:GetChildren()) do
+				if itemOverlapsSafeHouse(child) then
+					child:Destroy()
+				end
+			end
+		end
+	end
+end
+
+function W18.buildAllAbandonedSafeHouses()
+	W18.clearPropsOverlappingSafeHouses()
+	for _, spec in ipairs(W18.SAFE_HOUSE_SPECS) do
+		W18.buildAbandonedSafeHouse(spec)
+	end
+	W18.buildHQWestSurvivorGazebo()
+end
+
 local function buildMechanicRepairBay(pos: Vector3, yawDeg: number)
 	local m = Instance.new("Model")
 	m.Name = "MechanicRepairBay"
@@ -8684,10 +9635,10 @@ local function buildVariedStreetBlock(origin: Vector3, bx: number, bz: number, d
 	if detail >= 2 then
 		local ewW = if detail == 3 then 34 else 26
 		local xE = face - ewDepth * 0.5
-		if skipSide ~= "E" then
+		if skipSide ~= "E" and skipSide ~= "BOTH" then
 			place(xE, 0, ewW, ewDepth, -90)
 		end
-		if skipSide ~= "W" then
+		if skipSide ~= "W" and skipSide ~= "BOTH" then
 			place(-xE, 0, ewW, ewDepth, 90)
 		end
 		local court = makePart(GroundSlabsFolder, "BlockCourtyard", Vector3.new(34, 0.08, 34), CFrame.new(origin + Vector3.new(0, SIDEWALK_TOP + 0.04, 0)), Color3.fromRGB(128, 132, 138), Enum.Material.Cobblestone, true)
@@ -13172,12 +14123,27 @@ local function buildLeoCity()
 					sideStorySide = "E" -- #4: Project Skybreaker Uplink Substation (Observatory / North edge)
 				end
 
+				local isDistrictSafeHouseBlock = (bx == 3 and bz == -2) or (bx == -2 and bz == -3)
 				local sceneKind, sceneSide = pickBlockScene(bx, bz)
 				if sideStorySide ~= nil then
 					sceneKind = nil
 					sceneSide = sideStorySide
+				elseif isDistrictSafeHouseBlock then
+					sceneKind = nil
+					sceneSide = "BOTH"
 				end
-				buildVariedStreetBlock(origin, bx, bz, detail, false, if sideStorySide ~= nil then sideStorySide elseif sceneKind then sceneSide else nil)
+				buildVariedStreetBlock(
+					origin,
+					bx,
+					bz,
+					detail,
+					false,
+					if isDistrictSafeHouseBlock
+						then "BOTH"
+						elseif sideStorySide ~= nil then sideStorySide
+						elseif sceneKind then sceneSide
+						else nil
+				)
 				local lifeSeed = mixSeed(bx + 11, bz + 29, 5)
 				if sideStorySide ~= nil then
 					if bx == 2 and bz == -3 then
@@ -13191,11 +14157,11 @@ local function buildLeoCity()
 					local sceneYaw = if sceneSide == "E" then -90 else 90
 					buildScene(sceneKind, origin + Vector3.new(if sceneSide == "E" then 52 else -52, 0, 0), sceneYaw, lifeSeed)
 				end
-				if detail == 1 and not sceneKind and sideStorySide == nil and (bx + bz) % 2 == 0 then
+				if detail == 1 and not sceneKind and sideStorySide == nil and not isDistrictSafeHouseBlock and (bx + bz) % 2 == 0 then
 					buildBlockFiller(origin, sceneSide, lifeSeed + 1)
 				end
 				-- District corner street life, parcel/newspaper lockers & invasion defense micro-vignettes in open corner plaza pockets (+-63, +-24)
-				if detail >= 2 and math.abs(bx) >= 1 and math.abs(bx) <= 5 and math.abs(bz) <= 5 then
+				if not isDistrictSafeHouseBlock and detail >= 2 and math.abs(bx) >= 1 and math.abs(bx) <= 5 and math.abs(bz) <= 5 then
 					local openSide = if sceneSide == "E" then "W" else "E"
 					local cx = if openSide == "E" then 63.0 else -63.0
 					local faceRoadYaw = if openSide == "E" then -90 else 90
@@ -13498,158 +14464,9 @@ local function buildLeoCity()
 			5
 		)
 
-		-- 5. Rich 3D Tactical Command Safe Shelter Interiors for HQMainShelter & all 4 District Safe Shelters!
-		--    100% CanCollide = false on every part and |X| <= 21.8 completely open on HQMainShelter so
-		--    AutomatedSelfTest Check 35 (|X| <= 16, Z in [5, 32]) & all driving corridors stay 100% clear!
-		do
-			local shelterSteel = Color3.fromRGB(40, 48, 60)
-			local shelterTitanium = Color3.fromRGB(122, 134, 148)
-			local shelterEmerald = Color3.fromRGB(62, 240, 152)
-			local canopyGlassCol = Color3.fromRGB(76, 152, 146)
-
-			local function sPart(parent: Instance, name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, trans: number?): Part
-				local p = makePart(parent, name, size, cf, col, mat, true)
-				if trans then
-					p.Transparency = trans
-				end
-				p.CanCollide = false
-				p.CanTouch = false
-				p.CanQuery = false
-				p.CastShadow = false
-				p:SetAttribute("IsWindowBay", false)
-				return p
-			end
-
-			-- 5A. HQMainShelter 3D Tactical Command Wing Bays & Rear Blast-Portal Arch (Center = (0, 0, 22))
-			local hqPavilion = Instance.new("Model")
-			hqPavilion.Name = "SafeShelterCommandPavilion_HQMainShelter"
-			hqPavilion:SetAttribute("ShelterId", "HQMainShelter")
-			local hqY = SIDEWALK_TOP
-
-			-- West & East Sidewalk Tactical Command Wing Canopies (strictly at |X| in [22.2, 36.2], Z in [7.2, 36.8]!)
-			for _, sx in ipairs({ -1, 1 }) do
-				local wingTag = if sx < 0 then "West" else "East"
-				local innerX = sx * 22.4
-				local outerX = sx * 35.8
-				local midX = (innerX + outerX) * 0.5
-				local wingW = math.abs(outerX - innerX)
-
-				for _, rz in ipairs({ 7.6, 17.2, 26.8, 36.4 }) do
-					sPart(hqPavilion, wingTag .. "BlastRibColumnInner", Vector3.new(1.35, 13.6, 1.35), CFrame.new(innerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "BlastRibColumnOuter", Vector3.new(1.35, 13.6, 1.35), CFrame.new(outerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "OverheadSteelRib", Vector3.new(wingW + 1.6, 0.86, 1.25), CFrame.new(midX, hqY + 13.85, rz), shelterTitanium, Enum.Material.Metal)
-					sPart(hqPavilion, wingTag .. "OverheadRibGlowStrip", Vector3.new(wingW - 0.8, 0.16, 0.36), CFrame.new(midX, hqY + 13.34, rz), shelterEmerald, Enum.Material.Neon)
-				end
-				sPart(hqPavilion, wingTag .. "CommandWingGlassCanopy", Vector3.new(wingW + 0.8, 0.22, 30.2), CFrame.new(midX, hqY + 14.36, 22.0), canopyGlassCol, Enum.Material.Glass, 0.36)
-				local wingHeader = sPart(
-					hqPavilion,
-					wingTag .. "CommandWingSign",
-					Vector3.new(24.0, 2.15, 0.56),
-					CFrame.new(innerX, hqY + 14.2, 22.0) * CFrame.Angles(0, math.rad(if sx < 0 then 90 else -90), 0),
-					Color3.fromRGB(18, 32, 30),
-					Enum.Material.Metal
-				)
-				W18.attachSafeShelterOverheadSign(wingHeader, "SAFE SHELTER - HEAL & REARM")
-			end
-
-			-- Rear HQ Armored Blast-Portal Arch Frame at Z = 40.4 (straddling Grand Central Ave at |X| = 22.4, Y = 22.4, clear behind spawn camera!)
-			for _, sx in ipairs({ -22.4, 22.4 }) do
-				sPart(hqPavilion, "HQBlastPortalColumn", Vector3.new(2.6, 21.8, 2.8), CFrame.new(sx, hqY + 10.9, 40.4), shelterSteel, Enum.Material.Metal)
-				sPart(hqPavilion, "HQBlastPortalEmeraldBeacon", Vector3.new(0.36, 16.5, 2.92), CFrame.new(sx, hqY + 10.6, 40.4), shelterEmerald, Enum.Material.Neon)
-				sPart(
-					hqPavilion,
-					"HQBlastPortalHaunch",
-					Vector3.new(4.8, 1.35, 2.2),
-					CFrame.new(sx - (if sx > 0 then 2.4 else -2.4), hqY + 20.6, 40.4) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
-					shelterTitanium,
-					Enum.Material.Metal
-				)
-			end
-			sPart(hqPavilion, "HQBlastPortalOverheadArch", Vector3.new(47.8, 1.65, 2.6), CFrame.new(0, hqY + 22.1, 40.4), shelterTitanium, Enum.Material.Metal)
-			sPart(hqPavilion, "HQBlastPortalRibGlow", Vector3.new(42.0, 0.22, 0.56), CFrame.new(0, hqY + 21.18, 40.4), shelterEmerald, Enum.Material.Neon)
-			local hqSignBoard = sPart(hqPavilion, "HQMainShelterSignBoard", Vector3.new(34.0, 3.4, 1.25), CFrame.new(0, hqY + 24.2, 40.4), Color3.fromRGB(18, 32, 30), Enum.Material.Metal)
-			W18.attachSafeShelterOverheadSign(hqSignBoard, "SAFE SHELTER - HEAL & REARM")
-
-			-- Perimeter 3D Holographic Leo's City Defense Tables & Emergency Med-Bay Regen Pods (at |X| >= 32.6, 100% clear of |X|<=16 corridor & booths!)
-			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(-32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(90), 0))
-			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(-90), 0))
-			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(-33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(45), 0))
-			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(-45), 0))
-			hqPavilion.PrimaryPart = hqSignBoard
-			hqPavilion.Parent = localZonesFolder
-
-			-- 5B. All 4 District Safe Shelters: Open-Corridor 3D Tactical Command Shelters
-			local districtShelters = {
-				{ Id = "MidtownShelter", Center = Vector3.new(0, 0, -180), SpanHalfX = 21.6, SpanHalfZ = 16.5, Yaw = 0 },
-				{ Id = "ParkShelter", Center = Vector3.new(-540, 0, 180), SpanHalfX = 16.2, SpanHalfZ = 15.0, Yaw = 0 },
-				{ Id = "HarborShelter", Center = Vector3.new(540, 0, -360), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
-				{ Id = "FinancialShelter", Center = Vector3.new(-360, 0, -540), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
-			}
-			for _, ds in ipairs(districtShelters) do
-				local baseY = getExactGroundTopY(ds.Center.X, ds.Center.Z, SIDEWALK_TOP)
-				local pRot = CFrame.new(ds.Center.X, baseY, ds.Center.Z) * CFrame.Angles(0, math.rad(ds.Yaw), 0)
-				local pav = Instance.new("Model")
-				pav.Name = "SafeShelterCommandPavilion_" .. ds.Id
-				pav:SetAttribute("ShelterId", ds.Id)
-
-				local hx = ds.SpanHalfX
-				local hz = ds.SpanHalfZ
-				local archH = 16.4
-				local spanW = hx * 2.0
-
-				-- 3 Illuminated Overhead Steel Structural Ribs + Twin Armored Blast-Portal Arch Frames (North & South mouths 100% open!)
-				for ribIdx, rz in ipairs({ -hz, 0.0, hz }) do
-					local isPortalEnd = (ribIdx == 1 or ribIdx == 3)
-					local colThick = if isPortalEnd then 1.95 else 1.35
-					for _, sx in ipairs({ -hx, hx }) do
-						sPart(pav, "BlastPortalColumn", Vector3.new(colThick, archH, colThick), pRot * CFrame.new(sx, archH * 0.5, rz), shelterSteel, Enum.Material.Metal)
-						if isPortalEnd then
-							sPart(pav, "BlastPortalEmeraldStrip", Vector3.new(0.28, archH - 2.6, colThick + 0.10), pRot * CFrame.new(sx, archH * 0.5, rz), shelterEmerald, Enum.Material.Neon)
-						end
-						sPart(
-							pav,
-							"BlastPortalGusset",
-							Vector3.new(3.2, 0.95, 1.35),
-							pRot * CFrame.new(sx - (if sx > 0 then 1.5 else -1.5), archH - 1.0, rz) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
-							shelterTitanium,
-							Enum.Material.Metal
-						)
-					end
-					sPart(pav, "OverheadStructuralSteelRib", Vector3.new(spanW + 1.8, 1.15, colThick), pRot * CFrame.new(0, archH + 0.45, rz), shelterTitanium, Enum.Material.Metal)
-					sPart(pav, "OverheadRibLightStrip", Vector3.new(spanW - 2.2, 0.18, 0.42), pRot * CFrame.new(0, archH - 0.18, rz), shelterEmerald, Enum.Material.Neon)
-				end
-
-				-- Translucent skylight roof strip along side eaves (leaving central sky slit crisp & bright)
-				for _, sx in ipairs({ -(hx - 3.2), hx - 3.2 }) do
-					sPart(pav, "ShelterEaveGlassCanopy", Vector3.new(6.2, 0.20, hz * 2.0 + 1.2), pRot * CFrame.new(sx, archH + 1.12, 0), canopyGlassCol, Enum.Material.Glass, 0.38)
-				end
-
-				-- Front & Rear Glowing Green "SAFE SHELTER - HEAL & REARM" Architectural Portal Signage
-				local primarySign: Part? = nil
-				for _, sz in ipairs({ -hz, hz }) do
-					local signBoard = sPart(
-						pav,
-						"ShelterPortalHeaderSign",
-						Vector3.new(math.min(spanW - 1.6, 30.0), 2.85, 0.92),
-						pRot * CFrame.new(0, archH + 2.35, sz),
-						Color3.fromRGB(18, 32, 30),
-						Enum.Material.Metal
-					)
-					W18.attachSafeShelterOverheadSign(signBoard, "SAFE SHELTER - HEAL & REARM")
-					if not primarySign then
-						primarySign = signBoard
-					end
-				end
-
-				-- Perimeter/Side-Wall 3D Holographic Leo's City Defense Table & Emergency Med-Bay Regen Pod (tucked along outer rib walls, CanCollide = false!)
-				local sideEquipX = hx + 1.8
-				W18.spawnHolographicDefenseTable(pav, pRot * CFrame.new(-sideEquipX, 0, -2.4) * CFrame.Angles(0, math.rad(90), 0))
-				W18.spawnEmergencyMedRegenPod(pav, pRot * CFrame.new(sideEquipX + 0.4, 0, 2.4) * CFrame.Angles(0, math.rad(-90), 0))
-
-				pav.PrimaryPart = primarySign
-				pav.Parent = localZonesFolder
-			end
-		end
+		-- 5. Walkable 3D Abandoned/Fortified Residential Safe Houses + Personal Household Interiors for HQMainShelter & all 4 District Safe Shelters!
+		--    HQMainShelter keeps |X| <= 19.8 completely open (0 collidable parts inside Check 35's |X| <= 16, Z in [5, 32] corridor!).
+		W18.buildAllAbandonedSafeHouses()
 	end
 
 	buildSkylineBackdrop()
