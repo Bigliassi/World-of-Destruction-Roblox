@@ -115,6 +115,8 @@ local function setPartCollisionGroup(part: BasePart, groupName: string)
 	end)
 end
 
+local getCachedVehicleBaseParts: ((Model) -> { BasePart })? = nil
+
 local function setModelCollisionGroup(model: Model, groupName: string): boolean
 	local resolvedGroup = groupName
 	if not isCollisionGroupRegistered(resolvedGroup) then
@@ -125,9 +127,19 @@ local function setModelCollisionGroup(model: Model, groupName: string): boolean
 			return false
 		end
 	end
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			setPartCollisionGroup(desc, resolvedGroup)
+	if getCachedVehicleBaseParts then
+		local parts = getCachedVehicleBaseParts(model)
+		for i = 1, #parts do
+			local p = parts[i]
+			if p.Parent then
+				setPartCollisionGroup(p, resolvedGroup)
+			end
+		end
+	else
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				setPartCollisionGroup(desc, resolvedGroup)
+			end
 		end
 	end
 	model:SetAttribute("CollisionGroupName", resolvedGroup)
@@ -274,14 +286,428 @@ local lastVehicleExitAt: { [number]: number } = {}
 local lastDamageAt: { [Model]: number } = {}
 local lastBossKnockbackAt: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
 local flippedSinceByVehicle: { [Model]: number } = {}
+local lastUpgradesStamp: { [Model]: { UserId: number, At: number } } = setmetatable({}, { __mode = "k" }) :: any
 
 local MECHANIC_HEAL_RADIUS = (GameConfig and GameConfig.City and GameConfig.City.MechanicHealRadius) or 28
 local MECHANIC_COOLDOWN = (GameConfig and GameConfig.City and GameConfig.City.RepairCooldown) or 4.5
 local VOID_RESCUE_THRESHOLD_Y = -3.0
-local FLIP_UPVECTOR_THRESHOLD = 0.30
-local FLIP_AUTORIGHT_DELAY = 1.5
+local PROACTIVE_RIGHTING_UP_Y = 0.616         -- cos(52 deg): proactive server self-righting torque threshold
+local FLIP_UPVECTOR_THRESHOLD = 0.38          -- inverted / deeply rolled threshold
+local FLIP_AUTORIGHT_DELAY_UNOCCUPIED = 0.52  -- < 0.65s automatic flip recovery on unoccupied cars
+local FLIP_AUTORIGHT_DELAY_OCCUPIED = 0.62    -- < 0.65s server backup behind client's 0.36s smooth slerp
 
 local RESTING_WHEEL_PROPS = PhysicalProperties.new(0.7, 0.85, 0.05, 100, 100)
+
+--------------------------------------------------------------------------------
+-- Zero-Lag Event-Driven World Caches & Per-Vehicle Part Cache Registry
+--------------------------------------------------------------------------------
+local SERVER_BRAKE_IDLE_COLOR = Color3.fromRGB(182, 26, 34)
+local SERVER_BRAKE_HOT_COLOR = Color3.fromRGB(255, 58, 58)
+local SERVER_REVERSE_HOT_COLOR = Color3.fromRGB(248, 252, 255)
+
+local SERVER_BRAKE_PART_NAMES: { [string]: boolean } = {
+	TaillightL = true,
+	TaillightR = true,
+	TaillightCenterBar = true,
+	TaillightBar = true,
+	TaillightInnerBarL = true,
+	TaillightInnerBarR = true,
+	ThirdBrakeLight = true,
+	TaillightClusterL = true,
+	TaillightClusterR = true,
+}
+
+type ServerBrakeLampEntry = {
+	Part: BasePart,
+	Light: PointLight?,
+	RestTransparency: number,
+}
+
+type ServerReverseLampEntry = {
+	Part: BasePart,
+	Light: PointLight?,
+	RestMaterial: Enum.Material,
+	RestColor: Color3,
+	RestTransparency: number,
+}
+
+type ServerVehiclePartCache = {
+	Dirty: boolean,
+	ConnsBound: boolean,
+	Conns: { RBXScriptConnection },
+	BaseParts: { BasePart },
+	BodyPaintParts: { BasePart },
+	Joints: { Instance },
+	WheelColliders: { BasePart },
+	Headlights: { { Part: BasePart, Spot: SpotLight? } },
+	HeadlightPools: { SpotLight },
+	BrakeLamps: { ServerBrakeLampEntry },
+	ReverseLamps: { ServerReverseLampEntry },
+	NitroFlames: { ParticleEmitter },
+	NitroLights: { PointLight },
+	DriftSmokes: { ParticleEmitter },
+	SkidTrails: { Trail },
+	DamageEmitters: { ParticleEmitter },
+}
+
+local serverVehicleCaches: { [Model]: ServerVehiclePartCache } = setmetatable({}, { __mode = "k" }) :: any
+
+local function getOrBuildServerVehicleCache(model: Model): ServerVehiclePartCache
+	local entry = serverVehicleCaches[model]
+	if not entry then
+		entry = {
+			Dirty = true,
+			ConnsBound = false,
+			Conns = {},
+			BaseParts = {},
+			BodyPaintParts = {},
+			Joints = {},
+			WheelColliders = {},
+			Headlights = {},
+			HeadlightPools = {},
+			BrakeLamps = {},
+			ReverseLamps = {},
+			NitroFlames = {},
+			NitroLights = {},
+			DriftSmokes = {},
+			SkidTrails = {},
+			DamageEmitters = {},
+		}
+		serverVehicleCaches[model] = entry
+	end
+
+	if not entry.ConnsBound then
+		entry.ConnsBound = true
+		table.insert(
+			entry.Conns,
+			model.DescendantAdded:Connect(function()
+				entry.Dirty = true
+			end)
+		)
+		table.insert(
+			entry.Conns,
+			model.DescendantRemoving:Connect(function()
+				entry.Dirty = true
+			end)
+		)
+		table.insert(
+			entry.Conns,
+			model.AncestryChanged:Connect(function(_, parent)
+				if not parent then
+					for i = 1, #entry.Conns do
+						entry.Conns[i]:Disconnect()
+					end
+					table.clear(entry.Conns)
+					serverVehicleCaches[model] = nil
+				end
+			end)
+		)
+	end
+
+	if not entry.Dirty then
+		return entry
+	end
+
+	table.clear(entry.BaseParts)
+	table.clear(entry.BodyPaintParts)
+	table.clear(entry.Joints)
+	table.clear(entry.WheelColliders)
+	table.clear(entry.Headlights)
+	table.clear(entry.HeadlightPools)
+	table.clear(entry.BrakeLamps)
+	table.clear(entry.ReverseLamps)
+	table.clear(entry.NitroFlames)
+	table.clear(entry.NitroLights)
+	table.clear(entry.DriftSmokes)
+	table.clear(entry.SkidTrails)
+	table.clear(entry.DamageEmitters)
+
+	local chassis = model.PrimaryPart or (model:FindFirstChild("Chassis") :: BasePart?)
+	local descendants = model:GetDescendants()
+	for i = 1, #descendants do
+		local desc = descendants[i]
+		if desc:IsA("BasePart") then
+			table.insert(entry.BaseParts, desc)
+			if desc:GetAttribute("BodyPaint") == true then
+				table.insert(entry.BodyPaintParts, desc)
+			end
+			local dName = desc.Name
+			if string.sub(dName, 1, 14) == "WheelCollider_" then
+				table.insert(entry.WheelColliders, desc)
+			elseif dName == "HeadlightL" or dName == "HeadlightR" then
+				table.insert(entry.Headlights, {
+					Part = desc,
+					Spot = desc:FindFirstChildOfClass("SpotLight"),
+				})
+			elseif SERVER_BRAKE_PART_NAMES[dName] then
+				table.insert(entry.BrakeLamps, {
+					Part = desc,
+					Light = desc:FindFirstChildOfClass("PointLight"),
+					RestTransparency = math.clamp(desc.Transparency, 0, 0.25),
+				})
+			elseif dName == "ReverseLightL" or dName == "ReverseLightR" then
+				table.insert(entry.ReverseLamps, {
+					Part = desc,
+					Light = desc:FindFirstChildOfClass("PointLight"),
+					RestMaterial = if desc.Material == Enum.Material.Neon then Enum.Material.Glass else desc.Material,
+					RestColor = if desc.Color == SERVER_REVERSE_HOT_COLOR then Color3.fromRGB(214, 222, 232) else desc.Color,
+					RestTransparency = if desc.Transparency < 0.05 then 0.20 else desc.Transparency,
+				})
+			end
+		elseif desc:IsA("JointInstance") or desc:IsA("WeldConstraint") then
+			table.insert(entry.Joints, desc)
+		elseif desc:IsA("Attachment") and desc.Parent == chassis then
+			local aName = desc.Name
+			if aName == "HeadlightPoolAttachmentL" or aName == "HeadlightPoolAttachmentR" then
+				local pool = desc:FindFirstChildOfClass("SpotLight")
+				if pool then
+					table.insert(entry.HeadlightPools, pool)
+				end
+			elseif aName == "ExhaustAttachmentL" or aName == "ExhaustAttachmentR" then
+				local flame = desc:FindFirstChild("NitroFlame")
+				if flame and flame:IsA("ParticleEmitter") then
+					table.insert(entry.NitroFlames, flame)
+				end
+				local nLight = desc:FindFirstChild("NitroExhaustLight") :: PointLight?
+				if not nLight then
+					local created = Instance.new("PointLight")
+					created.Name = "NitroExhaustLight"
+					created.Color = Color3.fromRGB(72, 168, 255)
+					created.Brightness = 2.4
+					created.Range = 11
+					created.Shadows = false
+					created.Enabled = false
+					created.Parent = desc
+					nLight = created
+				end
+				table.insert(entry.NitroLights, nLight :: PointLight)
+			elseif aName == "DriftAttachmentL" or aName == "DriftAttachmentR" then
+				local smoke = desc:FindFirstChild("DriftSmoke")
+				if smoke and smoke:IsA("ParticleEmitter") then
+					table.insert(entry.DriftSmokes, smoke)
+				end
+			end
+		elseif desc:IsA("Trail") and desc.Parent == chassis then
+			if desc.Name == "SkidTrailL" or desc.Name == "SkidTrailR" then
+				table.insert(entry.SkidTrails, desc)
+			end
+		elseif desc:IsA("ParticleEmitter") then
+			if desc.Name == "DamageSmoke" or desc.Name == "DamageFire" then
+				table.insert(entry.DamageEmitters, desc)
+			end
+		end
+	end
+
+	entry.Dirty = false
+	return entry
+end
+
+getCachedVehicleBaseParts = function(model: Model): { BasePart }
+	return getOrBuildServerVehicleCache(model).BaseParts
+end
+
+local function setServerVehicleVFXState(model: Model, kind: string, isOn: boolean)
+	if not model or not model.Parent then
+		return
+	end
+	local cache = getOrBuildServerVehicleCache(model)
+	if kind == "Nitro" then
+		for i = 1, #cache.NitroFlames do
+			local em = cache.NitroFlames[i]
+			if em.Parent then
+				em.Enabled = isOn
+			end
+		end
+		for i = 1, #cache.NitroLights do
+			local lt = cache.NitroLights[i]
+			if lt.Parent then
+				lt.Enabled = isOn
+			end
+		end
+	elseif kind == "Drift" then
+		for i = 1, #cache.DriftSmokes do
+			local em = cache.DriftSmokes[i]
+			if em.Parent then
+				em.Enabled = isOn
+			end
+		end
+		for i = 1, #cache.SkidTrails do
+			local tr = cache.SkidTrails[i]
+			if tr.Parent then
+				tr.Enabled = isOn
+			end
+		end
+	elseif kind == "Brake" then
+		for i = 1, #cache.BrakeLamps do
+			local bl = cache.BrakeLamps[i]
+			if bl.Part.Parent then
+				bl.Part.Material = Enum.Material.Neon
+				bl.Part.Color = if isOn then SERVER_BRAKE_HOT_COLOR else SERVER_BRAKE_IDLE_COLOR
+				bl.Part.Transparency = if isOn then 0 else bl.RestTransparency
+			end
+			if bl.Light and bl.Light.Parent then
+				bl.Light.Enabled = true
+				bl.Light.Color = if isOn then SERVER_BRAKE_HOT_COLOR else SERVER_BRAKE_IDLE_COLOR
+				bl.Light.Brightness = if isOn then 2.6 else 0.65
+				bl.Light.Range = if isOn then 12 else 6
+			end
+		end
+	elseif kind == "Reverse" then
+		for i = 1, #cache.ReverseLamps do
+			local rl = cache.ReverseLamps[i]
+			if rl.Part.Parent then
+				rl.Part.Material = if isOn then Enum.Material.Neon else rl.RestMaterial
+				rl.Part.Color = if isOn then SERVER_REVERSE_HOT_COLOR else rl.RestColor
+				rl.Part.Transparency = if isOn then 0 else rl.RestTransparency
+			end
+			if rl.Light and rl.Light.Parent then
+				rl.Light.Enabled = isOn
+			end
+		end
+	end
+end
+
+local function resetServerVehicleVFX(model: Model)
+	if not model or not model.Parent then
+		return
+	end
+	setServerVehicleVFXState(model, "Nitro", false)
+	setServerVehicleVFXState(model, "Drift", false)
+	setServerVehicleVFXState(model, "Brake", false)
+	setServerVehicleVFXState(model, "Reverse", false)
+end
+
+-- Event-cached AlienMonster models + weak-key root BasePart lookup (zero GetTagged in 10 Hz Heartbeat!)
+local cachedServerAliens: { Model } = {}
+local cachedServerAlienIndex: { [Model]: number } = {}
+local cachedAlienRootByModel: { [Model]: BasePart } = setmetatable({}, { __mode = "k" }) :: any
+
+local function addCachedServerAlien(inst: Instance)
+	if not inst:IsA("Model") or cachedServerAlienIndex[inst] ~= nil then
+		return
+	end
+	table.insert(cachedServerAliens, inst)
+	cachedServerAlienIndex[inst] = #cachedServerAliens
+end
+
+local function removeCachedServerAlien(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	cachedAlienRootByModel[inst] = nil
+	local idx = cachedServerAlienIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedServerAliens
+	if idx ~= lastIdx then
+		local moved = cachedServerAliens[lastIdx]
+		cachedServerAliens[idx] = moved
+		cachedServerAlienIndex[moved] = idx
+	end
+	cachedServerAliens[lastIdx] = nil
+	cachedServerAlienIndex[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("AlienMonster")) do
+	addCachedServerAlien(inst)
+end
+CollectionService:GetInstanceAddedSignal("AlienMonster"):Connect(addCachedServerAlien)
+CollectionService:GetInstanceRemovedSignal("AlienMonster"):Connect(removeCachedServerAlien)
+
+local function resolveCachedServerAlienRoot(alien: Model): BasePart?
+	local cached = cachedAlienRootByModel[alien]
+	if cached and cached.Parent then
+		return cached
+	end
+	local root = alien.PrimaryPart
+		or (alien:FindFirstChild("HumanoidRootPart") :: BasePart?)
+		or (alien:FindFirstChild("UpperTorso") :: BasePart?)
+		or alien:FindFirstChildWhichIsA("BasePart")
+	if root then
+		cachedAlienRootByModel[alien] = root
+	end
+	return root
+end
+
+-- Event-cached MechanicSpot / GaragePad / PitStop instances (zero GetTagged in Heartbeat!)
+local cachedServicePadList: { Instance } = {}
+local cachedServicePadRefCounts: { [Instance]: number } = {}
+local cachedServicePadIndex: { [Instance]: number } = {}
+
+local function addCachedServicePad(inst: Instance)
+	local count = (cachedServicePadRefCounts[inst] or 0) + 1
+	cachedServicePadRefCounts[inst] = count
+	if cachedServicePadIndex[inst] == nil then
+		table.insert(cachedServicePadList, inst)
+		cachedServicePadIndex[inst] = #cachedServicePadList
+	end
+end
+
+local function removeCachedServicePad(inst: Instance)
+	local count = (cachedServicePadRefCounts[inst] or 0) - 1
+	if count > 0 then
+		cachedServicePadRefCounts[inst] = count
+		return
+	end
+	cachedServicePadRefCounts[inst] = nil
+	local idx = cachedServicePadIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedServicePadList
+	if idx ~= lastIdx then
+		local moved = cachedServicePadList[lastIdx]
+		cachedServicePadList[idx] = moved
+		cachedServicePadIndex[moved] = idx
+	end
+	cachedServicePadList[lastIdx] = nil
+	cachedServicePadIndex[inst] = nil
+end
+
+for _, padTag in ipairs({ "MechanicSpot", "GaragePad", "PitStop" }) do
+	for _, inst in ipairs(CollectionService:GetTagged(padTag)) do
+		addCachedServicePad(inst)
+	end
+	CollectionService:GetInstanceAddedSignal(padTag):Connect(addCachedServicePad)
+	CollectionService:GetInstanceRemovedSignal(padTag):Connect(removeCachedServicePad)
+end
+
+-- Event-cached Vehicle models for instant EnterNearestVehicle lookup
+local cachedServerVehicles: { Model } = {}
+local cachedServerVehicleIndex: { [Model]: number } = {}
+
+local function addCachedServerVehicle(inst: Instance)
+	if not inst:IsA("Model") or cachedServerVehicleIndex[inst] ~= nil then
+		return
+	end
+	table.insert(cachedServerVehicles, inst)
+	cachedServerVehicleIndex[inst] = #cachedServerVehicles
+end
+
+local function removeCachedServerVehicle(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	local idx = cachedServerVehicleIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedServerVehicles
+	if idx ~= lastIdx then
+		local moved = cachedServerVehicles[lastIdx]
+		cachedServerVehicles[idx] = moved
+		cachedServerVehicleIndex[moved] = idx
+	end
+	cachedServerVehicles[lastIdx] = nil
+	cachedServerVehicleIndex[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("Vehicle")) do
+	addCachedServerVehicle(inst)
+end
+CollectionService:GetInstanceAddedSignal("Vehicle"):Connect(addCachedServerVehicle)
+CollectionService:GetInstanceRemovedSignal("Vehicle"):Connect(removeCachedServerVehicle)
 
 -- Default Mechanic & Pit-Stop service bay coordinates in Ironhaven City
 local DEFAULT_MECHANIC_SPOTS: { { Name: string, Position: Vector3 } } = {
@@ -556,18 +982,75 @@ end
 -- Resting Wheel-Collider Toggle & Ground Elevation Sampling
 --------------------------------------------------------------------------------
 local function setWheelCollidersResting(model: Model, resting: boolean)
-	for _, colName in ipairs(VehicleCatalog.WheelColliderNames) do
-		local part = model:FindFirstChild(colName)
-		if part and part:IsA("BasePart") then
-			if resting then
-				part.CustomPhysicalProperties = RESTING_WHEEL_PROPS
-				part.CanCollide = true
-			else
-				part.CanCollide = false
+	local cache = getOrBuildServerVehicleCache(model)
+	if #cache.WheelColliders > 0 then
+		for i = 1, #cache.WheelColliders do
+			local part = cache.WheelColliders[i]
+			if part.Parent then
+				if resting then
+					part.CustomPhysicalProperties = RESTING_WHEEL_PROPS
+					part.CanCollide = true
+				else
+					part.CanCollide = false
+				end
+			end
+		end
+	else
+		for _, colName in ipairs(VehicleCatalog.WheelColliderNames) do
+			local part = model:FindFirstChild(colName)
+			if part and part:IsA("BasePart") then
+				if resting then
+					part.CustomPhysicalProperties = RESTING_WHEEL_PROPS
+					part.CanCollide = true
+				else
+					part.CanCollide = false
+				end
 			end
 		end
 	end
 	model:SetAttribute("WheelCollidersResting", resting)
+end
+
+-- Measures the exact distance from Chassis center to the lowest wheel/collider/track contact plane
+-- so newly spawned vehicles sit flush on the road with zero post-spawn drop, bounce, or grass sink!
+local function measureExactServerRideClearance(model: Model, chassis: BasePart, fallbackClearance: number): number
+	local cache = getOrBuildServerVehicleCache(model)
+	local lowestContact = -fallbackClearance
+	local foundContactPart = false
+	for i = 1, #cache.BaseParts do
+		local desc = cache.BaseParts[i]
+		if desc ~= chassis and desc.Parent then
+			local dName = desc.Name
+			local isColliderOrTrack = (string.sub(dName, 1, 14) == "WheelCollider_")
+				or (string.sub(dName, 1, 15) == "TrackBeltBottom")
+			local isPrimaryWheel = (not isColliderOrTrack)
+				and (string.sub(dName, 1, 5) == "Wheel")
+				and (string.find(dName, "_", 1, true) == nil)
+			if isColliderOrTrack or isPrimaryWheel then
+				local halfH = if desc.Shape == Enum.PartType.Cylinder or isPrimaryWheel
+					then (math.max(desc.Size.Y, desc.Size.Z) * 0.5)
+					else (desc.Size.Y * 0.5)
+				local baseY = tonumber(desc:GetAttribute("BaseY"))
+				if baseY == nil then
+					local baseC0 = desc:GetAttribute("BaseC0")
+					if typeof(baseC0) == "CFrame" then
+						baseY = (baseC0 :: CFrame).Position.Y
+					else
+						baseY = chassis.CFrame:PointToObjectSpace(desc.Position).Y
+					end
+				end
+				local contactY = (baseY :: number) - halfH
+				if (not foundContactPart) or contactY < lowestContact then
+					lowestContact = contactY
+					foundContactPart = true
+				end
+			end
+		end
+	end
+	if not foundContactPart then
+		return fallbackClearance
+	end
+	return math.max(-lowestContact, chassis.Size.Y * 0.5 + 0.38)
 end
 
 local groundRayParams = RaycastParams.new()
@@ -1077,14 +1560,16 @@ local function applyRebirthLook(player: Player, model: Model)
 	if not model or not model.Parent then
 		return
 	end
+	local cache = getOrBuildServerVehicleCache(model)
 	local rebirths = tonumber(player:GetAttribute("RebirthCount")) or 0
 	local existing = model:FindFirstChild("RebirthGoldHighlight")
 	if rebirths < 1 then
 		if existing then
 			existing:Destroy()
 		end
-		for _, desc in ipairs(model:GetDescendants()) do
-			if desc:IsA("BasePart") and desc:GetAttribute("RebirthGoldApplied") == true then
+		for i = 1, #cache.BaseParts do
+			local desc = cache.BaseParts[i]
+			if desc.Parent and desc:GetAttribute("RebirthGoldApplied") == true then
 				local restColor = desc:GetAttribute("RebirthRestColor")
 				if typeof(restColor) == "Color3" then
 					desc.Color = restColor
@@ -1117,8 +1602,9 @@ local function applyRebirthLook(player: Player, model: Model)
 		hl.DepthMode = Enum.HighlightDepthMode.Occluded
 		hl.Parent = model
 	end
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") and desc:GetAttribute("BodyPaint") == true then
+	for i = 1, #cache.BodyPaintParts do
+		local desc = cache.BodyPaintParts[i]
+		if desc.Parent then
 			if desc:GetAttribute("RebirthGoldApplied") ~= true then
 				desc:SetAttribute("RebirthRestColor", desc.Color)
 				desc:SetAttribute("RebirthRestMaterial", desc.Material.Name)
@@ -1133,8 +1619,10 @@ local function applyRebirthLook(player: Player, model: Model)
 end
 
 local function unanchorModel(model: Model)
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
+	local cache = getOrBuildServerVehicleCache(model)
+	for i = 1, #cache.BaseParts do
+		local desc = cache.BaseParts[i]
+		if desc.Parent and desc.Anchored then
 			desc.Anchored = false
 		end
 	end
@@ -1843,15 +2331,31 @@ local function resolveEquippedWeaponSpec(player: Player?, existingWeaponId: stri
 	return weaponId, Color3.fromRGB(65, 225, 255), 32, 125, 0.26, 1
 end
 
+type CachedTurretRefs = {
+	SwivelHub: BasePart,
+	SwivelWeld: Weld,
+	BarrelL: BasePart?,
+	BarrelWeldL: Weld?,
+	BarrelR: BasePart?,
+	BarrelWeldR: Weld?,
+	Muzzle: BasePart,
+	MuzzleGlow: PointLight,
+	MuzzleFlash: ParticleEmitter,
+}
+
+local turretRefCache: { [Model]: CachedTurretRefs } = setmetatable({}, { __mode = "k" }) :: any
+
 local function enforceSmoothVehicleSurfacesAndPurgeForeignJoints(model: Model)
 	if not model or not model.Parent then
 		return
 	end
 	local seat = model:FindFirstChild("DriveSeat") :: VehicleSeat?
 	local driverChar: Instance? = if seat and seat.Occupant then seat.Occupant.Parent else nil
+	local cache = getOrBuildServerVehicleCache(model)
 
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
+	for i = 1, #cache.BaseParts do
+		local desc = cache.BaseParts[i]
+		if desc.Parent then
 			if desc.TopSurface ~= Enum.SurfaceType.Smooth then
 				desc.TopSurface = Enum.SurfaceType.Smooth
 			end
@@ -1870,7 +2374,12 @@ local function enforceSmoothVehicleSurfacesAndPurgeForeignJoints(model: Model)
 			if desc.RightSurface ~= Enum.SurfaceType.Smooth then
 				desc.RightSurface = Enum.SurfaceType.Smooth
 			end
-		elseif desc:IsA("JointInstance") or desc:IsA("WeldConstraint") then
+		end
+	end
+
+	for i = 1, #cache.Joints do
+		local desc = cache.Joints[i]
+		if desc.Parent then
 			local p0 = (desc :: any).Part0 :: BasePart?
 			local p1 = (desc :: any).Part1 :: BasePart?
 			local p0Foreign = (p0 ~= nil and not p0:IsDescendantOf(model))
@@ -1890,12 +2399,20 @@ end
 local function pulseArmoredTurretRecoilAndFlash(turret: Model, sideOverride: number?, allowBarrelWeldRecoil: boolean?)
 	local side = sideOverride or (nextTurretBarrelSide[turret] or -1)
 	nextTurretBarrelSide[turret] = -side
+	local refs = turretRefCache[turret]
 
 	if allowBarrelWeldRecoil == true then
-		local barrelName = if side < 0 then "TurretBarrelL" else "TurretBarrelR"
-		local weldName = if side < 0 then "TurretBarrelWeldL" else "TurretBarrelWeldR"
-		local barrel = turret:FindFirstChild(barrelName) :: BasePart?
-		local bWeld = if barrel then (barrel:FindFirstChild(weldName) :: Weld?) else nil
+		local barrel: BasePart?
+		local bWeld: Weld?
+		if refs then
+			barrel = if side < 0 then refs.BarrelL else refs.BarrelR
+			bWeld = if side < 0 then refs.BarrelWeldL else refs.BarrelWeldR
+		else
+			local barrelName = if side < 0 then "TurretBarrelL" else "TurretBarrelR"
+			local weldName = if side < 0 then "TurretBarrelWeldL" else "TurretBarrelWeldR"
+			barrel = turret:FindFirstChild(barrelName) :: BasePart?
+			bWeld = if barrel then (barrel:FindFirstChild(weldName) :: Weld?) else nil
+		end
 		if barrel and bWeld then
 			local restC0 = barrel:GetAttribute("RestBarrelC0")
 			if typeof(restC0) == "CFrame" then
@@ -1909,7 +2426,23 @@ local function pulseArmoredTurretRecoilAndFlash(turret: Model, sideOverride: num
 		end
 	end
 
-	local muzzle = turret:FindFirstChild("TurretMuzzle", true) :: BasePart?
+	if refs then
+		local glow = refs.MuzzleGlow
+		if glow.Parent then
+			glow.Brightness = 2.2
+			task.delay(0.055, function()
+				if glow.Parent then
+					glow.Brightness = 0
+				end
+			end)
+		end
+		if refs.MuzzleFlash.Parent then
+			refs.MuzzleFlash:Emit(3)
+		end
+		return
+	end
+
+	local muzzle = turret:FindFirstChild("TurretMuzzle") :: BasePart?
 	if muzzle then
 		local glow = muzzle:FindFirstChild("TurretMuzzleGlow") :: PointLight?
 		if glow then
@@ -1920,7 +2453,8 @@ local function pulseArmoredTurretRecoilAndFlash(turret: Model, sideOverride: num
 				end
 			end)
 		end
-		local emitter = muzzle:FindFirstChild("TurretMuzzleFlash", true) :: ParticleEmitter?
+		local att = muzzle:FindFirstChild("MuzzleAttachment")
+		local emitter = if att then (att:FindFirstChild("TurretMuzzleFlash") :: ParticleEmitter?) else nil
 		if emitter then
 			emitter:Emit(3)
 		end
@@ -2367,11 +2901,31 @@ local function attachOrUpdateArmoredRoofTurret(player: Player?, vehicleModelArg:
 	muzzleGlow.Parent = muzzle
 
 	turretModel.PrimaryPart = swivelHub
+	turretRefCache[turretModel] = {
+		SwivelHub = swivelHub,
+		SwivelWeld = swivelWeld,
+		BarrelL = turretModel:FindFirstChild("TurretBarrelL") :: BasePart?,
+		BarrelWeldL = nil,
+		BarrelR = turretModel:FindFirstChild("TurretBarrelR") :: BasePart?,
+		BarrelWeldR = nil,
+		Muzzle = muzzle,
+		MuzzleGlow = muzzleGlow,
+		MuzzleFlash = flashEmitter,
+	}
+	do
+		local refs = turretRefCache[turretModel]
+		if refs.BarrelL then
+			refs.BarrelWeldL = refs.BarrelL:FindFirstChild("TurretBarrelWeldL") :: Weld?
+		end
+		if refs.BarrelR then
+			refs.BarrelWeldR = refs.BarrelR:FindFirstChild("TurretBarrelWeldR") :: Weld?
+		end
+	end
 	local group = vehicleGroupFor(veh)
 	if group then
-		for _, d in ipairs(turretModel:GetDescendants()) do
-			if d:IsA("BasePart") then
-				setPartCollisionGroup(d, group)
+		for _, ch in ipairs(turretModel:GetChildren()) do
+			if ch:IsA("BasePart") then
+				setPartCollisionGroup(ch, group)
 			end
 		end
 	end
@@ -2437,30 +2991,34 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 	end
 
 	local maxRange = tonumber(turret:GetAttribute("TurretRange")) or tonumber(veh:GetAttribute("RoofTurretRange")) or 115
+	local maxRangeSq = maxRange * maxRange
+	local chassisPos = chassis.Position
+
 	local bestMinion: Model? = nil
 	local bestMinionPos: Vector3? = nil
-	local bestMinionDist = maxRange
+	local bestMinionDistSq = maxRangeSq
 
 	local bestElite: Model? = nil
 	local bestElitePos: Vector3? = nil
-	local bestEliteDist = maxRange
+	local bestEliteDistSq = maxRangeSq
 
 	local bestBoss: Model? = nil
 	local bestBossPos: Vector3? = nil
-	local bestBossDist = maxRange
+	local bestBossDistSq = maxRangeSq
 
-	for _, inst in ipairs(CollectionService:GetTagged("AlienMonster")) do
-		if inst:IsA("Model") and inst.Parent ~= nil and inst:GetAttribute("IsDestroyed") ~= true then
+	for i = 1, #cachedServerAliens do
+		local inst = cachedServerAliens[i]
+		if inst.Parent ~= nil and inst:GetAttribute("IsDestroyed") ~= true then
 			local hp = tonumber(inst:GetAttribute("AlienHP") or inst:GetAttribute("Health") or inst:GetAttribute("BossHP"))
 			if hp == nil or hp > 0 then
-				local root = inst.PrimaryPart
-					or (inst:FindFirstChild("HumanoidRootPart") :: BasePart?)
-					or (inst:FindFirstChild("UpperTorso") :: BasePart?)
-					or inst:FindFirstChildWhichIsA("BasePart")
+				local root = resolveCachedServerAlienRoot(inst)
 				if root then
 					local aimPos = root.Position + Vector3.new(0, math.min(2.2, root.Size.Y * 0.35), 0)
-					local d = (aimPos - chassis.Position).Magnitude
-					if d <= maxRange then
+					local dx = aimPos.X - chassisPos.X
+					local dy = aimPos.Y - chassisPos.Y
+					local dz = aimPos.Z - chassisPos.Z
+					local dSq = dx * dx + dy * dy + dz * dz
+					if dSq <= maxRangeSq then
 						local archetype = tostring(inst:GetAttribute("AlienArchetype") or "")
 						local isBossTarget = (inst:GetAttribute("IsBoss") == true)
 							or (inst:GetAttribute("IsMissionBoss") == true)
@@ -2474,21 +3032,21 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 							and (archetype == "GoliathBrute" or inst:GetAttribute("IsHeavyElite") == true)
 
 						if isBossTarget then
-							if d <= bestBossDist then
-								bestBossDist = d
+							if dSq <= bestBossDistSq then
+								bestBossDistSq = dSq
 								bestBoss = inst
 								bestBossPos = aimPos
 							end
 						elseif isHeavyElite then
-							if d <= bestEliteDist then
-								bestEliteDist = d
+							if dSq <= bestEliteDistSq then
+								bestEliteDistSq = dSq
 								bestElite = inst
 								bestElitePos = aimPos
 							end
 						else
 							-- Always prioritize nearby small swarm minions first so players actively engage Bosses themselves!
-							if d <= bestMinionDist then
-								bestMinionDist = d
+							if dSq <= bestMinionDistSq then
+								bestMinionDistSq = dSq
 								bestMinion = inst
 								bestMinionPos = aimPos
 							end
@@ -2520,11 +3078,15 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 		turret:SetAttribute("TargetAimPos", bestPos)
 	end
 
+	local refs = turretRefCache[turret]
 	local mountOffsetY = tonumber(turret:GetAttribute("MountOffsetY")) or 2.0
 	local hubLocalPos = Vector3.new(0, mountOffsetY + 0.50, 0.15)
 	if not hasHumanDriver then
-		local hub = turret:FindFirstChild("TurretSwivelHub") :: BasePart?
-		local swivelWeld = if hub then (hub:FindFirstChild("TurretSwivelWeld") :: Weld?) else nil
+		local swivelWeld: Weld? = if refs then refs.SwivelWeld else nil
+		if not swivelWeld then
+			local hub = turret:FindFirstChild("TurretSwivelHub") :: BasePart?
+			swivelWeld = if hub then (hub:FindFirstChild("TurretSwivelWeld") :: Weld?) else nil
+		end
 		if swivelWeld then
 			local localTarget = chassis.CFrame:PointToObjectSpace(bestPos) - hubLocalPos
 			local horizDist = math.sqrt(localTarget.X * localTarget.X + localTarget.Z * localTarget.Z)
@@ -2549,7 +3111,7 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 	end
 	lastAutoTurretShotAt[veh] = now
 
-	local muzzle = turret:FindFirstChild("TurretMuzzle", true) :: BasePart?
+	local muzzle: BasePart? = if refs then refs.Muzzle else (turret:FindFirstChild("TurretMuzzle") :: BasePart?)
 	local origin: Vector3
 	if hasHumanDriver then
 		local hubWorld = chassis.CFrame:PointToWorldSpace(hubLocalPos + Vector3.new(0, 0.34, 0))
@@ -2680,6 +3242,7 @@ function ApplyUpgradesToVehicle(player: Player, model: Model)
 		player:SetAttribute("VehicleHealth", newHealth)
 	end
 	ApplyCustomizationToVehicle(player, model)
+	lastUpgradesStamp[model] = { UserId = player.UserId, At = os.clock() }
 end
 
 local function applyDamageToVehicle(model: Model, amount: number, attacker: Player?)
@@ -3061,8 +3624,10 @@ local function hookVehicleModel(model: Model)
 						CollectionService:RemoveTag(model, "TrafficVehicle")
 						CollectionService:RemoveTag(model, "AITrafficVehicle")
 						playerVehicles[player.UserId] = model
-						ApplyUpgradesToVehicle(player, model)
-						applyPlayerVehicleCollisionGroup(player, model)
+						local stamp = lastUpgradesStamp[model]
+						if not (stamp and stamp.UserId == player.UserId and (os.clock() - stamp.At) < 0.75) then
+							ApplyUpgradesToVehicle(player, model)
+						end
 					end
 					publishDamageRatio(model, player)
 
@@ -3102,7 +3667,16 @@ local function hookVehicleModel(model: Model)
 				currentDriverChar = nil
 				setDriverFigureVisible(model, false)
 
-				-- Unoccupied: immediately re-enable high-friction resting wheel colliders (deferring briefly if airborne from Boss Repulsor!)
+				-- Unoccupied: reset active VFX, damp residual spin, enable resting wheel colliders, and hand off ownership cleanly
+				resetServerVehicleVFX(model)
+				if chassis.Parent then
+					chassis.AssemblyAngularVelocity = Vector3.zero
+					local curVel = chassis.AssemblyLinearVelocity
+					local horizMag = Vector3.new(curVel.X, 0, curVel.Z).Magnitude
+					if horizMag < 6.5 then
+						chassis.AssemblyLinearVelocity = Vector3.new(0, math.min(0, curVel.Y), 0)
+					end
+				end
 				if model.Parent and not isTrafficLikeVehicle(model) then
 					if hasActiveBossRepulsorKnockback(model, chassis) then
 						task.delay(0.45, function()
@@ -3235,75 +3809,77 @@ function SpawnPlayerVehicle(
 		end
 	end
 
-	-- Resolve safe 4-wheel-corner grounded CFrame (chassis.Y = maxWheelHitY + rideClearance + 0.08 -> ZERO grass sinking!)
-	local targetCF: CFrame
+	-- Resolve safe 4-wheel-corner grounded CFrame (exact tire/collider bottom flush +0.02 studs -> ZERO bounce or sink!)
+	local sampledGroundY = 0.5
+	local targetFlatLook = Vector3.new(0, 0, -1)
+	local targetX = 0.0
+	local targetZ = 20.0
 	if typeof(spawnCFrame) == "CFrame" then
 		local pos = spawnCFrame.Position
 		local look = spawnCFrame.LookVector
 		local flatLook = Vector3.new(look.X, 0, look.Z)
-		if flatLook.Magnitude < 0.05 then
-			flatLook = Vector3.new(0, 0, -1)
-		else
-			flatLook = flatLook.Unit
-		end
-		local maxWheelHitY = sampleFourCornerGroundY(pos.X, pos.Z, flatLook, archetypeId, 1.0, pos.Y, existing)
-		local groundedY = math.max(maxWheelHitY, 0.0) + rideClearance + 0.08
-		local safePos = Vector3.new(pos.X, groundedY, pos.Z)
-		targetCF = CFrame.lookAt(safePos, safePos + flatLook)
+		targetFlatLook = if flatLook.Magnitude >= 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
+		sampledGroundY = math.max(sampleFourCornerGroundY(pos.X, pos.Z, targetFlatLook, archetypeId, 1.0, pos.Y, existing), 0.0)
+		targetX, targetZ = pos.X, pos.Z
 	elseif wasSeatedInOld and existing and existing.PrimaryPart then
 		local oldPos = existing.PrimaryPart.Position
 		local look = existing.PrimaryPart.CFrame.LookVector
 		local flatLook = Vector3.new(look.X, 0, look.Z)
-		if flatLook.Magnitude < 0.05 then
-			flatLook = Vector3.new(0, 0, -1)
-		else
-			flatLook = flatLook.Unit
-		end
-		local maxWheelHitY = sampleFourCornerGroundY(oldPos.X, oldPos.Z, flatLook, archetypeId, 1.0, oldPos.Y, existing)
-		local safePos = Vector3.new(oldPos.X, math.max(maxWheelHitY, 0.0) + rideClearance + 0.08, oldPos.Z)
-		targetCF = CFrame.lookAt(safePos, safePos + flatLook)
+		targetFlatLook = if flatLook.Magnitude >= 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
+		sampledGroundY = math.max(sampleFourCornerGroundY(oldPos.X, oldPos.Z, targetFlatLook, archetypeId, 1.0, oldPos.Y, existing), 0.0)
+		targetX, targetZ = oldPos.X, oldPos.Z
 	elseif hrp then
 		local look = hrp.CFrame.LookVector
 		local flatLook = Vector3.new(look.X, 0, look.Z)
-		if flatLook.Magnitude < 0.05 then
-			flatLook = Vector3.new(0, 0, -1)
-		else
-			flatLook = flatLook.Unit
-		end
+		targetFlatLook = if flatLook.Magnitude >= 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
 		if shouldAutoSit then
-			local maxWheelHitY = sampleFourCornerGroundY(hrp.Position.X, hrp.Position.Z, flatLook, archetypeId, 1.0, hrp.Position.Y, existing)
-			local safePos = Vector3.new(hrp.Position.X, math.max(maxWheelHitY, 0.0) + rideClearance + 0.08, hrp.Position.Z)
-			targetCF = CFrame.lookAt(safePos, safePos + flatLook)
+			sampledGroundY = math.max(sampleFourCornerGroundY(hrp.Position.X, hrp.Position.Z, targetFlatLook, archetypeId, 1.0, hrp.Position.Y, existing), 0.0)
+			targetX, targetZ = hrp.Position.X, hrp.Position.Z
 		else
 			local inPlazaSpawn = math.abs(hrp.Position.X) < 38 and hrp.Position.Z > -30 and hrp.Position.Z < 62
 			if inPlazaSpawn then
-				targetCF = resolveHQVehicleBayCFrame(player, existing)
-				local bayPos = targetCF.Position
-				local bayLook = Vector3.new(targetCF.LookVector.X, 0, targetCF.LookVector.Z)
-				bayLook = if bayLook.Magnitude >= 0.05 then bayLook.Unit else Vector3.new(0, 0, -1)
-				local maxWheelHitY = sampleFourCornerGroundY(bayPos.X, bayPos.Z, bayLook, archetypeId, 1.0, bayPos.Y, existing)
-				local safePos = Vector3.new(bayPos.X, math.max(maxWheelHitY, 0.0) + rideClearance + 0.08, bayPos.Z)
-				targetCF = CFrame.lookAt(safePos, safePos + bayLook)
+				local bayCF = resolveHQVehicleBayCFrame(player, existing)
+				local bayPos = bayCF.Position
+				local bayLook = Vector3.new(bayCF.LookVector.X, 0, bayCF.LookVector.Z)
+				targetFlatLook = if bayLook.Magnitude >= 0.05 then bayLook.Unit else Vector3.new(0, 0, -1)
+				sampledGroundY = math.max(sampleFourCornerGroundY(bayPos.X, bayPos.Z, targetFlatLook, archetypeId, 1.0, bayPos.Y, existing), 0.0)
+				targetX, targetZ = bayPos.X, bayPos.Z
 			else
-				local candidatePos = hrp.Position + flatLook * 14
-				local maxWheelHitY = sampleFourCornerGroundY(candidatePos.X, candidatePos.Z, flatLook, archetypeId, 1.0, hrp.Position.Y, existing)
-				local safePos = Vector3.new(candidatePos.X, math.max(maxWheelHitY, 0.0) + rideClearance + 0.08, candidatePos.Z)
-				targetCF = CFrame.lookAt(safePos, safePos + flatLook)
+				local candidatePos = hrp.Position + targetFlatLook * 14
+				sampledGroundY = math.max(sampleFourCornerGroundY(candidatePos.X, candidatePos.Z, targetFlatLook, archetypeId, 1.0, hrp.Position.Y, existing), 0.0)
+				targetX, targetZ = candidatePos.X, candidatePos.Z
 			end
 		end
 	else
-		targetCF = resolveStaggeredPlazaSpawnCFrame(player, rideClearance, existing, archetypeId)
+		local fallbackCF = resolveStaggeredPlazaSpawnCFrame(player, rideClearance, existing, archetypeId)
+		targetX, targetZ = fallbackCF.Position.X, fallbackCF.Position.Z
+		sampledGroundY = math.max(fallbackCF.Position.Y - rideClearance - 0.08, 0.0)
 	end
 
-	-- Cleanly unseat & restore character transparency BEFORE destroying the old vehicle
+	local initialPos = Vector3.new(targetX, sampledGroundY + rideClearance + 0.02, targetZ)
+	local targetCF = CFrame.lookAt(initialPos, initialPos + targetFlatLook)
+
+	-- Cleanly destroy SeatWeld, unseat & restore character transparency BEFORE destroying the old vehicle
+	local preservedHorizVel = Vector3.zero
 	if existing and existing.Parent then
+		if wasSeatedInOld and existing.PrimaryPart then
+			local oldVel = existing.PrimaryPart.AssemblyLinearVelocity
+			preservedHorizVel = Vector3.new(oldVel.X, 0, oldVel.Z)
+		end
 		local oldSeat = existing:FindFirstChild("DriveSeat") :: VehicleSeat?
-		if oldSeat and oldSeat.Occupant then
-			local occChar = oldSeat.Occupant.Parent :: Model?
-			if occChar then
-				setSeatedCharacterHidden(occChar, existing, false)
+		if oldSeat then
+			for _, ch in ipairs(oldSeat:GetChildren()) do
+				if ch.Name == "SeatWeld" and (ch:IsA("JointInstance") or ch:IsA("WeldConstraint")) then
+					ch:Destroy()
+				end
 			end
-			oldSeat.Occupant.Sit = false
+			if oldSeat.Occupant then
+				local occChar = oldSeat.Occupant.Parent :: Model?
+				if occChar then
+					setSeatedCharacterHidden(occChar, existing, false)
+				end
+				oldSeat.Occupant.Sit = false
+			end
 		end
 		existing:Destroy()
 	end
@@ -3349,57 +3925,89 @@ function SpawnPlayerVehicle(
 	hookVehicleModel(vehicle)
 	ApplyUpgradesToVehicle(player, vehicle)
 	publishDamageRatio(vehicle, player)
-	if shouldAutoSit then
-		setModelNetworkOwner(vehicle, player)
-	else
-		setWheelCollidersResting(vehicle, true)
-		setModelNetworkOwner(vehicle, nil)
-		local parkedChassis = vehicle.PrimaryPart or (vehicle:FindFirstChild("Chassis") :: BasePart?)
-		if parkedChassis then
-			parkedChassis.AssemblyLinearVelocity = Vector3.zero
-			parkedChassis.AssemblyAngularVelocity = Vector3.zero
-		end
-		if not (hum and hum.Sit) then
-			player:SetAttribute("InVehicle", false)
-			player:SetAttribute("IsDriving", false)
-		end
+
+	-- Refine exact post-build ground placement & zero assembly velocities so spawn has ZERO bounce or sink!
+	local spawnedChassis = vehicle.PrimaryPart or (vehicle:FindFirstChild("Chassis") :: BasePart?)
+	if spawnedChassis then
+		local exactClearance = measureExactServerRideClearance(vehicle, spawnedChassis, rideClearance)
+		vehicle:SetAttribute("RideClearance", exactClearance)
+		local flushPos = Vector3.new(targetX, sampledGroundY + exactClearance + 0.02, targetZ)
+		vehicle:PivotTo(CFrame.lookAt(flushPos, flushPos + targetFlatLook))
+		spawnedChassis.AssemblyLinearVelocity = if shouldAutoSit and wasSeatedInOld then preservedHorizVel else Vector3.zero
+		spawnedChassis.AssemblyAngularVelocity = Vector3.zero
 	end
 
 	if shouldAutoSit then
 		local seat = vehicle:FindFirstChild("DriveSeat") :: VehicleSeat?
 		if seat and hum and hum.Health > 0 then
-			-- Pre-disable wheel colliders so the frame-0 seat transition never bumps
-			setWheelCollidersResting(vehicle, false)
-			task.spawn(function()
-				-- Wait a safe Heartbeat after unseating so Roblox's old SeatWeld replicates teardown cleanly
-				if wasSeatedInOld or hum.Sit then
-					hum.Sit = false
-					RunService.Heartbeat:Wait()
+			if not wasSeatedInOld and not hum.Sit then
+				-- Instant Frame-0 mount when standing on foot: zero Heartbeat delay, zero unseated gravity sink!
+				if hrp and hrp.Parent and (hrp.Position - seat.Position).Magnitude > 12 then
+					hrp.CFrame = seat.CFrame + Vector3.new(0, 1.15, 0)
+					hrp.AssemblyLinearVelocity = Vector3.zero
+					hrp.AssemblyAngularVelocity = Vector3.zero
 				end
-				RunService.Heartbeat:Wait()
-				if not vehicle.Parent or not seat.Parent or not hum.Parent or hum.Health <= 0 then
+				setWheelCollidersResting(vehicle, false)
+				setModelNetworkOwner(vehicle, player)
+				seat:Sit(hum)
+				if seat.Occupant ~= hum then
+					-- Fallback 1-frame retry only if Humanoid was mid-state (e.g., jumping)
+					setWheelCollidersResting(vehicle, true)
+					task.spawn(function()
+						RunService.Heartbeat:Wait()
+						if not vehicle.Parent or not seat.Parent or not hum.Parent or hum.Health <= 0 then
+							return
+						end
+						setWheelCollidersResting(vehicle, false)
+						setModelNetworkOwner(vehicle, player)
+						seat:Sit(hum)
+						if vehicle.Parent and seat.Occupant == nil then
+							setWheelCollidersResting(vehicle, true)
+							setModelNetworkOwner(vehicle, nil)
+						end
+					end)
+				end
+			else
+				-- Hot-swapping from an occupied seat: keep resting wheel colliders enabled during the 1-frame
+				-- old-SeatWeld teardown so the new car NEVER drops under gravity before the driver mounts!
+				setWheelCollidersResting(vehicle, true)
+				task.spawn(function()
+					if hum.Sit then
+						hum.Sit = false
+					end
+					RunService.Heartbeat:Wait()
+					if not vehicle.Parent or not seat.Parent or not hum.Parent or hum.Health <= 0 then
+						return
+					end
+					if hrp and hrp.Parent and (hrp.Position - seat.Position).Magnitude > 14 then
+						hrp.CFrame = seat.CFrame + Vector3.new(0, 1.15, 0)
+						hrp.AssemblyLinearVelocity = Vector3.zero
+					end
+					setWheelCollidersResting(vehicle, false)
+					setModelNetworkOwner(vehicle, player)
+					seat:Sit(hum)
+					if seat.Occupant ~= hum then
+						RunService.Heartbeat:Wait()
+						if vehicle.Parent and seat.Parent and hum.Parent and hum.Health > 0 then
+							seat:Sit(hum)
+						end
+					end
 					if vehicle.Parent and seat.Occupant == nil then
 						setWheelCollidersResting(vehicle, true)
+						setModelNetworkOwner(vehicle, nil)
 					end
-					return
-				end
-				if hrp and hrp.Parent and (hrp.Position - seat.Position).Magnitude > 18 then
-					hrp.CFrame = seat.CFrame + Vector3.new(0, 1.5, 0)
-				end
-				seat:Sit(hum)
-				-- One extra heartbeat retry in case character was mid-state transition
-				RunService.Heartbeat:Wait()
-				if vehicle.Parent and seat.Parent and hum.Parent and hum.Health > 0 and seat.Occupant ~= hum then
-					hum.Sit = false
-					RunService.Heartbeat:Wait()
-					if seat.Parent and hum.Parent then
-						seat:Sit(hum)
-					end
-				end
-				if vehicle.Parent and seat.Occupant == nil then
-					setWheelCollidersResting(vehicle, true)
-				end
-			end)
+				end)
+			end
+		else
+			setWheelCollidersResting(vehicle, true)
+			setModelNetworkOwner(vehicle, nil)
+		end
+	else
+		setWheelCollidersResting(vehicle, true)
+		setModelNetworkOwner(vehicle, nil)
+		if not (hum and hum.Sit) then
+			player:SetAttribute("InVehicle", false)
+			player:SetAttribute("IsDriving", false)
 		end
 	end
 
@@ -3513,12 +4121,23 @@ local function ensureCentralPlazaDealershipShowcases()
 		end
 	end
 
-	-- Check if any VehicleShowcasePad pedestals already exist in Workspace
+	-- Check if any VehicleShowcasePad pedestals already exist in Workspace (bounded top-level check, never 30k-part GetDescendants!)
 	local existingPads = CollectionService:GetTagged("VehicleShowcasePad")
 	if #existingPads == 0 then
-		for _, desc in ipairs(Workspace:GetDescendants()) do
-			if desc:GetAttribute("ShowcaseVehicleId") ~= nil then
-				table.insert(existingPads, desc)
+		for _, folderName in ipairs({ "DealershipShowcases", "LeoCity", "IronhavenCity" }) do
+			local topFolder = Workspace:FindFirstChild(folderName)
+			if topFolder then
+				for _, child in ipairs(topFolder:GetChildren()) do
+					if child:GetAttribute("ShowcaseVehicleId") ~= nil then
+						table.insert(existingPads, child)
+					elseif child:IsA("Folder") or child:IsA("Model") then
+						for _, grand in ipairs(child:GetChildren()) do
+							if grand:GetAttribute("ShowcaseVehicleId") ~= nil then
+								table.insert(existingPads, grand)
+							end
+						end
+					end
+				end
 			end
 		end
 	end
@@ -3832,7 +4451,7 @@ VehicleExitedRemote.OnServerEvent:Connect(function(player: Player, requestedExit
 
 	local vehModel, seatPart = resolveActiveSeatedVehicleAndSeat(player, char, hum)
 
-	-- Destroy SeatWeld on the Server so Humanoid never stays welded to DriveSeat
+	-- Destroy SeatWeld on the Server so Humanoid never stays welded to DriveSeat (direct child check, zero char:GetDescendants!)
 	if seatPart then
 		for _, child in ipairs(seatPart:GetChildren()) do
 			if child.Name == "SeatWeld" and (child:IsA("JointInstance") or child:IsA("WeldConstraint")) then
@@ -3850,9 +4469,9 @@ VehicleExitedRemote.OnServerEvent:Connect(function(player: Player, requestedExit
 			end
 		end
 	end
-	for _, desc in ipairs(char:GetDescendants()) do
-		if desc.Name == "SeatWeld" and (desc:IsA("JointInstance") or desc:IsA("WeldConstraint")) then
-			desc:Destroy()
+	for _, child in ipairs(hrp:GetChildren()) do
+		if child.Name == "SeatWeld" and (child:IsA("JointInstance") or child:IsA("WeldConstraint")) then
+			child:Destroy()
 		end
 	end
 
@@ -3864,8 +4483,17 @@ VehicleExitedRemote.OnServerEvent:Connect(function(player: Player, requestedExit
 	hrp.AssemblyAngularVelocity = Vector3.zero
 
 	if vehModel and vehModel.Parent then
+		resetServerVehicleVFX(vehModel)
 		setSeatedCharacterHidden(char, vehModel, false)
 		setDriverFigureVisible(vehModel, false)
+		local chassis = vehModel.PrimaryPart or (vehModel:FindFirstChild("Chassis") :: BasePart?)
+		if chassis then
+			chassis.AssemblyAngularVelocity = Vector3.zero
+			local curVel = chassis.AssemblyLinearVelocity
+			if Vector3.new(curVel.X, 0, curVel.Z).Magnitude < 6.5 then
+				chassis.AssemblyLinearVelocity = Vector3.new(0, math.min(0, curVel.Y), 0)
+			end
+		end
 		if not isTrafficLikeVehicle(vehModel) then
 			setWheelCollidersResting(vehModel, true)
 		end
@@ -3873,10 +4501,6 @@ VehicleExitedRemote.OnServerEvent:Connect(function(player: Player, requestedExit
 		local prompt = if ds then (ds:FindFirstChild("EnterVehiclePrompt") :: ProximityPrompt?) else nil
 		if prompt then
 			prompt.Enabled = true
-		end
-		local chassis = vehModel.PrimaryPart or (vehModel:FindFirstChild("Chassis") :: BasePart?)
-		if chassis then
-			chassis.AssemblyAngularVelocity = Vector3.zero
 		end
 		setModelNetworkOwner(vehModel, nil)
 	else
@@ -3945,12 +4569,19 @@ EvacuateVehicleToSafeShelterBindable.Event:Connect(function(playerArg: any, targ
 	flippedSinceByVehicle[veh] = nil
 
 	updateDamageVFX(veh)
-	for _, desc in ipairs(veh:GetDescendants()) do
-		if desc:IsA("ParticleEmitter") and (desc.Name == "DamageSmoke" or desc.Name == "DamageFire") then
-			desc.Enabled = false
-		elseif desc:IsA("BasePart") then
-			desc.AssemblyLinearVelocity = Vector3.zero
-			desc.AssemblyAngularVelocity = Vector3.zero
+	resetServerVehicleVFX(veh)
+	local evacCache = getOrBuildServerVehicleCache(veh)
+	for i = 1, #evacCache.DamageEmitters do
+		local em = evacCache.DamageEmitters[i]
+		if em.Parent then
+			em.Enabled = false
+		end
+	end
+	for i = 1, #evacCache.BaseParts do
+		local bp = evacCache.BaseParts[i]
+		if bp.Parent then
+			bp.AssemblyLinearVelocity = Vector3.zero
+			bp.AssemblyAngularVelocity = Vector3.zero
 		end
 	end
 	restorePanels(veh, player)
@@ -3992,13 +4623,19 @@ EnterNearestVehicleRemote.OnServerEvent:Connect(function(player: Player, targetM
 	end
 
 	if not bestSeat then
-		for _, veh in ipairs(CollectionService:GetTagged("Vehicle")) do
-			if veh:IsA("Model") and not isNonDrivableShowcaseDisplay(veh) then
+		local bestDistSq = bestDist * bestDist
+		local hrpPos = hrp.Position
+		for i = 1, #cachedServerVehicles do
+			local veh = cachedServerVehicles[i]
+			if veh.Parent and not isNonDrivableShowcaseDisplay(veh) then
 				local s = veh:FindFirstChild("DriveSeat") :: VehicleSeat?
 				if s and not s.Disabled then
-					local d = (s.Position - hrp.Position).Magnitude
-					if d < bestDist then
-						bestDist = d
+					local dx = s.Position.X - hrpPos.X
+					local dy = s.Position.Y - hrpPos.Y
+					local dz = s.Position.Z - hrpPos.Z
+					local dSq = dx * dx + dy * dy + dz * dz
+					if dSq < bestDistSq then
+						bestDistSq = dSq
 						bestSeat = s
 						bestModel = veh
 					end
@@ -4035,31 +4672,25 @@ ToggleHeadlightsRemote.OnServerEvent:Connect(function(player: Player, stateOverr
 	local nextState = if type(stateOverride) == "boolean" then stateOverride else not current
 	vehicle:SetAttribute("HeadlightsOn", nextState)
 
-	for _, partName in ipairs({ "HeadlightL", "HeadlightR" }) do
-		local hl = vehicle:FindFirstChild(partName) :: BasePart?
-		if hl then
+	local cache = getOrBuildServerVehicleCache(vehicle)
+	for i = 1, #cache.Headlights do
+		local entry = cache.Headlights[i]
+		if entry.Part.Parent then
 			if nextState then
-				Palette.applyHeadlightLens(hl)
+				Palette.applyHeadlightLens(entry.Part)
 			else
-				hl.Material = Enum.Material.SmoothPlastic
-				hl.Color = Color3.fromRGB(95, 102, 114)
-			end
-			local spot = hl:FindFirstChildOfClass("SpotLight")
-			if spot then
-				spot.Enabled = nextState
+				entry.Part.Material = Enum.Material.SmoothPlastic
+				entry.Part.Color = Color3.fromRGB(95, 102, 114)
 			end
 		end
+		if entry.Spot and entry.Spot.Parent then
+			entry.Spot.Enabled = nextState
+		end
 	end
-
-	-- Sync downward asphalt road-pool SpotLights alongside primary HeadlightL/R
-	local chassis = vehicle.PrimaryPart or vehicle:FindFirstChild("Chassis") :: BasePart?
-	if chassis then
-		for _, attName in ipairs({ "HeadlightPoolAttachmentL", "HeadlightPoolAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local pool = att and att:FindFirstChildOfClass("SpotLight")
-			if pool then
-				pool.Enabled = nextState
-			end
+	for i = 1, #cache.HeadlightPools do
+		local pool = cache.HeadlightPools[i]
+		if pool.Parent then
+			pool.Enabled = nextState
 		end
 	end
 end)
@@ -4078,35 +4709,9 @@ VehicleVFXRemote.OnServerEvent:Connect(function(player: Player, vfxKind: any, en
 	if not vehicle or not vehicle.Parent then
 		return
 	end
-	local chassis = vehicle.PrimaryPart or vehicle:FindFirstChild("Chassis") :: BasePart?
-	if not chassis then
-		return
-	end
-	local isOn = enabled == true
 	local kind = tostring(vfxKind or "")
-
-	if kind == "Nitro" then
-		for _, attName in ipairs({ "ExhaustAttachmentL", "ExhaustAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local emitter = att and att:FindFirstChild("NitroFlame") :: ParticleEmitter?
-			if emitter then
-				emitter.Enabled = isOn
-			end
-		end
-	elseif kind == "Drift" then
-		for _, attName in ipairs({ "DriftAttachmentL", "DriftAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local emitter = att and att:FindFirstChild("DriftSmoke") :: ParticleEmitter?
-			if emitter then
-				emitter.Enabled = isOn
-			end
-		end
-		for _, trailName in ipairs({ "SkidTrailL", "SkidTrailR" }) do
-			local trail = chassis:FindFirstChild(trailName) :: Trail?
-			if trail then
-				trail.Enabled = isOn
-			end
-		end
+	if kind == "Nitro" or kind == "Drift" or kind == "Brake" or kind == "Reverse" then
+		setServerVehicleVFXState(vehicle, kind, enabled == true)
 	end
 end)
 
@@ -4560,29 +5165,11 @@ end)
 --------------------------------------------------------------------------------
 -- Heartbeat (10 Hz Throttled Loop, accum >= 0.10):
 --   1. Instant Void Rescue (Chassis.Position.Y < -3)
---   2. Server Backup Anti-Upside-Down Auto-Righting (UpVector.Y < 0.30 for > 1.5s)
---   3. Safe Mechanic / GaragePad / Pit-Stop Proximity Auto-Repair
+--   2. Proactive >52-Degree Server Anti-Flip & Fast (<0.65s) Auto-Righting
+--   3. Safe Mechanic / GaragePad / Pit-Stop Proximity Auto-Repair (Event-Cached)
 --------------------------------------------------------------------------------
 local safetyCheckAccumulator = 0
-local cachedServicePadRefreshAt = 0
-local cachedServicePadInstances: { Instance } = {}
-
-local function getCachedServicePads(now: number): { Instance }
-	if (now - cachedServicePadRefreshAt) >= 1.0 then
-		cachedServicePadRefreshAt = now
-		table.clear(cachedServicePadInstances)
-		local seen: { [Instance]: boolean } = {}
-		for _, tagName in ipairs({ "MechanicSpot", "GaragePad", "PitStop" }) do
-			for _, tagged in ipairs(CollectionService:GetTagged(tagName)) do
-				if not seen[tagged] and tagged.Parent ~= nil then
-					seen[tagged] = true
-					table.insert(cachedServicePadInstances, tagged)
-				end
-			end
-		end
-	end
-	return cachedServicePadInstances
-end
+local MECHANIC_HEAL_RADIUS_SQ = MECHANIC_HEAL_RADIUS * MECHANIC_HEAL_RADIUS
 
 local function rescueOrAutoRightVehicle(veh: Model, now: number)
 	if not veh.Parent or veh:GetAttribute("IsWrecked") == true then
@@ -4618,17 +5205,33 @@ local function rescueOrAutoRightVehicle(veh: Model, now: number)
 		return
 	end
 
-	-- 2. SERVER BACKUP AUTO-RIGHTING (UpVector.Y < 0.30 for > 1.5s; skips damping while Boss Seismic Repulsor knockback is active!)
+	-- 2. PROACTIVE >52 DEG STABILIZATION & FAST (<0.65s) SERVER AUTO-RIGHTING
 	if hasActiveBossRepulsorKnockback(veh, chassis, now) then
 		flippedSinceByVehicle[veh] = nil
 		return
 	end
-	local upY = chassis.CFrame.UpVector.Y
+
+	local upVec = chassis.CFrame.UpVector
+	local upY = upVec.Y
+	local seat = veh:FindFirstChild("DriveSeat") :: VehicleSeat?
+	local hasDriver = (seat ~= nil and seat.Occupant ~= nil)
+
+	-- Proactive self-righting torque for unoccupied server-simulated vehicles tilted past 52 degrees
+	if (not hasDriver) and upY < PROACTIVE_RIGHTING_UP_Y and upY >= FLIP_UPVECTOR_THRESHOLD then
+		local restoreCross = upVec:Cross(Vector3.yAxis)
+		if restoreCross.Magnitude > 0.05 then
+			local tiltExcess = math.clamp((PROACTIVE_RIGHTING_UP_Y - upY) / PROACTIVE_RIGHTING_UP_Y, 0.1, 1.0)
+			local curAng = chassis.AssemblyAngularVelocity
+			chassis.AssemblyAngularVelocity = curAng:Lerp(restoreCross.Unit * (5.2 * tiltExcess), 0.55)
+		end
+	end
+
 	if upY < FLIP_UPVECTOR_THRESHOLD then
 		local since = flippedSinceByVehicle[veh]
+		local triggerDelay = if hasDriver then FLIP_AUTORIGHT_DELAY_OCCUPIED else FLIP_AUTORIGHT_DELAY_UNOCCUPIED
 		if since == nil then
 			flippedSinceByVehicle[veh] = now
-		elseif (now - since) >= FLIP_AUTORIGHT_DELAY then
+		elseif (now - since) >= triggerDelay then
 			local look = chassis.CFrame.LookVector
 			local flatLook = Vector3.new(look.X, 0, look.Z)
 			if flatLook.Magnitude < 0.05 then
@@ -4637,14 +5240,14 @@ local function rescueOrAutoRightVehicle(veh: Model, now: number)
 				flatLook = flatLook.Unit
 			end
 			local safeX, groundY, safeZ = findNearestSafeRoadLocation(pos, vType, scale, flatLook)
-			local uprightPos = Vector3.new(safeX, math.max(groundY, 0.5) + rideClearance + 1.5, safeZ)
+			local uprightPos = Vector3.new(safeX, math.max(groundY, 0.5) + rideClearance + 1.25, safeZ)
 			veh:PivotTo(CFrame.lookAt(uprightPos, uprightPos + flatLook))
 			local vel = chassis.AssemblyLinearVelocity
-			chassis.AssemblyLinearVelocity = Vector3.new(vel.X * 0.3, 0, vel.Z * 0.3)
+			chassis.AssemblyLinearVelocity = Vector3.new(vel.X * 0.25, 0, vel.Z * 0.25)
 			chassis.AssemblyAngularVelocity = Vector3.zero
 			flippedSinceByVehicle[veh] = nil
 		end
-	elseif upY >= 0.45 then
+	elseif upY >= 0.50 then
 		flippedSinceByVehicle[veh] = nil
 	end
 end
@@ -4670,8 +5273,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- B. Safe Mechanic / GaragePad / PitStop auto-repair + Armored Roof Turret Defense & Anti-Snag Purge
-	local servicePads: { Instance }? = nil
+	-- B. Safe Mechanic / GaragePad / PitStop auto-repair + Armored Roof Turret Defense (zero GetTagged!)
 	for _, player in ipairs(Players:GetPlayers()) do
 		local veh = playerVehicles[player.UserId]
 		if not veh or not veh.Parent then
@@ -4698,26 +5300,35 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local pos = chassis.Position
 		local nearMechanic = false
 
-		for _, spot in ipairs(DEFAULT_MECHANIC_SPOTS) do
-			if (Vector3.new(pos.X, 0, pos.Z) - Vector3.new(spot.Position.X, 0, spot.Position.Z)).Magnitude <= MECHANIC_HEAL_RADIUS then
+		for i = 1, #DEFAULT_MECHANIC_SPOTS do
+			local spot = DEFAULT_MECHANIC_SPOTS[i]
+			local dx = pos.X - spot.Position.X
+			local dz = pos.Z - spot.Position.Z
+			if (dx * dx + dz * dz) <= MECHANIC_HEAL_RADIUS_SQ then
 				nearMechanic = true
 				break
 			end
 		end
 
 		if not nearMechanic then
-			local pads = servicePads or getCachedServicePads(now)
-			servicePads = pads
-			for _, tagged in ipairs(pads) do
-				local spotPos: Vector3? = nil
-				if tagged:IsA("BasePart") then
-					spotPos = tagged.Position
-				elseif tagged:IsA("Model") and tagged.PrimaryPart then
-					spotPos = tagged.PrimaryPart.Position
-				end
-				if spotPos and (pos - spotPos).Magnitude <= MECHANIC_HEAL_RADIUS then
-					nearMechanic = true
-					break
+			for i = 1, #cachedServicePadList do
+				local tagged = cachedServicePadList[i]
+				if tagged.Parent then
+					local spotPos: Vector3? = nil
+					if tagged:IsA("BasePart") then
+						spotPos = tagged.Position
+					elseif tagged:IsA("Model") and tagged.PrimaryPart then
+						spotPos = tagged.PrimaryPart.Position
+					end
+					if spotPos then
+						local dx = pos.X - spotPos.X
+						local dy = pos.Y - spotPos.Y
+						local dz = pos.Z - spotPos.Z
+						if (dx * dx + dy * dy + dz * dz) <= MECHANIC_HEAL_RADIUS_SQ then
+							nearMechanic = true
+							break
+						end
+					end
 				end
 			end
 		end

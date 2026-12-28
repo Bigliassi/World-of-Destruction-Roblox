@@ -40,6 +40,7 @@
 	    ActiveGraphicsTier (string), DetectedGraphicsTier (string), MeasuredFPS (number)
 ]]
 
+local CollectionService = game:GetService("CollectionService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -277,8 +278,130 @@ rainEmitter.Rate = 0
 rainEmitter.Enabled = false
 rainEmitter.Parent = anchor
 
+-- Ground-skimming street sheen anchor (follows road elevation ahead of camera for subtle wet splash mist & snow spindrift)
+local existingGroundAnchor = Workspace:FindFirstChild("WoDClientGroundWeatherAnchor")
+if existingGroundAnchor then
+	existingGroundAnchor:Destroy()
+end
+
+local groundAnchor = Instance.new("Part")
+groundAnchor.Name = "WoDClientGroundWeatherAnchor"
+groundAnchor.Size = Vector3.new(54, 0.5, 54)
+groundAnchor.Anchored = true
+groundAnchor.CanCollide = false
+groundAnchor.CanQuery = false
+groundAnchor.CanTouch = false
+groundAnchor.CastShadow = false
+groundAnchor.Transparency = 1
+groundAnchor.Position = Vector3.new(0, 1.0, 0)
+groundAnchor.Parent = Workspace
+
+local roadSplashMistEmitter = Instance.new("ParticleEmitter")
+roadSplashMistEmitter.Name = "RoadSplashMistEmitter"
+roadSplashMistEmitter.Color = ColorSequence.new(Color3.fromRGB(178, 192, 208))
+roadSplashMistEmitter.LightEmission = 0.08
+roadSplashMistEmitter.LightInfluence = 0.85
+roadSplashMistEmitter.Size = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.35),
+	NumberSequenceKeypoint.new(0.45, 0.95),
+	NumberSequenceKeypoint.new(1, 1.55),
+})
+roadSplashMistEmitter.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.94),
+	NumberSequenceKeypoint.new(0.30, 0.80),
+	NumberSequenceKeypoint.new(1, 1.0),
+})
+roadSplashMistEmitter.Lifetime = NumberRange.new(0.45, 0.75)
+roadSplashMistEmitter.Speed = NumberRange.new(1.4, 3.2)
+roadSplashMistEmitter.SpreadAngle = Vector2.new(55, 55)
+roadSplashMistEmitter.Acceleration = Vector3.new(-2.0, -4.5, 1.0)
+roadSplashMistEmitter.Drag = 1.8
+roadSplashMistEmitter.EmissionDirection = Enum.NormalId.Top
+roadSplashMistEmitter.Rate = 0
+roadSplashMistEmitter.Enabled = false
+roadSplashMistEmitter.Parent = groundAnchor
+
+local snowSpindriftEmitter = Instance.new("ParticleEmitter")
+snowSpindriftEmitter.Name = "SnowSpindriftEmitter"
+snowSpindriftEmitter.Color = ColorSequence.new(Color3.fromRGB(220, 228, 238))
+snowSpindriftEmitter.LightEmission = 0.14
+snowSpindriftEmitter.LightInfluence = 0.75
+snowSpindriftEmitter.Size = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.25),
+	NumberSequenceKeypoint.new(0.5, 0.72),
+	NumberSequenceKeypoint.new(1, 1.25),
+})
+snowSpindriftEmitter.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.95),
+	NumberSequenceKeypoint.new(0.35, 0.76),
+	NumberSequenceKeypoint.new(1, 1.0),
+})
+snowSpindriftEmitter.Lifetime = NumberRange.new(1.1, 1.7)
+snowSpindriftEmitter.Speed = NumberRange.new(2.2, 4.8)
+snowSpindriftEmitter.SpreadAngle = Vector2.new(65, 18)
+snowSpindriftEmitter.Acceleration = Vector3.new(-3.5, 0.25, 1.5)
+snowSpindriftEmitter.Drag = 1.1
+snowSpindriftEmitter.EmissionDirection = Enum.NormalId.Top
+snowSpindriftEmitter.Rate = 0
+snowSpindriftEmitter.Enabled = false
+snowSpindriftEmitter.Parent = groundAnchor
+
 --------------------------------------------------------------------------------
--- Weather state from server attributes (continuous Heartbeat interpolation + 3D wind swirl)
+-- Event-cached street puddles & frost curb overlays (zero GetDescendants scans)
+--------------------------------------------------------------------------------
+local cachedStormPuddles: { BasePart } = {}
+local cachedStormPuddleIdx: { [BasePart]: number } = {}
+local cachedFrostOverlays: { BasePart } = {}
+local cachedFrostOverlayIdx: { [BasePart]: number } = {}
+
+local function registerTaggedSurfacePart(inst: Instance, list: { BasePart }, indexMap: { [BasePart]: number })
+	if not inst:IsA("BasePart") or indexMap[inst] ~= nil then
+		return
+	end
+	table.insert(list, inst)
+	indexMap[inst] = #list
+end
+
+local function unregisterTaggedSurfacePart(inst: Instance, list: { BasePart }, indexMap: { [BasePart]: number })
+	if not inst:IsA("BasePart") then
+		return
+	end
+	local idx = indexMap[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #list
+	if idx ~= lastIdx then
+		local tail = list[lastIdx]
+		list[idx] = tail
+		indexMap[tail] = idx
+	end
+	list[lastIdx] = nil
+	indexMap[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("StormPuddle")) do
+	registerTaggedSurfacePart(inst, cachedStormPuddles, cachedStormPuddleIdx)
+end
+CollectionService:GetInstanceAddedSignal("StormPuddle"):Connect(function(inst: Instance)
+	registerTaggedSurfacePart(inst, cachedStormPuddles, cachedStormPuddleIdx)
+end)
+CollectionService:GetInstanceRemovedSignal("StormPuddle"):Connect(function(inst: Instance)
+	unregisterTaggedSurfacePart(inst, cachedStormPuddles, cachedStormPuddleIdx)
+end)
+
+for _, inst in ipairs(CollectionService:GetTagged("FrostCurbOverlay")) do
+	registerTaggedSurfacePart(inst, cachedFrostOverlays, cachedFrostOverlayIdx)
+end
+CollectionService:GetInstanceAddedSignal("FrostCurbOverlay"):Connect(function(inst: Instance)
+	registerTaggedSurfacePart(inst, cachedFrostOverlays, cachedFrostOverlayIdx)
+end)
+CollectionService:GetInstanceRemovedSignal("FrostCurbOverlay"):Connect(function(inst: Instance)
+	unregisterTaggedSurfacePart(inst, cachedFrostOverlays, cachedFrostOverlayIdx)
+end)
+
+--------------------------------------------------------------------------------
+-- Weather state from server attributes (continuous Heartbeat interpolation + 3D wind swirl + road sheen)
 --------------------------------------------------------------------------------
 local rainGustTarget = 1.0
 local rainGustCurrent = 1.0
@@ -290,8 +413,8 @@ local snowGustCurrent = 1.0
 local snowGustRateTarget = 1.0
 local snowGustRateCurrent = 1.0
 
--- Precipitation rates, wind vectors, and snowflake scale interpolate smoothly over WeatherTransitionDuration
--- (38.0s natural cycle, 5.5s player choice) using Sine.InOut so transitions never pop or cut abruptly.
+-- Precipitation rates, wind vectors, snowflake scale, sleet tint, and road puddle/snow sheen interpolate
+-- smoothly over WeatherTransitionDuration (38.0s natural cycle, 5.5s player choice) using Sine.InOut.
 local snowRateStart = 0.0
 local snowRateTarget = 0.0
 local snowRateCurrent = 0.0
@@ -316,31 +439,174 @@ local windGustStart = 0.12
 local windGustTarget = 0.12
 local windGustCurrent = 0.12
 
-local sleetLookTarget = false
+local sleetBlendStart = 0.0
+local sleetBlendTarget = 0.0
+local sleetBlendCurrent = 0.0
+
+local puddleSheenStart = 0.0
+local puddleSheenTarget = 0.0
+local puddleSheenCurrent = 0.0
+
+local snowSheenStart = 0.0
+local snowSheenTarget = 0.0
+local snowSheenCurrent = 0.0
+
+local frostTargetTransparencyStart = 1.0
+local frostTargetTransparencyGoal = 1.0
+local frostTargetTransparencyCurrent = 1.0
+
 local rateTransitionSeconds = 38.0
 local weatherBlendDuration = 38.0
 local weatherBlendElapsed = 38.0
 local hasInitializedWeatherState = false
 local wasIndoorWeatherSuppressed = false
+local outdoorExposureAlpha = 1.0 -- smoothly ramps 0 -> 1 over 1.35s when stepping outdoors from a Safe Shelter / roof
 local swirlClock = 0.0
 
-local function isOutdoorWeatherSuppressed(): boolean
+-- Throttled 5 Hz physical overhead roof detector (catches Safe Shelter roofs, parking decks & tunnels)
+local overheadRoofRayParams = RaycastParams.new()
+overheadRoofRayParams.FilterType = Enum.RaycastFilterType.Exclude
+overheadRoofRayParams.IgnoreWater = true
+local overheadFilterList: { Instance } = { anchor, groundAnchor }
+local cachedOverheadChar: Model? = nil
+local cachedOverheadVeh: Model? = nil
+local hasPhysicalOverheadRoof = false
+local roofProbeAccum = 0.25
+
+local function isIndoorDimensionOrShelterAttribute(): boolean
 	return localPlayer:GetAttribute("InCommandLobby") == true
 		or localPlayer:GetAttribute("InsideAlienSpaceship") == true
+		or localPlayer:GetAttribute("InsideSafeShelter") == true
+		or localPlayer:GetAttribute("InSafeShelter") == true
+end
+
+local function isOutdoorWeatherSuppressed(): boolean
+	return isIndoorDimensionOrShelterAttribute() or hasPhysicalOverheadRoof
+end
+
+local function probePhysicalOverheadRoof()
+	if isIndoorDimensionOrShelterAttribute() then
+		hasPhysicalOverheadRoof = true
+		return
+	end
+	local char = localPlayer.Character
+	local probeOrigin: Vector3? = nil
+	local activeVeh: Model? = nil
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.SeatPart then
+			activeVeh = hum.SeatPart:FindFirstAncestorOfClass("Model")
+			local root = if activeVeh then (activeVeh.PrimaryPart or activeVeh:FindFirstChild("Chassis")) else nil
+			if root and root:IsA("BasePart") then
+				probeOrigin = root.Position + Vector3.new(0, 1.5, 0)
+			else
+				probeOrigin = hum.SeatPart.Position + Vector3.new(0, 1.5, 0)
+			end
+		else
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			if hrp and hrp:IsA("BasePart") then
+				probeOrigin = hrp.Position + Vector3.new(0, 1.6, 0)
+			end
+		end
+	end
+	if not probeOrigin then
+		local cam = Workspace.CurrentCamera
+		if cam then
+			probeOrigin = cam.CFrame.Position
+		end
+	end
+	if not probeOrigin then
+		hasPhysicalOverheadRoof = false
+		return
+	end
+
+	if char ~= cachedOverheadChar or activeVeh ~= cachedOverheadVeh then
+		cachedOverheadChar = char
+		cachedOverheadVeh = activeVeh
+		table.clear(overheadFilterList)
+		table.insert(overheadFilterList, anchor)
+		table.insert(overheadFilterList, groundAnchor)
+		if char then
+			table.insert(overheadFilterList, char)
+		end
+		if activeVeh then
+			table.insert(overheadFilterList, activeVeh)
+		end
+		local mothership = Workspace:FindFirstChild("LeoCityAlienMothership")
+		if mothership then
+			table.insert(overheadFilterList, mothership)
+		end
+		local leoCity = Workspace:FindFirstChild("LeoCity")
+		local trees = if leoCity then leoCity:FindFirstChild("Trees") else nil
+		if trees then
+			table.insert(overheadFilterList, trees)
+		end
+		overheadRoofRayParams.FilterDescendantsInstances = overheadFilterList
+	end
+
+	local curOrigin = probeOrigin
+	local remHeight = 46.0
+	local foundRoof = false
+	for _ = 1, 3 do
+		if remHeight <= 0.5 then
+			break
+		end
+		local hit = Workspace:Raycast(curOrigin, Vector3.new(0, remHeight, 0), overheadRoofRayParams)
+		if not hit then
+			break
+		end
+		local hitInst = hit.Instance
+		if hitInst:IsA("BasePart") then
+			local isShelterStructure = false
+			local anc: Instance? = hitInst
+			while anc and anc ~= Workspace do
+				local nm = anc.Name
+				if
+					CollectionService:HasTag(anc, "SafeShelter")
+					or string.find(nm, "SafeShelter", 1, true) ~= nil
+					or string.find(nm, "ShelterDome", 1, true) ~= nil
+					or string.find(nm, "ShelterRoof", 1, true) ~= nil
+					or string.find(nm, "CommandLobby", 1, true) ~= nil
+				then
+					isShelterStructure = true
+					break
+				end
+				anc = anc.Parent
+			end
+			if isShelterStructure or (hitInst.CanCollide and hitInst.Transparency < 0.45 and hitInst.Size.X >= 6.0 and hitInst.Size.Z >= 6.0) then
+				foundRoof = true
+				break
+			end
+		end
+		local step = math.max(0.35, hit.Distance + 0.35)
+		curOrigin += Vector3.new(0, step, 0)
+		remHeight -= step
+	end
+	hasPhysicalOverheadRoof = foundRoof
 end
 
 local function clearActivePrecipitationEmitters()
 	snowEmitter.Rate = 0
 	rainEmitter.Rate = 0
+	roadSplashMistEmitter.Rate = 0
+	snowSpindriftEmitter.Rate = 0
 	if snowEmitter.Enabled then
 		snowEmitter.Enabled = false
 	end
 	if rainEmitter.Enabled then
 		rainEmitter.Enabled = false
 	end
+	if roadSplashMistEmitter.Enabled then
+		roadSplashMistEmitter.Enabled = false
+	end
+	if snowSpindriftEmitter.Enabled then
+		snowSpindriftEmitter.Enabled = false
+	end
 	pcall(function()
 		snowEmitter:Clear()
 		rainEmitter:Clear()
+		roadSplashMistEmitter:Clear()
+		snowSpindriftEmitter:Clear()
 	end)
 end
 
@@ -353,41 +619,89 @@ local function readNumberAttr(name: string, default: number): number
 	return if typeof(v) == "number" then v else default
 end
 
+local SNOW_FLAKE_COLOR = Color3.fromRGB(226, 232, 240)
+local SLEET_GRAIN_COLOR = Color3.fromRGB(176, 188, 204)
 local lastFlakeScaleApplied = -1.0
-local lastSleetLook = false
-local function applySnowFlakeLook(flakeScale: number, sleet: boolean)
-	if math.abs(flakeScale - lastFlakeScaleApplied) < 0.008 and sleet == lastSleetLook then
+local lastSleetBlendApplied = -1.0
+
+local function applySnowFlakeLook(flakeScale: number, sleetAlpha: number)
+	local clampedSleet = math.clamp(sleetAlpha, 0.0, 1.0)
+	if math.abs(flakeScale - lastFlakeScaleApplied) < 0.008 and math.abs(clampedSleet - lastSleetBlendApplied) < 0.015 then
 		return
 	end
 	lastFlakeScaleApplied = flakeScale
-	lastSleetLook = sleet
+	lastSleetBlendApplied = clampedSleet
 	snowEmitter.Size = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, 0.22 * flakeScale, 0.06 * flakeScale),
 		NumberSequenceKeypoint.new(0.5, 0.30 * flakeScale, 0.08 * flakeScale),
 		NumberSequenceKeypoint.new(1, 0.18 * flakeScale),
 	})
-	-- Sleet grains are grey-blue and fall faster; snow flakes are soft cool white and drift gently with scale.
-	if sleet then
-		snowEmitter.Color = ColorSequence.new(Color3.fromRGB(176, 188, 204))
-		snowEmitter.Speed = NumberRange.new(16, 24)
-		snowEmitter.Lifetime = NumberRange.new(1.8, 2.4)
-	else
-		snowEmitter.Color = ColorSequence.new(Color3.fromRGB(226, 232, 240))
-		local speedBoost = math.clamp((flakeScale - 0.85) * 3.0, -0.8, 2.0)
-		snowEmitter.Speed = NumberRange.new(8.8 + speedBoost, 13.6 + speedBoost)
-		snowEmitter.Lifetime = NumberRange.new(2.7, 3.8)
+	-- Continuously crossfade snow flakes <-> sleet grains so mixed transitions never pop color or fall speed
+	snowEmitter.Color = ColorSequence.new(SNOW_FLAKE_COLOR:Lerp(SLEET_GRAIN_COLOR, clampedSleet))
+	local speedBoost = math.clamp((flakeScale - 0.85) * 3.0, -0.8, 2.0)
+	local minSpd = lerpNum(8.8 + speedBoost, 16.0, clampedSleet)
+	local maxSpd = lerpNum(13.6 + speedBoost, 24.0, clampedSleet)
+	local minLife = lerpNum(2.7, 1.8, clampedSleet)
+	local maxLife = lerpNum(3.8, 2.4, clampedSleet)
+	snowEmitter.Speed = NumberRange.new(minSpd, maxSpd)
+	snowEmitter.Lifetime = NumberRange.new(minLife, maxLife)
+end
+
+local lastAppliedPuddleSheen = -1.0
+local lastAppliedSnowSheen = -1.0
+local lastAppliedFrostGoalTrans = -1.0
+local hasManualLocalWeatherOverride = false
+
+local function stepSmoothStreetSheen(puddleSheen: number, snowSheen: number, frostVisibleTrans: number, forceSync: boolean)
+	-- Only drive 60 FPS sub-stepped surface sheen while actively blending or when local WeatherMode overrides server
+	local isBlending = (weatherBlendElapsed < weatherBlendDuration) or hasManualLocalWeatherOverride or forceSync
+	if not isBlending then
+		return
+	end
+
+	if forceSync or math.abs(puddleSheen - lastAppliedPuddleSheen) >= 0.003 then
+		lastAppliedPuddleSheen = puddleSheen
+		local puddleTrans = lerpNum(1.0, 0.16, puddleSheen)
+		local puddleRefl = lerpNum(0.0, 0.28, puddleSheen)
+		for idx = #cachedStormPuddles, 1, -1 do
+			local puddle = cachedStormPuddles[idx]
+			if puddle and puddle.Parent then
+				puddle.Transparency = puddleTrans
+				puddle.Reflectance = puddleRefl
+			end
+		end
+	end
+
+	if
+		forceSync
+		or math.abs(snowSheen - lastAppliedSnowSheen) >= 0.003
+		or math.abs(frostVisibleTrans - lastAppliedFrostGoalTrans) >= 0.003
+	then
+		lastAppliedSnowSheen = snowSheen
+		lastAppliedFrostGoalTrans = frostVisibleTrans
+		local frostTrans = lerpNum(1.0, frostVisibleTrans, snowSheen)
+		local frostRefl = lerpNum(0.0, 0.035, snowSheen)
+		for idx = #cachedFrostOverlays, 1, -1 do
+			local frost = cachedFrostOverlays[idx]
+			if frost and frost.Parent then
+				frost.Transparency = frostTrans
+				frost.Reflectance = frostRefl
+			end
+		end
 	end
 end
 
 local function refreshEmitterRates()
-	if isOutdoorWeatherSuppressed() then
+	local suppressedNow = isOutdoorWeatherSuppressed()
+	if suppressedNow then
 		wasIndoorWeatherSuppressed = true
+		outdoorExposureAlpha = 0.0
 		clearActivePrecipitationEmitters()
-		return
-	end
-	if wasIndoorWeatherSuppressed then
+	elseif wasIndoorWeatherSuppressed then
+		-- Stepping back outdoors from InsideSafeShelter / InsideAlienSpaceship / InCommandLobby:
+		-- keep weather targets continuous and ramp outdoorExposureAlpha 0 -> 1 smoothly with zero pop!
 		wasIndoorWeatherSuppressed = false
-		hasInitializedWeatherState = false
+		outdoorExposureAlpha = 0.0
 	end
 
 	local cfg = TIER_CONFIG[activeTier]
@@ -402,51 +716,89 @@ local function refreshEmitterRates()
 	local windZ = readNumberAttr("WindZ", 1.0)
 	local flakeScale = math.clamp(readNumberAttr("SnowFlakeScale", 0.95), 0.3, 2.5)
 	local windGust = math.clamp(readNumberAttr("WindGust", 0.12), 0.0, 1.0)
-	rateTransitionSeconds = math.clamp(readNumberAttr("WeatherTransitionDuration", 38.0), 0.1, 120.0)
+	local rainSheenAttr = math.clamp(readNumberAttr("RainSheen", 0.05), 0.0, 1.0)
+	local snowIntensityAttr = math.clamp(readNumberAttr("SnowIntensity", 0.0), 0.0, 1.0)
+	local puddlesActive = Workspace:GetAttribute("PuddlesActive") == true
+	local snowCoverActive = Workspace:GetAttribute("SnowCoverActive") == true
+	local frostDustingActive = Workspace:GetAttribute("FrostDustingActive") == true
+	rateTransitionSeconds = math.clamp(readNumberAttr("WeatherTransitionDuration", 38.0), 0.25, 120.0)
 
 	-- Sync cleanly with the 4 Canonical Cold Overcast modes:
 	--   1. "OvercastCold"   -> Crisp dry cold overcast baseline (0 snow, 0 rain; cold breath puffs still active!)
-	--   2. "SnowFlurry"     -> Gentle swirling snow flurries (0 -> 95 over 38s)
-	--   3. "HeavySnowCover" -> Full winter snowfall & snow-covered streets (190 rate, 1.30 flake scale)
-	--   4. "ColdRainStorm"  -> Cold slate rain & reflective storm puddles (165 rain rate)
+	--   2. "SnowFlurry"     -> Gentle swirling snow flurries (0 -> 95 over 38s, light curb frost sheen)
+	--   3. "HeavySnowCover" -> Full winter snowfall & snow-covered streets (190 rate, 1.30 flake scale, full snow sheen)
+	--   4. "ColdRainStorm"  -> Cold slate rain & reflective storm puddles (165 rain rate, wet puddle sheen)
 	local wsWeather = Workspace:GetAttribute("WeatherName")
 	local weatherName = if typeof(wsWeather) == "string" and wsWeather ~= ""
 		then wsWeather
 		else tostring(localPlayer:GetAttribute("WeatherName") or "OvercastCold")
 	local mode = tostring(localPlayer:GetAttribute("WeatherMode") or "")
+	hasManualLocalWeatherOverride = (mode == "Rainy" or mode == "Snowy" or mode == "Sunny")
 
-	if weatherName == "OvercastCold" then
+	local nextPuddleSheen = if puddlesActive then math.clamp(rainSheenAttr / 0.80, 0.25, 1.0) else 0.0
+	local nextSnowSheen = if snowCoverActive
+		then 1.0
+		elseif frostDustingActive then math.max(0.55, snowIntensityAttr)
+		else 0.0
+	local nextFrostTrans = if snowCoverActive then 0.0 elseif frostDustingActive then 0.38 else 0.65
+
+	if weatherName == "OvercastCold" and not hasManualLocalWeatherOverride then
 		isSnowing = false
 		isRaining = false
 		snowRate = 0
 		rainRate = 0
-	elseif weatherName == "SnowFlurry" then
+		nextPuddleSheen = 0.0
+		nextSnowSheen = 0.0
+	elseif weatherName == "SnowFlurry" and not hasManualLocalWeatherOverride then
 		isSnowing = true
 		isRaining = false
 		snowRate = if snowRate > 0 then snowRate else 95
 		flakeScale = readNumberAttr("SnowFlakeScale", 0.95)
-	elseif weatherName == "HeavySnowCover" or weatherName == "WinterSnow" then
+		nextPuddleSheen = 0.0
+		nextSnowSheen = 0.62
+		nextFrostTrans = 0.38
+	elseif (weatherName == "HeavySnowCover" or weatherName == "WinterSnow") and not hasManualLocalWeatherOverride then
 		isSnowing = true
 		isRaining = false
 		snowRate = if snowRate > 0 then snowRate else 190
 		flakeScale = readNumberAttr("SnowFlakeScale", 1.30)
-	elseif weatherName == "ColdRainStorm" or weatherName == "RainStorm" then
+		nextPuddleSheen = 0.0
+		nextSnowSheen = 1.0
+		nextFrostTrans = 0.0
+	elseif (weatherName == "ColdRainStorm" or weatherName == "RainStorm") and not hasManualLocalWeatherOverride then
 		isSnowing = false
 		isRaining = true
 		rainRate = if rainRate > 0 then rainRate else 165
+		nextPuddleSheen = 1.0
+		nextSnowSheen = 0.0
 	elseif mode == "Rainy" then
 		isSnowing = false
 		isRaining = true
 		rainRate = if rainRate > 0 then rainRate else 155
+		nextPuddleSheen = 1.0
+		nextSnowSheen = 0.0
+		rateTransitionSeconds = math.min(rateTransitionSeconds, 5.5)
 	elseif mode == "Snowy" then
 		isSnowing = true
 		isRaining = false
-		snowRate = if snowRate > 0 then snowRate else 95
+		snowRate = if snowRate > 0 then snowRate else 115
+		nextPuddleSheen = 0.0
+		nextSnowSheen = 0.78
+		nextFrostTrans = 0.22
+		rateTransitionSeconds = math.min(rateTransitionSeconds, 5.5)
+	elseif mode == "Sunny" then
+		isSnowing = false
+		isRaining = false
+		snowRate = 0
+		rainRate = 0
+		nextPuddleSheen = 0.0
+		nextSnowSheen = 0.0
+		rateTransitionSeconds = math.min(rateTransitionSeconds, 5.5)
 	end
 
 	local nextSnowTarget = if isSnowing then (snowRate * scale) else 0.0
 	local nextRainTarget = if isRaining then (rainRate * scale) else 0.0
-	sleetLookTarget = isSnowing and isRaining
+	local nextSleetTarget = if (isSnowing and isRaining) then 1.0 else 0.0
 
 	if scale <= 0.0 then
 		snowRateStart = 0.0
@@ -455,10 +807,7 @@ local function refreshEmitterRates()
 		rainRateStart = 0.0
 		rainRateTarget = 0.0
 		rainRateCurrent = 0.0
-		snowEmitter.Rate = 0
-		rainEmitter.Rate = 0
-		snowEmitter.Enabled = false
-		rainEmitter.Enabled = false
+		clearActivePrecipitationEmitters()
 		return
 	end
 
@@ -482,13 +831,28 @@ local function refreshEmitterRates()
 		windGustStart = windGust
 		windGustTarget = windGust
 		windGustCurrent = windGust
+		sleetBlendStart = nextSleetTarget
+		sleetBlendTarget = nextSleetTarget
+		sleetBlendCurrent = nextSleetTarget
+		puddleSheenStart = nextPuddleSheen
+		puddleSheenTarget = nextPuddleSheen
+		puddleSheenCurrent = nextPuddleSheen
+		snowSheenStart = nextSnowSheen
+		snowSheenTarget = nextSnowSheen
+		snowSheenCurrent = nextSnowSheen
+		frostTargetTransparencyStart = nextFrostTrans
+		frostTargetTransparencyGoal = nextFrostTrans
+		frostTargetTransparencyCurrent = nextFrostTrans
 		weatherBlendDuration = rateTransitionSeconds
 		weatherBlendElapsed = rateTransitionSeconds
-		applySnowFlakeLook(flakeScaleCurrent, sleetLookTarget)
-		snowEmitter.Rate = snowRateCurrent
-		rainEmitter.Rate = rainRateCurrent
-		snowEmitter.Enabled = snowRateCurrent > 0.05
-		rainEmitter.Enabled = rainRateCurrent > 0.05
+		applySnowFlakeLook(flakeScaleCurrent, sleetBlendCurrent)
+		stepSmoothStreetSheen(puddleSheenCurrent, snowSheenCurrent, frostTargetTransparencyCurrent, true)
+		if not suppressedNow then
+			snowEmitter.Rate = snowRateCurrent
+			rainEmitter.Rate = rainRateCurrent
+			snowEmitter.Enabled = snowRateCurrent > 0.05
+			rainEmitter.Enabled = rainRateCurrent > 0.05
+		end
 		return
 	end
 
@@ -498,6 +862,10 @@ local function refreshEmitterRates()
 		or math.abs(windZ - windZTarget) > 0.02
 		or math.abs(flakeScale - flakeScaleTarget) > 0.005
 		or math.abs(windGust - windGustTarget) > 0.01
+		or math.abs(nextSleetTarget - sleetBlendTarget) > 0.01
+		or math.abs(nextPuddleSheen - puddleSheenTarget) > 0.01
+		or math.abs(nextSnowSheen - snowSheenTarget) > 0.01
+		or math.abs(nextFrostTrans - frostTargetTransparencyGoal) > 0.01
 
 	if targetsChanged then
 		snowRateStart = snowRateCurrent
@@ -512,33 +880,53 @@ local function refreshEmitterRates()
 		flakeScaleTarget = flakeScale
 		windGustStart = windGustCurrent
 		windGustTarget = windGust
+		sleetBlendStart = sleetBlendCurrent
+		sleetBlendTarget = nextSleetTarget
+		puddleSheenStart = puddleSheenCurrent
+		puddleSheenTarget = nextPuddleSheen
+		snowSheenStart = snowSheenCurrent
+		snowSheenTarget = nextSnowSheen
+		frostTargetTransparencyStart = frostTargetTransparencyCurrent
+		frostTargetTransparencyGoal = nextFrostTrans
 		weatherBlendDuration = rateTransitionSeconds
 		weatherBlendElapsed = 0.0
 	end
 end
 
+-- Coalesce bursty multi-attribute replication ticks from WeatherTimeService into a single smooth blend start
+local emitterRefreshPending = false
+local function scheduleRefreshEmitterRates()
+	if isIndoorDimensionOrShelterAttribute() then
+		wasIndoorWeatherSuppressed = true
+		outdoorExposureAlpha = 0.0
+		clearActivePrecipitationEmitters()
+	end
+	if emitterRefreshPending then
+		return
+	end
+	emitterRefreshPending = true
+	task.defer(function()
+		emitterRefreshPending = false
+		refreshEmitterRates()
+	end)
+end
+
 -- Continuous Heartbeat weather physics: Sine.InOut crossfades on precipitation rates, windX, windZ,
--- and flakeScale over WeatherTransitionDuration, plus organic sinusoidal 3D wind swirl on snowflakes.
+-- flakeScale, sleet tint, and street puddle/snow sheen over WeatherTransitionDuration, plus 3D wind swirl.
 local function stepWeatherPhysicsHeartbeat(dt: number)
 	swirlClock += dt
 
-	if isOutdoorWeatherSuppressed() then
-		if not wasIndoorWeatherSuppressed or snowEmitter.Enabled or rainEmitter.Enabled then
-			wasIndoorWeatherSuppressed = true
-			clearActivePrecipitationEmitters()
+	roofProbeAccum += dt
+	if roofProbeAccum >= 0.20 then
+		roofProbeAccum = 0.0
+		local prevRoof = hasPhysicalOverheadRoof
+		probePhysicalOverheadRoof()
+		if prevRoof ~= hasPhysicalOverheadRoof then
+			refreshEmitterRates()
 		end
-		return
 	end
 
-	local particlesEnabled = localPlayer:GetAttribute("WeatherParticlesEnabled") ~= false
-	local scale = if particlesEnabled then TIER_CONFIG[activeTier].particleScale else 0.0
-	if scale <= 0.0 then
-		if snowEmitter.Enabled or rainEmitter.Enabled then
-			clearActivePrecipitationEmitters()
-		end
-		return
-	end
-
+	-- Advance background weather blend even while sheltered indoors so stepping back outside reveals the live weather!
 	if weatherBlendElapsed < weatherBlendDuration then
 		weatherBlendElapsed = math.min(weatherBlendElapsed + dt, weatherBlendDuration)
 	end
@@ -553,6 +941,45 @@ local function stepWeatherPhysicsHeartbeat(dt: number)
 	windZCurrent = lerpNum(windZStart, windZTarget, smoothAlpha)
 	flakeScaleCurrent = lerpNum(flakeScaleStart, flakeScaleTarget, smoothAlpha)
 	windGustCurrent = lerpNum(windGustStart, windGustTarget, smoothAlpha)
+	sleetBlendCurrent = lerpNum(sleetBlendStart, sleetBlendTarget, smoothAlpha)
+	puddleSheenCurrent = lerpNum(puddleSheenStart, puddleSheenTarget, smoothAlpha)
+	snowSheenCurrent = lerpNum(snowSheenStart, snowSheenTarget, smoothAlpha)
+	frostTargetTransparencyCurrent = lerpNum(frostTargetTransparencyStart, frostTargetTransparencyGoal, smoothAlpha)
+
+	stepSmoothStreetSheen(puddleSheenCurrent, snowSheenCurrent, frostTargetTransparencyCurrent, false)
+
+	if isOutdoorWeatherSuppressed() then
+		outdoorExposureAlpha = 0.0
+		if
+			not wasIndoorWeatherSuppressed
+			or snowEmitter.Enabled
+			or rainEmitter.Enabled
+			or roadSplashMistEmitter.Enabled
+			or snowSpindriftEmitter.Enabled
+		then
+			wasIndoorWeatherSuppressed = true
+			clearActivePrecipitationEmitters()
+		end
+		return
+	end
+
+	if wasIndoorWeatherSuppressed then
+		wasIndoorWeatherSuppressed = false
+		outdoorExposureAlpha = 0.0
+	end
+	if outdoorExposureAlpha < 1.0 then
+		outdoorExposureAlpha = math.min(1.0, outdoorExposureAlpha + dt / 1.35)
+	end
+	local exposureEase = outdoorExposureAlpha * outdoorExposureAlpha * (3.0 - 2.0 * outdoorExposureAlpha)
+
+	local particlesEnabled = localPlayer:GetAttribute("WeatherParticlesEnabled") ~= false
+	local scale = if particlesEnabled then TIER_CONFIG[activeTier].particleScale else 0.0
+	if scale <= 0.0 then
+		if snowEmitter.Enabled or rainEmitter.Enabled or roadSplashMistEmitter.Enabled or snowSpindriftEmitter.Enabled then
+			clearActivePrecipitationEmitters()
+		end
+		return
+	end
 
 	-- Smoothly ease dynamic gust multipliers so gusts swell and subside organically without snapping
 	local gustEase = math.clamp(dt * 1.8, 0.0, 1.0)
@@ -560,27 +987,47 @@ local function stepWeatherPhysicsHeartbeat(dt: number)
 	snowGustRateCurrent = lerpNum(snowGustRateCurrent, snowGustRateTarget, gustEase)
 	rainGustCurrent = lerpNum(rainGustCurrent, rainGustTarget, math.clamp(dt * 1.4, 0.0, 1.0))
 
-	applySnowFlakeLook(flakeScaleCurrent, sleetLookTarget)
+	applySnowFlakeLook(flakeScaleCurrent, sleetBlendCurrent)
 
 	-- Scale snow gust intensity down while the very first light snowflakes are just starting to drift in
 	local snowPresence = math.clamp(snowRateCurrent / 55.0, 0.15, 1.0)
 	local effectiveSnowGustTilt = 1.0 + (snowGustCurrent - 1.0) * snowPresence
 	local effectiveSnowGustBonus = 1.0 + (snowGustRateCurrent - 1.0) * snowPresence
 
-	local finalSnowRate = snowRateCurrent * effectiveSnowGustBonus
-	local finalRainRate = rainRateCurrent * rainGustCurrent
+	local finalSnowRate = snowRateCurrent * effectiveSnowGustBonus * exposureEase
+	local finalRainRate = rainRateCurrent * rainGustCurrent * exposureEase
 
 	snowEmitter.Rate = finalSnowRate
 	rainEmitter.Rate = finalRainRate
 
 	-- Keep outgoing emitters enabled until their eased rate gently tapers down to zero!
-	local wantSnowEnabled = (finalSnowRate > 0.05) or (snowRateTarget > 0.0)
-	local wantRainEnabled = (finalRainRate > 0.05) or (rainRateTarget > 0.0)
+	local wantSnowEnabled = (finalSnowRate > 0.05) or (snowRateTarget > 0.0 and exposureEase > 0.02)
+	local wantRainEnabled = (finalRainRate > 0.05) or (rainRateTarget > 0.0 and exposureEase > 0.02)
 	if snowEmitter.Enabled ~= wantSnowEnabled then
 		snowEmitter.Enabled = wantSnowEnabled
 	end
 	if rainEmitter.Enabled ~= wantRainEnabled then
 		rainEmitter.Enabled = wantRainEnabled
+	end
+
+	-- Subtle ground-skimming road rain-splash mist & snow spindrift sheen (off on Low tier)
+	local allowGroundSheenFX = (activeTier ~= "Low") and (scale > 0.36)
+	local splashMistRate = if allowGroundSheenFX
+		then (puddleSheenCurrent * math.clamp(finalRainRate / 145.0, 0.0, 1.25) * 24.0 * scale * exposureEase)
+		else 0.0
+	local spindriftRate = if allowGroundSheenFX
+		then (snowSheenCurrent * (0.30 + 0.70 * windGustCurrent) * math.clamp(finalSnowRate / 130.0, 0.12, 1.15) * 18.0 * scale * exposureEase)
+		else 0.0
+
+	roadSplashMistEmitter.Rate = splashMistRate
+	snowSpindriftEmitter.Rate = spindriftRate
+	local wantSplashEnabled = splashMistRate > 0.08
+	local wantSpindriftEnabled = spindriftRate > 0.08
+	if roadSplashMistEmitter.Enabled ~= wantSplashEnabled then
+		roadSplashMistEmitter.Enabled = wantSplashEnabled
+	end
+	if snowSpindriftEmitter.Enabled ~= wantSpindriftEnabled then
+		snowSpindriftEmitter.Enabled = wantSpindriftEnabled
 	end
 
 	-- Organic layered sinusoidal 3D wind swirl on falling snowflakes + wind-sheet sway on rain
@@ -597,6 +1044,14 @@ local function stepWeatherPhysicsHeartbeat(dt: number)
 		)
 	end
 
+	if wantSpindriftEnabled then
+		snowSpindriftEmitter.Acceleration = Vector3.new(
+			windXCurrent * 1.25 + math.sin(swirlClock * 0.95) * 1.4,
+			0.22 + math.sin(swirlClock * 1.35) * 0.18,
+			windZCurrent * 1.25 + math.cos(swirlClock * 0.87) * 1.2
+		)
+	end
+
 	if wantRainEnabled then
 		local rainSwayX = math.sin(swirlClock * 0.61) * 1.35 + math.cos(swirlClock * 1.37) * 0.55
 		local rainSwayZ = math.cos(swirlClock * 0.53) * 1.10 + math.sin(swirlClock * 1.19) * 0.45
@@ -606,10 +1061,32 @@ local function stepWeatherPhysicsHeartbeat(dt: number)
 			(windZCurrent * 2.0 + rainSwayZ) * rainGustCurrent
 		)
 	end
+
+	if wantSplashEnabled then
+		roadSplashMistEmitter.Acceleration = Vector3.new(windXCurrent * 0.45, -4.2, windZCurrent * 0.45)
+	end
 end
 
-for _, attrName in ipairs({ "IsSnowing", "IsRaining", "SnowRate", "RainRate", "WindX", "WindZ", "CurrentWeather", "WeatherName", "SnowFlakeScale", "WindGust", "WeatherTransitionDuration" }) do
-	Workspace:GetAttributeChangedSignal(attrName):Connect(refreshEmitterRates)
+for _, attrName in ipairs({
+	"IsSnowing",
+	"IsRaining",
+	"SnowRate",
+	"RainRate",
+	"WindX",
+	"WindZ",
+	"CurrentWeather",
+	"WeatherName",
+	"SnowFlakeScale",
+	"WindGust",
+	"RainSheen",
+	"SnowIntensity",
+	"RainIntensity",
+	"PuddlesActive",
+	"SnowCoverActive",
+	"FrostDustingActive",
+	"WeatherTransitionDuration",
+}) do
+	Workspace:GetAttributeChangedSignal(attrName):Connect(scheduleRefreshEmitterRates)
 end
 
 -- Rain sheen pass: periodic 4.5 s wind-driven shower swells while raining (eased smoothly in Heartbeat)
@@ -827,11 +1304,13 @@ refreshVignette()
 localPlayer:GetAttributeChangedSignal("GraphicsQuality"):Connect(function()
 	setActiveTier(resolveRequestedTier(), "settings")
 end)
-localPlayer:GetAttributeChangedSignal("WeatherParticlesEnabled"):Connect(refreshEmitterRates)
-localPlayer:GetAttributeChangedSignal("WeatherMode"):Connect(refreshEmitterRates)
-localPlayer:GetAttributeChangedSignal("WeatherName"):Connect(refreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("WeatherParticlesEnabled"):Connect(scheduleRefreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("WeatherMode"):Connect(scheduleRefreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("WeatherName"):Connect(scheduleRefreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(refreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(refreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("InsideSafeShelter"):Connect(refreshEmitterRates)
+localPlayer:GetAttributeChangedSignal("InSafeShelter"):Connect(refreshEmitterRates)
 localPlayer:GetAttributeChangedSignal("PostFXEnabled"):Connect(function()
 	applyPostFxForTier(activeTier)
 	refreshVignette()
@@ -1042,6 +1521,12 @@ end
 --------------------------------------------------------------------------------
 local lastCamPos: Vector3? = nil
 local smoothedVelocity = Vector3.zero
+local groundProbeAccum = 0.25
+local smoothedGroundY = 0.6
+local groundRayParams = RaycastParams.new()
+groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
+groundRayParams.IgnoreWater = true
+groundRayParams.FilterDescendantsInstances = { anchor, groundAnchor }
 
 RunService.Heartbeat:Connect(function(dt: number)
 	stepWeatherPhysicsHeartbeat(dt)
@@ -1092,7 +1577,20 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if lead.Magnitude > 60 then
 		lead = lead.Unit * 60
 	end
-	anchor.CFrame = CFrame.new(camPos + lead + Vector3.new(0, 22, 0))
+	local leadCenter = camPos + lead
+	anchor.CFrame = CFrame.new(leadCenter + Vector3.new(0, 22, 0))
+
+	if roadSplashMistEmitter.Enabled or snowSpindriftEmitter.Enabled then
+		groundProbeAccum += dt
+		if groundProbeAccum >= 0.12 then
+			groundProbeAccum = 0.0
+			local gHit = Workspace:Raycast(Vector3.new(leadCenter.X, camPos.Y + 14, leadCenter.Z), Vector3.new(0, -80, 0), groundRayParams)
+			if gHit then
+				smoothedGroundY = gHit.Position.Y
+			end
+		end
+		groundAnchor.CFrame = CFrame.new(leadCenter.X, smoothedGroundY + 0.32, leadCenter.Z)
+	end
 
 	dofAccum += dt
 	if dofAccum >= 0.2 then

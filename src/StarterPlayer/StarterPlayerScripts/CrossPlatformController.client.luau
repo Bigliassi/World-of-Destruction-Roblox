@@ -32,6 +32,7 @@ local GamepadService = game:GetService("GamepadService")
 local GuiService = game:GetService("GuiService")
 local HapticService = game:GetService("HapticService")
 local Players = game:GetService("Players")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
@@ -74,6 +75,76 @@ end
 
 local gamepadR1FireHeld = false
 local touchFireBtnHeld = false
+
+-- Radial Deadzone & Smooth Cubic Response Tuning (Aiming & Driving)
+local AIM_STICK_INNER_DEADZONE = 0.11
+local AIM_STICK_OUTER_DEADZONE = 0.96
+local AIM_STICK_CUBIC_WEIGHT = 0.65
+
+local DRIVE_STICK_INNER_DEADZONE = 0.10
+local DRIVE_STICK_OUTER_DEADZONE = 0.96
+local DRIVE_STICK_CUBIC_WEIGHT = 0.58
+
+-- 120ms Input Buffering for Evade-Dash & Vehicle-Interact (landings / reloads / cooldown tails)
+local INPUT_BUFFER_WINDOW = 0.12
+local bufferedEvadeDashUntil = 0.0
+local bufferedVehicleInteractUntil = 0.0
+local bufferedVehicleAllowSummon = false
+
+local activeShownPrompt: ProximityPrompt? = nil
+local fallbackPromptHoldPrompt: ProximityPrompt? = nil
+
+ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt)
+	activeShownPrompt = prompt
+end)
+ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
+	if activeShownPrompt == prompt then
+		activeShownPrompt = nil
+	end
+	if fallbackPromptHoldPrompt == prompt then
+		fallbackPromptHoldPrompt = nil
+	end
+end)
+
+local function applyRadialCubicStickCurve(
+	rawX: number,
+	rawY: number,
+	innerDeadzone: number,
+	outerDeadzone: number,
+	cubicWeight: number
+): (number, number, number)
+	local mag = math.sqrt(rawX * rawX + rawY * rawY)
+	if mag <= innerDeadzone or mag < 0.0001 then
+		return 0.0, 0.0, 0.0
+	end
+	local span = math.max(0.05, outerDeadzone - innerDeadzone)
+	local norm = math.clamp((mag - innerDeadzone) / span, 0.0, 1.0)
+	local curved = cubicWeight * (norm * norm * norm) + (1.0 - cubicWeight) * norm
+	local invMag = 1.0 / mag
+	return (rawX * invMag) * curved, (rawY * invMag) * curved, norm
+end
+
+local function applyDrivingRadialCubicSteer(rawX: number, rawY: number): number
+	local radX, _, norm = applyRadialCubicStickCurve(
+		rawX,
+		rawY,
+		DRIVE_STICK_INNER_DEADZONE,
+		DRIVE_STICK_OUTER_DEADZONE,
+		0.0
+	)
+	if norm <= 0.0001 then
+		return 0.0
+	end
+	local absX = math.clamp(math.abs(radX), 0.0, 1.0)
+	if absX < 0.02 then
+		return 0.0
+	end
+	local curvedSteer = DRIVE_STICK_CUBIC_WEIGHT * (absX * absX * absX) + (1.0 - DRIVE_STICK_CUBIC_WEIGHT) * absX
+	return (if radX >= 0 then 1.0 else -1.0) * curvedSteer
+end
+
+;(shared :: any).WODApplyRadialCubicStickCurve = applyRadialCubicStickCurve
+;(shared :: any).WODApplyDrivingRadialCubicSteer = applyDrivingRadialCubicSteer
 
 local exitRayParams = RaycastParams.new()
 exitRayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -167,24 +238,57 @@ local function repairCurrentVehicle()
 	end
 end
 
-local function enterOrExitVehicleAction()
-	local now = os.clock()
-	local sharedLast = tonumber(localPlayer:GetAttribute("LastVehicleEnterExitAt")) or 0
-	if (now - lastEnterExitAt) < 0.35 or (now - sharedLast) < 0.35 then
-		return
+local function isTemporarilyLandingOrReloading(hum: Humanoid): boolean
+	if
+		localPlayer:GetAttribute("IsWeaponReloading") == true
+		or localPlayer:GetAttribute("IsReloading") == true
+	then
+		return true
 	end
-	lastEnterExitAt = now
-	localPlayer:SetAttribute("LastVehicleEnterExitAt", now)
+	local st = hum:GetState()
+	return st == Enum.HumanoidStateType.FallingDown
+		or st == Enum.HumanoidStateType.GettingUp
+		or st == Enum.HumanoidStateType.Ragdoll
+end
+
+local function tryExecuteVehicleInteract(now: number, allowSummonFallback: boolean): boolean
+	local sharedLast = tonumber(localPlayer:GetAttribute("LastVehicleEnterExitAt")) or 0
+	if (now - lastEnterExitAt) < 0.32 or (now - sharedLast) < 0.32 then
+		return false
+	end
 
 	local char = localPlayer.Character
 	local hum = getHumanoid()
 	local hrp = if char then char:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
-	if not hum or not hrp or hum.Health <= 0 then
-		return
+	if not char or not hum or not hrp or hum.Health <= 0 then
+		return false
 	end
 
 	if hum.SeatPart ~= nil or hum.Sit == true then
-		-- Exit vehicle cleanly & offset beside door so DriveSeat TouchTransmitter never immediately re-sits!
+		-- Delegate to OnFootController's shared 6-candidate ground-verified vehicle exit when available
+		local sharedExitFn = (shared :: any).WODRequestCleanVehicleExit
+		if type(sharedExitFn) == "function" then
+			bufferedVehicleInteractUntil = 0.0
+			lastEnterExitAt = now
+			sharedExitFn()
+			return true
+		end
+
+		bufferedVehicleInteractUntil = 0.0
+		lastEnterExitAt = now
+		localPlayer:SetAttribute("LastVehicleEnterExitAt", now)
+
+		local camNow = Workspace.CurrentCamera
+		if camNow then
+			local lk = camNow.CFrame.LookVector
+			local flatLk = Vector3.new(lk.X, 0, lk.Z)
+			if flatLk.Magnitude > 0.01 then
+				local uLk = flatLk.Unit
+				localPlayer:SetAttribute("WODExitVehicleLookYaw", math.atan2(-uLk.X, -uLk.Z))
+				localPlayer:SetAttribute("WODExitVehicleAt", now)
+			end
+		end
+
 		local seatPart = hum.SeatPart
 		local vehModel = if seatPart then seatPart:FindFirstAncestorOfClass("Model") else nil
 		local chassis = if vehModel then (vehModel.PrimaryPart or (vehModel:FindFirstChild("Chassis") :: BasePart?)) else nil
@@ -194,34 +298,50 @@ local function enterOrExitVehicleAction()
 			chassis.AssemblyAngularVelocity = Vector3.zero
 		end
 
-		local refPart: BasePart = chassis or seatPart or hrp
-		local filter: { Instance } = {}
-		if char then
-			table.insert(filter, char)
-		end
-		if vehModel then
-			table.insert(filter, vehModel)
-		elseif seatPart then
-			table.insert(filter, seatPart)
-		end
-		exitRayParams.FilterDescendantsInstances = filter
-
-		local refCF = refPart.CFrame
-		local flatLook = Vector3.new(refCF.LookVector.X, 0, refCF.LookVector.Z)
-		flatLook = if flatLook.Magnitude > 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
-		local flatRight = Vector3.new(refCF.RightVector.X, 0, refCF.RightVector.Z)
-		flatRight = if flatRight.Magnitude > 0.05 then flatRight.Unit else Vector3.new(1, 0, 0)
-		local sideOffset = math.max(2.4, refPart.Size.X * 0.5) + 3.8
-		local probeOrigin = refPart.Position + Vector3.new(0, 1.8, 0)
-		local exitPos: Vector3
-		if not Workspace:Raycast(probeOrigin, -flatRight * (sideOffset + 1.0), exitRayParams) then
-			exitPos = refPart.Position - flatRight * sideOffset + Vector3.new(0, 2.2, 0)
-		elseif not Workspace:Raycast(probeOrigin, flatRight * (sideOffset + 1.0), exitRayParams) then
-			exitPos = refPart.Position + flatRight * sideOffset + Vector3.new(0, 2.2, 0)
+		local sharedComputeExitCF = (shared :: any).WODComputeSafeVehicleExitCFrame
+		local safeExitCF: CFrame
+		if type(sharedComputeExitCF) == "function" then
+			safeExitCF = sharedComputeExitCF(char, hrp, seatPart, vehModel)
 		else
-			exitPos = refPart.Position - flatLook * (math.max(3.5, refPart.Size.Z * 0.5) + 3.8) + Vector3.new(0, 2.4, 0)
+			local refPart: BasePart = chassis or seatPart or hrp
+			local filter: { Instance } = { char }
+			if vehModel then
+				table.insert(filter, vehModel)
+			elseif seatPart then
+				table.insert(filter, seatPart)
+			end
+			exitRayParams.FilterDescendantsInstances = filter
+
+			local refCF = refPart.CFrame
+			local flatLook = Vector3.new(refCF.LookVector.X, 0, refCF.LookVector.Z)
+			flatLook = if flatLook.Magnitude > 0.05 then flatLook.Unit else Vector3.new(0, 0, -1)
+			local flatRight = Vector3.new(refCF.RightVector.X, 0, refCF.RightVector.Z)
+			flatRight = if flatRight.Magnitude > 0.05 then flatRight.Unit else Vector3.new(1, 0, 0)
+			local sideOffset = math.max(2.4, refPart.Size.X * 0.5) + 3.8
+			local rearOffset = math.max(3.5, refPart.Size.Z * 0.5) + 3.9
+			local probeOrigin = refPart.Position + Vector3.new(0, 1.8, 0)
+			local chosenPos: Vector3? = nil
+
+			local candidates = {
+				-flatRight * sideOffset,
+				flatRight * sideOffset,
+				-flatLook * rearOffset,
+				flatLook * rearOffset,
+			}
+			for _, off in ipairs(candidates) do
+				if not Workspace:Raycast(probeOrigin, off.Unit * (off.Magnitude + 0.9), exitRayParams) then
+					local candXZ = refPart.Position + off
+					local floorHit = Workspace:Raycast(candXZ + Vector3.new(0, 6.0, 0), Vector3.new(0, -24.0, 0), exitRayParams)
+					if floorHit and floorHit.Normal.Y >= 0.55 and floorHit.Position.Y > -8.0 then
+						chosenPos = Vector3.new(floorHit.Position.X, floorHit.Position.Y + 3.18, floorHit.Position.Z)
+						break
+					end
+				end
+			end
+			local exitPos = chosenPos or (refPart.Position + Vector3.new(0, math.max(2.2, refPart.Size.Y * 0.5 + 3.4), 0))
+			exitRayParams.FilterDescendantsInstances = {}
+			safeExitCF = CFrame.lookAt(exitPos, exitPos + flatLook)
 		end
-		local safeExitCF = CFrame.lookAt(exitPos, exitPos + flatLook)
 
 		if seatPart then
 			local seatWeld = seatPart:FindFirstChild("SeatWeld")
@@ -237,31 +357,54 @@ local function enterOrExitVehicleAction()
 		hum.Jump = true
 		hum:ChangeState(Enum.HumanoidStateType.Jumping)
 		hrp.CFrame = safeExitCF
-		hrp.AssemblyLinearVelocity = Vector3.new(0, 6, 0)
+		hrp.AssemblyLinearVelocity = Vector3.new(0, 4.5, 0)
 
 		task.defer(function()
 			if char and char.Parent and hrp.Parent and hum.Parent and hum.Health > 0 then
 				hum.Sit = false
 				hrp.CFrame = safeExitCF
-				hrp.AssemblyLinearVelocity = Vector3.new(0, 4, 0)
+				hrp.AssemblyLinearVelocity = Vector3.new(0, 3.5, 0)
 			end
 		end)
 
 		local exitRemote = getRemoteEvent("VehicleExited")
 		if exitRemote then
-			exitRemote:FireServer()
+			exitRemote:FireServer(safeExitCF.Position)
 		end
+		return true
 	else
+		if isTemporarilyLandingOrReloading(hum) then
+			return false
+		end
 		-- Enter / Hijack nearest vehicle when on foot, or summon Defender Vehicle if none nearby
-		local nearest = findNearestVehicle(hrp.Position, 24)
+		local nearest = findNearestVehicle(hrp.Position, 26)
 		if nearest then
+			bufferedVehicleInteractUntil = 0.0
+			lastEnterExitAt = now
+			localPlayer:SetAttribute("LastVehicleEnterExitAt", now)
 			local enterRemote = getRemoteEvent("EnterNearestVehicle")
 			if enterRemote then
 				enterRemote:FireServer(nearest)
 			end
-		else
+			return true
+		elseif allowSummonFallback then
+			bufferedVehicleInteractUntil = 0.0
+			lastEnterExitAt = now
+			localPlayer:SetAttribute("LastVehicleEnterExitAt", now)
 			summonPersonalVehicle()
+			return true
 		end
+	end
+
+	return false
+end
+
+local function enterOrExitVehicleAction()
+	local now = os.clock()
+	if not tryExecuteVehicleInteract(now, true) then
+		-- 120ms input buffer so slightly early vehicle enter/exit presses during landings or reloads execute reliably!
+		bufferedVehicleAllowSummon = true
+		bufferedVehicleInteractUntil = now + INPUT_BUFFER_WINDOW
 	end
 end
 
@@ -380,50 +523,77 @@ local function isGuiChainVisible(obj: GuiObject): boolean
 	return true
 end
 
+local MODAL_OPEN_FLAG_ATTRS = {
+	"WODModalOpen_Garage",
+	"WODModalOpen_Map",
+	"WODModalOpen_Wardrobe",
+	"WODModalOpen_Settings",
+	"WODModalOpen_Guide",
+}
+
+local PREFERRED_MODAL_BUTTON_NAMES = {
+	"PlayNowBtn",
+	"ClaimAllReadyButton",
+	"TabBtn_Roadmap",
+	"WeaponsTabBtn",
+	"VestsTabBtn",
+	"PlayCampaignBtn",
+	"ContinueOverdriveBtn",
+	"ActionBtn",
+	"PlayWreckerBtn",
+	"SaveAndPlayBtn",
+	"TabControls",
+	"ToggleBtn_1",
+	"CloseButton",
+	"CloseBtn",
+}
+
+local initializedSelectableModals: { [Instance]: RBXScriptConnection } = setmetatable({}, { __mode = "k" }) :: any
+local cachedPrimaryButtonByModal: { [GuiObject]: GuiObject } = setmetatable({}, { __mode = "k" }) :: any
+
 local function ensureButtonsSelectable(root: Instance)
+	if initializedSelectableModals[root] ~= nil then
+		return
+	end
 	for _, desc in ipairs(root:GetDescendants()) do
 		if desc:IsA("TextButton") or desc:IsA("ImageButton") then
 			desc.Selectable = true
 		end
 	end
+	initializedSelectableModals[root] = root.DescendantAdded:Connect(function(desc: Instance)
+		if desc:IsA("TextButton") or desc:IsA("ImageButton") then
+			desc.Selectable = true
+		end
+	end)
 end
 
 local function findPrimaryButtonInModal(modalRoot: GuiObject): GuiObject?
 	ensureButtonsSelectable(modalRoot)
 
-	-- Priority primary button candidates by name across HomeMenu, Settings, SpeedShop, AvatarShop, Guide
-	local preferredNames = {
-		"PlayNowBtn",
-		"ClaimAllReadyButton",
-		"TabBtn_Roadmap",
-		"WeaponsTabBtn",
-		"VestsTabBtn",
-		"PlayCampaignBtn",
-		"ContinueOverdriveBtn",
-		"ActionBtn",
-		"PlayWreckerBtn",
-		"SaveAndPlayBtn",
-		"TabControls",
-		"ToggleBtn_1",
-		"CloseButton",
-		"CloseBtn",
-	}
+	local cachedBtn = cachedPrimaryButtonByModal[modalRoot]
+	if cachedBtn and cachedBtn.Parent and cachedBtn:IsDescendantOf(modalRoot) and isGuiChainVisible(cachedBtn) then
+		return cachedBtn
+	end
 
-	for _, name in ipairs(preferredNames) do
+	-- Priority primary button candidates by name across HomeMenu, Settings, SpeedShop, AvatarShop, Guide
+	for _, name in ipairs(PREFERRED_MODAL_BUTTON_NAMES) do
 		local found = modalRoot:FindFirstChild(name, true)
 		if found then
-			if found:IsA("TextButton") and isGuiChainVisible(found) then
+			if (found:IsA("TextButton") or found:IsA("ImageButton")) and isGuiChainVisible(found) then
+				cachedPrimaryButtonByModal[modalRoot] = found
 				return found
 			end
 			local face = found:FindFirstChild("ButtonFace")
 			if face and face:IsA("TextButton") and isGuiChainVisible(face) then
+				cachedPrimaryButtonByModal[modalRoot] = face
 				return face
 			end
 		end
 	end
 
 	for _, desc in ipairs(modalRoot:GetDescendants()) do
-		if desc:IsA("TextButton") and desc.Visible and isGuiChainVisible(desc) then
+		if (desc:IsA("TextButton") or desc:IsA("ImageButton")) and desc.Visible and isGuiChainVisible(desc) then
+			cachedPrimaryButtonByModal[modalRoot] = desc
 			return desc
 		end
 	end
@@ -442,40 +612,36 @@ local function isGamepadVirtualCursorActive(): boolean
 	return ok and enabled == true
 end
 
+local function clearGamepadModalCursorAndSelectionImmediate()
+	if lastCursorEnabledModal ~= nil or isGamepadVirtualCursorActive() then
+		pcall(function()
+			GamepadService:DisableGamepadCursor()
+		end)
+		lastCursorEnabledModal = nil
+	end
+	if GuiService.SelectedObject ~= nil then
+		GuiService.SelectedObject = nil
+	end
+	lastFocusedModal = nil
+end
+
 local function updateGamepadModalFocus()
 	local activePlatform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
 	local modalRoot = getActiveModalRoot()
 	local modalOpen = (modalRoot ~= nil)
-	localPlayer:SetAttribute("UIModalOpen", modalOpen)
+	if localPlayer:GetAttribute("UIModalOpen") ~= modalOpen then
+		localPlayer:SetAttribute("UIModalOpen", modalOpen)
+	end
 
 	if activePlatform ~= "Console" then
-		if lastCursorEnabledModal ~= nil then
-			pcall(function()
-				GamepadService:DisableGamepadCursor()
-			end)
-			lastCursorEnabledModal = nil
-		end
-		if GuiService.SelectedObject ~= nil then
-			GuiService.SelectedObject = nil
-		end
-		lastFocusedModal = nil
+		clearGamepadModalCursorAndSelectionImmediate()
 		return
 	end
 
 	if not modalRoot then
-		if lastCursorEnabledModal ~= nil then
-			pcall(function()
-				GamepadService:DisableGamepadCursor()
-			end)
-			lastCursorEnabledModal = nil
-			GuiService.SelectedObject = nil
-			lastFocusedModal = nil
-		elseif lastFocusedModal ~= nil then
-			GuiService.SelectedObject = nil
-			lastFocusedModal = nil
-		elseif not isGamepadVirtualCursorActive() and GuiService.SelectedObject ~= nil then
-			GuiService.SelectedObject = nil
-		end
+		-- Synchronously clear virtual cursor & GuiService.SelectedObject when no modal is open so PS5/Xbox
+		-- ButtonA (Jump), ButtonX (ProximityPrompt), and ButtonB (Evade) NEVER get swallowed after closing UI!
+		clearGamepadModalCursorAndSelectionImmediate()
 		return
 	end
 
@@ -522,41 +688,6 @@ local function updateGamepadModalFocus()
 	end
 end
 
-local function toggleSettingsOrMenuModal()
-	local homeOverlay, settingsModal, _, feedbackModal = getHomeMenuFrames()
-	if feedbackModal and feedbackModal.Visible then
-		feedbackModal.Visible = false
-		task.defer(updateGamepadModalFocus)
-		return
-	end
-
-	if settingsModal and settingsModal.Visible then
-		local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
-		localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
-		if settingsModal.Visible then
-			settingsModal.Visible = false
-		end
-		if tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Settings" then
-			localPlayer:SetAttribute("ActiveModal", if homeOverlay and homeOverlay.Visible then "HomeMenu" else "")
-		end
-		task.defer(updateGamepadModalFocus)
-		return
-	end
-
-	-- If another shop/wardrobe/map modal is currently open, close it cleanly before opening Settings
-	if not (homeOverlay and homeOverlay.Visible) and getActiveModalRoot() ~= nil then
-		closeAnyOpenModal()
-	end
-
-	local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
-	localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
-	if settingsModal and not settingsModal.Visible then
-		localPlayer:SetAttribute("ActiveModal", "Settings")
-	end
-
-	task.defer(updateGamepadModalFocus)
-end
-
 local function closeAnyOpenModal(): boolean
 	local closedAny = false
 	local homeOverlay, settingsModal, victoryModal, feedbackModal = getHomeMenuFrames()
@@ -570,7 +701,10 @@ local function closeAnyOpenModal(): boolean
 		closedAny = true
 	end
 	if settingsModal and settingsModal.Visible then
-		settingsModal.Visible = false
+		localPlayer:SetAttribute("ToggleSettingsUI", not (localPlayer:GetAttribute("ToggleSettingsUI") == true))
+		if settingsModal.Visible then
+			settingsModal.Visible = false
+		end
 		closedAny = true
 	end
 
@@ -616,13 +750,62 @@ local function closeAnyOpenModal(): boolean
 		closedAny = true
 	end
 
+	for _, openAttr in ipairs(MODAL_OPEN_FLAG_ATTRS) do
+		if localPlayer:GetAttribute(openAttr) == true then
+			localPlayer:SetAttribute(openAttr, false)
+			closedAny = true
+		end
+	end
+
 	if closedAny then
+		local stillOpen = isAnyModalOpen()
 		localPlayer:SetAttribute("LastModalClosedAt", os.clock())
-		localPlayer:SetAttribute("UIModalOpen", isAnyModalOpen())
-		task.defer(updateGamepadModalFocus)
+		localPlayer:SetAttribute("UIModalOpen", stillOpen)
+		if not stillOpen then
+			clearGamepadModalCursorAndSelectionImmediate()
+		end
+		updateGamepadModalFocus()
 	end
 
 	return closedAny
+end
+
+local function toggleSettingsOrMenuModal()
+	local homeOverlay, settingsModal, _, feedbackModal = getHomeMenuFrames()
+	if feedbackModal and feedbackModal.Visible then
+		feedbackModal.Visible = false
+		updateGamepadModalFocus()
+		return
+	end
+
+	if settingsModal and settingsModal.Visible then
+		local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
+		localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
+		if settingsModal.Visible then
+			settingsModal.Visible = false
+		end
+		if localPlayer:GetAttribute("WODModalOpen_Settings") == true then
+			localPlayer:SetAttribute("WODModalOpen_Settings", false)
+		end
+		if tostring(localPlayer:GetAttribute("ActiveModal") or "") == "Settings" then
+			localPlayer:SetAttribute("ActiveModal", if homeOverlay and homeOverlay.Visible then "HomeMenu" else "")
+		end
+		updateGamepadModalFocus()
+		return
+	end
+
+	-- If another shop/wardrobe/map modal is currently open, close it cleanly before opening Settings
+	if not (homeOverlay and homeOverlay.Visible) and getActiveModalRoot() ~= nil then
+		closeAnyOpenModal()
+	end
+
+	local nextFlag = not (localPlayer:GetAttribute("ToggleSettingsUI") == true)
+	localPlayer:SetAttribute("ToggleSettingsUI", nextFlag)
+	if settingsModal and not settingsModal.Visible then
+		localPlayer:SetAttribute("ActiveModal", "Settings")
+	end
+
+	task.defer(updateGamepadModalFocus)
 end
 
 --------------------------------------------------------------------------------
@@ -1095,11 +1278,10 @@ local function applyThumbstickScreenPosition(screenPos: Vector2)
 	local clampedY = math.clamp(delta.Y * 0.35, -14, 14)
 	thumbstickKnob.Position = UDim2.new(0.5, clampedX, 0.5, clampedY)
 
-	local normalizedX = clampedX / MAX_STICK_RADIUS
-	if math.abs(normalizedX) < 0.06 then
-		normalizedX = 0
-	end
-	local steerVal = tonumber(string.format("%.3f", math.clamp(normalizedX, -1.0, 1.0))) or 0
+	local rawNormX = clampedX / MAX_STICK_RADIUS
+	local rawNormY = (clampedY / 14.0) * 0.35
+	local curvedSteer = applyDrivingRadialCubicSteer(rawNormX, rawNormY)
+	local steerVal = math.floor(curvedSteer * 1000 + 0.5) * 0.001
 	localPlayer:SetAttribute("TouchSteer", steerVal)
 	localPlayer:SetAttribute("TouchSteerLeft", steerVal < -0.18)
 	localPlayer:SetAttribute("TouchSteerRight", steerVal > 0.18)
@@ -1446,14 +1628,7 @@ local carShootBtn = createTouchClusterButton({
 	strokeColor = TOUCH_COOL_SILVER,
 	textSize = 15,
 	onPressed = function()
-		local char = localPlayer.Character
-		local hrp = if char then char:FindFirstChild("HumanoidRootPart") :: BasePart? else nil
-		local nearest = if hrp then findNearestVehicle(hrp.Position, 26) else nil
-		if nearest then
-			enterOrExitVehicleAction()
-		else
-			summonPersonalVehicle()
-		end
+		enterOrExitVehicleAction()
 	end,
 })
 
@@ -1673,8 +1848,12 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
 	local tutorialRunning = (localPlayer:GetAttribute("TutorialActive") == true) or (tutStage ~= nil and tutStage < 5)
 
+	-- 0. ButtonSelect (PS5 DualSense Touchpad Click): NEVER intercept or sink so native Virtual Mouse Cursor toggles instantly!
+	if key == Enum.KeyCode.ButtonSelect then
+		return
+	end
+
 	-- 1. ButtonStart ONLY (PS5 Options / Xbox Menu): Toggle Settings modal cleanly without resetting gameplay!
-	--    NEVER handle or sink Enum.KeyCode.ButtonSelect (PS5 Touchpad Click) so Roblox's native Virtual Mouse Cursor works!
 	if key == Enum.KeyCode.ButtonStart then
 		if not tutorialRunning then
 			toggleSettingsOrMenuModal()
@@ -1697,21 +1876,40 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 		end
 	end
 
-	-- 2. ButtonB (B / Circle): Close any open UI modal first, or Tactical Dodge when on foot with no modal open!
+	-- 1C. Zero-Swallow Console ProximityPrompt Fallback: if a modal just closed and Roblox didn't mark ButtonX gameProcessed,
+	--     directly begin hold on the active visible ProximityPrompt so PS5 Square / Xbox X activates booths on press 1!
+	if key == Enum.KeyCode.ButtonX and not modalOpen and not gameProcessed then
+		local promptNow = activeShownPrompt
+		if promptNow and promptNow.Parent and promptNow.Enabled and promptNow.GamepadKeyCode == Enum.KeyCode.ButtonX then
+			fallbackPromptHoldPrompt = promptNow
+			pcall(function()
+				promptNow:InputHoldBegin()
+			end)
+			return
+		end
+	end
+
+	-- 2. ButtonB (B / Circle): Close any open UI modal first, or Tactical Dodge (with 120ms buffer) when on foot!
 	if key == Enum.KeyCode.ButtonB then
 		if closeAnyOpenModal() then
 			return
 		end
 		if not isPlayerSeated() then
-			localPlayer:SetAttribute("TriggerTacticalDodge", os.clock())
+			local now = os.clock()
+			bufferedEvadeDashUntil = now + INPUT_BUFFER_WINDOW
+			localPlayer:SetAttribute("TriggerTacticalDodge", now)
 		end
 		return
 	end
 
-	-- 3. ButtonY (Y / Triangle): Sole gamepad handler for Enter/Hijack or Exit vehicle!
+	-- 3. ButtonY (Y / Triangle): Sole gamepad handler for Enter/Hijack or Exit vehicle (with 120ms buffer)!
 	if key == Enum.KeyCode.ButtonY then
 		if not modalOpen then
 			enterOrExitVehicleAction()
+		else
+			-- If pressed within 120ms right as a modal is closing, buffer the vehicle interaction cleanly
+			bufferedVehicleAllowSummon = true
+			bufferedVehicleInteractUntil = os.clock() + INPUT_BUFFER_WINDOW
 		end
 		return
 	end
@@ -1789,7 +1987,15 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 end)
 
 UserInputService.InputEnded:Connect(function(input: InputObject)
-	if input.KeyCode == Enum.KeyCode.ButtonR1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
+	if input.KeyCode == Enum.KeyCode.ButtonX and fallbackPromptHoldPrompt ~= nil then
+		local heldPrompt = fallbackPromptHoldPrompt
+		fallbackPromptHoldPrompt = nil
+		if heldPrompt.Parent then
+			pcall(function()
+				heldPrompt:InputHoldEnd()
+			end)
+		end
+	elseif input.KeyCode == Enum.KeyCode.ButtonR1 or input.KeyCode == Enum.KeyCode.ButtonR2 then
 		if gamepadR1FireHeld or localPlayer:GetAttribute("TouchFireWeapon") == true then
 			gamepadR1FireHeld = false
 			localPlayer:SetAttribute("TouchFireWeapon", touchFireBtnHeld)
@@ -1863,6 +2069,99 @@ if localPlayer.Character then
 end
 localPlayer.CharacterAdded:Connect(function(char: Model)
 	task.spawn(hookCharacterSeated, char)
+end)
+
+-- Zero-allocation per-frame Gamepad Thumbstick Radial+Cubic Sampler & 120ms Input Buffer Processor
+local smoothedGamepadDriveSteer = 0.0
+local lastPublishedGamepadSteerAttr = 0.0
+
+RunService:BindToRenderStep("WODCrossPlatformInputProcessor", Enum.RenderPriority.Input.Value + 1, function(rawDt: number)
+	local dt = math.clamp(rawDt, 1 / 240, 0.1)
+	local now = os.clock()
+
+	-- 1. Sample Gamepad1 Thumbstick1 & Thumbstick2 ONCE per frame with circular radial deadzones + cubic curves
+	if UserInputService.GamepadEnabled then
+		local rawLStickX = 0.0
+		local rawLStickY = 0.0
+		local rawRStickX = 0.0
+		local rawRStickY = 0.0
+
+		local okPad, padState = pcall(function()
+			return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+		end)
+		if okPad and padState then
+			for _, st in ipairs(padState) do
+				if st.KeyCode == Enum.KeyCode.Thumbstick1 then
+					rawLStickX = st.Position.X
+					rawLStickY = st.Position.Y
+				elseif st.KeyCode == Enum.KeyCode.Thumbstick2 then
+					rawRStickX = st.Position.X
+					rawRStickY = st.Position.Y
+				end
+			end
+		end
+
+		local aimX, aimY, aimNorm = applyRadialCubicStickCurve(
+			rawRStickX,
+			rawRStickY,
+			AIM_STICK_INNER_DEADZONE,
+			AIM_STICK_OUTER_DEADZONE,
+			AIM_STICK_CUBIC_WEIGHT
+		)
+		local moveX, moveY, _ = applyRadialCubicStickCurve(
+			rawLStickX,
+			rawLStickY,
+			DRIVE_STICK_INNER_DEADZONE,
+			DRIVE_STICK_OUTER_DEADZONE,
+			0.35
+		)
+		local targetSteer = applyDrivingRadialCubicSteer(rawLStickX, rawLStickY)
+		smoothedGamepadDriveSteer += (targetSteer - smoothedGamepadDriveSteer) * (1.0 - math.exp(-26.0 * dt))
+		if math.abs(smoothedGamepadDriveSteer) < 0.004 and math.abs(targetSteer) < 0.001 then
+			smoothedGamepadDriveSteer = 0.0
+		end
+
+		;(shared :: any).WODGamepadAimX = aimX
+		;(shared :: any).WODGamepadAimY = aimY
+		;(shared :: any).WODGamepadAimRawNorm = aimNorm
+		;(shared :: any).WODGamepadMoveX = moveX
+		;(shared :: any).WODGamepadMoveY = moveY
+		;(shared :: any).WODGamepadSteerX = smoothedGamepadDriveSteer
+		;(shared :: any).WODGamepadSampleClock = now
+
+		-- Publish smoothed cubic steering when driving on Console if changed meaningfully (zero per-frame signal spam!)
+		if tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC") == "Console" and isPlayerSeated() then
+			if math.abs(smoothedGamepadDriveSteer - lastPublishedGamepadSteerAttr) >= 0.012 or (smoothedGamepadDriveSteer == 0.0 and lastPublishedGamepadSteerAttr ~= 0.0) then
+				lastPublishedGamepadSteerAttr = smoothedGamepadDriveSteer
+				localPlayer:SetAttribute("TouchSteer", smoothedGamepadDriveSteer)
+			end
+		elseif lastPublishedGamepadSteerAttr ~= 0.0 and activeSteerInput == nil then
+			lastPublishedGamepadSteerAttr = 0.0
+			localPlayer:SetAttribute("TouchSteer", 0)
+		end
+	end
+
+	-- 2. Service 120ms Buffered Evade-Dash & Vehicle-Interact Inputs (landings, reloads, modal-close frame)
+	if bufferedEvadeDashUntil > 0.0 then
+		if localPlayer:GetAttribute("IsDodging") == true or isPlayerSeated() or now > bufferedEvadeDashUntil then
+			bufferedEvadeDashUntil = 0.0
+		elseif not isAnyModalOpen() then
+			local hum = getHumanoid()
+			local lastEvade = tonumber(localPlayer:GetAttribute("LastEvadeDashAt")) or -10.0
+			if hum and hum.Health > 0 and not isTemporarilyLandingOrReloading(hum) and (now - lastEvade) >= 1.35 then
+				bufferedEvadeDashUntil = 0.0
+				localPlayer:SetAttribute("TriggerTacticalDodge", now)
+			end
+		end
+	end
+
+	if bufferedVehicleInteractUntil > 0.0 then
+		if now > bufferedVehicleInteractUntil then
+			bufferedVehicleInteractUntil = 0.0
+		elseif not isAnyModalOpen() then
+			tryExecuteVehicleInteract(now, bufferedVehicleAllowSummon)
+		end
+	end
 end)
 
 -- Periodic lightweight sync for modal focus, touch HUD visibility & context button label

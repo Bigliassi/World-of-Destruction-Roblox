@@ -79,16 +79,21 @@ local STUCK_CLIMBABLE_STEP = 1.1      -- an obstacle whose top is within 1.1 stu
 local STUCK_CLIMB_HOLD = 0.5          -- seconds the nudge stays suppressed after the ground rose under the car
 local STUCK_GROUND_RISE = 0.08        -- per-frame ground rise (studs) that counts as "climbing"
 local STUCK_PROBE_REACH = 1.4         -- studs past the chassis edge the forward blocker probe looks
-local WALL_FEELER_REACH_EXTRA = 1.35  -- 3 horizontal bumper feelers extend chassis.Size.Z * 0.5 + 1.35 studs
+local WALL_FEELER_REACH_EXTRA = 1.55  -- base forward-corner bumper sweep reach beyond chassis half-length
+local WALL_GLANCE_MIN_DOT = 0.12      -- shallowest |dot(forward, wallNormal)| for glancing deflection
+local WALL_GLANCE_MAX_DOT = 0.78      -- upper |dot(forward, wallNormal)| bound before head-on block
+local PROACTIVE_RIGHTING_COS = 0.616  -- cos(52 deg): proactive roll/pitch self-righting torque threshold
 local GATE_BOUNCE_COOLDOWN = 1.2      -- seconds between padlock bounces
 local STEER_WHEEL_MAX = math.rad(40)  -- Round 4 B1: wheel C0 yaw vs steer input
--- Cabin cam toggle lives on LocalPlayer attribute "WODCabinCam" (boolean). Keyboard: F while
+-- Cabin cam toggle lives on LocalPlayer attribute "WODCabinCam" (boolean). Keyboard: C while
 -- seated. V is already SpawnCar, so the dock icon (Engineer C) must SetAttribute this name.
 
--- Dusk lighting for other people's cars: cheap SpotLights on nearby AI traffic only
+-- Dusk lighting for other people's cars: cheap SpotLights on nearby AI traffic only (throttled ~9 Hz)
 local TRAFFIC_LIGHT_RADIUS = 150
+local TRAFFIC_LIGHT_RADIUS_SQ = TRAFFIC_LIGHT_RADIUS * TRAFFIC_LIGHT_RADIUS
+local TRAFFIC_LIGHT_DROP_SQ = (TRAFFIC_LIGHT_RADIUS * 1.5) * (TRAFFIC_LIGHT_RADIUS * 1.5)
 local TRAFFIC_LIGHT_MAX = 12
-local TRAFFIC_LIGHT_SCAN_INTERVAL = 0.5
+local TRAFFIC_LIGHT_SCAN_INTERVAL = 0.11
 local NITRO_REGEN_RATE = 0.42         -- seconds of fuel recovered per second
 local NITRO_REGEN_DELAY = 1.1         -- delay after releasing boost before regen
 
@@ -122,7 +127,6 @@ local smoothedSlipAngle = 0           -- visual tail-out angle (rad)
 local wheelSpinAngle = 0              -- accumulated wheel rotation (rad)
 local visualBodyPitch = 0             -- nose lift/dip angle (rad)
 local visualBodyRoll = 0              -- body lean angle in turns/drifts (rad)
-local latestThrottleInput = 0         -- latest combined throttle [-1, 1]
 local currentGear = "N"               -- "R", "N", "1", "2", "3", "4", "5"
 
 local isDrifting = false
@@ -154,9 +158,45 @@ local manualHeadlightOverride = false
 
 local lastVfxNitro = false
 local lastVfxDrift = false
-local nearMissTimestamps: { [Model]: number } = {}
+local nearMissTimestamps: { [Model]: number } = setmetatable({}, { __mode = "k" }) :: any
 local lastCollisionCheckSpeed = 0
 local displayedSpeed = 0              -- smoothed real displacement speed (studs/s) shown on the HUD
+
+-- Dynamic Weight Transfer (critically-damped 2nd-order pitch dive/squat & lateral turn roll)
+local dynWeightPitch = 0.0
+local dynWeightPitchVel = 0.0
+local dynWeightRoll = 0.0
+local dynWeightRollVel = 0.0
+local filteredLongAccel = 0.0
+local prevSpeedForAccel = 0.0
+
+-- Glancing Wall Scrape Feedback Cooldowns
+local lastScrapeSparkAt = -10.0
+local lastScrapeHapticAt = -10.0
+local lastScrapeCameraAt = -10.0
+
+-- Deduplicated HUD Attribute Cache (eliminates redundant per-frame SetAttribute signals)
+local lastHudSpeed = -1
+local lastHudMPH = -1
+local lastHudGear = ""
+local lastHudNitroPct = -1
+local lastHudNitroRatio = -1.0
+local lastHudDrifting: boolean? = nil
+local lastHudBoosting: boolean? = nil
+local lastHudDriftDeg = -1
+local lastHudAirTenths = -1
+
+local function resetHudAttributeCache()
+	lastHudSpeed = -1
+	lastHudMPH = -1
+	lastHudGear = ""
+	lastHudNitroPct = -1
+	lastHudNitroRatio = -1.0
+	lastHudDrifting = nil
+	lastHudBoosting = nil
+	lastHudDriftDeg = -1
+	lastHudAirTenths = -1
+end
 
 -- Wave 13: Tactile Car-vs-Alien Suspension Weight, Bumper Crunch & Glancing Deflection State
 local ALIEN_BUMPER_CONTACT_COOLDOWN = 0.28
@@ -395,16 +435,16 @@ local lastChassisPos: Vector3? = nil  -- chassis position last Heartbeat (nil = 
 local lastChassisSampleAt = 0         -- os.clock() of that sample (stale samples are dropped)
 local stuckTimer = 0                  -- seconds the car has been commanded to move but did not
 
--- Auto-Righting Flip Recovery, Void Rescue & Active Gadget (`[Q]` / `ButtonL1`) State
+-- Auto-Righting Flip Recovery, Void Rescue & Active Gadget (`[X]` / HUD) State
 local FLIP_UPVECTOR_THRESHOLD = 0.42  -- UpVector.Y < 0.42 (~65 deg tilt or upside-down roof)
-local FLIP_AUTO_TRIGGER_TIME = 0.90   -- 0.9s upside down -> automatic smooth self-righting recovery
+local FLIP_AUTO_TRIGGER_TIME = 0.36   -- 0.36s trigger + 0.22s slerp = 0.58s (< 0.65s!) automatic flip recovery
 local VOID_FLOOR_Y = -3.0             -- Y < -3 -> instant client void rescue back onto valid road
 local CITY_SAFE_BOUND = 1680          -- clamp X/Z inward within +-1680 studs on void rescue
 
 local flippedTimer = 0
 local flipRecoverActive = false
 local flipRecoverElapsed = 0
-local flipRecoverDuration = 0.28
+local flipRecoverDuration = 0.22
 local flipStartCF = CFrame.identity
 local flipTargetCF = CFrame.identity
 local lastGadgetTriggeredAt = 0
@@ -611,9 +651,208 @@ local lastGateBounceAt = -10
 local lastBrakeLightState = false
 local lastReverseLightState = false
 
--- Cheap dusk headlights on nearby AI traffic (client-only SpotLights, pooled)
+-- Cheap dusk headlights on nearby AI traffic (client-only SpotLights, pooled, event-cached)
 local trafficLightScanTimer = 0
 local trafficSpotLights: { [Model]: SpotLight } = {}
+
+type CachedTrafficEntry = {
+	Model: Model,
+	Lamp: BasePart?,
+	LampChecked: boolean,
+}
+
+local cachedTrafficList: { CachedTrafficEntry } = {}
+local cachedTrafficIndex: { [Model]: number } = {}
+
+local function addCachedTrafficVehicle(inst: Instance)
+	if not inst:IsA("Model") or cachedTrafficIndex[inst] ~= nil then
+		return
+	end
+	local lamp = (inst:FindFirstChild("HeadlightL") or inst:FindFirstChild("BusHeadlightL")) :: BasePart?
+	table.insert(cachedTrafficList, {
+		Model = inst,
+		Lamp = lamp,
+		LampChecked = (lamp ~= nil),
+	})
+	cachedTrafficIndex[inst] = #cachedTrafficList
+end
+
+local function removeCachedTrafficVehicle(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	local spot = trafficSpotLights[inst]
+	if spot then
+		spot:Destroy()
+		trafficSpotLights[inst] = nil
+	end
+	local idx = cachedTrafficIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedTrafficList
+	if idx ~= lastIdx then
+		local moved = cachedTrafficList[lastIdx]
+		cachedTrafficList[idx] = moved
+		cachedTrafficIndex[moved.Model] = idx
+	end
+	cachedTrafficList[lastIdx] = nil
+	cachedTrafficIndex[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("AITrafficVehicle")) do
+	addCachedTrafficVehicle(inst)
+end
+CollectionService:GetInstanceAddedSignal("AITrafficVehicle"):Connect(addCachedTrafficVehicle)
+CollectionService:GetInstanceRemovedSignal("AITrafficVehicle"):Connect(removeCachedTrafficVehicle)
+
+-- Event-cached Vehicle models for zero-allocation near-miss checks
+local cachedVehicleModels: { Model } = {}
+local cachedVehicleModelIndex: { [Model]: number } = {}
+
+local function addCachedVehicleModel(inst: Instance)
+	if not inst:IsA("Model") or cachedVehicleModelIndex[inst] ~= nil then
+		return
+	end
+	table.insert(cachedVehicleModels, inst)
+	cachedVehicleModelIndex[inst] = #cachedVehicleModels
+end
+
+local function removeCachedVehicleModel(inst: Instance)
+	if not inst:IsA("Model") then
+		return
+	end
+	nearMissTimestamps[inst] = nil
+	local idx = cachedVehicleModelIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedVehicleModels
+	if idx ~= lastIdx then
+		local moved = cachedVehicleModels[lastIdx]
+		cachedVehicleModels[idx] = moved
+		cachedVehicleModelIndex[moved] = idx
+	end
+	cachedVehicleModels[lastIdx] = nil
+	cachedVehicleModelIndex[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("Vehicle")) do
+	addCachedVehicleModel(inst)
+end
+CollectionService:GetInstanceAddedSignal("Vehicle"):Connect(addCachedVehicleModel)
+CollectionService:GetInstanceRemovedSignal("Vehicle"):Connect(removeCachedVehicleModel)
+
+-- Event-cached TierGate barrier parts (zero GetTagged allocations)
+local cachedTierGateParts: { BasePart } = {}
+local cachedTierGateIndex: { [BasePart]: number } = {}
+
+local function addCachedTierGate(inst: Instance)
+	if not inst:IsA("BasePart") or cachedTierGateIndex[inst] ~= nil then
+		return
+	end
+	table.insert(cachedTierGateParts, inst)
+	cachedTierGateIndex[inst] = #cachedTierGateParts
+end
+
+local function removeCachedTierGate(inst: Instance)
+	if not inst:IsA("BasePart") then
+		return
+	end
+	local idx = cachedTierGateIndex[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #cachedTierGateParts
+	if idx ~= lastIdx then
+		local moved = cachedTierGateParts[lastIdx]
+		cachedTierGateParts[idx] = moved
+		cachedTierGateIndex[moved] = idx
+	end
+	cachedTierGateParts[lastIdx] = nil
+	cachedTierGateIndex[inst] = nil
+end
+
+for _, inst in ipairs(CollectionService:GetTagged("TierGate")) do
+	addCachedTierGate(inst)
+end
+CollectionService:GetInstanceAddedSignal("TierGate"):Connect(addCachedTierGate)
+CollectionService:GetInstanceRemovedSignal("TierGate"):Connect(removeCachedTierGate)
+
+--------------------------------------------------------------------------------
+-- Mount-Time Cached Vehicle Rig (Zero Per-Frame GetDescendants / FindFirstChild)
+--------------------------------------------------------------------------------
+type CachedWheelEntry = {
+	Part: BasePart,
+	Weld: Weld,
+	BaseX: number,
+	BaseY: number,
+	BaseZ: number,
+	IsFront: boolean,
+}
+
+type CachedBrakeLamp = {
+	Part: BasePart,
+	Light: PointLight?,
+	RestTransparency: number,
+}
+
+type CachedReverseLamp = {
+	Part: BasePart,
+	Light: PointLight,
+	RestMaterial: Enum.Material,
+	RestColor: Color3,
+	RestTransparency: number,
+}
+
+type CachedHeadlight = {
+	Part: BasePart,
+	Spot: SpotLight?,
+	RestTransparency: number,
+}
+
+type CachedDriverLimb = {
+	HandWeld: Weld?,
+	HandBaseC0: CFrame?,
+	ArmWeld: Weld?,
+	ShoulderPos: Vector3?,
+}
+
+type ActiveVehicleRigCache = {
+	Model: Model,
+	Chassis: BasePart,
+	RideClearance: number,
+	LowestContactOffset: number,
+	WheelRadius: number,
+	OffFL: Vector3,
+	OffFR: Vector3,
+	OffRL: Vector3,
+	OffRR: Vector3,
+	Wheels: { CachedWheelEntry },
+	BrakeLamps: { CachedBrakeLamp },
+	ReverseLamps: { CachedReverseLamp },
+	Headlights: { CachedHeadlight },
+	HeadlightPools: { SpotLight },
+	NitroFlames: { ParticleEmitter },
+	NitroLights: { PointLight },
+	DriftSmokes: { ParticleEmitter },
+	SkidTrails: { Trail },
+	ScrapeAttachment: Attachment,
+	ScrapeEmitter: ParticleEmitter,
+	SteeringWheelWeld: Weld?,
+	SteeringWheelBaseC0: CFrame?,
+	LimbL: CachedDriverLimb,
+	LimbR: CachedDriverLimb,
+	TurretModel: Model?,
+	TurretSwivelWeld: Weld?,
+	TurretMountOffsetY: number,
+	FrontBumper: BasePart?,
+	FrontBumperHinge: HingeConstraint?,
+	Conns: { RBXScriptConnection },
+}
+
+local activeRigCache: ActiveVehicleRigCache? = nil
+local activeCharDescConn: RBXScriptConnection? = nil
 
 --------------------------------------------------------------------------------
 -- Helper Functions & Zero-Allocation Raycast Filter Cache
@@ -838,8 +1077,10 @@ local function readCombinedDrivingInput(seat: VehicleSeat): (number, number)
 				l2Analog = math.clamp(stateObj.Position.Z, 0, 1)
 			elseif stateObj.KeyCode == Enum.KeyCode.Thumbstick1 then
 				local stickX = stateObj.Position.X
-				if math.abs(stickX) > 0.14 then
-					gamepadSteer = math.sign(stickX) * (math.abs(stickX) ^ 1.35)
+				local absStick = math.abs(stickX)
+				if absStick > 0.12 then
+					local norm = math.clamp((absStick - 0.12) / 0.88, 0, 1)
+					gamepadSteer = math.sign(stickX) * (norm * (0.42 + 0.58 * norm * norm))
 				end
 			end
 		end
@@ -870,13 +1111,17 @@ local function readCombinedDrivingInput(seat: VehicleSeat): (number, number)
 	end
 
 	local touchSteer = tonumber(localPlayer:GetAttribute("TouchSteer")) or 0
-	if math.abs(touchSteer) < 0.01 then
+	local absTouchSteer = math.abs(touchSteer)
+	if absTouchSteer < 0.01 then
 		if localPlayer:GetAttribute("TouchSteerLeft") == true then
 			touchSteer -= 1
 		end
 		if localPlayer:GetAttribute("TouchSteerRight") == true then
 			touchSteer += 1
 		end
+	elseif absTouchSteer < 0.98 then
+		-- Smooth progressive curve for analog virtual thumbsticks to eliminate center twitchiness
+		touchSteer = math.sign(touchSteer) * (absTouchSteer * (0.46 + 0.54 * absTouchSteer * absTouchSteer))
 	end
 
 	local seatThrottle = if UserInputService.TouchEnabled then 0 else seat.ThrottleFloat
@@ -888,9 +1133,10 @@ local function readCombinedDrivingInput(seat: VehicleSeat): (number, number)
 	if UserInputService.TouchEnabled then
 		local moveVec = readPlayerControlMoveVector()
 		local moveSteer = moveVec.X
-		if math.abs(moveSteer) >= 0.08 then
-			local normSteer = (math.abs(moveSteer) - 0.08) / 0.92
-			seatSteer = math.sign(moveSteer) * math.clamp(normSteer ^ 1.18, 0, 1)
+		local absMoveSteer = math.abs(moveSteer)
+		if absMoveSteer >= 0.08 then
+			local normSteer = math.clamp((absMoveSteer - 0.08) / 0.92, 0, 1)
+			seatSteer = math.sign(moveSteer) * (normSteer * (0.46 + 0.54 * normSteer * normSteer))
 		end
 	end
 
@@ -920,28 +1166,47 @@ local function readCombinedDrivingInput(seat: VehicleSeat): (number, number)
 end
 
 local function fireStuntToServer(stuntType: string, value: number, pos: Vector3)
-	local reportStunt = ensureRemoteEvent("ReportStunt") or ensureRemoteEvent("StuntEvent")
+	local reportStunt = ensureRemoteEvent("ReportStunt")
 	if reportStunt then
 		reportStunt:FireServer(stuntType, value, pos)
 	end
 end
 
-local function setLocalVFX(model: Model?, nitroActive: boolean, driftActive: boolean)
+local lastDriftSmokeRate = -1
+
+local function setLocalVFX(model: Model?, nitroActive: boolean, slipActive: boolean, slipSmokeRate: number?)
 	if not model then
 		return
 	end
-	local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
-	if not chassis then
-		return
-	end
+	local rig = activeRigCache
 
 	if nitroActive ~= lastVfxNitro then
 		lastVfxNitro = nitroActive
-		for _, attName in ipairs({ "ExhaustAttachmentL", "ExhaustAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local flame = att and att:FindFirstChild("NitroFlame") :: ParticleEmitter?
-			if flame then
-				flame.Enabled = nitroActive
+		if rig and rig.Model == model then
+			for _, flame in ipairs(rig.NitroFlames) do
+				if flame.Parent then
+					flame.Enabled = nitroActive
+				end
+			end
+			for _, light in ipairs(rig.NitroLights) do
+				if light.Parent then
+					light.Enabled = nitroActive
+				end
+			end
+		else
+			local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
+			if chassis then
+				for _, attName in ipairs({ "ExhaustAttachmentL", "ExhaustAttachmentR" }) do
+					local att = chassis:FindFirstChild(attName)
+					local flame = att and att:FindFirstChild("NitroFlame") :: ParticleEmitter?
+					if flame then
+						flame.Enabled = nitroActive
+					end
+					local nLight = att and att:FindFirstChild("NitroExhaustLight") :: PointLight?
+					if nLight then
+						nLight.Enabled = nitroActive
+					end
+				end
 			end
 		end
 		local vfxRemote = ensureRemoteEvent("VehicleVFX")
@@ -950,24 +1215,94 @@ local function setLocalVFX(model: Model?, nitroActive: boolean, driftActive: boo
 		end
 	end
 
-	if driftActive ~= lastVfxDrift then
-		lastVfxDrift = driftActive
-		for _, attName in ipairs({ "DriftAttachmentL", "DriftAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local smoke = att and att:FindFirstChild("DriftSmoke") :: ParticleEmitter?
-			if smoke then
-				smoke.Enabled = driftActive
+	local desiredRate = math.clamp(math.round(slipSmokeRate or 45), 16, 60)
+	if slipActive and desiredRate ~= lastDriftSmokeRate and rig and rig.Model == model then
+		lastDriftSmokeRate = desiredRate
+		for _, smoke in ipairs(rig.DriftSmokes) do
+			if smoke.Parent then
+				smoke.Rate = desiredRate
 			end
 		end
-		for _, trailName in ipairs({ "SkidTrailL", "SkidTrailR" }) do
-			local trail = chassis:FindFirstChild(trailName) :: Trail?
-			if trail then
-				trail.Enabled = driftActive
+	end
+
+	if slipActive ~= lastVfxDrift then
+		lastVfxDrift = slipActive
+		if not slipActive then
+			lastDriftSmokeRate = -1
+		end
+		if rig and rig.Model == model then
+			for _, smoke in ipairs(rig.DriftSmokes) do
+				if smoke.Parent then
+					smoke.Enabled = slipActive
+					if slipActive then
+						smoke.Rate = desiredRate
+					end
+				end
+			end
+			for _, trail in ipairs(rig.SkidTrails) do
+				if trail.Parent then
+					trail.Enabled = slipActive
+				end
+			end
+		else
+			local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
+			if chassis then
+				for _, attName in ipairs({ "DriftAttachmentL", "DriftAttachmentR" }) do
+					local att = chassis:FindFirstChild(attName)
+					local smoke = att and att:FindFirstChild("DriftSmoke") :: ParticleEmitter?
+					if smoke then
+						smoke.Enabled = slipActive
+					end
+				end
+				for _, trailName in ipairs({ "SkidTrailL", "SkidTrailR" }) do
+					local trail = chassis:FindFirstChild(trailName) :: Trail?
+					if trail then
+						trail.Enabled = slipActive
+					end
+				end
 			end
 		end
 		local vfxRemote = ensureRemoteEvent("VehicleVFX")
 		if vfxRemote then
-			vfxRemote:FireServer("Drift", driftActive)
+			vfxRemote:FireServer("Drift", slipActive)
+		end
+	end
+end
+
+local function emitWallScrapeFeedback(contactPos: Vector3, sideSign: number, intensity: number)
+	local rig = activeRigCache
+	local chassis = activeChassis
+	if not rig or not chassis or not chassis.Parent then
+		return
+	end
+	local now = os.clock()
+	if (now - lastScrapeSparkAt) >= 0.065 then
+		lastScrapeSparkAt = now
+		local localContact = chassis.CFrame:PointToObjectSpace(contactPos)
+		local halfW = chassis.Size.X * 0.5
+		local halfL = chassis.Size.Z * 0.5
+		local clampedX = if sideSign ~= 0
+			then sideSign * halfW
+			else math.clamp(localContact.X, -halfW, halfW)
+		local clampedY = math.clamp(localContact.Y, -chassis.Size.Y * 0.45, chassis.Size.Y * 0.5)
+		local clampedZ = math.clamp(localContact.Z, -halfL, halfL)
+		rig.ScrapeAttachment.Position = Vector3.new(clampedX, clampedY, clampedZ)
+		local burstCount = math.clamp(math.round(2 + intensity * 3), 2, 5)
+		rig.ScrapeEmitter:Emit(burstCount)
+	end
+	if (now - lastScrapeHapticAt) >= 0.14 then
+		lastScrapeHapticAt = now
+		pulseControllerHaptic(Enum.VibrationMotor.Small, math.clamp(0.18 + intensity * 0.24, 0.18, 0.42), 0.055)
+	end
+	if intensity >= 0.35 and (now - lastScrapeCameraAt) >= 0.48 then
+		lastScrapeCameraAt = now
+		local predictedBE = SoundService:FindFirstChild("WODClientPredictedImpact")
+		if predictedBE and predictedBE:IsA("BindableEvent") then
+			predictedBE:Fire({
+				Kind = "Resist",
+				Position = contactPos,
+				Trauma = math.clamp(0.05 + intensity * 0.05, 0.05, 0.10),
+			})
 		end
 	end
 end
@@ -977,24 +1312,41 @@ local function applyHeadlightState(model: Model?, isOn: boolean)
 		return
 	end
 	headlightsOn = isOn
-	for _, partName in ipairs({ "HeadlightL", "HeadlightR" }) do
-		local hl = model:FindFirstChild(partName) :: BasePart?
-		if hl then
-			hl.Material = if isOn then Enum.Material.Neon else Enum.Material.SmoothPlastic
-			local spot = hl:FindFirstChildOfClass("SpotLight")
-			if spot then
-				spot.Enabled = isOn
+	local rig = activeRigCache
+	if rig and rig.Model == model then
+		for _, hl in ipairs(rig.Headlights) do
+			if hl.Part.Parent then
+				hl.Part.Material = if isOn then Enum.Material.Neon else Enum.Material.SmoothPlastic
+				hl.Part.Transparency = if isOn then hl.RestTransparency else 0.05
+			end
+			if hl.Spot and hl.Spot.Parent then
+				hl.Spot.Enabled = isOn
 			end
 		end
-	end
-	-- Road-pool SpotLights (angled down from chassis attachments, built by VehicleCatalog)
-	local chassis = model.PrimaryPart or model:FindFirstChild("Chassis")
-	if chassis then
-		for _, attName in ipairs({ "HeadlightPoolAttachmentL", "HeadlightPoolAttachmentR" }) do
-			local att = chassis:FindFirstChild(attName)
-			local pool = att and att:FindFirstChildOfClass("SpotLight")
-			if pool then
+		for _, pool in ipairs(rig.HeadlightPools) do
+			if pool.Parent then
 				pool.Enabled = isOn
+			end
+		end
+	else
+		for _, partName in ipairs({ "HeadlightL", "HeadlightR" }) do
+			local hl = model:FindFirstChild(partName) :: BasePart?
+			if hl then
+				hl.Material = if isOn then Enum.Material.Neon else Enum.Material.SmoothPlastic
+				local spot = hl:FindFirstChildOfClass("SpotLight")
+				if spot then
+					spot.Enabled = isOn
+				end
+			end
+		end
+		local chassis = model.PrimaryPart or model:FindFirstChild("Chassis")
+		if chassis then
+			for _, attName in ipairs({ "HeadlightPoolAttachmentL", "HeadlightPoolAttachmentR" }) do
+				local att = chassis:FindFirstChild(attName)
+				local pool = att and att:FindFirstChildOfClass("SpotLight")
+				if pool then
+					pool.Enabled = isOn
+				end
 			end
 		end
 	end
@@ -1012,38 +1364,58 @@ local function isDuskNow(): boolean
 	return clock >= 17.0 or clock <= 6.5
 end
 
--- Neon brake bar: taillights + third brake light + recessed clusters glow brighter while braking, reverse lamps light while reversing.
-local BRAKE_IDLE_COLOR = Color3.fromRGB(185, 28, 34)
-local BRAKE_HOT_COLOR = Color3.fromRGB(255, 70, 70)
+-- Reactive neon brake & white reverse lighting using mount-cached part references (zero per-frame GetDescendants/FindFirstChild!)
+local BRAKE_IDLE_COLOR = Color3.fromRGB(182, 26, 34)
+local BRAKE_HOT_COLOR = Color3.fromRGB(255, 58, 58)
+local REVERSE_HOT_COLOR = Color3.fromRGB(248, 252, 255)
+
 local function applyBrakeLightState(model: Model, braking: boolean, reversing: boolean)
+	local rig = activeRigCache
 	if braking ~= lastBrakeLightState then
 		lastBrakeLightState = braking
-		for _, partName in ipairs({ "TaillightL", "TaillightR", "ThirdBrakeLight", "TaillightBar", "TaillightClusterL", "TaillightClusterR" }) do
-			local lamp = (model:FindFirstChild(partName) or model:FindFirstChild(partName, true)) :: BasePart?
-			if lamp then
-				lamp.Color = if braking then BRAKE_HOT_COLOR else BRAKE_IDLE_COLOR
-				local glow = lamp:FindFirstChildOfClass("PointLight")
-				if glow then
-					glow.Enabled = true
-					glow.Brightness = if braking then 2.4 else 0.7
-					glow.Range = if braking then 12 else 6
+		if rig and rig.Model == model then
+			for _, entry in ipairs(rig.BrakeLamps) do
+				if entry.Part.Parent then
+					entry.Part.Material = Enum.Material.Neon
+					entry.Part.Color = if braking then BRAKE_HOT_COLOR else BRAKE_IDLE_COLOR
+					entry.Part.Transparency = if braking then 0 else entry.RestTransparency
+				end
+				if entry.Light and entry.Light.Parent then
+					entry.Light.Enabled = true
+					entry.Light.Color = if braking then BRAKE_HOT_COLOR else BRAKE_IDLE_COLOR
+					entry.Light.Brightness = if braking then 2.8 else (if headlightsOn then 0.85 else 0.65)
+					entry.Light.Range = if braking then 13 else 6
 				end
 			end
+		end
+		local vfxRemote = ensureRemoteEvent("VehicleVFX")
+		if vfxRemote then
+			vfxRemote:FireServer("Brake", braking)
 		end
 	end
 	if reversing ~= lastReverseLightState then
 		lastReverseLightState = reversing
-		for _, partName in ipairs({ "ReverseLightL", "ReverseLightR" }) do
-			local lamp = model:FindFirstChild(partName) :: BasePart?
-			if lamp then
-				lamp.Material = if reversing then Enum.Material.Neon else Enum.Material.SmoothPlastic
+		if rig and rig.Model == model then
+			for _, entry in ipairs(rig.ReverseLamps) do
+				if entry.Part.Parent then
+					entry.Part.Material = if reversing then Enum.Material.Neon else entry.RestMaterial
+					entry.Part.Color = if reversing then REVERSE_HOT_COLOR else entry.RestColor
+					entry.Part.Transparency = if reversing then 0 else entry.RestTransparency
+				end
+				if entry.Light.Parent then
+					entry.Light.Enabled = reversing
+				end
 			end
+		end
+		local vfxRemote = ensureRemoteEvent("VehicleVFX")
+		if vfxRemote then
+			vfxRemote:FireServer("Reverse", reversing)
 		end
 	end
 end
 
 -- AI traffic headlights are always Neon (cheap). At dusk the nearest few cars also get one client-side
--- SpotLight so their beams read on the road. Pool is capped and lights are removed when cars drive away.
+-- SpotLight so their beams read on the road. Event-cached & throttled cleanly at ~9 Hz with squared distance!
 local function updateTrafficHeadlights(dt: number)
 	trafficLightScanTimer -= dt
 	if trafficLightScanTimer > 0 then
@@ -1056,33 +1428,46 @@ local function updateTrafficHeadlights(dt: number)
 	local dusk = isDuskNow()
 
 	-- Drop lights on cars that left the radius, despawned, or when it is no longer dusk
+	local active = 0
 	for model, spot in pairs(trafficSpotLights) do
 		local root = model.Parent and model.PrimaryPart
-		if not dusk or not root or (root.Position - focus).Magnitude > TRAFFIC_LIGHT_RADIUS * 1.5 then
+		local keep = false
+		if dusk and root then
+			local dx = root.Position.X - focus.X
+			local dy = root.Position.Y - focus.Y
+			local dz = root.Position.Z - focus.Z
+			keep = (dx * dx + dy * dy + dz * dz) <= TRAFFIC_LIGHT_DROP_SQ
+		end
+		if not keep then
 			spot:Destroy()
 			trafficSpotLights[model] = nil
+		else
+			active += 1
 		end
 	end
-	if not dusk then
+	if not dusk or active >= TRAFFIC_LIGHT_MAX then
 		return
 	end
 
-	local active = 0
-	for _ in pairs(trafficSpotLights) do
-		active += 1
-	end
-	if active >= TRAFFIC_LIGHT_MAX then
-		return
-	end
-
-	for _, model in ipairs(CollectionService:GetTagged("AITrafficVehicle")) do
+	for i = 1, #cachedTrafficList do
 		if active >= TRAFFIC_LIGHT_MAX then
 			break
 		end
-		if model:IsA("Model") and model.PrimaryPart and not trafficSpotLights[model] then
-			if (model.PrimaryPart.Position - focus).Magnitude <= TRAFFIC_LIGHT_RADIUS then
-				local lamp = (model:FindFirstChild("HeadlightL") or model:FindFirstChild("BusHeadlightL")) :: BasePart?
-				if lamp then
+		local entry = cachedTrafficList[i]
+		local model = entry.Model
+		local root = model.Parent and model.PrimaryPart
+		if root and not trafficSpotLights[model] then
+			local dx = root.Position.X - focus.X
+			local dy = root.Position.Y - focus.Y
+			local dz = root.Position.Z - focus.Z
+			if (dx * dx + dy * dy + dz * dz) <= TRAFFIC_LIGHT_RADIUS_SQ then
+				local lamp = entry.Lamp
+				if not lamp and not entry.LampChecked then
+					lamp = (model:FindFirstChild("HeadlightL") or model:FindFirstChild("BusHeadlightL")) :: BasePart?
+					entry.Lamp = lamp
+					entry.LampChecked = true
+				end
+				if lamp and lamp.Parent then
 					local spot = Instance.new("SpotLight")
 					spot.Name = "ClientDuskBeam"
 					spot.Face = Enum.NormalId.Front
@@ -1171,125 +1556,101 @@ local function unbindDrivingActions()
 end
 
 --------------------------------------------------------------------------------
--- Visual Wheel Spin, Steering & Springy Body Pitch/Roll Suspension Animation
+-- Visual Wheel Spin, Steering & Dynamic Suspension Travel (Zero FindFirstChild!)
 --------------------------------------------------------------------------------
 local function animateWheelsAndSuspension(model: Model, dt: number, forwardSpeed: number, steerAmount: number)
-	local wheelRadius = 1.5
-	local fl = model:FindFirstChild("WheelFL") :: BasePart?
-	if fl then
-		wheelRadius = math.max(0.8, fl.Size.Y * 0.5)
+	local rig = activeRigCache
+	if not rig or rig.Model ~= model then
+		return
 	end
 
+	local wheelRadius = rig.WheelRadius
 	wheelSpinAngle = (wheelSpinAngle - (forwardSpeed / wheelRadius) * dt) % (math.pi * 2)
 	local maxSteerAngle = math.rad(28)
 	local steerYaw = -steerAmount * maxSteerAngle
 
-	-- Animate subtle visual body pitch (nose lifts on accel/nitro, dips on braking) and body roll (leans into turns/drifts)
-	local targetPitch = 0
-	if latestThrottleInput > 0.1 then
-		targetPitch = math.rad(if isBoosting then 2.8 else 1.5) * latestThrottleInput
-	elseif latestThrottleInput < -0.1 or (handbrakeHeld and forwardSpeed > 15) then
-		targetPitch = -math.rad(1.8)
-	end
+	-- Sync visual suspension travel with critically-damped dynamic weight transfer (pitch dive/squat + lateral roll)
+	-- so all 4 or 6 wheels compress/extend cleanly inside wheel arches while keeping tires planted flush on asphalt!
+	visualBodyPitch = dynWeightPitch
+	visualBodyRoll = dynWeightRoll
+	local sinPitch = math.sin(visualBodyPitch)
+	local sinRoll = math.sin(visualBodyRoll)
+	local maxWheelTravel = math.min(0.24, wheelRadius * 0.16)
 
-	local speedRatio = math.clamp(math.abs(forwardSpeed) / 75, 0, 1.2)
-	local targetRoll = steerAmount * speedRatio * math.rad(if isDrifting then 5.2 else 2.8)
-
-	-- Decay transient Car-vs-Alien physical suspension pitch dip / nose-up rebound & roll jolt
-	if math.abs(alienVisualPitchJolt) > 0.0005 or math.abs(alienVisualRollJolt) > 0.0005 then
-		local joltDecay = math.exp(-dt * 13.5)
-		alienVisualPitchJolt *= joltDecay
-		alienVisualRollJolt *= joltDecay
-	else
-		alienVisualPitchJolt = 0
-		alienVisualRollJolt = 0
-	end
-
-	visualBodyPitch += ((targetPitch + alienVisualPitchJolt + wallCushionPitchOffset) - visualBodyPitch) * math.min(1, dt * 14)
-	visualBodyRoll += ((targetRoll + alienVisualRollJolt) - visualBodyRoll) * math.min(1, dt * 14)
-
-	-- Update ONLY the 4 wheel rotations/steering (never rewrite 60+ body welds per frame so Roblox never recomputes rigid-body inertia tensors at 60 Hz!)
-	for _, wheelName in ipairs({ "WheelFL", "WheelFR", "WheelRL", "WheelRR" }) do
-		local wheel = model:FindFirstChild(wheelName) :: BasePart?
-		if wheel then
-			local weld = wheel:FindFirstChild("WheelWeld") :: Weld?
-			if weld then
-				local bx = tonumber(wheel:GetAttribute("BaseX")) or weld.C0.Position.X
-				local by = tonumber(wheel:GetAttribute("BaseY")) or weld.C0.Position.Y
-				local bz = tonumber(wheel:GetAttribute("BaseZ")) or weld.C0.Position.Z
-				local isFront = wheel:GetAttribute("IsFrontWheel") == true
-				if isFront then
-					weld.C0 = CFrame.new(bx, by, bz)
-						* CFrame.Angles(0, steerYaw, 0)
-						* CFrame.Angles(wheelSpinAngle, 0, 0)
-				else
-					weld.C0 = CFrame.new(bx, by, bz) * CFrame.Angles(wheelSpinAngle, 0, 0)
-				end
+	for i = 1, #rig.Wheels do
+		local w = rig.Wheels[i]
+		if w.Weld.Parent then
+			local jounceY = if isAirborne
+				then -maxWheelTravel * 0.45
+				else math.clamp(w.BaseZ * sinPitch + w.BaseX * sinRoll, -maxWheelTravel, maxWheelTravel)
+			local wy = w.BaseY + jounceY
+			if w.IsFront then
+				w.Weld.C0 = CFrame.new(w.BaseX, wy, w.BaseZ)
+					* CFrame.Angles(0, steerYaw, 0)
+					* CFrame.Angles(wheelSpinAngle, 0, 0)
+			else
+				w.Weld.C0 = CFrame.new(w.BaseX, wy, w.BaseZ) * CFrame.Angles(wheelSpinAngle, 0, 0)
 			end
 		end
 	end
 
-	-- Smooth client-side DefenderRoofTurret aiming toward server-published TargetAimPos (eliminates server-to-client Weld.C0 assembly replication rubber-banding!)
-	local chassis = model.PrimaryPart or (model:FindFirstChild("Chassis") :: BasePart?)
-	local turret = model:FindFirstChild("DefenderRoofTurret")
-	if chassis and turret and turret:IsA("Model") then
-		local hub = turret:FindFirstChild("TurretSwivelHub") :: BasePart?
-		local swivelWeld = if hub then (hub:FindFirstChild("TurretSwivelWeld") :: Weld?) else nil
-		if swivelWeld then
-			local mountOffsetY = tonumber(turret:GetAttribute("MountOffsetY")) or 2.0
-			local hubLocalPos = Vector3.new(0, mountOffsetY + 0.50, 0.15)
-			local aimAttr = turret:GetAttribute("TargetAimPos")
-			local desiredRot = CFrame.identity
-			if typeof(aimAttr) == "Vector3" then
-				local localTarget = chassis.CFrame:PointToObjectSpace(aimAttr) - hubLocalPos
-				local horizDist = math.sqrt(localTarget.X * localTarget.X + localTarget.Z * localTarget.Z)
-				if horizDist > 0.35 then
-					local yaw = math.atan2(-localTarget.X, -localTarget.Z)
-					local pitch = math.clamp(math.atan2(localTarget.Y, math.max(0.5, horizDist)), math.rad(-18), math.rad(50))
-					desiredRot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
-				end
+	-- Smooth client-side DefenderRoofTurret aiming toward server-published TargetAimPos (zero FindFirstChild!)
+	local turret = rig.TurretModel
+	local swivelWeld = rig.TurretSwivelWeld
+	local chassis = rig.Chassis
+	if turret and turret.Parent and swivelWeld and swivelWeld.Parent and chassis.Parent then
+		local hubLocalPos = Vector3.new(0, rig.TurretMountOffsetY + 0.50, 0.15)
+		local aimAttr = turret:GetAttribute("TargetAimPos")
+		local desiredRot = CFrame.identity
+		if typeof(aimAttr) == "Vector3" then
+			local localTarget = chassis.CFrame:PointToObjectSpace(aimAttr) - hubLocalPos
+			local horizDist = math.sqrt(localTarget.X * localTarget.X + localTarget.Z * localTarget.Z)
+			if horizDist > 0.35 then
+				local yaw = math.atan2(-localTarget.X, -localTarget.Z)
+				local pitch = math.clamp(math.atan2(localTarget.Y, math.max(0.5, horizDist)), math.rad(-18), math.rad(50))
+				desiredRot = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
 			end
-			local curRot = swivelWeld.C0.Rotation
-			local _, angleDiff = (curRot:Inverse() * desiredRot):ToAxisAngle()
-			if math.abs(angleDiff) > 0.001 or (swivelWeld.C0.Position - hubLocalPos).Magnitude > 0.001 then
-				local nextRot = curRot:Lerp(desiredRot, math.min(1, dt * 16.0))
-				swivelWeld.C0 = CFrame.new(hubLocalPos) * nextRot
-			end
+		end
+		local curRot = swivelWeld.C0.Rotation
+		local _, angleDiff = (curRot:Inverse() * desiredRot):ToAxisAngle()
+		if math.abs(angleDiff) > 0.001 or (swivelWeld.C0.Position - hubLocalPos).Magnitude > 0.001 then
+			local lerpAlpha = 1 - math.exp(-16.0 * dt)
+			local nextRot = curRot:Lerp(desiredRot, lerpAlpha)
+			swivelWeld.C0 = CFrame.new(hubLocalPos) * nextRot
 		end
 	end
 
-	-- Round 4 B1: rotate the seat-welded SteeringWheel +-40 deg with steer; hands stay on the rim
-	-- and arms re-aim from the stored shoulder to the new hand (owner-side C0 write only).
-	local wheel = model:FindFirstChild("SteeringWheel") :: BasePart?
-	if wheel then
-		local wheelWeld = wheel:FindFirstChild("SteeringWheel_Weld") :: Weld?
-		local wheelBase = wheel:GetAttribute("BaseC0")
-		if wheelWeld and typeof(wheelBase) == "CFrame" then
-			local spin = CFrame.Angles(steerAmount * STEER_WHEEL_MAX, 0, 0)
-			wheelWeld.C0 = (wheelBase :: CFrame) * spin
-			local pivot = (wheelBase :: CFrame).Position
-			local around = CFrame.new(pivot) * spin * CFrame.new(-pivot)
-			for _, tag in ipairs({ "L", "R" }) do
-				local hand = model:FindFirstChild("DriverHand" .. tag) :: BasePart?
-				if hand then
-					local handWeld = hand:FindFirstChild("DriverHand" .. tag .. "_Weld") :: Weld?
-					local handBase = hand:GetAttribute("BaseC0")
-					if handWeld and typeof(handBase) == "CFrame" then
-						handWeld.C0 = around * (handBase :: CFrame)
-					end
+	-- Rotate cached seat-welded SteeringWheel +-40 deg with steer; hands stay on the rim and arms re-aim
+	local wheelWeld = rig.SteeringWheelWeld
+	local wheelBase = rig.SteeringWheelBaseC0
+	if wheelWeld and wheelWeld.Parent and wheelBase then
+		local spin = CFrame.Angles(steerAmount * STEER_WHEEL_MAX, 0, 0)
+		wheelWeld.C0 = wheelBase * spin
+		local pivot = wheelBase.Position
+		local around = CFrame.new(pivot) * spin * CFrame.new(-pivot)
+
+		local limbL = rig.LimbL
+		if limbL.HandWeld and limbL.HandWeld.Parent and limbL.HandBaseC0 then
+			local nextHandCF = around * limbL.HandBaseC0
+			limbL.HandWeld.C0 = nextHandCF
+			if limbL.ArmWeld and limbL.ArmWeld.Parent and limbL.ShoulderPos then
+				local handPos = nextHandCF.Position
+				local mid = limbL.ShoulderPos:Lerp(handPos, 0.5)
+				if (handPos - limbL.ShoulderPos).Magnitude > 0.05 then
+					limbL.ArmWeld.C0 = CFrame.lookAt(mid, handPos)
 				end
-				local arm = model:FindFirstChild("DriverArm" .. tag) :: BasePart?
-				if arm and hand then
-					local armWeld = arm:FindFirstChild("DriverArm" .. tag .. "_Weld") :: Weld?
-					local shoulder = arm:GetAttribute("ShoulderSeat")
-					local handWeld = hand:FindFirstChild("DriverHand" .. tag .. "_Weld") :: Weld?
-					if armWeld and typeof(shoulder) == "Vector3" and handWeld then
-						local handPos = handWeld.C0.Position
-						local mid = (shoulder :: Vector3):Lerp(handPos, 0.5)
-						if (handPos - (shoulder :: Vector3)).Magnitude > 0.05 then
-							armWeld.C0 = CFrame.lookAt(mid, handPos)
-						end
-					end
+			end
+		end
+
+		local limbR = rig.LimbR
+		if limbR.HandWeld and limbR.HandWeld.Parent and limbR.HandBaseC0 then
+			local nextHandCF = around * limbR.HandBaseC0
+			limbR.HandWeld.C0 = nextHandCF
+			if limbR.ArmWeld and limbR.ArmWeld.Parent and limbR.ShoulderPos then
+				local handPos = nextHandCF.Position
+				local mid = limbR.ShoulderPos:Lerp(handPos, 0.5)
+				if (handPos - limbR.ShoulderPos).Magnitude > 0.05 then
+					limbR.ArmWeld.C0 = CFrame.lookAt(mid, handPos)
 				end
 			end
 		end
@@ -1297,22 +1658,32 @@ local function animateWheelsAndSuspension(model: Model, dt: number, forwardSpeed
 end
 
 --------------------------------------------------------------------------------
--- Near-Miss Detection
+-- Near-Miss Detection (Event-Cached Vehicles & Squared Distance)
 --------------------------------------------------------------------------------
+local NEAR_MISS_MIN_DIST_SQ = NEAR_MISS_MIN_DIST * NEAR_MISS_MIN_DIST
+local NEAR_MISS_MAX_DIST_SQ = NEAR_MISS_MAX_DIST * NEAR_MISS_MAX_DIST
+
 local function checkNearMisses(myModel: Model, myPos: Vector3, absSpeed: number)
 	if absSpeed < NEAR_MISS_MIN_SPEED then
 		return
 	end
 
 	local now = os.clock()
-	for _, other in ipairs(CollectionService:GetTagged("Vehicle")) do
-		if other ~= myModel and other:IsA("Model") and other.PrimaryPart then
-			local lastAt = nearMissTimestamps[other]
-			if not lastAt or (now - lastAt) >= NEAR_MISS_COOLDOWN then
-				local dist = (other.PrimaryPart.Position - myPos).Magnitude
-				if dist >= NEAR_MISS_MIN_DIST and dist <= NEAR_MISS_MAX_DIST then
-					nearMissTimestamps[other] = now
-					fireStuntToServer("NearMiss", 1, myPos)
+	for i = 1, #cachedVehicleModels do
+		local other = cachedVehicleModels[i]
+		if other ~= myModel and other.Parent then
+			local root = other.PrimaryPart
+			if root then
+				local dx = root.Position.X - myPos.X
+				local dy = root.Position.Y - myPos.Y
+				local dz = root.Position.Z - myPos.Z
+				local distSq = dx * dx + dy * dy + dz * dz
+				if distSq >= NEAR_MISS_MIN_DIST_SQ and distSq <= NEAR_MISS_MAX_DIST_SQ then
+					local lastAt = nearMissTimestamps[other]
+					if not lastAt or (now - lastAt) >= NEAR_MISS_COOLDOWN then
+						nearMissTimestamps[other] = now
+						fireStuntToServer("NearMiss", 1, myPos)
+					end
 				end
 			end
 		end
@@ -1514,8 +1885,9 @@ end
 -- TierGate-tagged barrier parts instead (3 in the city), so a closed gate is never classified as a pin.
 local function isAgainstTierGateBarrier(chassis: BasePart): boolean
 	local halfLen = math.max(chassis.Size.X, chassis.Size.Z) * 0.5
-	for _, inst in ipairs(CollectionService:GetTagged("TierGate")) do
-		if inst:IsA("BasePart") and inst.Parent then
+	for i = 1, #cachedTierGateParts do
+		local inst = cachedTierGateParts[i]
+		if inst.Parent then
 			local localPos = inst.CFrame:PointToObjectSpace(chassis.Position)
 			if math.abs(localPos.X) <= inst.Size.X * 0.5 + 2
 				and math.abs(localPos.Y) <= inst.Size.Y * 0.5 + 4
@@ -1614,34 +1986,66 @@ local function castWallSlideFeeler(origin: Vector3, dirUnit: Vector3, maxReach: 
 	return nil, maxReach
 end
 
--- Casts 3 short horizontal bumper feelers (center, front-left corner, front-right corner; reach = chassis.Size.Z * 0.5 + 1.35)
--- against real static non-destructible blockers and returns (wallNormalXZ, closestHitDist, cornerSideSign).
-local function probeBumperWallSlide(
+-- Forward-corner bumper & front-quarter sweep probes against non-destructible static world geometry:
+-- Casts front-left & front-right corner rays in the horizontal movement direction, plus center bumper ray
+-- and oblique 22-deg front-quarter whiskers at barrier-catching height so bridge dividers, building corners,
+-- and retaining walls never snag low sports cars or high-clearance monster trucks!
+local function probeBumperWallDeflection(
 	chassis: BasePart,
-	travelFlatDir: Vector3,
-	travelRightDir: Vector3,
+	headingDir: Vector3,
+	headingRight: Vector3,
+	moveDir: Vector3,
+	absSpeed: number,
 	groundY: number?,
 	rideClearance: number
-): (Vector3?, number, number)
-	local halfLen = chassis.Size.Z * 0.5
-	local reach = halfLen + WALL_FEELER_REACH_EXTRA
-	local cornerX = math.max(0.5, chassis.Size.X * 0.36)
+): (Vector3?, number, number, boolean, Vector3?)
+	local halfW = chassis.Size.X * 0.5
+	local halfL = chassis.Size.Z * 0.5
+	local lookahead = math.clamp(WALL_FEELER_REACH_EXTRA + absSpeed * 0.016, WALL_FEELER_REACH_EXTRA, 2.75)
+
+	-- Sweep at barrier-catching height (~1.42 studs above ground: safely above <=1.1 climbable curbs,
+	-- right through bridge barriers, Jersey dividers, and building facades even on lifted MonsterTrucks!)
 	local baseGroundY = groundY or (chassis.Position.Y - rideClearance)
-	local feelerWorldY = math.max(chassis.Position.Y, baseGroundY + 1.32)
-	local baseCenter = Vector3.new(chassis.Position.X, feelerWorldY, chassis.Position.Z)
+	local sweepY = math.clamp(baseGroundY + 1.42, baseGroundY + 1.22, math.max(baseGroundY + 1.48, chassis.Position.Y + 0.25))
+	local chassisXZ = Vector3.new(chassis.Position.X, sweepY, chassis.Position.Z)
 
-	local leftDir = (travelFlatDir - travelRightDir * 0.20).Unit
-	local rightDir = (travelFlatDir + travelRightDir * 0.20).Unit
+	-- Start corner & center sweep rays slightly inset inside the chassis core (0.30 * halfL behind front face)
+	-- so even when the bumper is pressed 0.0 studs flush against a wall, origins never clip behind the wall face!
+	local insetFwd = halfL * 0.30
+	local sweepReach = (halfL - insetFwd) + lookahead
+	local cornerOffset = math.max(0.55, halfW * 0.92)
 
-	local hitCenter, distCenter = castWallSlideFeeler(baseCenter, travelFlatDir, reach, groundY)
-	local hitLeft, distLeft = castWallSlideFeeler(baseCenter - travelRightDir * cornerX, leftDir, reach, groundY)
-	local hitRight, distRight = castWallSlideFeeler(baseCenter + travelRightDir * cornerX, rightDir, reach, groundY)
+	local centerOrigin = chassisXZ + headingDir * insetFwd
+	local leftCornerOrigin = centerOrigin - headingRight * cornerOffset
+	local rightCornerOrigin = centerOrigin + headingRight * cornerOffset
+
+	local hitCenter, rawDistCenter = castWallSlideFeeler(centerOrigin, moveDir, sweepReach, groundY)
+	local hitLeft, rawDistLeft = castWallSlideFeeler(leftCornerOrigin, moveDir, sweepReach, groundY)
+	local hitRight, rawDistRight = castWallSlideFeeler(rightCornerOrigin, moveDir, sweepReach, groundY)
+
+	-- High-clearance upper center backup check for overhanging static beams/awnings on tall trucks
+	if not hitCenter and chassis.Position.Y > sweepY + 0.85 then
+		local upperOrigin = Vector3.new(centerOrigin.X, chassis.Position.Y, centerOrigin.Z)
+		hitCenter, rawDistCenter = castWallSlideFeeler(upperOrigin, moveDir, sweepReach, groundY)
+	end
+
+	-- Oblique 22-deg front-quarter fender whiskers catch shallow barrier grazes before box corners touch
+	local quarterOriginBase = chassisXZ + headingDir * (halfL * 0.52)
+	local quarterCornerX = math.max(0.45, halfW * 0.74)
+	local quarterReach = (halfL * 0.48) + 1.42
+	local leftWhiskerDir = (headingDir - headingRight * 0.40).Unit
+	local rightWhiskerDir = (headingDir + headingRight * 0.40).Unit
+	local hitWhiskerL, rawDistWhiskerL = castWallSlideFeeler(quarterOriginBase - headingRight * quarterCornerX, leftWhiskerDir, quarterReach, groundY)
+	local hitWhiskerR, rawDistWhiskerR = castWallSlideFeeler(quarterOriginBase + headingRight * quarterCornerX, rightWhiskerDir, quarterReach, groundY)
 
 	local normalSum = Vector3.zero
-	local closestDist = reach + 1.0
+	local closestEffectiveDist = halfL + lookahead + 1.0
+	local closestHitPos: Vector3? = nil
+	local leftHitAny = (hitLeft ~= nil) or (hitWhiskerL ~= nil)
+	local rightHitAny = (hitRight ~= nil) or (hitWhiskerR ~= nil)
 	local cornerBias = 0
 
-	local function accumulateFeeler(hit: RaycastResult?, dist: number, sideSign: number)
+	local function accumulateSweepHit(hit: RaycastResult?, rawDist: number, maxReachUsed: number, sideSign: number, weightBoost: number)
 		if not hit then
 			return
 		end
@@ -1650,27 +2054,35 @@ local function probeBumperWallSlide(
 			return
 		end
 		local unitN = horizN.Unit
-		local weight = math.clamp(1.35 - (dist / math.max(1.0, reach)), 0.25, 1.25)
+		local frac = math.clamp(rawDist / math.max(0.5, maxReachUsed), 0, 1)
+		local weight = (1.35 - frac * 0.95) * weightBoost
 		normalSum += unitN * weight
-		if dist < closestDist then
-			closestDist = dist
-			cornerBias = sideSign
+		-- Normalize effective distance back to chassis-center reference (halfL = flush with bumper face)
+		local effectiveDist = halfL + (rawDist - (maxReachUsed - lookahead))
+		if effectiveDist < closestEffectiveDist then
+			closestEffectiveDist = effectiveDist
+			closestHitPos = hit.Position
+			if sideSign ~= 0 then
+				cornerBias = sideSign
+			end
 		end
 	end
 
-	accumulateFeeler(hitCenter, distCenter, 0)
-	accumulateFeeler(hitLeft, distLeft, -1)
-	accumulateFeeler(hitRight, distRight, 1)
+	accumulateSweepHit(hitCenter, rawDistCenter, sweepReach, 0, 1.10)
+	accumulateSweepHit(hitLeft, rawDistLeft, sweepReach, -1, 1.15)
+	accumulateSweepHit(hitRight, rawDistRight, sweepReach, 1, 1.15)
+	accumulateSweepHit(hitWhiskerL, rawDistWhiskerL, quarterReach, -1, 0.85)
+	accumulateSweepHit(hitWhiskerR, rawDistWhiskerR, quarterReach, 1, 0.85)
 
 	if normalSum.Magnitude <= 0.001 then
-		return nil, closestDist, 0
+		return nil, closestEffectiveDist, 0, false, nil
 	end
-	if hitLeft and not hitRight then
+	if leftHitAny and not rightHitAny then
 		cornerBias = -1
-	elseif hitRight and not hitLeft then
+	elseif rightHitAny and not leftHitAny then
 		cornerBias = 1
 	end
-	return normalSum.Unit, closestDist, cornerBias
+	return normalSum.Unit, closestEffectiveDist, cornerBias, (hitCenter ~= nil), closestHitPos
 end
 
 -- Two forward probes at bumper height (low: catches a 0.3 curb; high: a wall/gate); the worst class wins.
@@ -1771,13 +2183,93 @@ local function showGatePadlockBounce(chassis: BasePart)
 	localPlayer:SetAttribute("GateBounceTier", tonumber(localPlayer:GetAttribute("SmashPowerTier")) or 1)
 end
 
--- Exact distance from chassis center down to the true bottom of all visual tires / crawler tracks / wheel colliders.
-local function measureRideClearance(model: Model, chassis: BasePart, catalogHover: number): number
-	local lowestContact = -catalogHover
+-- Mount-time vehicle rig inspection & cache builder (runs model:GetDescendants() ONCE on seat mount,
+-- eliminating 100% of per-frame GetDescendants/FindFirstChild/GetAttribute calls in Heartbeat & RenderStepped!).
+local BRAKE_PART_NAME_SET: { [string]: boolean } = {
+	TaillightL = true,
+	TaillightR = true,
+	TaillightCenterBar = true,
+	TaillightBar = true,
+	TaillightInnerBarL = true,
+	TaillightInnerBarR = true,
+	ThirdBrakeLight = true,
+	TaillightClusterL = true,
+	TaillightClusterR = true,
+}
+
+local REVERSE_PART_NAME_SET: { [string]: boolean } = {
+	ReverseLightL = true,
+	ReverseLightR = true,
+}
+
+local WHEEL_PART_ORDER: { [string]: number } = {
+	WheelFL = 1,
+	WheelFR = 2,
+	WheelML = 3,
+	WheelMR = 4,
+	WheelRL = 5,
+	WheelRR = 6,
+}
+
+local function destroyActiveVehicleRigCache()
+	local rig = activeRigCache
+	if rig then
+		for i = 1, #rig.Conns do
+			rig.Conns[i]:Disconnect()
+		end
+		table.clear(rig.Conns)
+		activeRigCache = nil
+	end
+	if activeCharDescConn then
+		activeCharDescConn:Disconnect()
+		activeCharDescConn = nil
+	end
+end
+
+local function refreshCachedTurret(rig: ActiveVehicleRigCache)
+	local turret = rig.Model:FindFirstChild("DefenderRoofTurret")
+	if turret and turret:IsA("Model") then
+		local hub = turret:FindFirstChild("TurretSwivelHub") :: BasePart?
+		local swivelWeld = if hub then (hub:FindFirstChild("TurretSwivelWeld") :: Weld?) else nil
+		rig.TurretModel = turret
+		rig.TurretSwivelWeld = swivelWeld
+		rig.TurretMountOffsetY = tonumber(turret:GetAttribute("MountOffsetY")) or 2.0
+	else
+		rig.TurretModel = nil
+		rig.TurretSwivelWeld = nil
+		rig.TurretMountOffsetY = 2.0
+	end
+end
+
+local function refreshCachedBumperHinge(rig: ActiveVehicleRigCache)
+	local bumper = rig.FrontBumper or (rig.Model:FindFirstChild("FrontBumper") :: BasePart?)
+	rig.FrontBumper = bumper
+	if bumper then
+		local hinge = bumper:FindFirstChild("FrontBumperHinge")
+		rig.FrontBumperHinge = if hinge and hinge:IsA("HingeConstraint") then hinge else nil
+	else
+		rig.FrontBumperHinge = nil
+	end
+end
+
+local function computeCachedRideClearance(rig: ActiveVehicleRigCache, catalogHover: number): number
+	local lowest = math.min(rig.LowestContactOffset, -catalogHover)
+	local tireClearance = -lowest + 0.06
+	local bodyClearance = rig.Chassis.Size.Y * 0.5 + 0.42
+	return math.max(tireClearance, bodyClearance)
+end
+
+local function buildActiveVehicleRigCache(model: Model, chassis: BasePart, catalogHover: number): ActiveVehicleRigCache
+	destroyActiveVehicleRigCache()
+
 	local descendants = model:GetDescendants()
 	local treadLugOwners: { [string]: boolean } = {}
-	for _, desc in ipairs(descendants) do
+	for i = 1, #descendants do
+		local desc = descendants[i]
 		if desc:IsA("BasePart") then
+			if desc ~= chassis then
+				desc.CanCollide = false
+			end
 			local dName = desc.Name
 			local lugIdx = string.find(dName, "_TreadLug_", 1, true)
 			if lugIdx ~= nil and lugIdx > 1 then
@@ -1786,14 +2278,43 @@ local function measureRideClearance(model: Model, chassis: BasePart, catalogHove
 		end
 	end
 
-	for _, desc in ipairs(descendants) do
+	local lowestContact = 0.0
+	local wheelBySlot: { [number]: CachedWheelEntry } = {}
+	local wheelRadius = 1.5
+	local halfX = chassis.Size.X * 0.38
+	local halfZ = chassis.Size.Z * 0.38
+	local offFL = Vector3.new(-halfX, 0, -halfZ)
+	local offFR = Vector3.new(halfX, 0, -halfZ)
+	local offRL = Vector3.new(-halfX, 0, halfZ)
+	local offRR = Vector3.new(halfX, 0, halfZ)
+
+	local brakeLamps: { CachedBrakeLamp } = {}
+	local reverseLamps: { CachedReverseLamp } = {}
+	local headlights: { CachedHeadlight } = {}
+	local headlightPools: { SpotLight } = {}
+	local nitroFlames: { ParticleEmitter } = {}
+	local nitroLights: { PointLight } = {}
+	local driftSmokes: { ParticleEmitter } = {}
+	local skidTrails: { Trail } = {}
+
+	local steeringWheelPart: BasePart? = nil
+	local handLPart: BasePart? = nil
+	local handRPart: BasePart? = nil
+	local armLPart: BasePart? = nil
+	local armRPart: BasePart? = nil
+	local frontBumper: BasePart? = nil
+
+	for i = 1, #descendants do
+		local desc = descendants[i]
 		if desc:IsA("BasePart") and desc ~= chassis then
 			local dName = desc.Name
+
+			-- 1. Ride clearance & wheel/track contact measurement
 			local isTrackOrCollider = (string.sub(dName, 1, 15) == "TrackBeltBottom")
 				or (string.sub(dName, 1, 14) == "WheelCollider_")
+			local wheelOrder = WHEEL_PART_ORDER[dName]
 			local isWheelPart = (not isTrackOrCollider)
-				and (string.sub(dName, 1, 5) == "Wheel")
-				and (string.find(dName, "_", 1, true) == nil)
+				and (wheelOrder ~= nil or (string.sub(dName, 1, 5) == "Wheel" and string.find(dName, "_", 1, true) == nil))
 
 			if isTrackOrCollider then
 				local halfH = if desc.Shape == Enum.PartType.Cylinder
@@ -1811,46 +2332,322 @@ local function measureRideClearance(model: Model, chassis: BasePart, catalogHove
 				end
 			elseif isWheelPart then
 				local radius = math.max(desc.Size.Y, desc.Size.Z) * 0.5
-				local baseY = tonumber(desc:GetAttribute("BaseY"))
-				if baseY == nil then
+				local ww = desc:FindFirstChild("WheelWeld")
+				local weld: Weld? = if ww and ww:IsA("Weld") then ww else nil
+				local bx = tonumber(desc:GetAttribute("BaseX"))
+				local by = tonumber(desc:GetAttribute("BaseY"))
+				local bz = tonumber(desc:GetAttribute("BaseZ"))
+				if bx == nil or by == nil or bz == nil then
 					local baseC0 = desc:GetAttribute("BaseC0")
 					if typeof(baseC0) == "CFrame" then
-						baseY = (baseC0 :: CFrame).Position.Y
+						local p = (baseC0 :: CFrame).Position
+						bx = bx or p.X
+						by = by or p.Y
+						bz = bz or p.Z
+					elseif weld then
+						local p = weld.C0.Position
+						bx = bx or p.X
+						by = by or p.Y
+						bz = bz or p.Z
 					else
-						local ww = desc:FindFirstChild("WheelWeld")
-						if ww and ww:IsA("JointInstance") then
-							baseY = ww.C0.Position.Y
-						else
-							baseY = chassis.CFrame:PointToObjectSpace(desc.Position).Y
-						end
+						local p = chassis.CFrame:PointToObjectSpace(desc.Position)
+						bx = bx or p.X
+						by = by or p.Y
+						bz = bz or p.Z
 					end
 				end
 				local lugPad = if treadLugOwners[dName] then (radius * 0.04) else 0
-				local contactY = (baseY :: number) - radius - lugPad
+				local contactY = (by :: number) - radius - lugPad
 				if contactY < lowestContact then
 					lowestContact = contactY
 				end
+
+				if dName == "WheelFL" then
+					wheelRadius = math.max(0.8, radius)
+					offFL = Vector3.new(bx :: number, 0, bz :: number)
+				elseif dName == "WheelFR" then
+					offFR = Vector3.new(bx :: number, 0, bz :: number)
+				elseif dName == "WheelRL" then
+					offRL = Vector3.new(bx :: number, 0, bz :: number)
+				elseif dName == "WheelRR" then
+					offRR = Vector3.new(bx :: number, 0, bz :: number)
+				end
+
+				if wheelOrder and weld then
+					wheelBySlot[wheelOrder] = {
+						Part = desc,
+						Weld = weld,
+						BaseX = bx :: number,
+						BaseY = by :: number,
+						BaseZ = bz :: number,
+						IsFront = (desc:GetAttribute("IsFrontWheel") == true),
+					}
+				end
+			end
+
+			-- 2. Brake, Reverse & Headlight parts
+			if BRAKE_PART_NAME_SET[dName] then
+				local glow = desc:FindFirstChildOfClass("PointLight")
+				if not glow and (dName == "TaillightL" or dName == "TaillightR") then
+					local newGlow = Instance.new("PointLight")
+					newGlow.Name = "BrakePointLight"
+					newGlow.Color = BRAKE_IDLE_COLOR
+					newGlow.Brightness = 0.65
+					newGlow.Range = 6
+					newGlow.Shadows = false
+					newGlow.Parent = desc
+					glow = newGlow
+				end
+				table.insert(brakeLamps, {
+					Part = desc,
+					Light = glow,
+					RestTransparency = math.clamp(desc.Transparency, 0, 0.25),
+				})
+			elseif REVERSE_PART_NAME_SET[dName] then
+				local revGlow = desc:FindFirstChild("ReverseGlow") :: PointLight?
+				if not revGlow then
+					local existingPt = desc:FindFirstChildOfClass("PointLight")
+					if existingPt then
+						revGlow = existingPt
+					else
+						local created = Instance.new("PointLight")
+						created.Name = "ReverseGlow"
+						created.Color = Color3.fromRGB(240, 248, 255)
+						created.Brightness = 1.35
+						created.Range = 8
+						created.Shadows = false
+						created.Enabled = false
+						created.Parent = desc
+						revGlow = created
+					end
+				end
+				table.insert(reverseLamps, {
+					Part = desc,
+					Light = revGlow :: PointLight,
+					RestMaterial = if desc.Material == Enum.Material.Neon then Enum.Material.Glass else desc.Material,
+					RestColor = if desc.Color == REVERSE_HOT_COLOR then Color3.fromRGB(214, 222, 232) else desc.Color,
+					RestTransparency = if desc.Transparency < 0.05 then 0.20 else desc.Transparency,
+				})
+			elseif dName == "HeadlightL" or dName == "HeadlightR" then
+				table.insert(headlights, {
+					Part = desc,
+					Spot = desc:FindFirstChildOfClass("SpotLight"),
+					RestTransparency = math.clamp(desc.Transparency, 0, 0.25),
+				})
+			elseif dName == "SteeringWheel" then
+				steeringWheelPart = desc
+			elseif dName == "DriverHandL" then
+				handLPart = desc
+			elseif dName == "DriverHandR" then
+				handRPart = desc
+			elseif dName == "DriverArmL" then
+				armLPart = desc
+			elseif dName == "DriverArmR" then
+				armRPart = desc
+			elseif dName == "FrontBumper" then
+				frontBumper = desc
+			end
+		elseif desc:IsA("Attachment") and desc.Parent == chassis then
+			local aName = desc.Name
+			if aName == "HeadlightPoolAttachmentL" or aName == "HeadlightPoolAttachmentR" then
+				local pool = desc:FindFirstChildOfClass("SpotLight")
+				if pool then
+					table.insert(headlightPools, pool)
+				end
+			elseif aName == "ExhaustAttachmentL" or aName == "ExhaustAttachmentR" then
+				local flame = desc:FindFirstChild("NitroFlame")
+				if flame and flame:IsA("ParticleEmitter") then
+					table.insert(nitroFlames, flame)
+				end
+				local nLight = desc:FindFirstChild("NitroExhaustLight") :: PointLight?
+				if not nLight then
+					local created = Instance.new("PointLight")
+					created.Name = "NitroExhaustLight"
+					created.Color = Color3.fromRGB(72, 168, 255)
+					created.Brightness = 2.6
+					created.Range = 11
+					created.Shadows = false
+					created.Enabled = false
+					created.Parent = desc
+					nLight = created
+				end
+				table.insert(nitroLights, nLight :: PointLight)
+			elseif aName == "DriftAttachmentL" or aName == "DriftAttachmentR" then
+				local smoke = desc:FindFirstChild("DriftSmoke")
+				if smoke and smoke:IsA("ParticleEmitter") then
+					table.insert(driftSmokes, smoke)
+				end
+			end
+		elseif desc:IsA("Trail") and desc.Parent == chassis then
+			if desc.Name == "SkidTrailL" or desc.Name == "SkidTrailR" then
+				table.insert(skidTrails, desc)
 			end
 		end
 	end
 
-	local tireClearance = -lowestContact + 0.06
-	local bodyClearance = chassis.Size.Y * 0.5 + 0.42
-	return math.max(tireClearance, bodyClearance)
-end
-
-local function wheelSampleOffset(model: Model, chassis: BasePart, wheelName: string, fallbackX: number, fallbackZ: number): Vector3
-	local wheel = model:FindFirstChild(wheelName) or model:FindFirstChild(wheelName, true)
-	if wheel and wheel:IsA("BasePart") then
-		local bx = tonumber(wheel:GetAttribute("BaseX"))
-		local bz = tonumber(wheel:GetAttribute("BaseZ"))
-		if bx and bz then
-			return Vector3.new(bx, 0, bz)
+	local wheels: { CachedWheelEntry } = {}
+	for slot = 1, 6 do
+		local entry = wheelBySlot[slot]
+		if entry then
+			table.insert(wheels, entry)
 		end
-		local rel = chassis.CFrame:PointToObjectSpace(wheel.Position)
-		return Vector3.new(rel.X, 0, rel.Z)
 	end
-	return Vector3.new(fallbackX, 0, fallbackZ)
+
+	-- Cached zero-allocation wall-scrape spark attachment + emitter on chassis
+	local scrapeAtt = chassis:FindFirstChild("WODWallScrapeAttachment") :: Attachment?
+	if not scrapeAtt then
+		local createdAtt = Instance.new("Attachment")
+		createdAtt.Name = "WODWallScrapeAttachment"
+		createdAtt.Parent = chassis
+		scrapeAtt = createdAtt
+	end
+	local scrapeEmitter = (scrapeAtt :: Attachment):FindFirstChild("WODWallScrapeSparks") :: ParticleEmitter?
+	if not scrapeEmitter then
+		local em = Instance.new("ParticleEmitter")
+		em.Name = "WODWallScrapeSparks"
+		em.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 245, 190)),
+			ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 172, 54)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(235, 86, 24)),
+		})
+		em.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.24),
+			NumberSequenceKeypoint.new(0.5, 0.16),
+			NumberSequenceKeypoint.new(1, 0.02),
+		})
+		em.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.0),
+			NumberSequenceKeypoint.new(0.8, 0.25),
+			NumberSequenceKeypoint.new(1, 1.0),
+		})
+		em.LightEmission = 0.95
+		em.Lifetime = NumberRange.new(0.10, 0.22)
+		em.Speed = NumberRange.new(14, 28)
+		em.SpreadAngle = Vector2.new(38, 28)
+		em.Acceleration = Vector3.new(0, -36, 0)
+		em.EmissionDirection = Enum.NormalId.Back
+		em.Enabled = false
+		em.Parent = scrapeAtt
+		scrapeEmitter = em
+	end
+
+	local swWeld: Weld? = nil
+	local swBaseC0: CFrame? = nil
+	if steeringWheelPart then
+		local w = steeringWheelPart:FindFirstChild("SteeringWheel_Weld")
+		if w and w:IsA("Weld") then
+			swWeld = w
+		end
+		local b = steeringWheelPart:GetAttribute("BaseC0")
+		if typeof(b) == "CFrame" then
+			swBaseC0 = b
+		end
+	end
+
+	local function buildLimb(hand: BasePart?, arm: BasePart?, tag: string): CachedDriverLimb
+		local hWeld: Weld? = nil
+		local hBase: CFrame? = nil
+		local aWeld: Weld? = nil
+		local shoulder: Vector3? = nil
+		if hand then
+			local hw = hand:FindFirstChild("DriverHand" .. tag .. "_Weld")
+			if hw and hw:IsA("Weld") then
+				hWeld = hw
+			end
+			local hb = hand:GetAttribute("BaseC0")
+			if typeof(hb) == "CFrame" then
+				hBase = hb
+			end
+		end
+		if arm then
+			local aw = arm:FindFirstChild("DriverArm" .. tag .. "_Weld")
+			if aw and aw:IsA("Weld") then
+				aWeld = aw
+			end
+			local sh = arm:GetAttribute("ShoulderSeat")
+			if typeof(sh) == "Vector3" then
+				shoulder = sh
+			end
+		end
+		return {
+			HandWeld = hWeld,
+			HandBaseC0 = hBase,
+			ArmWeld = aWeld,
+			ShoulderPos = shoulder,
+		}
+	end
+
+	local rig: ActiveVehicleRigCache = {
+		Model = model,
+		Chassis = chassis,
+		RideClearance = 2.2,
+		LowestContactOffset = lowestContact,
+		WheelRadius = wheelRadius,
+		OffFL = offFL,
+		OffFR = offFR,
+		OffRL = offRL,
+		OffRR = offRR,
+		Wheels = wheels,
+		BrakeLamps = brakeLamps,
+		ReverseLamps = reverseLamps,
+		Headlights = headlights,
+		HeadlightPools = headlightPools,
+		NitroFlames = nitroFlames,
+		NitroLights = nitroLights,
+		DriftSmokes = driftSmokes,
+		SkidTrails = skidTrails,
+		ScrapeAttachment = scrapeAtt :: Attachment,
+		ScrapeEmitter = scrapeEmitter :: ParticleEmitter,
+		SteeringWheelWeld = swWeld,
+		SteeringWheelBaseC0 = swBaseC0,
+		LimbL = buildLimb(handLPart, armLPart, "L"),
+		LimbR = buildLimb(handRPart, armRPart, "R"),
+		TurretModel = nil,
+		TurretSwivelWeld = nil,
+		TurretMountOffsetY = 2.0,
+		FrontBumper = frontBumper,
+		FrontBumperHinge = nil,
+		Conns = {},
+	}
+	rig.RideClearance = computeCachedRideClearance(rig, catalogHover)
+	refreshCachedTurret(rig)
+	refreshCachedBumperHinge(rig)
+
+	table.insert(
+		rig.Conns,
+		model.ChildAdded:Connect(function(ch: Instance)
+			if ch.Name == "DefenderRoofTurret" then
+				task.defer(function()
+					if activeRigCache == rig and model.Parent then
+						refreshCachedTurret(rig)
+					end
+				end)
+			elseif ch:IsA("BasePart") and ch ~= chassis then
+				ch.CanCollide = false
+			end
+		end)
+	)
+	if frontBumper then
+		table.insert(
+			rig.Conns,
+			frontBumper.ChildAdded:Connect(function(ch: Instance)
+				if ch.Name == "FrontBumperHinge" and ch:IsA("HingeConstraint") then
+					rig.FrontBumperHinge = ch
+				end
+			end)
+		)
+		table.insert(
+			rig.Conns,
+			frontBumper.ChildRemoved:Connect(function(ch: Instance)
+				if ch == rig.FrontBumperHinge then
+					rig.FrontBumperHinge = nil
+				end
+			end)
+		)
+	end
+
+	activeRigCache = rig
+	return rig
 end
 
 local function isSmallSmashProp(hit: RaycastResult): boolean
@@ -1998,7 +2795,12 @@ local function startDrivingSession(seat: VehicleSeat, model: Model, chassis: Bas
 	smoothedSlipAngle = 0
 	visualBodyPitch = 0
 	visualBodyRoll = 0
-	latestThrottleInput = 0
+	dynWeightPitch = 0
+	dynWeightPitchVel = 0
+	dynWeightRoll = 0
+	dynWeightRollVel = 0
+	filteredLongAccel = 0
+	prevSpeedForAccel = currentSpeed
 	currentGear = "1"
 	isDrifting = false
 	driftDuration = 0
@@ -2017,6 +2819,7 @@ local function startDrivingSession(seat: VehicleSeat, model: Model, chassis: Bas
 	nitroFuel = nitroMax
 	lastVfxNitro = false
 	lastVfxDrift = false
+	lastDriftSmokeRate = -1
 	lastCollisionCheckSpeed = 0
 	activeAlienAngJolt = Vector3.zero
 	alienAngJoltTimer = 0
@@ -2035,23 +2838,35 @@ local function startDrivingSession(seat: VehicleSeat, model: Model, chassis: Bas
 	climbingTimer = 0
 	lastProbedGroundY = nil
 	stuckSuppressedEpisode = false
-	lastBrakeLightState = false
-	lastReverseLightState = false
+	resetHudAttributeCache()
+	localPlayer:SetAttribute("MaxNitroFuel", 100)
+
+	local hoverH = tonumber(model:GetAttribute("HoverHeight")) or 2.2
+	buildActiveVehicleRigCache(model, chassis, hoverH)
+
+	-- Force clean initial brake & reverse lamp reset onto cached rig parts
+	lastBrakeLightState = true
+	lastReverseLightState = true
 	applyBrakeLightState(model, false, false)
 
-	setClientSeatedCharacterHidden(localPlayer.Character, model, true)
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") and desc ~= chassis then
-			desc.CanCollide = false
-		end
+	local char = localPlayer.Character
+	setClientSeatedCharacterHidden(char, model, true)
+	if char then
+		activeCharDescConn = char.DescendantAdded:Connect(function(inst: Instance)
+			if activeSeat == seat and shouldHideClientCharacterPart(inst, char) then
+				task.defer(function()
+					if activeSeat == seat and char.Parent then
+						setClientSeatedCharacterHidden(char, model, true)
+					end
+				end)
+			end
+		end)
 	end
 	updateRaycastFilter(model)
 	bindDrivingActions()
 
 	-- Automatic night-time headlights check
 	if not manualHeadlightOverride then
-		-- Graphics/Weather own the time of day (dusk stack sits at ClockTime 17.0-17.2); they publish
-		-- Workspace.HeadlightsRecommended / IsDusk so headlights don't depend on a magic clock threshold.
 		local shouldBeOn = isDuskNow() or (model:GetAttribute("HeadlightsOn") == true)
 		applyHeadlightState(model, shouldBeOn)
 	end
@@ -2069,12 +2884,11 @@ end
 local function stopDrivingSession()
 	if activeModel then
 		setLocalVFX(activeModel, false, false)
-	end
-	setClientSeatedCharacterHidden(localPlayer.Character, activeModel, false)
-	unbindDrivingActions()
-	if activeModel then
 		applyBrakeLightState(activeModel, false, false)
 	end
+	setClientSeatedCharacterHidden(localPlayer.Character, activeModel, false)
+	destroyActiveVehicleRigCache()
+	unbindDrivingActions()
 	stopAllControllerHaptics()
 	activeAlienAngJolt = Vector3.zero
 	alienAngJoltTimer = 0
@@ -2085,6 +2899,14 @@ local function stopDrivingSession()
 	recentAnyAlienImpactUntil = 0
 	preAlienPlowSpeed = 0
 	wallCushionPitchOffset = 0
+	dynWeightPitch = 0
+	dynWeightPitchVel = 0
+	dynWeightRoll = 0
+	dynWeightRollVel = 0
+	filteredLongAccel = 0
+	prevSpeedForAccel = 0
+	visualBodyPitch = 0
+	visualBodyRoll = 0
 	lastChassisPos = nil
 	displayedSpeed = 0
 	stuckTimer = 0
@@ -2092,6 +2914,7 @@ local function stopDrivingSession()
 	climbingTimer = 0
 	lastProbedGroundY = nil
 	stuckSuppressedEpisode = false
+	resetHudAttributeCache()
 
 	activeSeat = nil
 	activeModel = nil
@@ -2099,7 +2922,7 @@ local function stopDrivingSession()
 	updateRaycastFilter(nil)
 	currentSpeed = 0
 	smoothedThrottle = 0
-	latestThrottleInput = 0
+	smoothedSteer = 0
 	currentGear = "N"
 	isDrifting = false
 	isBoosting = false
@@ -2114,10 +2937,12 @@ local function stopDrivingSession()
 
 	localPlayer:SetAttribute("VehicleSpeed", 0)
 	localPlayer:SetAttribute("VehicleSpeedMPH", 0)
+	localPlayer:SetAttribute("SpeedMPH", 0)
 	localPlayer:SetAttribute("CurrentGear", "N")
 	localPlayer:SetAttribute("Gear", "N")
 	localPlayer:SetAttribute("IsDrifting", false)
 	localPlayer:SetAttribute("IsBoosting", false)
+	localPlayer:SetAttribute("DriftAngle", 0)
 	localPlayer:SetAttribute("AirTime", 0)
 end
 
@@ -2247,12 +3072,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 	local hoverHeight = tonumber(model:GetAttribute("HoverHeight")) or 2.2
 	nitroMax = tonumber(model:GetAttribute("NitroCapacity")) or 4.0
 
-	-- Keep seated character head/accessories hidden while driving
-	if localPlayer.Character then
-		local headPart = localPlayer.Character:FindFirstChild("Head") :: BasePart?
-		if headPart and headPart.LocalTransparencyModifier < 0.99 then
-			setClientSeatedCharacterHidden(localPlayer.Character, model, true)
-		end
+	local rig = activeRigCache
+	if not rig or rig.Model ~= model then
+		rig = buildActiveVehicleRigCache(model, chassis, hoverHeight)
 	end
 
 	-- Damage penalty only when severely hurt (<25% health)
@@ -2262,17 +3084,16 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	-- 2. Read Direct Keyboard + Gamepad + Touch + VehicleSeat Inputs & Smooth Throttle Ramp
 	local rawThrottle, rawSteer = readCombinedDrivingInput(seat)
-	latestThrottleInput = rawThrottle
 
 	-- Responsive throttle ramp: nimble launch & crisp counter-throttle while keeping light-tap parking smooth
 	if math.abs(rawThrottle) > 0.05 then
-		local throttleRate = if rawThrottle * smoothedThrottle < -0.02 then 5.4 else 3.4
+		local throttleRate = if rawThrottle * smoothedThrottle < -0.02 then 5.4 else 3.5
 		smoothedThrottle = moveToward(smoothedThrottle, rawThrottle, dt * throttleRate)
 	else
-		smoothedThrottle = moveToward(smoothedThrottle, 0, dt * 5.6)
+		smoothedThrottle = moveToward(smoothedThrottle, 0, dt * 5.8)
 	end
 
-	-- Check Keyboard (Q / LeftShift / RightShift) + Console Gamepad (ButtonX/ButtonL1 Nitro, ButtonA/ButtonR1 Drift) + Touch / HUD Boost button
+	-- Check Keyboard (Q / LeftShift / RightShift) + Console Gamepad (ButtonX/ButtonL1 Nitro, ButtonA Drift) + Touch / HUD Boost button
 	if not UserInputService:GetFocusedTextBox() then
 		local boostKeyDown = UserInputService:IsKeyDown(Enum.KeyCode.Q)
 			or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
@@ -2300,12 +3121,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 		handbrakeHeld = spaceDown or gamepadDrift or touchDrift
 	end
 
-	-- Crisp steering & counter-steer return damping: nimble turn-in, instant counter-steer & zero floaty tail-wag on release
-	local steerLerpRate = if math.abs(rawSteer) < 0.05
-		then 22.0
-		elseif rawSteer * smoothedSteer < -0.02 then 24.0
-		else 16.0
-	smoothedSteer += (rawSteer - smoothedSteer) * math.min(1, dt * steerLerpRate)
+	-- Progressive speed-sensitive steering ramp & fast self-centering return curve (exact FPS-independent exponential smoothing!)
+	local speedNormForSteer = math.clamp(math.abs(currentSpeed) / math.max(25, maxSpeed), 0, 1)
+	local steerRate: number
+	if math.abs(rawSteer) < 0.04 then
+		-- Fast progressive self-centering return curve so releasing steering locks straight effortlessly
+		steerRate = 18.5 + 8.5 * speedNormForSteer
+	elseif rawSteer * smoothedSteer < -0.02 then
+		-- Instant crisp counter-steer response
+		steerRate = 25.0
+	else
+		-- Smooth composed turn-in: eliminates low-speed tap twitchiness & high-speed digital oversteer
+		steerRate = 10.5 + 3.2 * (1 - speedNormForSteer * 0.45)
+	end
+	smoothedSteer += (rawSteer - smoothedSteer) * (1 - math.exp(-steerRate * dt))
+	if math.abs(rawSteer) < 0.04 and math.abs(smoothedSteer) < 0.004 then
+		smoothedSteer = 0
+	end
 
 	local forwardVec = chassis.CFrame.LookVector
 	local flatForward = Vector3.new(forwardVec.X, 0, forwardVec.Z)
@@ -2316,27 +3148,28 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 	local flatRight = Vector3.new(-flatForward.Z, 0, flatForward.X)
 
-	-- 3. Five-point ground probe. A miss is ignored and can never pull groundY down.
-	--    The ride height is the HIGHEST reliable hit, plus clearance that matches the tires.
+	-- 3. Five-point ground probe using mount-cached wheel offsets & rideClearance (ZERO GetDescendants/FindFirstChild!).
 	updateRaycastFilter(model)
-	local rideClearance = measureRideClearance(model, chassis, hoverHeight)
+	local rideClearance = computeCachedRideClearance(rig :: ActiveVehicleRigCache, hoverHeight)
 
-	-- 3A. AUTOMATIC UPSIDE-DOWN SELF-RIGHTING (`UpVector.Y < 0.42` for `0.9s` -> Smooth Recovery!)
-	if chassis.CFrame.UpVector.Y < FLIP_UPVECTOR_THRESHOLD then
-		flippedTimer += dt
+	-- 3A. FAST (< 0.65s) AUTOMATIC INVERTED SELF-RIGHTING (`0.36s` trigger + `0.22s` slerp = `0.58s` total!)
+	local chassisUpY = chassis.CFrame.UpVector.Y
+	if chassisUpY < FLIP_UPVECTOR_THRESHOLD then
+		-- Advance faster if genuinely resting upside down on roof (`UpVector.Y < 0.05` and low vertical velocity)
+		local invertRate = if chassisUpY < 0.05 and math.abs(chassis.AssemblyLinearVelocity.Y) < 9.0 then 1.35 else 1.0
+		flippedTimer += dt * invertRate
 		if flippedTimer >= FLIP_AUTO_TRIGGER_TIME then
-			beginSmoothFlipRecovery(chassis, rideClearance, 0.28)
+			beginSmoothFlipRecovery(chassis, rideClearance, 0.22)
 			return
 		end
 	else
-		flippedTimer = math.max(0, flippedTimer - dt * 2.5)
+		flippedTimer = math.max(0, flippedTimer - dt * 3.2)
 	end
-	local halfX = chassis.Size.X * 0.38
-	local halfZ = chassis.Size.Z * 0.38
-	local offFL = wheelSampleOffset(model, chassis, "WheelFL", -halfX, -halfZ)
-	local offFR = wheelSampleOffset(model, chassis, "WheelFR", halfX, -halfZ)
-	local offRL = wheelSampleOffset(model, chassis, "WheelRL", -halfX, halfZ)
-	local offRR = wheelSampleOffset(model, chassis, "WheelRR", halfX, halfZ)
+
+	local offFL = (rig :: ActiveVehicleRigCache).OffFL
+	local offFR = (rig :: ActiveVehicleRigCache).OffFR
+	local offRL = (rig :: ActiveVehicleRigCache).OffRL
+	local offRR = (rig :: ActiveVehicleRigCache).OffRR
 
 	-- 3B. 4-CORNER WHEEL-CONTACT GROUND RAYCASTS (+6.0 studs above WheelFL, WheelFR, WheelRL, WheelRR + Center crown guard)
 	local rayLift = math.max(6.0, chassis.Size.Y + 2.5)
@@ -2454,20 +3287,26 @@ RunService.Heartbeat:Connect(function(dt: number)
 		lastProbedGroundY = nil
 	end
 
-	-- Compute 4-Corner Wheel-Contact Plane Normal so chassis pitch & roll align smoothly to grass mounds, hills, and ramps!
+	-- Compute 4-Corner Wheel-Contact Plane Normal so chassis pitch & roll conform smoothly to ramps, slopes,
+	-- and elevation changes, clamped safely so single-wheel curb steps NEVER tip or flip the car!
 	local rawSurfaceNormal = Vector3.yAxis
 	if groundedNow then
 		local normalAccum = Vector3.zero
 		local function addN(hit: RaycastResult?, weight: number)
 			if hit then
-				normalAccum += hit.Normal * weight
+				-- Clamp extreme vertical-edge curb normals so grazing a curb face never tips roll
+				local hn = hit.Normal
+				if hn.Y < 0.72 and not isRampSurfaceHit(hit) then
+					hn = Vector3.new(hn.X * 0.45, math.max(0.84, hn.Y), hn.Z * 0.45).Unit
+				end
+				normalAccum += hn * weight
 			end
 		end
 		addN(hitFL, 1.0)
 		addN(hitFR, 1.0)
 		addN(hitRL, 1.0)
 		addN(hitRR, 1.0)
-		addN(centerHit, 0.8)
+		addN(centerHit, 0.85)
 
 		local fY: number? = if hitFL and hitFR
 			then (hitFL.Position.Y + hitFR.Position.Y) * 0.5
@@ -2488,34 +3327,60 @@ RunService.Heartbeat:Connect(function(dt: number)
 			elseif hitRR then hitRR.Position.Y
 			else nil
 
-		local wheelbaseSpan = math.max(3.0, math.abs(offRL.Z - offFL.Z))
-		local trackSpan = math.max(2.5, math.abs(offFR.X - offFL.X))
-		local fwdTangent = if fY and rY
-			then (flatForward * wheelbaseSpan + Vector3.new(0, fY - rY, 0)).Unit
-			else flatForward
-		local rightTangent = if rtY and lY
-			then (flatRight * trackSpan + Vector3.new(0, rtY - lY, 0)).Unit
-			else flatRight
+		local wheelbaseSpan = math.max(3.2, math.abs(offRL.Z - offFL.Z))
+		local trackSpan = math.max(2.6, math.abs(offFR.X - offFL.X))
+
+		local maxPitchRise = wheelbaseSpan * math.tan(math.rad(if onRampNow then 42 else 34))
+		local pitchDeltaY = if fY and rY then math.clamp(fY - rY, -maxPitchRise, maxPitchRise) else 0.0
+		if math.abs(pitchDeltaY) < 0.045 then
+			pitchDeltaY = 0.0
+		end
+
+		local maxRollRise = trackSpan * math.tan(math.rad(22))
+		local rawRollDeltaY = if rtY and lY then (rtY - lY) else 0.0
+		-- Attenuate sharp one-side sidewalk curb steps (<= 1.1 studs between flat surfaces) so curbs feel cushioned
+		if math.abs(rawRollDeltaY) > 0.04 and math.abs(rawRollDeltaY) <= STUCK_CLIMBABLE_STEP and not onRampNow then
+			rawRollDeltaY *= 0.48
+		elseif math.abs(rawRollDeltaY) <= 0.04 then
+			rawRollDeltaY = 0.0
+		end
+		local rollDeltaY = math.clamp(rawRollDeltaY, -maxRollRise, maxRollRise)
+
+		local fwdTangent = (flatForward * wheelbaseSpan + Vector3.new(0, pitchDeltaY, 0)).Unit
+		local rightTangent = (flatRight * trackSpan + Vector3.new(0, rollDeltaY, 0)).Unit
 
 		local planeNormal = rightTangent:Cross(fwdTangent)
 		if planeNormal.Y < 0 then
 			planeNormal = -planeNormal
 		end
 		if planeNormal.Magnitude > 0.001 then
-			normalAccum += planeNormal.Unit * 3.2
+			normalAccum += planeNormal.Unit * 3.4
 		end
 		if normalAccum.Magnitude > 0.001 then
 			rawSurfaceNormal = normalAccum.Unit
+		end
+
+		-- Safe cone clamp: never command >34 deg tilt on street/curbs or >42 deg on stunt ramps
+		local minAllowedNormalY = if onRampNow or onRampTimer > 0 then 0.743 else 0.829
+		if rawSurfaceNormal.Y < minAllowedNormalY then
+			local horiz = Vector3.new(rawSurfaceNormal.X, 0, rawSurfaceNormal.Z)
+			local maxHoriz = math.sqrt(math.max(0, 1 - minAllowedNormalY * minAllowedNormalY))
+			if horiz.Magnitude > 0.001 then
+				horiz = horiz.Unit * maxHoriz
+			end
+			rawSurfaceNormal = Vector3.new(horiz.X, minAllowedNormalY, horiz.Z).Unit
 		end
 
 		if onRampTimer > 0 and not frontHit and lastRampSurfaceNormal.Y < 0.99 then
 			rawSurfaceNormal = lastRampSurfaceNormal
 		end
 
-		local blendedNormal = smoothedSurfaceNormal:Lerp(rawSurfaceNormal, math.min(1, dt * 12.0))
+		local normalAlpha = 1 - math.exp(-13.5 * dt)
+		local blendedNormal = smoothedSurfaceNormal:Lerp(rawSurfaceNormal, normalAlpha)
 		smoothedSurfaceNormal = if blendedNormal.Magnitude > 0.001 then blendedNormal.Unit else Vector3.yAxis
 	else
-		local blendedNormal = smoothedSurfaceNormal:Lerp(Vector3.yAxis, math.min(1, dt * 6.0))
+		local airNormalAlpha = 1 - math.exp(-6.5 * dt)
+		local blendedNormal = smoothedSurfaceNormal:Lerp(Vector3.yAxis, airNormalAlpha)
 		smoothedSurfaceNormal = if blendedNormal.Magnitude > 0.001 then blendedNormal.Unit else Vector3.yAxis
 	end
 	local surfaceNormal = smoothedSurfaceNormal
@@ -2597,34 +3462,58 @@ RunService.Heartbeat:Connect(function(dt: number)
 		stuckTimer = 0
 	end
 
-	-- 4b2. SMOOTH BUMPER WALL-SLIDE & HEAD-ON WALL CUSHION (Forza/GTA Glancing Slide, Zero Wall-Grinding!)
+	-- 4b2. GLANCING WALL/BUILDING/BARRIER DEFLECTION, CORNER ANTI-SNAG & HEAD-ON WALL CUSHION
 	local wallNormalXZ: Vector3? = nil
 	local wallClosestDist = 999.0
 	local wallCornerSide = 0
-	local wallIntoDot = 0.0
+	local wallCenterBlocked = false
+	local wallContactPos: Vector3? = nil
+	local wallForwardDot = 0.0
+	local wallMoveDot = 0.0
 	local isGlancingWallSlide = false
+	local isSingleCornerClip = false
 	local isHeadOnWallBlocked = false
 	local movingReverseForWall = (currentSpeed < -1.0) or (currentSpeed <= 0.5 and rawThrottle < -0.08)
 
-	if groundedNow and onRampTimer <= 0 and rampLaunchGraceTimer <= 0 and (math.abs(currentSpeed) > 1.2 or math.abs(rawThrottle) > 0.08) then
-		local feelerFwd = if movingReverseForWall then -flatForward else flatForward
-		local feelerRight = if movingReverseForWall then -flatRight else flatRight
-		local feelerSlopeDir = if movingReverseForWall then -slopeForward else slopeForward
-		wallNormalXZ, wallClosestDist, wallCornerSide = probeBumperWallSlide(
+	local absCurrentForProbe = math.abs(currentSpeed)
+	if groundedNow and onRampTimer <= 0 and rampLaunchGraceTimer <= 0 and (absCurrentForProbe > 1.0 or math.abs(rawThrottle) > 0.08) then
+		local headingDir = if movingReverseForWall then -flatForward else flatForward
+		local headingRight = if movingReverseForWall then -flatRight else flatRight
+		local horizVelNow = Vector3.new(vel.X, 0, vel.Z)
+		local moveDir = headingDir
+		if horizVelNow.Magnitude > 3.2 and horizVelNow.Unit:Dot(headingDir) > 0.20 then
+			moveDir = (headingDir * 0.35 + horizVelNow.Unit * 0.65).Unit
+		end
+
+		wallNormalXZ, wallClosestDist, wallCornerSide, wallCenterBlocked, wallContactPos = probeBumperWallDeflection(
 			chassis,
-			feelerFwd,
-			feelerRight,
+			headingDir,
+			headingRight,
+			moveDir,
+			absCurrentForProbe,
 			probedGroundY,
 			effectiveRideClearance
 		)
 		if wallNormalXZ ~= nil then
-			wallIntoDot = feelerSlopeDir:Dot(wallNormalXZ :: Vector3)
-			if wallIntoDot < -0.12 then
-				local absInto = math.abs(wallIntoDot)
-				if absInto < 0.78 then
+			local wn = wallNormalXZ :: Vector3
+			wallForwardDot = headingDir:Dot(wn)
+			wallMoveDot = moveDir:Dot(wn)
+			local absFwdDot = math.abs(wallForwardDot)
+			local approachingWall = (wallForwardDot < -0.06) or (wallMoveDot < -0.08)
+			if approachingWall then
+				if (absFwdDot > WALL_GLANCE_MIN_DOT and absFwdDot < WALL_GLANCE_MAX_DOT)
+					or (absFwdDot <= WALL_GLANCE_MIN_DOT and wallMoveDot < -WALL_GLANCE_MIN_DOT)
+				then
 					isGlancingWallSlide = true
-				else
-					isHeadOnWallBlocked = true
+				elseif absFwdDot >= WALL_GLANCE_MAX_DOT then
+					-- If ONLY one outer bumper corner caught a building pillar while center lane is clear,
+					-- deflect cleanly around the corner instead of slamming into a head-on dead stop!
+					if (not wallCenterBlocked) and wallCornerSide ~= 0 and absCurrentForProbe > 10.0 then
+						isSingleCornerClip = true
+						isGlancingWallSlide = true
+					else
+						isHeadOnWallBlocked = true
+					end
 				end
 			end
 		end
@@ -2634,7 +3523,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 	if isHeadOnWallBlocked and ((displacementSpeed ~= nil and (displacementSpeed :: number) < 3.0) or wallClosestDist <= (chassis.Size.Z * 0.5 + 0.65)) then
 		targetWallPitch = if movingReverseForWall then math.rad(1.8) else -math.rad(2.2)
 	end
-	wallCushionPitchOffset += (targetWallPitch - wallCushionPitchOffset) * math.min(1, dt * 12.0)
+	wallCushionPitchOffset += (targetWallPitch - wallCushionPitchOffset) * (1 - math.exp(-12.0 * dt))
 
 	-- 4c. ANTI-STUCK FALLBACK: Only triggers if genuinely wedged at < 1.0 studs/s for a full 2.0s (never during glancing wall-slide,
 	--     never mid-air pop: STUCK_NUDGE_HOP = 0.5).
@@ -2815,19 +3704,29 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- Apply glancing wall-slide speed scrub OR gentle head-on wall deceleration cushion so currentSpeed NEVER spins up to 60 against a wall!
+	-- Apply glancing wall-deflection scrape damping OR gentle head-on wall deceleration cushion
+	local halfChassisLen = chassis.Size.Z * 0.5
+	local activeSweepLookahead = math.clamp(WALL_FEELER_REACH_EXTRA + math.abs(currentSpeed) * 0.016, WALL_FEELER_REACH_EXTRA, 2.75)
+	local wallProxAlpha = math.clamp(1.0 - (wallClosestDist - halfChassisLen) / activeSweepLookahead, 0.0, 1.0)
+
 	if isGlancingWallSlide then
-		local impactSin = math.abs(wallIntoDot)
-		currentSpeed *= math.max(0, 1 - impactSin * dt * 2.8)
+		if isSingleCornerClip then
+			-- Grazing a building edge with one corner: retain ~85% momentum while deflecting past the corner
+			currentSpeed *= math.exp(-1.45 * math.max(0.25, wallProxAlpha) * dt)
+		else
+			local absDot = math.clamp(math.abs(wallForwardDot), WALL_GLANCE_MIN_DOT, WALL_GLANCE_MAX_DOT)
+			local angleSeverity = (absDot - WALL_GLANCE_MIN_DOT) / (WALL_GLANCE_MAX_DOT - WALL_GLANCE_MIN_DOT)
+			local scrapeFriction = (0.30 + 1.35 * angleSeverity) * math.max(0.25, wallProxAlpha)
+			currentSpeed *= math.exp(-scrapeFriction * dt)
+		end
 	elseif isHeadOnWallBlocked then
-		local halfLen = chassis.Size.Z * 0.5
-		if (displacementSpeed ~= nil and (displacementSpeed :: number) < 3.0) or wallClosestDist <= (halfLen + 0.65) then
+		if (displacementSpeed ~= nil and (displacementSpeed :: number) < 3.0) or wallClosestDist <= (halfChassisLen + 0.65) then
 			local gentleCushionCap = if movingReverseForWall
 				then (if rawThrottle < -0.1 then -4.2 else 0.0)
 				else (if rawThrottle > 0.1 then 4.5 else 0.0)
 			currentSpeed = moveToward(currentSpeed, gentleCushionCap, math.max(brakeDecel * 1.55, 145) * dt)
-		elseif wallClosestDist < (halfLen + WALL_FEELER_REACH_EXTRA) then
-			local approachAlpha = math.clamp((wallClosestDist - halfLen) / WALL_FEELER_REACH_EXTRA, 0.08, 1.0)
+		elseif wallClosestDist < (halfChassisLen + activeSweepLookahead) then
+			local approachAlpha = math.clamp((wallClosestDist - halfChassisLen) / activeSweepLookahead, 0.08, 1.0)
 			local maxApproachSpeed = math.max(6.0, effectiveTopSpeed * approachAlpha)
 			currentSpeed = math.clamp(currentSpeed, -maxApproachSpeed, maxApproachSpeed)
 		end
@@ -2855,55 +3754,138 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- 7. Update Steering, Surface-Aligned Pitch/Roll, Wall-Slide Yaw Assist, Slope Velocity & Ballistic Ramp Launch
-	local motionGate = math.clamp(absSpeed / 3.2, 0, 1)
-	if rawThrottle ~= 0 then
-		motionGate = math.max(motionGate, 0.58)
+	-- 6b. Dynamic Weight Transfer (critically-damped 2nd-order longitudinal dive/squat + lateral cornering roll)
+	local rawLongAccel = math.clamp((currentSpeed - prevSpeedForAccel) / math.max(dt, 1 / 240), -135.0, 115.0)
+	prevSpeedForAccel = currentSpeed
+	filteredLongAccel += (rawLongAccel - filteredLongAccel) * (1 - math.exp(-14.0 * dt))
+
+	local activeBraking = (rawThrottle < -0.05 and currentSpeed > 1.5) or (handbrakeHeld and absSpeed > 3.5)
+	local decelBraking = (currentSpeed > 8.0 and filteredLongAccel < -22.0 and rawThrottle <= 0.05)
+	local brakingNow = activeBraking or decelBraking
+	local reversingNow = (currentSpeed < -0.85) or (currentSpeed <= 0.35 and rawThrottle < -0.10)
+
+	if math.abs(alienVisualPitchJolt) > 0.0005 or math.abs(alienVisualRollJolt) > 0.0005 then
+		local joltDecay = math.exp(-dt * 13.5)
+		alienVisualPitchJolt *= joltDecay
+		alienVisualRollJolt *= joltDecay
+	else
+		alienVisualPitchJolt = 0
+		alienVisualRollJolt = 0
+	end
+
+	local desiredWeightPitch = 0.0
+	if groundedNow and onRampTimer <= 0 then
+		if activeBraking and currentSpeed > 2.0 then
+			local diveStrength = math.clamp(0.38 + (-filteredLongAccel) / 95.0, 0.35, 1.0) * math.clamp(currentSpeed / 14.0, 0, 1)
+			desiredWeightPitch = -math.rad(2.35) * diveStrength
+		elseif isBoosting and currentSpeed >= -0.5 then
+			local boostSquat = math.clamp(0.55 + filteredLongAccel / 80.0, 0.48, 1.0)
+			desiredWeightPitch = math.rad(2.75) * boostSquat
+		elseif rawThrottle > 0.12 and filteredLongAccel > 3.0 and currentSpeed >= 0 then
+			local launchSquat = math.clamp(filteredLongAccel / 42.0, 0, 1) * rawThrottle
+			desiredWeightPitch = math.rad(1.85) * launchSquat
+		elseif filteredLongAccel < -18.0 and currentSpeed > 6.0 then
+			desiredWeightPitch = -math.rad(1.25) * math.clamp((-filteredLongAccel) / 75.0, 0, 1)
+		end
+	end
+	desiredWeightPitch += alienVisualPitchJolt + wallCushionPitchOffset
+
+	-- Lateral body roll: leans smoothly onto outside tires in turns/drifts (zero roll when stationary!)
+	local suspensionCompliance = math.clamp(hoverHeight / 2.2, 0.76, 1.18)
+	local latSpeedFactor = math.clamp(absSpeed / 58.0, 0, 1.12) * math.clamp(absSpeed / 10.0, 0, 1)
+	local maxTurnRollRad = math.rad(if isDrifting then 4.1 else 2.55) * suspensionCompliance
+	local steerSignForRoll = if currentSpeed >= -0.5 then -smoothedSteer else smoothedSteer
+	local desiredWeightRoll = (if groundedNow then (steerSignForRoll * latSpeedFactor * maxTurnRollRad) else 0.0)
+		+ alienVisualRollJolt
+
+	-- Sub-stepped critically-damped 2nd-order integrator (omega = 13.5, zeta = 1.0): zero sign-flip across 30-240 FPS!
+	do
+		local wtOmega = 13.5
+		local wtK = wtOmega * wtOmega
+		local wtC = 2.0 * wtOmega
+		local wtSteps = math.clamp(math.ceil(dt * 180), 1, 8)
+		local wtH = dt / wtSteps
+		for _ = 1, wtSteps do
+			local pitchAcc = (desiredWeightPitch - dynWeightPitch) * wtK - dynWeightPitchVel * wtC
+			dynWeightPitchVel += pitchAcc * wtH
+			dynWeightPitch += dynWeightPitchVel * wtH
+
+			local rollAcc = (desiredWeightRoll - dynWeightRoll) * wtK - dynWeightRollVel * wtC
+			dynWeightRollVel += rollAcc * wtH
+			dynWeightRoll += dynWeightRollVel * wtH
+		end
+		if math.abs(desiredWeightPitch) < 0.0004 and math.abs(dynWeightPitch) < 0.0004 and math.abs(dynWeightPitchVel) < 0.002 then
+			dynWeightPitch = 0
+			dynWeightPitchVel = 0
+		end
+		if math.abs(desiredWeightRoll) < 0.0004 and math.abs(dynWeightRoll) < 0.0004 and math.abs(dynWeightRollVel) < 0.002 then
+			dynWeightRoll = 0
+			dynWeightRollVel = 0
+		end
+	end
+
+	-- 7. Progressive Speed-Sensitive Steering, Counter-Steer Stability & Glancing Wall Yaw Alignment Assist
+	local motionGate = math.clamp(absSpeed / 7.2, 0, 1)
+	if math.abs(rawThrottle) > 0.05 then
+		local launchTurnFloor = 0.20 + 0.42 * math.clamp(absSpeed / 5.5, 0, 1)
+		motionGate = math.max(motionGate, launchTurnFloor)
 	end
 	if isHeadOnWallBlocked and math.abs(rawSteer) > 0.12 then
 		motionGate = math.max(motionGate, 0.78)
 	end
 
 	local driftBoost = if isDrifting then (DRIFT_STEER_MULTIPLIER * math.clamp(driftFactor, 0.9, 1.6)) else 1.0
-	local speedScale = 0.0082
-	local effectiveTurnRate = (turnSpeed * driftBoost) / (1 + absSpeed * speedScale)
+	local highSpeedRatio = absSpeed / 92.0
+	local speedTurnDamp = 1 + absSpeed * 0.0084 + (if isDrifting then 0 else (highSpeedRatio * highSpeedRatio * 0.26))
+	local effectiveTurnRate = (turnSpeed * driftBoost) / speedTurnDamp
 	local steerDir = if (currentSpeed < -1.0 or movingReverseForWall) then 1 else -1
 	local targetYawRate = smoothedSteer * effectiveTurnRate * steerDir * motionGate
 
-	-- Forza / GTA Glancing Wall-Slide Yaw-Assist (1.8..3.2 rad/s away from wallNormal so car glides cleanly along facades & corners!)
+	-- Proportional Critically-Damped Glancing Wall-Deflection Yaw Assist (tapers smoothly to 0 as car aligns parallel!)
 	local wallSlideYawAssist = 0.0
+	local wallTangentHoriz: Vector3? = nil
 	if isGlancingWallSlide and wallNormalXZ ~= nil then
 		local wn = wallNormalXZ :: Vector3
 		local travelDir = if movingReverseForWall then -flatForward else flatForward
-		local flatWallTangent = travelDir - wn * travelDir:Dot(wn)
-		local yawSign = 0.0
-		if flatWallTangent.Magnitude > 0.02 then
-			local crossY = travelDir:Cross(flatWallTangent.Unit).Y
-			if math.abs(crossY) > 0.005 then
-				yawSign = if crossY > 0 then 1.0 else -1.0
+		if isSingleCornerClip and wallCornerSide ~= 0 then
+			-- Deflect cleanly away from the single clipped building corner
+			local speedAlpha = math.clamp(absSpeed / 26.0, 0.45, 1.0)
+			local pivotSign = if wallCornerSide < 0 then -1.0 else 1.0
+			if movingReverseForWall then
+				pivotSign = -pivotSign
+			end
+			wallSlideYawAssist = pivotSign * (1.55 + 0.95 * wallProxAlpha) * speedAlpha
+			local cornerTangent = (travelDir - (if movingReverseForWall then -flatRight else flatRight) * (wallCornerSide * 0.42)).Unit
+			wallTangentHoriz = cornerTangent
+		else
+			local rawWallTangent = travelDir - wn * travelDir:Dot(wn)
+			if rawWallTangent.Magnitude > 0.02 then
+				local unitTangent = rawWallTangent.Unit
+				wallTangentHoriz = unitTangent
+				local sinYawErr = travelDir:Cross(unitTangent).Y
+				local speedAlpha = math.clamp(math.max(absSpeed, math.abs(rawThrottle) * 16.0) / 24.0, 0.42, 1.0)
+				local proxGain = 0.45 + 0.55 * wallProxAlpha
+				wallSlideYawAssist = math.clamp(sinYawErr * 4.6, -2.9, 2.9) * proxGain * speedAlpha
 			end
 		end
-		if yawSign == 0.0 and wallCornerSide ~= 0 then
-			yawSign = if wallCornerSide > 0 then 1.0 else -1.0
-		end
-		if yawSign ~= 0.0 then
-			local halfLen = chassis.Size.Z * 0.5
-			local proxAlpha = math.clamp(1.0 - (wallClosestDist - halfLen) / WALL_FEELER_REACH_EXTRA, 0.0, 1.0)
-			local speedAlpha = math.clamp(math.max(absSpeed, math.abs(rawThrottle) * 16.0) / 22.0, 0.45, 1.0)
-			local assistMag = (1.8 + 1.4 * proxAlpha) * speedAlpha
-			wallSlideYawAssist = yawSign * assistMag
+		if wallContactPos and absSpeed > 15.0 and wallProxAlpha > 0.18 then
+			emitWallScrapeFeedback(wallContactPos, wallCornerSide, math.clamp(wallProxAlpha * (absSpeed / 55.0), 0.15, 1.0))
 		end
 	elseif isHeadOnWallBlocked and wallNormalXZ ~= nil and wallCornerSide ~= 0 and math.abs(rawSteer) < 0.15 and math.abs(rawThrottle) > 0.25 then
-		-- Corner-clip pivot assist when only one front corner catches a building pillar head-on
-		wallSlideYawAssist = (if wallCornerSide > 0 then 1.0 else -1.0) * 1.85
+		-- Low-speed corner-clip pivot assist when pressed against a pillar edge
+		local pivotSign = if wallCornerSide < 0 then -1.0 else 1.0
+		if movingReverseForWall then
+			pivotSign = -pivotSign
+		end
+		wallSlideYawAssist = pivotSign * 1.75
 	end
 	targetYawRate += wallSlideYawAssist
 
 	local targetSlip = if isDrifting
 		then (-smoothedSteer * DRIFT_SLIP_ANGLE_MAX * math.clamp(absSpeed / 40, 0.3, 1.0))
 		else 0
-	local slipLerpRate = if isDrifting then 9.0 else 14.5
-	smoothedSlipAngle += (targetSlip - smoothedSlipAngle) * math.min(1, dt * slipLerpRate)
+	local slipAlpha = 1 - math.exp(-(if isDrifting then 9.5 else 15.0) * dt)
+	smoothedSlipAngle += (targetSlip - smoothedSlipAngle) * slipAlpha
 
 	if leavingRampLip then
 		-- Clean ballistic ramp launch at the top lip of the ramp!
@@ -2931,12 +3913,23 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 		end
 
-		-- Align vehicle pitch and roll stabilization target to smoothed surfaceNormal with calm gains and 0.014 rad deadband
-		-- so chassis angular velocity settles to 0.000 on flat roads even at 20-30 FPS while tracking hills and ramps smoothly!
+		-- Combine 4-corner terrain normal with critically-damped dynamic weight-transfer pitch & roll
 		local currentAngVel = chassis.AssemblyAngularVelocity
 		local rightVec = chassis.CFrame.RightVector
 		local upVec = chassis.CFrame.UpVector
-		local alignCross = upVec:Cross(surfaceNormal)
+
+		local proactiveGroundRighting = (upVec.Y < PROACTIVE_RIGHTING_COS)
+		local targetBodyNormal = surfaceNormal
+		if not proactiveGroundRighting then
+			local tiltedNormal = surfaceNormal
+				- flatForward * math.tan(dynWeightPitch)
+				+ flatRight * math.tan(dynWeightRoll)
+			if tiltedNormal.Magnitude > 0.001 then
+				targetBodyNormal = tiltedNormal.Unit
+			end
+		end
+
+		local alignCross = upVec:Cross(targetBodyNormal)
 		if upVec.Y < 0.15 and alignCross.Magnitude < 0.25 then
 			alignCross = forwardVec * (if rightVec.Y >= 0 then 1 else -1)
 		end
@@ -2946,17 +3939,27 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local pitchAngVel = currentAngVel:Dot(rightVec)
 		local rollAngVel = currentAngVel:Dot(forwardVec)
 
-		local ANG_STAB_DEADBAND = 0.014
+		-- Continuous soft-zone deadband (0.0035 rad ~= 0.20 deg) + proactive >52 deg self-righting boost!
+		local SOFT_ANG_DEADBAND = 0.0035
+		local softPitchErr = math.sign(pitchErr) * math.max(0.0, math.abs(pitchErr) - SOFT_ANG_DEADBAND)
+		local softRollErr = math.sign(rollErr) * math.max(0.0, math.abs(rollErr) - SOFT_ANG_DEADBAND)
+
+		local kpPitch = if proactiveGroundRighting then 9.0 else 6.4
+		local kdPitch = if proactiveGroundRighting then 0.46 else 0.36
+		local maxPitchRate = if proactiveGroundRighting then 7.6 else 4.8
+
+		local kpRoll = if proactiveGroundRighting then 9.6 else 6.8
+		local kdRoll = if proactiveGroundRighting then 0.48 else 0.38
+		local maxRollRate = if proactiveGroundRighting then 8.2 else 5.2
+
 		local stabilizePitch = 0.0
-		if math.abs(pitchErr) >= ANG_STAB_DEADBAND or math.abs(pitchAngVel) >= 0.035 then
-			local effPitchErr = if math.abs(pitchErr) < ANG_STAB_DEADBAND then 0.0 else pitchErr
-			stabilizePitch = math.clamp(effPitchErr * 5.6 - pitchAngVel * 0.35, -4.8, 4.8)
+		if math.abs(softPitchErr) > 0.0 or math.abs(pitchAngVel) >= 0.025 then
+			stabilizePitch = math.clamp(softPitchErr * kpPitch - pitchAngVel * kdPitch, -maxPitchRate, maxPitchRate)
 		end
 
 		local stabilizeRoll = 0.0
-		if math.abs(rollErr) >= ANG_STAB_DEADBAND or math.abs(rollAngVel) >= 0.035 then
-			local effRollErr = if math.abs(rollErr) < ANG_STAB_DEADBAND then 0.0 else rollErr
-			stabilizeRoll = math.clamp(effRollErr * 6.0 - rollAngVel * 0.38, -5.2, 5.2)
+		if math.abs(softRollErr) > 0.0 or math.abs(rollAngVel) >= 0.025 then
+			stabilizeRoll = math.clamp(softRollErr * kpRoll - rollAngVel * kdRoll, -maxRollRate, maxRollRate)
 		end
 
 		local joltOverlay = Vector3.zero
@@ -2966,42 +3969,69 @@ RunService.Heartbeat:Connect(function(dt: number)
 			joltOverlay = activeAlienAngJolt * (joltAlpha * joltAlpha)
 		end
 
+		local releasingSteer = (math.abs(rawSteer) < 0.04) and (not isDrifting) and (math.abs(wallSlideYawAssist) < 0.01)
+		local counterSteering = (not isDrifting) and (rawSteer * (-currentAngVel.Y * steerDir) < -0.04)
+
 		local desiredAngVel = Vector3.new(0, targetYawRate, 0)
 			+ rightVec * stabilizePitch
 			+ forwardVec * stabilizeRoll
 			+ joltOverlay
-		local isCounterOrCentering = (not isDrifting)
-			and (math.abs(rawSteer) < 0.05 or (rawSteer * (-currentAngVel.Y * steerDir) < -0.05))
-		local angLerpRate = if isCounterOrCentering then 24.0 else 20.0
-		local nextAngVel = currentAngVel:Lerp(desiredAngVel, math.min(1, dt * angLerpRate))
-		if desiredAngVel.Magnitude < 0.008 and nextAngVel.Magnitude < 0.035 then
+		local angBlendRate = if releasingSteer then 28.0 elseif counterSteering then 25.0 else 20.0
+		local nextAngVel = currentAngVel:Lerp(desiredAngVel, 1 - math.exp(-angBlendRate * dt))
+		if releasingSteer and math.abs(targetYawRate) < 0.005 and math.abs(nextAngVel.Y) < 0.045 then
+			nextAngVel = Vector3.new(0, 0, 0) + rightVec * nextAngVel:Dot(rightVec) + forwardVec * nextAngVel:Dot(forwardVec)
+		end
+		if desiredAngVel.Magnitude < 0.006 and nextAngVel.Magnitude < 0.028 then
 			chassis.AssemblyAngularVelocity = Vector3.zero
 		else
 			chassis.AssemblyAngularVelocity = nextAngVel
 		end
 
-		-- Project velocity vector along the surface slope tangent (slopeForward) + controlled lateral drift slip
+		-- Project velocity vector along the surface slope tangent + strong straight-line lateral counter-steer damping
 		local currentLateralSpeed = vel:Dot(flatRight)
 		local grip = if isDrifting then DRIFT_LATERAL_GRIP else NORMAL_LATERAL_GRIP
-		local lateralDampMult = if isCounterOrCentering then 15.0 else 12.5
-		local nextLateralSpeed = currentLateralSpeed * math.max(0, 1 - grip * dt * lateralDampMult)
+		local lateralDampMult = if releasingSteer then 18.5 elseif counterSteering then 16.0 else 13.0
+		local nextLateralSpeed = currentLateralSpeed * math.exp(-grip * lateralDampMult * dt)
 		if isDrifting then
 			nextLateralSpeed += smoothedSteer * currentSpeed * 0.22 * driftFactor * dt * 6
-		elseif math.abs(nextLateralSpeed) < 0.04 and math.abs(currentSpeed) < 0.15 then
-			nextLateralSpeed = 0
+		elseif math.abs(nextLateralSpeed) < 0.04 and (absSpeed < 0.20 or releasingSteer) then
+			if math.abs(nextLateralSpeed) < 0.04 then
+				nextLateralSpeed = 0
+			end
 		end
-		if math.abs(currentSpeed) < 0.05 and math.abs(rawThrottle) < 0.05 and not isBoosting then
+		if absSpeed < 0.05 and math.abs(rawThrottle) < 0.05 and not isBoosting then
 			currentSpeed = 0
 		end
 
 		local targetVel = slopeForward.Unit * currentSpeed + flatRight * nextLateralSpeed
 
-		-- Smooth Bumper Wall-Slide Tangent Projection & Head-On Wall Normal Clamp
-		if (isGlancingWallSlide or isHeadOnWallBlocked) and wallNormalXZ ~= nil then
+		-- Glancing Wall/Building/Barrier Tangential Velocity Projection + Gentle Outward Normal Push
+		if isGlancingWallSlide and wallNormalXZ ~= nil then
+			local wn = wallNormalXZ :: Vector3
+			if isSingleCornerClip and wallCornerSide ~= 0 then
+				-- Smoothly push laterally past the single clipped building corner while stripping inward normal component
+				local clearSideDir = (if movingReverseForWall then -flatRight else flatRight) * (-wallCornerSide)
+				local lateralClearSpeed = math.clamp(absSpeed * 0.24 + 3.8, 3.8, 12.5) * math.max(0.35, wallProxAlpha)
+				targetVel = targetVel - wn * math.min(0, targetVel:Dot(wn)) + clearSideDir * lateralClearSpeed + wn * (1.2 + 2.6 * wallProxAlpha)
+			elseif wallTangentHoriz ~= nil then
+				local wt = wallTangentHoriz :: Vector3
+				local slopeWallTangent = wt - surfaceNormal * wt:Dot(surfaceNormal)
+				slopeWallTangent = if slopeWallTangent.Magnitude > 0.01 then slopeWallTangent.Unit else wt
+				local preservedSpeed = absSpeed * math.clamp(1.0 - 0.16 * math.abs(wallForwardDot), 0.84, 0.99)
+				local outwardPush = wn * (0.95 + 4.15 * wallProxAlpha * wallProxAlpha)
+				targetVel = Vector3.new(
+					slopeWallTangent.X * preservedSpeed + outwardPush.X,
+					slopeWallTangent.Y * preservedSpeed,
+					slopeWallTangent.Z * preservedSpeed + outwardPush.Z
+				)
+			else
+				local wallTangent = targetVel - wn * math.min(0, targetVel:Dot(wn))
+				targetVel = wallTangent + wn * (0.95 + 3.8 * wallProxAlpha)
+			end
+		elseif isHeadOnWallBlocked and wallNormalXZ ~= nil then
 			local wn = wallNormalXZ :: Vector3
 			local wallTangent = targetVel - wn * math.min(0, targetVel:Dot(wn))
-			local halfLen = chassis.Size.Z * 0.5
-			local closeGap = (halfLen + 0.48) - wallClosestDist
+			local closeGap = (halfChassisLen + 0.48) - wallClosestDist
 			local separationPush = if closeGap > 0 then (wn * math.clamp(closeGap * 9.5, 0, 4.8)) else Vector3.zero
 			targetVel = wallTangent + separationPush
 		end
@@ -3131,24 +4161,36 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 		airTime += dt
 
-		-- Parabolic mid-air flight stabilization: keep roll level (including >90 deg recovery) so heavy machines don't land on roofs!
+		-- Parabolic mid-air flight stabilization + proactive >52 deg self-righting torque so cars recover cleanly in air!
 		local rightVec = chassis.CFrame.RightVector
 		local lookVec = chassis.CFrame.LookVector
 		local upVec = chassis.CFrame.UpVector
-		local arcPitchTargetY = math.clamp(vel.Y / math.max(38, absSpeed), -0.24, 0.36)
-			+ math.clamp(rawThrottle * 0.08, -0.10, 0.10)
-		local airPitchErr = lookVec.Y - math.clamp(arcPitchTargetY, -0.30, 0.42)
-		local airRollErr = rightVec.Y
-		if upVec.Y < 0.1 then
-			airRollErr = if rightVec.Y >= 0 then math.max(airRollErr, 0.75) else math.min(airRollErr, -0.75)
-		end
-
-		local pitchTorque = math.clamp(-airPitchErr * 5.5, -AIR_PITCH_TORQUE * 1.4, AIR_PITCH_TORQUE * 1.4)
-		local rollTorque = math.clamp(airRollErr * 8.0 - rawSteer * 0.25, -AIR_ROLL_TORQUE * 1.6, AIR_ROLL_TORQUE * 1.6)
+		local curAirAngVel = chassis.AssemblyAngularVelocity
 		local yawInput = -rawSteer * 0.85
 
-		local airAngVel = rightVec * pitchTorque + lookVec * rollTorque + Vector3.new(0, yawInput, 0)
-		chassis.AssemblyAngularVelocity = chassis.AssemblyAngularVelocity:Lerp(airAngVel, math.min(1, dt * 11))
+		if upVec.Y < PROACTIVE_RIGHTING_COS then
+			-- Tilted past 52 degrees: engage strong proactive roll/pitch self-righting torque toward world +Y!
+			local rightingCross = upVec:Cross(Vector3.yAxis)
+			if rightingCross.Magnitude < 0.18 then
+				rightingCross = lookVec * (if rightVec.Y >= 0 then 1 else -1)
+			end
+			local rightingAxis = rightingCross.Unit
+			local tiltExcess = math.clamp((PROACTIVE_RIGHTING_COS - upVec.Y) / PROACTIVE_RIGHTING_COS, 0.0, 1.0)
+			local restoreSpeed = 4.6 + 5.2 * tiltExcess
+			local proactiveAngVel = rightingAxis * restoreSpeed + Vector3.new(0, yawInput * 0.5, 0)
+			chassis.AssemblyAngularVelocity = curAirAngVel:Lerp(proactiveAngVel, 1 - math.exp(-15.5 * dt))
+		else
+			local arcPitchTargetY = math.clamp(vel.Y / math.max(38, absSpeed), -0.24, 0.36)
+				+ math.clamp(rawThrottle * 0.08, -0.10, 0.10)
+			local airPitchErr = lookVec.Y - math.clamp(arcPitchTargetY, -0.30, 0.42)
+			local airRollErr = rightVec.Y
+
+			local pitchTorque = math.clamp(-airPitchErr * 5.8 - curAirAngVel:Dot(rightVec) * 0.25, -AIR_PITCH_TORQUE * 1.4, AIR_PITCH_TORQUE * 1.4)
+			local rollTorque = math.clamp(airRollErr * 8.2 - rawSteer * 0.22 - curAirAngVel:Dot(lookVec) * 0.28, -AIR_ROLL_TORQUE * 1.6, AIR_ROLL_TORQUE * 1.6)
+
+			local airAngVel = rightVec * pitchTorque + lookVec * rollTorque + Vector3.new(0, yawInput, 0)
+			chassis.AssemblyAngularVelocity = curAirAngVel:Lerp(airAngVel, 1 - math.exp(-11.5 * dt))
+		end
 
 		-- Airborne speed cap (a hydrant/explosion launch cannot read 108 mph in a 58 mph car)
 		local airCap = maxSpeed * (1 + NITRO_SPEED_BONUS) * 1.15
@@ -3159,23 +4201,35 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- 8. Brake Lights, Unified Skid/Drift VFX, Near-Miss Checks & HUD Live Attributes
-	local brakingNow = (rawThrottle < -0.05 and currentSpeed > 2) or (handbrakeHeld and absSpeed > 4)
-	local hardBrakingSkid = brakingNow and absSpeed > 20
-	setLocalVFX(model, isBoosting, isDrifting or hardBrakingSkid)
-	checkNearMisses(model, chassis.Position, absSpeed)
-	applyBrakeLightState(model, brakingNow, currentSpeed < -1.0)
+	-- 8. Reactive Brake/Reverse/Nitro Lights, Tire Slip Feedback, Near-Miss Checks & Deduplicated HUD Attributes
+	local lateralSlipAbs = math.abs(vel:Dot(flatRight))
+	local hardBrakingSkid = groundedNow and activeBraking and absSpeed > 20
+	local corneringTireSlip = groundedNow and (not isDrifting) and absSpeed > 34 and lateralSlipAbs > 9.5 and math.abs(smoothedSteer) > 0.55
+	local launchWheelspin = groundedNow and isBoosting and rawThrottle > 0.65 and absSpeed < 24
+	local tireSlipActive = isDrifting or hardBrakingSkid or corneringTireSlip or launchWheelspin
+	local slipSmokeRate = if isDrifting
+		then math.clamp(32 + lateralSlipAbs * 0.9, 32, 56)
+		elseif hardBrakingSkid then 38
+		elseif launchWheelspin then 34
+		else 22
 
-	-- Round 4 B3: above 60 mph the hinged bumper's limit restitution is damped and angular
-	-- velocity is bled off so the sag does not jitter the car. Bumper stays CanCollide=false
-	-- (never hits own wheels; chassis is the only collider; group unchanged).
-	local bumper = model:FindFirstChild("FrontBumper") :: BasePart?
-	if bumper and bumper:GetAttribute("PanelHinged") == true then
+	setLocalVFX(model, isBoosting, tireSlipActive, slipSmokeRate)
+	checkNearMisses(model, chassis.Position, absSpeed)
+	applyBrakeLightState(model, brakingNow, reversingNow)
+
+	-- Round 4 B3: above 60 mph the cached hinged bumper's limit restitution is damped and angular
+	-- velocity is bled off so the sag does not jitter the car. Bumper stays CanCollide=false.
+	local bumper = (rig :: ActiveVehicleRigCache).FrontBumper
+	if bumper and bumper.Parent and bumper:GetAttribute("PanelHinged") == true then
 		bumper.CanCollide = false
-		local hinge = bumper:FindFirstChild("FrontBumperHinge")
-		if hinge and hinge:IsA("HingeConstraint") then
+		local hinge = (rig :: ActiveVehicleRigCache).FrontBumperHinge
+		if not hinge then
+			refreshCachedBumperHinge(rig :: ActiveVehicleRigCache)
+			hinge = (rig :: ActiveVehicleRigCache).FrontBumperHinge
+		end
+		if hinge and hinge.Parent then
 			hinge.ActuatorType = Enum.ActuatorType.None
-			local mphNow = math.abs(currentSpeed) * 1.15
+			local mphNow = absSpeed * 1.15
 			if mphNow > 60 then
 				hinge.Restitution = 0.06
 				bumper.AssemblyAngularVelocity = bumper.AssemblyAngularVelocity * math.clamp(1 - dt * 10, 0.15, 1)
@@ -3185,21 +4239,52 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- Speedometer reads REAL displacement (studs/s -> mph), never the commanded speed
+	-- Speedometer reads REAL displacement (studs/s -> mph); attributes update ONLY on value changes!
+	local speedRounded = math.round(displayedSpeed)
 	local mph = math.round(displayedSpeed * 1.15)
 	local ratio = math.clamp(nitroFuel / math.max(0.1, nitroMax), 0, 1)
-	localPlayer:SetAttribute("VehicleSpeed", math.round(displayedSpeed))
-	localPlayer:SetAttribute("VehicleSpeedMPH", mph)
-	localPlayer:SetAttribute("SpeedMPH", mph)
-	localPlayer:SetAttribute("CurrentGear", currentGear)
-	localPlayer:SetAttribute("Gear", currentGear)
-	localPlayer:SetAttribute("NitroRatio", ratio)
-	localPlayer:SetAttribute("NitroFuel", math.round(ratio * 100))
-	localPlayer:SetAttribute("MaxNitroFuel", 100)
-	localPlayer:SetAttribute("IsDrifting", isDrifting)
-	localPlayer:SetAttribute("IsBoosting", isBoosting)
-	localPlayer:SetAttribute("DriftAngle", math.round(math.deg(math.abs(smoothedSlipAngle))))
-	localPlayer:SetAttribute("AirTime", tonumber(string.format("%.1f", airTime)))
+	local nitroPct = math.round(ratio * 100)
+	local driftDeg = math.round(math.deg(math.abs(smoothedSlipAngle)))
+	local airTenths = math.floor(airTime * 10 + 0.5)
+
+	if speedRounded ~= lastHudSpeed then
+		lastHudSpeed = speedRounded
+		localPlayer:SetAttribute("VehicleSpeed", speedRounded)
+	end
+	if mph ~= lastHudMPH then
+		lastHudMPH = mph
+		localPlayer:SetAttribute("VehicleSpeedMPH", mph)
+		localPlayer:SetAttribute("SpeedMPH", mph)
+	end
+	if currentGear ~= lastHudGear then
+		lastHudGear = currentGear
+		localPlayer:SetAttribute("CurrentGear", currentGear)
+		localPlayer:SetAttribute("Gear", currentGear)
+	end
+	if math.abs(ratio - lastHudNitroRatio) >= 0.004 then
+		lastHudNitroRatio = ratio
+		localPlayer:SetAttribute("NitroRatio", ratio)
+	end
+	if nitroPct ~= lastHudNitroPct then
+		lastHudNitroPct = nitroPct
+		localPlayer:SetAttribute("NitroFuel", nitroPct)
+	end
+	if isDrifting ~= lastHudDrifting then
+		lastHudDrifting = isDrifting
+		localPlayer:SetAttribute("IsDrifting", isDrifting)
+	end
+	if isBoosting ~= lastHudBoosting then
+		lastHudBoosting = isBoosting
+		localPlayer:SetAttribute("IsBoosting", isBoosting)
+	end
+	if driftDeg ~= lastHudDriftDeg then
+		lastHudDriftDeg = driftDeg
+		localPlayer:SetAttribute("DriftAngle", driftDeg)
+	end
+	if airTenths ~= lastHudAirTenths then
+		lastHudAirTenths = airTenths
+		localPlayer:SetAttribute("AirTime", airTenths * 0.1)
+	end
 end)
 
 --------------------------------------------------------------------------------

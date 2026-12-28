@@ -288,11 +288,25 @@ end)
 --------------------------------------------------------------------------------
 -- 2. AUTONOMOUS AI TRAFFIC VEHICLES (IRONHAVEN VEHICLES WITH RIGID WELDS)
 --------------------------------------------------------------------------------
+type ThreatPulse = {
+	pos: Vector3,
+	expiresAt: number,
+}
+
+local cachedAlienPositions: { Vector3 } = {}
+local recentThreatPulses: { ThreatPulse } = {}
+
 type AICar = {
 	model: Model,
 	primary: BasePart,
 	surfaceAppearances: { SurfaceAppearance },
 	doorParts: { BasePart },
+	brakeLightParts: { BasePart },
+	hazardLightParts: { BasePart },
+	sirenLightParts: { BasePart },
+	isBraking: boolean,
+	hazardLitState: boolean,
+	sirenPhaseState: boolean,
 	vehicleRole: string,
 	axis: string, -- "NS" or "EW"
 	dir: number, -- 1 or -1
@@ -300,19 +314,36 @@ type AICar = {
 	posAlong: number,
 	baseSpeed: number,
 	currentSpeed: number,
+	accelRate: number,
+	comfortDecel: number,
+	maxRollRad: number,
+	dynPitchOffset: number,
+	smoothedRoll: number,
 	panicTimer: number,
+	combatYieldTimer: number,
+	combatPull: number,
 	swerveAngle: number,
+	targetSwerveAngle: number,
 	lastDamageStage: number,
 	smoothedY: number?,
 	smoothedPitch: number,
 	smashed: boolean,
-	-- R4-A1: intersection turns (1.5 s yaw lerp) + taxi curb dwell
+	-- Smooth Quadratic Bezier Intersection Arc Turns + Taxi Curb Dwell
 	turnSeed: number,
-	turnT: number, -- 0 = not turning; (0, TURN_DURATION] while lerping
-	turnFrom: CFrame,
-	turnTo: CFrame,
+	turnU: number, -- 0 = not turning; (0, 1] along quadratic Bezier arc
+	turnArcLen: number,
+	turnCornerSpeed: number,
+	turnRollSign: number,
+	turnP0: Vector2,
+	turnP1: Vector2,
+	turnP2: Vector2,
+	prevAxis: string,
+	prevDir: number,
+	prevRoadLine: number,
+	prevPosAlong: number,
 	lastInter: number,
 	pendingTurn: boolean,
+	pendingInterCoord: number,
 	pendingAxis: string,
 	pendingDir: number,
 	pendingRoadLine: number,
@@ -327,25 +358,67 @@ type AICar = {
 local aiCars: { AICar } = {}
 
 local VEHICLE_TYPES = {
-	"YellowTaxi",
-	"YellowTaxi",
-	"SchoolBus",
-	"Ambulance",
-	"HolidayTruck",
-	"CityTransitBus",
-	"SportsCar",
+	"Taxi",
+	"Compact",
+	"Sedan",
+	"SUV",
+	"Sports",
+	"Pickup",
+	"Police",
+	"Taxi",
+	"Sedan",
 	"DeliveryVan",
+	"Ambulance",
+	"Compact",
+	"SUV",
+	"SchoolBus",
+	"Pickup",
+	"HolidayTruck",
+	"Sports",
+	"CityTransitBus",
+	"Police",
 	"FuelTanker",
 }
 
+local COMPACT_CAR_COLORS = {
+	Color3.fromRGB(72, 168, 226), -- Arctic sky blue
+	Color3.fromRGB(218, 68, 58), -- Coral red
+	Color3.fromRGB(84, 188, 152), -- Mint seafoam
+	Color3.fromRGB(232, 178, 48), -- Citrus amber
+	Color3.fromRGB(196, 206, 218), -- Ice silver
+}
+
+local SEDAN_CAR_COLORS = {
+	Color3.fromRGB(54, 96, 158), -- Cobalt steel metallic
+	Color3.fromRGB(156, 166, 178), -- Titanium silver
+	Color3.fromRGB(52, 62, 78), -- Executive slate
+	Color3.fromRGB(142, 46, 54), -- Bordeaux metallic
+	Color3.fromRGB(186, 176, 158), -- Champagne quartz
+}
+
+local SUV_CAR_COLORS = {
+	Color3.fromRGB(58, 76, 96), -- Alpine slate
+	Color3.fromRGB(46, 98, 76), -- Forest emerald
+	Color3.fromRGB(168, 176, 186), -- Glacier silver
+	Color3.fromRGB(40, 46, 56), -- Obsidian graphite
+	Color3.fromRGB(136, 92, 62), -- Sierra bronze
+}
+
+local PICKUP_CAR_COLORS = {
+	Color3.fromRGB(188, 88, 44), -- Tundra copper
+	Color3.fromRGB(58, 94, 138), -- Blue ridge steel
+	Color3.fromRGB(74, 86, 72), -- Tactical olive slate
+	Color3.fromRGB(178, 46, 48), -- Canyon crimson
+	Color3.fromRGB(152, 160, 170), -- Brushed pewter
+}
+
 local SPORTS_CAR_COLORS = {
-	Color3.fromRGB(168, 36, 44), -- Deep crimson metallic
-	Color3.fromRGB(46, 86, 138), -- Steel cobalt metallic
-	Color3.fromRGB(184, 94, 38), -- Burnt copper metallic
-	Color3.fromRGB(40, 96, 68), -- Heritage racing green metallic
-	Color3.fromRGB(92, 52, 108), -- Aubergine metallic
-	Color3.fromRGB(142, 150, 162), -- Graphite silver metallic
-	Color3.fromRGB(48, 58, 74), -- Midnight slate metallic
+	Color3.fromRGB(196, 38, 46), -- Deep crimson metallic
+	Color3.fromRGB(46, 108, 196), -- Electric cobalt metallic
+	Color3.fromRGB(214, 112, 36), -- Solar copper metallic
+	Color3.fromRGB(42, 136, 88), -- Heritage emerald metallic
+	Color3.fromRGB(122, 58, 168), -- Ultraviolet metallic
+	Color3.fromRGB(162, 172, 186), -- Liquid silver metallic
 }
 
 local DELIVERY_VAN_COLORS = {
@@ -356,39 +429,10 @@ local DELIVERY_VAN_COLORS = {
 	Color3.fromRGB(216, 198, 168), -- Sandstone parcel
 }
 
-type SportsMeshVariant = {
-	templateName: string,
-	size: Vector3,
-	tintWithPalette: boolean,
-	fallbackColor: Color3,
-}
-
-local SPORTS_CAR_MESH_VARIANTS: { SportsMeshVariant } = {
-	{
-		templateName = "CarBody_Supercar",
-		size = Vector3.new(6.0, 3.35, 10.6),
-		tintWithPalette = false,
-		fallbackColor = Color3.fromRGB(206, 42, 46),
-	},
-	{
-		templateName = "CarBody_Sedan",
-		size = Vector3.new(5.7, 3.95, 10.8),
-		tintWithPalette = false,
-		fallbackColor = Color3.fromRGB(48, 88, 148),
-	},
-	{
-		templateName = "CarBody_Muscle",
-		size = Vector3.new(5.8, 3.85, 10.0),
-		tintWithPalette = true,
-		fallbackColor = Color3.fromRGB(168, 36, 44),
-	},
-	{
-		templateName = "CarBody_SUV",
-		size = Vector3.new(5.7, 5.00, 9.6),
-		tintWithPalette = false,
-		fallbackColor = Color3.fromRGB(58, 72, 92),
-	},
-}
+local BRAKE_OFF_COLOR = Color3.fromRGB(136, 22, 26)
+local BRAKE_ON_COLOR = Color3.fromRGB(255, 42, 48)
+local HAZARD_OFF_COLOR = Color3.fromRGB(118, 74, 20)
+local HAZARD_ON_COLOR = Color3.fromRGB(255, 184, 34)
 
 -- Tire-bottom clearance below Chassis center (Chassis sits at groundY + TRAFFIC_WHEEL_CLEARANCE)
 local TRAFFIC_WHEEL_CLEARANCE = 1.745
@@ -509,27 +553,79 @@ local function addSurfaceLabel(part: BasePart, text: string, textColor: Color3, 
 end
 
 local function buildTrafficVehicleByType(
-	vehicleType: string,
+	rawVehicleType: string,
 	idx: number,
 	initialCF: CFrame
-): (Model, BasePart, { SurfaceAppearance }, { BasePart })
+): (Model, BasePart, { SurfaceAppearance }, { BasePart }, { BasePart }, { BasePart }, { BasePart })
+	local vehicleType = if rawVehicleType == "YellowTaxi"
+		then "Taxi"
+		elseif rawVehicleType == "SportsCar" then "Sports"
+		else rawVehicleType
+
 	local m = Instance.new("Model")
 	m.Name = "AI_" .. vehicleType
 	local cachedSurfaceAppearances: { SurfaceAppearance } = {}
 	local cachedDoorParts: { BasePart } = {}
+	local cachedBrakeLights: { BasePart } = {}
+	local cachedHazardLights: { BasePart } = {}
+	local cachedSirenLights: { BasePart } = {}
 
 	local color = Color3.fromRGB(245, 192, 32)
-	local chassisLen = 12.6
-	local chassisWidth = 6.0
+	local chassisLen = 12.2
+	local chassisWidth = 5.8
 	local cashVal = 110
 	local chaosPts = 75
 	local breakThresh = 5
 	local explosive = false
 	local reqTier = 1
 
-	if vehicleType == "YellowTaxi" then
-		color = Color3.fromRGB(224, 172, 34) -- Grounded Ironhaven amber cab finish
+	if vehicleType == "Taxi" then
+		color = Color3.fromRGB(228, 176, 34) -- Grounded Ironhaven amber cab finish
+		chassisLen = 11.6
+		chassisWidth = 5.6
 		cashVal = 120
+		reqTier = 1
+	elseif vehicleType == "Compact" then
+		color = COMPACT_CAR_COLORS[((idx - 1) % #COMPACT_CAR_COLORS) + 1]
+		chassisLen = 10.0
+		chassisWidth = 5.4
+		cashVal = 105
+		chaosPts = 70
+		reqTier = 1
+	elseif vehicleType == "Sedan" then
+		color = SEDAN_CAR_COLORS[((idx - 1) % #SEDAN_CAR_COLORS) + 1]
+		chassisLen = 11.4
+		chassisWidth = 5.75
+		cashVal = 125
+		chaosPts = 80
+		reqTier = 1
+	elseif vehicleType == "SUV" then
+		color = SUV_CAR_COLORS[((idx - 1) % #SUV_CAR_COLORS) + 1]
+		chassisLen = 11.8
+		chassisWidth = 6.05
+		cashVal = 155
+		chaosPts = 100
+		reqTier = 1
+	elseif vehicleType == "Pickup" then
+		color = PICKUP_CAR_COLORS[((idx - 1) % #PICKUP_CAR_COLORS) + 1]
+		chassisLen = 12.4
+		chassisWidth = 6.15
+		cashVal = 165
+		chaosPts = 105
+		reqTier = 1
+	elseif vehicleType == "Police" then
+		color = Color3.fromRGB(36, 54, 92) -- Metro Patrol navy-white interceptor
+		chassisLen = 11.5
+		chassisWidth = 5.75
+		cashVal = 190
+		chaosPts = 130
+		reqTier = 1
+	elseif vehicleType == "Sports" then
+		color = SPORTS_CAR_COLORS[((idx - 1) % #SPORTS_CAR_COLORS) + 1]
+		chassisLen = 11.2
+		chassisWidth = 6.0
+		cashVal = 175
+		chaosPts = 110
 		reqTier = 1
 	elseif vehicleType == "SchoolBus" then
 		color = Color3.fromRGB(226, 166, 28) -- Fleet golden school bus yellow
@@ -560,7 +656,7 @@ local function buildTrafficVehicleByType(
 		chaosPts = 220
 		reqTier = 3
 	elseif vehicleType == "DeliveryVan" then
-		color = Color3.fromRGB(222, 226, 232) -- Warm fleet silver-white
+		color = DELIVERY_VAN_COLORS[((idx - 1) % #DELIVERY_VAN_COLORS) + 1]
 		chassisLen = 14.2
 		chassisWidth = 6.2
 		cashVal = 160
@@ -583,7 +679,7 @@ local function buildTrafficVehicleByType(
 
 	local function finalizeTrafficVehicleModel(
 		chassisPart: BasePart
-	): (Model, BasePart, { SurfaceAppearance }, { BasePart })
+	): (Model, BasePart, { SurfaceAppearance }, { BasePart }, { BasePart }, { BasePart }, { BasePart })
 		m:SetAttribute("PropType", "TrafficCar")
 		m:SetAttribute("DestructibleType", "TrafficCar")
 		m:SetAttribute("VehicleArchetype", vehicleType)
@@ -599,7 +695,7 @@ local function buildTrafficVehicleByType(
 		CollectionService:AddTag(m, "Destructible")
 		m.Parent = TrafficFolder
 		local _ = reqTier
-		return m, chassisPart, cachedSurfaceAppearances, cachedDoorParts
+		return m, chassisPart, cachedSurfaceAppearances, cachedDoorParts, cachedBrakeLights, cachedHazardLights, cachedSirenLights
 	end
 
 	-- True 3D MeshPart vehicle shell path when ReplicatedStorage.WODMeshTemplates is present
@@ -608,28 +704,68 @@ local function buildTrafficVehicleByType(
 	end
 	if MeshTemplates ~= nil then
 		local templateName = "CarBody_YellowTaxi"
-		local meshSize = Vector3.new(5.4, 4.2, 11.2)
+		local meshSize = Vector3.new(5.55, 4.20, 11.20)
 		local meshBottomAboveRoad = 0.0
-		local shouldTint = false
+		local tintStrength = 0.0 -- 0 = preserve baked WODTintableAppearance texture; ~0.22 = clearcoat variation; 0.80 = neutral white texture tint
 		local meshColor = color
 		local useSeparateAlloyWheels = false
 		local wheelTemplateName = "Wheel_SportAlloy"
 		local customWheelSize: Vector3? = nil
 
-		if vehicleType == "YellowTaxi" then
+		if vehicleType == "Taxi" then
 			templateName = "CarBody_YellowTaxi"
-			meshSize = Vector3.new(5.4, 4.2, 11.2)
-		elseif vehicleType == "SportsCar" then
-			local variant = SPORTS_CAR_MESH_VARIANTS[((idx - 1) % #SPORTS_CAR_MESH_VARIANTS) + 1]
-			templateName = variant.templateName
-			meshSize = variant.size
-			shouldTint = variant.tintWithPalette
-			if variant.tintWithPalette then
-				local colorIdx = (math.floor((idx - 1) / #SPORTS_CAR_MESH_VARIANTS) % #SPORTS_CAR_COLORS) + 1
-				meshColor = SPORTS_CAR_COLORS[colorIdx]
+			meshSize = Vector3.new(5.55, 4.20, 11.20)
+			tintStrength = 0.0
+		elseif vehicleType == "Compact" then
+			templateName = "CarBody_Hatchback"
+			meshSize = Vector3.new(5.40, 4.08, 9.85)
+			tintStrength = 0.22 -- WODTintableAppearance-safe gentle clearcoat variation over baked hatchback texture
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_SportAlloy"
+			customWheelSize = Vector3.new(2.06, 2.06, 0.86)
+		elseif vehicleType == "Sedan" then
+			templateName = "CarBody_Sedan"
+			meshSize = Vector3.new(5.72, 4.02, 11.10)
+			tintStrength = 0.22
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_SportAlloy"
+			customWheelSize = Vector3.new(2.16, 2.16, 0.90)
+		elseif vehicleType == "SUV" then
+			templateName = "CarBody_SUV"
+			meshSize = Vector3.new(6.02, 5.10, 11.30)
+			tintStrength = 0.22
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_OffroadTreadTire"
+			customWheelSize = Vector3.new(2.34, 2.34, 0.98)
+		elseif vehicleType == "Pickup" then
+			templateName = "CarBody_ArmoredPickupTruck"
+			meshSize = Vector3.new(6.10, 4.92, 12.10)
+			meshBottomAboveRoad = 0.58 -- lifts wheel-less pickup shell cleanly over grounded 2.44-stud offroad tires
+			tintStrength = 0.24
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_OffroadTreadTire"
+			customWheelSize = Vector3.new(2.44, 2.44, 1.04)
+		elseif vehicleType == "Police" then
+			templateName = "CarBody_PoliceCruiser"
+			meshSize = Vector3.new(5.74, 4.25, 11.10)
+			tintStrength = 0.0 -- preserve crisp Metro Patrol livery
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_SportAlloy"
+			customWheelSize = Vector3.new(2.16, 2.16, 0.92)
+		elseif vehicleType == "Sports" then
+			local useMuscle = (idx % 2 == 0) and (getMeshTemplate("CarBody_Muscle") ~= nil)
+			if useMuscle then
+				templateName = "CarBody_Muscle"
+				meshSize = Vector3.new(5.90, 3.85, 10.65)
+				tintStrength = 0.80 -- neutral white/silver texture -> full metallic clearcoat tint
 			else
-				meshColor = variant.fallbackColor
+				templateName = "CarBody_Supercar"
+				meshSize = Vector3.new(6.02, 3.42, 10.95)
+				tintStrength = 0.18 -- baked supercar texture -> subtle clearcoat sheen
 			end
+			useSeparateAlloyWheels = true
+			wheelTemplateName = "Wheel_SportAlloy"
+			customWheelSize = Vector3.new(2.14, 2.14, 0.96)
 		elseif vehicleType == "Ambulance" then
 			templateName = "CarBody_Ambulance"
 			meshSize = Vector3.new(6.0, 6.2, 12.6)
@@ -646,12 +782,12 @@ local function buildTrafficVehicleByType(
 				wheelTemplateName = "Wheel_OffroadTreadTire"
 				customWheelSize = Vector3.new(2.38, 2.38, 1.02)
 			end
-			shouldTint = true
+			tintStrength = 0.80
 			meshColor = DELIVERY_VAN_COLORS[((idx - 1) % #DELIVERY_VAN_COLORS) + 1]
 		elseif vehicleType == "HolidayTruck" then
 			templateName = "CarBody_HeavyTruck"
 			meshSize = Vector3.new(6.8, 6.8, 13.6)
-			shouldTint = true
+			tintStrength = 0.80
 			meshColor = Color3.fromRGB(168, 38, 46) -- Rich burgundy freight finish
 			useSeparateAlloyWheels = true
 			wheelTemplateName = "Wheel_OffroadTreadTire"
@@ -659,7 +795,7 @@ local function buildTrafficVehicleByType(
 		elseif vehicleType == "FuelTanker" then
 			templateName = "CarBody_HeavyTruck"
 			meshSize = Vector3.new(6.2, 5.65, 13.6)
-			shouldTint = true
+			tintStrength = 0.80
 			meshColor = Color3.fromRGB(178, 42, 38) -- Industrial crimson tanker cab
 			useSeparateAlloyWheels = true
 			wheelTemplateName = "Wheel_OffroadTreadTire"
@@ -670,7 +806,7 @@ local function buildTrafficVehicleByType(
 		elseif vehicleType == "SchoolBus" then
 			templateName = "CarBody_CityBus"
 			meshSize = Vector3.new(7.4, 7.8, 17.5)
-			shouldTint = true
+			tintStrength = 0.80
 			meshColor = Color3.fromRGB(235, 178, 38) -- Warm school-bus golden amber shuttle coach
 			useSeparateAlloyWheels = true
 			wheelTemplateName = "Wheel_SportAlloy"
@@ -696,26 +832,30 @@ local function buildTrafficVehicleByType(
 			meshChassis.Parent = m
 			m.PrimaryPart = meshChassis
 
+			-- WODTintableAppearance-safe tinting: NEVER strip or replace WODTintableAppearance SurfaceAppearance!
 			local bodyShell = srcMesh:Clone()
 			bodyShell.Name = "VehicleBodyMesh"
 			bodyShell.Size = meshSize
-			bodyShell.Color = if shouldTint then meshColor else Color3.fromRGB(255, 255, 255)
 			local existingSA = bodyShell:FindFirstChildOfClass("SurfaceAppearance")
-			if shouldTint then
-				bodyShell.Material = Enum.Material.SmoothPlastic
-				bodyShell.Reflectance = 0.08
-				local softTint = Color3.new(1, 1, 1):Lerp(meshColor, 0.80)
+			if tintStrength > 0.01 then
+				bodyShell.Material = if tintStrength >= 0.5 then Enum.Material.Metal else Enum.Material.SmoothPlastic
+				bodyShell.Reflectance = if tintStrength >= 0.5 then 0.12 else 0.08
+				local safeTint = Color3.new(1, 1, 1):Lerp(meshColor, tintStrength)
+				bodyShell.Color = if tintStrength >= 0.5 then meshColor else safeTint
 				if existingSA then
 					pcall(function()
-						(existingSA :: any).Color = softTint
+						(existingSA :: any).Color = safeTint
 					end)
 					table.insert(cachedSurfaceAppearances, existingSA)
 				end
-			elseif existingSA then
-				pcall(function()
-					(existingSA :: any).Color = Color3.fromRGB(255, 255, 255)
-				end)
-				table.insert(cachedSurfaceAppearances, existingSA)
+			else
+				bodyShell.Color = Color3.fromRGB(255, 255, 255)
+				if existingSA then
+					pcall(function()
+						(existingSA :: any).Color = Color3.fromRGB(255, 255, 255)
+					end)
+					table.insert(cachedSurfaceAppearances, existingSA)
+				end
 			end
 			bodyShell.CanCollide = false
 			bodyShell.Massless = true
@@ -739,6 +879,8 @@ local function buildTrafficVehicleByType(
 			): BasePart
 				local p = addWeldedCarPart(m, meshChassis, className, partName, size, offsetCF, col, mat, trans, shape)
 				p.CanCollide = false
+				p.CanQuery = false
+				p.CanTouch = false
 				p.Massless = true
 				p.CastShadow = false
 				if refl then
@@ -754,9 +896,10 @@ local function buildTrafficVehicleByType(
 					local wheelCenterY = roadY + wheelSize.Y * 0.5
 					local wheelX = if vehicleType == "FuelTanker"
 						then 3.12
-						else (meshSize.X * 0.5 - 0.34)
-					local wheelZF = -meshSize.Z * 0.30
-					local wheelZR = meshSize.Z * 0.30
+						elseif vehicleType == "Pickup" or vehicleType == "SUV" then (meshSize.X * 0.5 - 0.24)
+						else (meshSize.X * 0.5 - 0.32)
+					local wheelZF = -meshSize.Z * 0.305
+					local wheelZR = meshSize.Z * 0.305
 					local wheelSpecs = {
 						{ Name = "WheelFL", X = -wheelX, Z = wheelZF, Yaw = math.rad(90) },
 						{ Name = "WheelFR", X = wheelX, Z = wheelZF, Yaw = math.rad(-90) },
@@ -769,6 +912,8 @@ local function buildTrafficVehicleByType(
 						wMesh.Size = wheelSize
 						wMesh.Color = Color3.fromRGB(255, 255, 255)
 						wMesh.CanCollide = false
+						wMesh.CanQuery = false
+						wMesh.CanTouch = false
 						wMesh.Massless = true
 						wMesh.CastShadow = false
 						local wSA = wMesh:FindFirstChildOfClass("SurfaceAppearance")
@@ -785,18 +930,126 @@ local function buildTrafficVehicleByType(
 				end
 			end
 
-			-- Invisible forward headlamp anchor so VehicleClientController attaches ClientDuskBeam cleanly
-			local lampName = if vehicleType == "CityTransitBus" then "BusHeadlightL" else "HeadlightL"
-			local headlamp = addMeshTrim(
-				"Part",
-				lampName,
-				Vector3.new(0.5, 0.3, 0.2),
-				CFrame.new(-meshSize.X * 0.28, roadY + 1.45, -meshSize.Z * 0.5 + 0.08),
-				Color3.fromRGB(246, 238, 214),
-				Enum.Material.SmoothPlastic,
-				1
-			)
-			local _ = headlamp
+			-- Crisp 3D Visible Forward Headlights + Reactive Red Brake/Taillights + Amber Hazard Turn Lamps across ALL Fleet Vehicles!
+			local halfMX = meshSize.X * 0.5
+			local halfMZ = meshSize.Z * 0.5
+			local isHeavyBody = (vehicleType == "CityTransitBus" or vehicleType == "SchoolBus" or vehicleType == "HolidayTruck" or vehicleType == "FuelTanker" or vehicleType == "Ambulance" or vehicleType == "DeliveryVan")
+			local lampY = roadY + (if vehicleType == "Pickup" or vehicleType == "SUV" then 2.05 elseif vehicleType == "Sports" then 1.38 elseif isHeavyBody then 1.88 else 1.56)
+			local tailY = roadY + (if vehicleType == "Pickup" or vehicleType == "SUV" then 2.35 elseif vehicleType == "Sports" then 1.58 elseif isHeavyBody then 2.28 else 1.78)
+			local lampX = meshSize.X * 0.34
+			local leftHeadName = if vehicleType == "CityTransitBus" then "BusHeadlightL" else "HeadlightL"
+			local rightHeadName = if vehicleType == "CityTransitBus" then "BusHeadlightR" else "HeadlightR"
+			addMeshTrim("Part", leftHeadName, Vector3.new(0.68, 0.26, 0.14), CFrame.new(-lampX, lampY, -halfMZ - 0.03), Color3.fromRGB(250, 242, 218), Enum.Material.Neon)
+			addMeshTrim("Part", rightHeadName, Vector3.new(0.68, 0.26, 0.14), CFrame.new(lampX, lampY, -halfMZ - 0.03), Color3.fromRGB(250, 242, 218), Enum.Material.Neon)
+
+			local rearZ = if vehicleType == "FuelTanker" then 6.96 elseif vehicleType == "HolidayTruck" then 6.86 else (halfMZ + 0.03)
+			local brakeL = addMeshTrim("Part", "BrakeLightL", Vector3.new(0.76, 0.28, 0.14), CFrame.new(-lampX, tailY, rearZ), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic)
+			local brakeR = addMeshTrim("Part", "BrakeLightR", Vector3.new(0.76, 0.28, 0.14), CFrame.new(lampX, tailY, rearZ), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic)
+			table.insert(cachedBrakeLights, brakeL)
+			table.insert(cachedBrakeLights, brakeR)
+
+			if not isHeavyBody then
+				local chmslY = roadY + meshBottomAboveRoad + meshSize.Y - (if vehicleType == "Pickup" then 0.52 else 0.36)
+				local chmslZ = if vehicleType == "Pickup" then -0.15 elseif vehicleType == "SUV" or vehicleType == "Compact" then (halfMZ - 0.42) else (halfMZ * 0.44)
+				local thirdBrake = addMeshTrim("Part", "ThirdBrakeLight", Vector3.new(1.25, 0.11, 0.12), CFrame.new(0, chmslY, chmslZ), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic)
+				table.insert(cachedBrakeLights, thirdBrake)
+			end
+
+			-- Front & rear corner amber hazard turn lamps (flash during taxi curb stops & alien combat emergency stops!)
+			local hazFL = addMeshTrim("Part", "HazardLampFL", Vector3.new(0.24, 0.20, 0.14), CFrame.new(-(halfMX - 0.22), lampY - 0.04, -halfMZ - 0.02), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			local hazFR = addMeshTrim("Part", "HazardLampFR", Vector3.new(0.24, 0.20, 0.14), CFrame.new(halfMX - 0.22, lampY - 0.04, -halfMZ - 0.02), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			local hazRL = addMeshTrim("Part", "HazardLampRL", Vector3.new(0.24, 0.20, 0.14), CFrame.new(-(halfMX - 0.22), tailY - 0.22, rearZ), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			local hazRR = addMeshTrim("Part", "HazardLampRR", Vector3.new(0.24, 0.20, 0.14), CFrame.new(halfMX - 0.22, tailY - 0.22, rearZ), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			table.insert(cachedHazardLights, hazFL)
+			table.insert(cachedHazardLights, hazFR)
+			table.insert(cachedHazardLights, hazRL)
+			table.insert(cachedHazardLights, hazRR)
+
+			-- Crisp 3D Exterior Polish (Side Mirrors, Sculpted Bumpers/Splitters, Spoilers, Roof Racks & Lightbars) for Basic Fleet Cars!
+			if not isHeavyBody then
+				local trimDark = Color3.fromRGB(30, 34, 42)
+				local trimChrome = Color3.fromRGB(186, 194, 206)
+				local mirrorY = roadY + meshBottomAboveRoad + meshSize.Y * 0.60
+				local mirrorZ = -halfMZ * 0.30
+				local mirrorW = if vehicleType == "Pickup" or vehicleType == "SUV" then 0.38 else 0.30
+				local mirrorH = if vehicleType == "Pickup" or vehicleType == "SUV" then 0.32 else 0.22
+				for _, sx in ipairs({ -1, 1 }) do
+					local mTag = if sx < 0 then "L" else "R"
+					addMeshTrim("Part", "SideMirror" .. mTag, Vector3.new(mirrorW, mirrorH, 0.36), CFrame.new(sx * (halfMX + mirrorW * 0.42), mirrorY, mirrorZ), if vehicleType == "Sports" then meshColor else trimDark, Enum.Material.Metal, 0, nil, 0.14)
+				end
+
+				-- Sculpted front & rear 3D bumper guards / aero splitters
+				local bumperY = roadY + (if vehicleType == "Pickup" or vehicleType == "SUV" then 1.24 else 0.92)
+				addMeshTrim("Part", "FrontSculptedBumper", Vector3.new(meshSize.X * 0.94, 0.28, 0.34), CFrame.new(0, bumperY, -halfMZ - 0.08), trimDark, Enum.Material.Metal, 0, nil, 0.10)
+				addMeshTrim("Part", "RearSculptedBumper", Vector3.new(meshSize.X * 0.94, 0.30, 0.32), CFrame.new(0, bumperY + 0.04, halfMZ + 0.08), trimDark, Enum.Material.Metal, 0, nil, 0.10)
+
+				local topDeckY = roadY + meshBottomAboveRoad + meshSize.Y
+				if vehicleType == "Compact" then
+					-- Sporty hatchback rear roof-edge aero lip spoiler
+					addMeshTrim("Part", "HatchRoofSpoiler", Vector3.new(meshSize.X * 0.72, 0.16, 0.64), CFrame.new(0, topDeckY - 0.06, halfMZ - 0.56) * CFrame.Angles(math.rad(8), 0, 0), trimDark, Enum.Material.Metal, 0, nil, 0.12)
+				elseif vehicleType == "Sedan" then
+					-- Executive chrome grille bar + subtle trunk decklid lip spoiler
+					addMeshTrim("Part", "FrontChromeGrilleBar", Vector3.new(meshSize.X * 0.46, 0.14, 0.16), CFrame.new(0, lampY - 0.06, -halfMZ - 0.07), trimChrome, Enum.Material.Metal, 0, nil, 0.34)
+					addMeshTrim("Part", "SedanDecklidSpoiler", Vector3.new(meshSize.X * 0.76, 0.14, 0.44), CFrame.new(0, roadY + 2.48, halfMZ - 0.24) * CFrame.Angles(math.rad(-10), 0, 0), trimDark, Enum.Material.Metal, 0, nil, 0.14)
+				elseif vehicleType == "SUV" then
+					-- Brushed aluminum skid plate + 3D expedition roof rack rails & crossbars
+					addMeshTrim("Part", "FrontAluminumSkidPlate", Vector3.new(meshSize.X * 0.58, 0.26, 0.28), CFrame.new(0, bumperY - 0.16, -halfMZ - 0.10), trimChrome, Enum.Material.Metal, 0, nil, 0.26)
+					for _, sx in ipairs({ -1, 1 }) do
+						addMeshTrim("Part", if sx < 0 then "RoofRackRailL" else "RoofRackRailR", Vector3.new(0.16, 0.20, meshSize.Z * 0.52), CFrame.new(sx * (meshSize.X * 0.34), topDeckY + 0.08, 0.45), trimDark, Enum.Material.Metal)
+					end
+					for _, rz in ipairs({ -1.45, 2.25 }) do
+						addMeshTrim("Part", "RoofRackCrossbar", Vector3.new(meshSize.X * 0.68, 0.12, 0.22), CFrame.new(0, topDeckY + 0.14, rz), trimChrome, Enum.Material.Metal, 0, nil, 0.22)
+					end
+				elseif vehicleType == "Pickup" then
+					-- Tubular steel front bull-bar + 3D rear bed sport roll-bar / headache rack
+					addMeshTrim("Part", "PickupBullBar", Vector3.new(meshSize.X * 0.66, 0.58, 0.32), CFrame.new(0, bumperY + 0.34, -halfMZ - 0.14), trimDark, Enum.Material.Metal, 0, nil, 0.16)
+					addMeshTrim("Part", "BedSportBarTop", Vector3.new(meshSize.X * 0.76, 0.20, 0.24), CFrame.new(0, topDeckY - 0.08, 0.55), trimDark, Enum.Material.Metal)
+					for _, sx in ipairs({ -1, 1 }) do
+						addMeshTrim("Part", if sx < 0 then "BedSportStrutL" else "BedSportStrutR", Vector3.new(0.20, 1.55, 1.65), CFrame.new(sx * (meshSize.X * 0.36), topDeckY - 0.82, 1.25) * CFrame.Angles(math.rad(-26), 0, 0), trimDark, Enum.Material.Metal)
+					end
+				elseif vehicleType == "Sports" then
+					-- Carbon front splitter + 3D Kit_RacingSpoilerWing (or sculpted GT wing)
+					addMeshTrim("Part", "SportsCarbonSplitter", Vector3.new(meshSize.X * 0.96, 0.14, 0.44), CFrame.new(0, roadY + 0.76, -halfMZ - 0.12), trimDark, Enum.Material.Metal)
+					local spoilerSrc = getMeshTemplate("Kit_RacingSpoilerWing")
+					if spoilerSrc ~= nil then
+						local spClone = spoilerSrc:Clone()
+						spClone.Name = "RacingSpoilerWingMesh"
+						spClone.Size = Vector3.new(meshSize.X * 0.82, 1.02, 1.22)
+						spClone.Color = trimDark
+						spClone.Material = Enum.Material.Metal
+						spClone.CanCollide = false
+						spClone.CanQuery = false
+						spClone.CanTouch = false
+						spClone.Massless = true
+						spClone.CastShadow = false
+						setTrafficGroup(spClone)
+						spClone.Parent = m
+						weldToPrimary(meshChassis, spClone, CFrame.new(0, roadY + 2.52, halfMZ - 0.72))
+					else
+						addMeshTrim("Part", "SportsGTWing", Vector3.new(meshSize.X * 0.84, 0.14, 0.82), CFrame.new(0, roadY + 2.68, halfMZ - 0.65) * CFrame.Angles(math.rad(-8), 0, 0), trimDark, Enum.Material.Metal)
+						for _, sx in ipairs({ -1.35, 1.35 }) do
+							addMeshTrim("Part", if sx < 0 then "SpoilerStrutL" else "SpoilerStrutR", Vector3.new(0.14, 0.56, 0.34), CFrame.new(sx, roadY + 2.38, halfMZ - 0.65), trimDark, Enum.Material.Metal)
+						end
+					end
+				elseif vehicleType == "Taxi" then
+					-- Illuminated 3D Rooftop TAXI Medallion Crown
+					addMeshTrim("Part", "TaxiRoofSignBase", Vector3.new(1.75, 0.14, 0.82), CFrame.new(0, topDeckY + 0.04, -0.25), trimDark, Enum.Material.Metal)
+					local medallion = addMeshTrim("Part", "TaxiRoofMedallion", Vector3.new(1.52, 0.36, 0.64), CFrame.new(0, topDeckY + 0.26, -0.25), Color3.fromRGB(252, 206, 58), Enum.Material.Neon)
+					addSurfaceLabel(medallion, "TAXI", Color3.fromRGB(22, 24, 28), Enum.NormalId.Front, { maxTextSize = 18, minTextSize = 8, strokeTransparency = 0.9 })
+					addSurfaceLabel(medallion, "TAXI", Color3.fromRGB(22, 24, 28), Enum.NormalId.Back, { maxTextSize = 18, minTextSize = 8, strokeTransparency = 0.9 })
+				elseif vehicleType == "Police" then
+					-- Front PIT push-bar + A-pillar spotlight + 3D Rooftop Red/Blue Emergency Lightbar
+					addMeshTrim("Part", "PolicePushBarH", Vector3.new(meshSize.X * 0.52, 0.22, 0.34), CFrame.new(0, bumperY + 0.36, -halfMZ - 0.16), trimDark, Enum.Material.Metal)
+					for _, sx in ipairs({ -0.95, 0.95 }) do
+						addMeshTrim("Part", if sx < 0 then "PolicePushUprightL" else "PolicePushUprightR", Vector3.new(0.20, 0.96, 0.36), CFrame.new(sx, bumperY + 0.22, -halfMZ - 0.16), trimDark, Enum.Material.Metal)
+					end
+					addMeshTrim("Part", "PoliceLightbarMount", Vector3.new(3.15, 0.14, 0.68), CFrame.new(0, topDeckY + 0.05, -0.15), trimDark, Enum.Material.Metal)
+					local sirenL = addMeshTrim("Part", "PoliceSirenRedL", Vector3.new(1.38, 0.22, 0.56), CFrame.new(-0.78, topDeckY + 0.20, -0.15), Color3.fromRGB(236, 38, 46), Enum.Material.Neon)
+					local sirenR = addMeshTrim("Part", "PoliceSirenBlueR", Vector3.new(1.38, 0.22, 0.56), CFrame.new(0.78, topDeckY + 0.20, -0.15), Color3.fromRGB(44, 128, 255), Enum.Material.SmoothPlastic)
+					table.insert(cachedSirenLights, sirenL)
+					table.insert(cachedSirenLights, sirenR)
+				end
+			end
 
 			if vehicleType == "Ambulance" then
 				-- Subtle emergency red/white roof glow nested along the rescue lightbar
@@ -818,7 +1071,7 @@ local function buildTrafficVehicleByType(
 				emergencyGlow.Shadows = false
 				emergencyGlow.Parent = sirenRed
 
-				addMeshTrim(
+				local sirenWhite = addMeshTrim(
 					"Part",
 					"SirenLightBarWhite",
 					Vector3.new(1.10, 0.16, 0.36),
@@ -827,6 +1080,8 @@ local function buildTrafficVehicleByType(
 					Enum.Material.Neon,
 					0.24
 				)
+				table.insert(cachedSirenLights, sirenRed)
+				table.insert(cachedSirenLights, sirenWhite)
 			elseif vehicleType == "FuelTanker" then
 				-- Pressurized Fuel Tank Trailer Drum superstructure mounted cleanly on the rear bed frame
 				local tankZ = 2.58
@@ -1278,8 +1533,8 @@ local function buildTrafficVehicleByType(
 		dark("BusMirrorR", Vector3.new(0.24, 0.68, 0.34), CFrame.new(halfW + 0.26, lowerTop + 2.85, -halfZ * 0.88), Enum.Material.Metal)
 		neon("BusHeadlightL", Vector3.new(0.84, 0.32, 0.14), CFrame.new(-w * 0.32, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
 		neon("BusHeadlightR", Vector3.new(0.84, 0.32, 0.14), CFrame.new(w * 0.32, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
-		neon("BusTaillightL", Vector3.new(0.42, 1.05, 0.14), CFrame.new(-w * 0.40, lowerTop + 0.95, halfZ * 0.985 + 0.08), taillightColor)
-		neon("BusTaillightR", Vector3.new(0.42, 1.05, 0.14), CFrame.new(w * 0.40, lowerTop + 0.95, halfZ * 0.985 + 0.08), taillightColor)
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "BusTaillightL", Vector3.new(0.42, 1.05, 0.14), CFrame.new(-w * 0.40, lowerTop + 0.95, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "BusTaillightR", Vector3.new(0.42, 1.05, 0.14), CFrame.new(w * 0.40, lowerTop + 0.95, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
 	elseif vehicleType == "SchoolBus" then
 		-- Conventional golden school bus: hood nose, window band, thin black rub rails, clean beltline sign, front-mounted stop arm
 		local hoodLen = 3.4
@@ -1343,8 +1598,8 @@ local function buildTrafficVehicleByType(
 		})
 		neon("HeadlightL", Vector3.new(0.64, 0.42, 0.14), CFrame.new(-w * 0.32, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
 		neon("HeadlightR", Vector3.new(0.64, 0.42, 0.14), CFrame.new(w * 0.32, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
-		neon("TaillightL", Vector3.new(0.42, 0.42, 0.14), CFrame.new(-w * 0.38, lowerTop + 0.65, halfZ * 0.985 + 0.08), taillightColor)
-		neon("TaillightR", Vector3.new(0.42, 0.42, 0.14), CFrame.new(w * 0.38, lowerTop + 0.65, halfZ * 0.985 + 0.08), taillightColor)
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "TaillightL", Vector3.new(0.42, 0.42, 0.14), CFrame.new(-w * 0.38, lowerTop + 0.65, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "TaillightR", Vector3.new(0.42, 0.42, 0.14), CFrame.new(w * 0.38, lowerTop + 0.65, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
 		chrome("Grille", Vector3.new(w * 0.48, 0.72, 0.14), CFrame.new(0, 0.34, -halfZ * 0.985 - 0.08))
 	elseif isBoxVan then
 		-- Cab-over / van front + cargo box (delivery, ambulance, holiday express, fuel tanker)
@@ -1369,8 +1624,8 @@ local function buildTrafficVehicleByType(
 		neon("HeadlightL", Vector3.new(w * 0.2, 0.26, 0.14), CFrame.new(-w * 0.34, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
 		neon("HeadlightR", Vector3.new(w * 0.2, 0.26, 0.14), CFrame.new(w * 0.34, 0.28, -halfZ * 0.985 - 0.08), headlightColor)
 		dark("Grille", Vector3.new(w * 0.42, 0.38, 0.14), CFrame.new(0, 0.3, -halfZ * 0.985 - 0.08), Enum.Material.DiamondPlate)
-		neon("TaillightL", Vector3.new(0.36, 0.85, 0.14), CFrame.new(-w * 0.42, lowerTop + 0.8, halfZ * 0.985 + 0.08), taillightColor)
-		neon("TaillightR", Vector3.new(0.36, 0.85, 0.14), CFrame.new(w * 0.42, lowerTop + 0.8, halfZ * 0.985 + 0.08), taillightColor)
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "TaillightL", Vector3.new(0.36, 0.85, 0.14), CFrame.new(-w * 0.42, lowerTop + 0.8, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "TaillightR", Vector3.new(0.36, 0.85, 0.14), CFrame.new(w * 0.42, lowerTop + 0.8, halfZ * 0.985 + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
 
 		local boxFrontZ = cabFrontZ + cabLen + 0.3
 		local boxLen = halfZ * 0.97 - boxFrontZ
@@ -1483,42 +1738,51 @@ local function buildTrafficVehicleByType(
 			end
 		end
 	else
-		-- Three-box sedan (taxi) or low coupe (sports car) with hood, raked glass, roof, pillars, trunk
-		local isSports = vehicleType == "SportsCar"
-		local bandH = if isSports then 0.42 else 0.55
+		-- Procedural fallback for Compact, Sedan, SUV, Pickup, Police, Taxi & Sports with sculpted 3D trims + reactive brake lights!
+		local isSports = (vehicleType == "Sports")
+		local isHighProfile = (vehicleType == "SUV" or vehicleType == "Pickup")
+		local isCompact = (vehicleType == "Compact")
+		local bandH = if isSports then 0.42 elseif isHighProfile then 0.72 else 0.55
 		local bandY = lowerTop + bandH * 0.5
-		local glassH = if isSports then 1.0 else 1.25
+		local glassH = if isSports then 1.00 elseif isHighProfile then 1.38 else 1.24
 		local glassY = lowerTop + bandH + glassH * 0.5
-		local cabLen = if isSports then 3.4 else 4.0
-		local cabZ = if isSports then 0.3 else 0.1
+		local cabLen = if isSports then 3.4 elseif isCompact then 4.4 elseif vehicleType == "SUV" then 5.2 elseif vehicleType == "Pickup" then 3.4 else 4.0
+		local cabZ = if isSports then 0.3 elseif isCompact then 0.55 elseif vehicleType == "SUV" then 0.45 elseif vehicleType == "Pickup" then -0.65 else 0.1
 		local cabFront = cabZ - cabLen * 0.5
 		local cabRear = cabZ + cabLen * 0.5
-		local wsLen = if isSports then 2.4 else 1.7
-		local rwLen = if isSports then 2.6 else 1.7
+		local wsLen = if isSports then 2.3 else 1.65
+		local rwLen = if isSports then 2.4 elseif vehicleType == "Pickup" then 0.55 elseif isCompact or vehicleType == "SUV" then 1.15 else 1.65
 		local cabW = w * 0.84
 		local bodyFront = -halfZ * 0.985
 		local bodyRear = halfZ * 0.985
 
-		local hoodTotal = (cabFront - wsLen) - bodyFront
+		local hoodTotal = math.max(1.2, (cabFront - wsLen) - bodyFront)
 		local noseLen = hoodTotal * 0.5
 		body("Hood", Vector3.new(w * 0.94, bandH, hoodTotal - noseLen), CFrame.new(0, bandY, bodyFront + noseLen + (hoodTotal - noseLen) * 0.5))
 		bodyWedge("HoodNoseWedge", Vector3.new(w * 0.94, bandH, noseLen), CFrame.new(0, bandY, bodyFront + noseLen * 0.5))
 		body("CabinSill", Vector3.new(w * 0.94, bandH, cabLen + wsLen + rwLen), CFrame.new(0, bandY, cabZ + (rwLen - wsLen) * 0.5))
 		local trunkLen = bodyRear - (cabRear + rwLen)
 		if trunkLen > 0.2 then
-			body("TrunkDeck", Vector3.new(w * 0.94, bandH, trunkLen), CFrame.new(0, bandY, cabRear + rwLen + trunkLen * 0.5))
+			if vehicleType == "Pickup" then
+				for _, sx in ipairs({ -1, 1 }) do
+					body("PickupBedWall" .. (if sx < 0 then "L" else "R"), Vector3.new(0.42, bandH, trunkLen), CFrame.new(sx * (w * 0.44), bandY, cabRear + rwLen + trunkLen * 0.5))
+				end
+				body("PickupTailgate", Vector3.new(w * 0.92, bandH, 0.36), CFrame.new(0, bandY, bodyRear - 0.18))
+				dark("PickupBedLiner", Vector3.new(w * 0.82, 0.12, trunkLen - 0.3), CFrame.new(0, lowerTop + 0.06, cabRear + rwLen + trunkLen * 0.5), Enum.Material.DiamondPlate)
+			else
+				body("TrunkDeck", Vector3.new(w * 0.94, bandH, trunkLen), CFrame.new(0, bandY, cabRear + rwLen + trunkLen * 0.5))
+			end
 		end
 		glass("Cabin", Vector3.new(cabW - 0.16, glassH, cabLen - 0.1), CFrame.new(0, glassY, cabZ))
 		glass("Windshield", Vector3.new(cabW * 0.96, glassH, wsLen), CFrame.new(0, glassY, cabFront - wsLen * 0.5), true)
-		glass("RearWindow", Vector3.new(cabW * 0.94, glassH, rwLen), CFrame.new(0, glassY, cabRear + rwLen * 0.5) * CFrame.Angles(0, math.rad(180), 0), true)
-		local roofColor = if isSports then trimColor else color
+		glass("RearWindow", Vector3.new(cabW * 0.94, glassH, rwLen), CFrame.new(0, glassY, cabRear + rwLen * 0.5) * CFrame.Angles(0, math.rad(180), 0), rwLen > 0.7)
+		local roofColor = if isSports then trimColor elseif vehicleType == "Police" then Color3.fromRGB(238, 242, 248) else color
 		local roofY = lowerTop + bandH + glassH
 		body("RoofCap", Vector3.new(cabW - 0.22, 0.22, cabLen + 0.12), CFrame.new(0, roofY - 0.06, cabZ), roofColor)
 		local wsPillar = math.sqrt(glassH * glassH + wsLen * wsLen)
 		local rwPillar = math.sqrt(glassH * glassH + rwLen * rwLen)
 		for _, sx in ipairs({ -1, 1 }) do
 			local tag = if sx < 0 then "L" else "R"
-			-- Contoured cylindrical roof-edge fillets + inward-tapered door beltline shoulder wedges (zero 90-degree flat box look!)
 			addWeldedCarPart(
 				m,
 				chassis,
@@ -1537,7 +1801,6 @@ local function buildTrafficVehicleByType(
 				CFrame.new(sx * (w * 0.455), bandY + bandH * 0.16, 0)
 					* CFrame.Angles(0, if sx < 0 then math.rad(90) else math.rad(-90), 0)
 			)
-			-- Inward-canted side window glass & C-pillar
 			glass(
 				"SideGlassTaper" .. tag,
 				Vector3.new(0.10, glassH * 0.96, cabLen - 0.22),
@@ -1546,15 +1809,21 @@ local function buildTrafficVehicleByType(
 			dark("APillar" .. tag, Vector3.new(0.13, wsPillar, 0.16), CFrame.new(sx * (cabW * 0.48 - 0.04), glassY, cabFront - wsLen * 0.5) * CFrame.Angles(math.atan2(wsLen, glassH), 0, math.rad(-sx * 7)), Enum.Material.Metal)
 			dark("BPillar" .. tag, Vector3.new(0.11, glassH, 0.14), CFrame.new(sx * (cabW * 0.485), glassY, cabZ + 0.2) * CFrame.Angles(0, 0, math.rad(-sx * 8)), Enum.Material.Metal)
 			dark("CPillar" .. tag, Vector3.new(0.14, rwPillar, 0.16), CFrame.new(sx * (cabW * 0.47 - 0.04), glassY, cabRear + rwLen * 0.5) * CFrame.Angles(-math.atan2(rwLen, glassH), 0, math.rad(-sx * 7)), Enum.Material.Metal)
-			body("SideMirror" .. tag, Vector3.new(0.28, 0.24, 0.40), CFrame.new(sx * (w * 0.47 + 0.32), lowerTop + bandH + 0.24, cabFront - 0.15))
+			body("SideMirror" .. tag, Vector3.new(0.30, 0.24, 0.40), CFrame.new(sx * (w * 0.47 + 0.32), lowerTop + bandH + 0.24, cabFront - 0.15))
 			dark("DoorSeam" .. tag, Vector3.new(0.06, 1.10, 0.06), CFrame.new(sx * (w * 0.49), 0.48, cabFront - 0.1), Enum.Material.Plastic)
 			chrome("DoorHandle" .. tag, Vector3.new(0.08, 0.1, 0.48), CFrame.new(sx * (w * 0.49), lowerTop + bandH * 0.36, cabZ + 0.9))
 			neon("Headlight" .. tag, Vector3.new(w * 0.2, 0.24, 0.14), CFrame.new(sx * (w * 0.33), 0.28, bodyFront - 0.08), headlightColor)
-			neon("Taillight" .. tag, Vector3.new(w * 0.22, 0.22, 0.14), CFrame.new(sx * (w * 0.33), 0.30, bodyRear + 0.08), taillightColor)
+			local tLamp = addWeldedCarPart(m, chassis, "Part", "Taillight" .. tag, Vector3.new(w * 0.22, 0.24, 0.14), CFrame.new(sx * (w * 0.33), 0.32, bodyRear + 0.08), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic)
+			table.insert(cachedBrakeLights, tLamp)
+			local hFront = addWeldedCarPart(m, chassis, "Part", "HazardLampF" .. tag, Vector3.new(0.22, 0.18, 0.14), CFrame.new(sx * (w * 0.46), 0.26, bodyFront - 0.08), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			local hRear = addWeldedCarPart(m, chassis, "Part", "HazardLampR" .. tag, Vector3.new(0.22, 0.18, 0.14), CFrame.new(sx * (w * 0.46), 0.30, bodyRear + 0.08), HAZARD_OFF_COLOR, Enum.Material.SmoothPlastic)
+			table.insert(cachedHazardLights, hFront)
+			table.insert(cachedHazardLights, hRear)
 			for _, wz in ipairs({ -(halfZ - 2.45), halfZ - 2.45 }) do
 				body("FenderFlare" .. tag, Vector3.new(0.22, 0.22, 2.72), CFrame.new(sx * (halfW - 0.01), 0.54, wz), nil, 0.12)
 			end
 		end
+		table.insert(cachedBrakeLights, addWeldedCarPart(m, chassis, "Part", "ThirdBrakeLight", Vector3.new(cabW * 0.42, 0.10, 0.12), CFrame.new(0, roofY - 0.12, cabRear + 0.12), BRAKE_OFF_COLOR, Enum.Material.SmoothPlastic))
 		dark("Grille", Vector3.new(w * 0.4, 0.34, 0.14), CFrame.new(0, 0.28, bodyFront - 0.08), Enum.Material.DiamondPlate)
 		chrome("GrilleTrim", Vector3.new(w * 0.44, 0.06, 0.12), CFrame.new(0, 0.48, bodyFront - 0.08))
 		local plate = addWeldedCarPart(m, chassis, "Part", "LicensePlate", Vector3.new(1.4, 0.65, 0.1), CFrame.new(0, -0.1, bodyRear + 0.1), Color3.fromRGB(224, 194, 82), Enum.Material.SmoothPlastic)
@@ -1567,13 +1836,12 @@ local function buildTrafficVehicleByType(
 		})
 		chrome("Exhaust", Vector3.new(0.45, 0.3, 0.3), CFrame.new(w * 0.3, -0.5, bodyRear + 0.3) * CFrame.Angles(0, math.rad(90), 0), Enum.PartType.Cylinder)
 
-		if vehicleType == "YellowTaxi" then
-			neon("TaxiSign", Vector3.new(1.45, 0.34, 0.62), CFrame.new(0, lowerTop + bandH + glassH + 0.17, cabZ - 0.1), Color3.fromRGB(238, 194, 64))
+		if vehicleType == "Taxi" then
+			neon("TaxiSign", Vector3.new(1.45, 0.34, 0.62), CFrame.new(0, roofY + 0.17, cabZ - 0.1), Color3.fromRGB(238, 194, 64))
 			body("TaxiCheckerStripeL", Vector3.new(0.06, 0.22, chassisLen * 0.56), CFrame.new(-w * 0.49 - 0.01, 0.58, 0.0), Color3.fromRGB(30, 33, 39), 0.04)
 			body("TaxiCheckerStripeR", Vector3.new(0.06, 0.22, chassisLen * 0.56), CFrame.new(w * 0.49 + 0.01, 0.58, 0.0), Color3.fromRGB(30, 33, 39), 0.04)
 			local door = m:FindFirstChild("BodyLower") :: BasePart?
 			if door then
-				-- Strictly centered on the door panel between wheel arches (Z -2.2..2.2) and well below checker stripe / above rocker
 				addSurfaceLabel(door, "METRO CAB", Color3.fromRGB(24, 26, 30), Enum.NormalId.Left, {
 					pos = UDim2.fromScale(0.32, 0.26),
 					size = UDim2.fromScale(0.36, 0.48),
@@ -1593,6 +1861,29 @@ local function buildTrafficVehicleByType(
 					strokeTransparency = 0.92,
 				})
 			end
+		elseif vehicleType == "Police" then
+			body("PoliceWhiteDoorPanel", Vector3.new(w + 0.04, 1.15, cabLen), CFrame.new(0, 0.42, cabZ), Color3.fromRGB(238, 242, 248), 0.12)
+			dark("PolicePushBar", Vector3.new(w * 0.52, 0.78, 0.34), CFrame.new(0, 0.06, bodyFront - 0.36), Enum.Material.Metal)
+			dark("PoliceLightbarBase", Vector3.new(cabW * 0.72, 0.12, 0.62), CFrame.new(0, roofY + 0.08, cabZ - 0.1), Enum.Material.Metal)
+			local pRed = neon("PoliceSirenRedL", Vector3.new(cabW * 0.32, 0.22, 0.54), CFrame.new(-cabW * 0.18, roofY + 0.22, cabZ - 0.1), Color3.fromRGB(236, 38, 46))
+			local pBlue = addWeldedCarPart(m, chassis, "Part", "PoliceSirenBlueR", Vector3.new(cabW * 0.32, 0.22, 0.54), CFrame.new(cabW * 0.18, roofY + 0.22, cabZ - 0.1), Color3.fromRGB(44, 128, 255), Enum.Material.SmoothPlastic)
+			table.insert(cachedSirenLights, pRed)
+			table.insert(cachedSirenLights, pBlue)
+		elseif vehicleType == "SUV" then
+			for _, sx in ipairs({ -1, 1 }) do
+				dark("RoofRackRail" .. (if sx < 0 then "L" else "R"), Vector3.new(0.16, 0.18, cabLen * 0.88), CFrame.new(sx * (cabW * 0.40), roofY + 0.12, cabZ), Enum.Material.Metal)
+			end
+			chrome("RoofRackCrossF", Vector3.new(cabW * 0.80, 0.10, 0.20), CFrame.new(0, roofY + 0.18, cabFront + 0.65))
+			chrome("RoofRackCrossR", Vector3.new(cabW * 0.80, 0.10, 0.20), CFrame.new(0, roofY + 0.18, cabRear - 0.65))
+		elseif vehicleType == "Pickup" then
+			dark("PickupRollBarTop", Vector3.new(cabW * 0.88, 0.18, 0.22), CFrame.new(0, roofY + 0.04, cabRear + 0.45), Enum.Material.Metal)
+			for _, sx in ipairs({ -1, 1 }) do
+				dark("PickupRollStrut" .. (if sx < 0 then "L" else "R"), Vector3.new(0.18, 1.35, 1.45), CFrame.new(sx * (cabW * 0.40), bandY + 0.78, cabRear + 1.15) * CFrame.Angles(math.rad(-26), 0, 0), Enum.Material.Metal)
+			end
+		elseif isCompact then
+			dark("HatchRoofSpoiler", Vector3.new(cabW * 0.84, 0.14, 0.56), CFrame.new(0, roofY + 0.02, cabRear + 0.18) * CFrame.Angles(math.rad(8), 0, 0), Enum.Material.Metal)
+		elseif vehicleType == "Sedan" then
+			dark("SedanDecklidSpoiler", Vector3.new(w * 0.82, 0.12, 0.38), CFrame.new(0, lowerTop + bandH + 0.08, bodyRear - 0.22), Enum.Material.Metal)
 		elseif isSports then
 			dark("RearSpoilerWing", Vector3.new(w * 0.9, 0.14, 0.92), CFrame.new(0, lowerTop + bandH + 0.72, bodyRear - 0.5) * CFrame.Angles(math.rad(-8), 0, 0), Enum.Material.Metal)
 			dark("SpoilerStrutL", Vector3.new(0.14, 0.58, 0.36), CFrame.new(-w * 0.3, lowerTop + bandH + 0.35, bodyRear - 0.5), Enum.Material.Metal)
@@ -1778,7 +2069,7 @@ local function sampleTrafficGroundY(x: number, z: number): number
 	return 0.16
 end
 
-local function buildTrafficGroundPose(nx: number, nz: number, yaw: number, car: AICar?, dt: number?): CFrame
+local function buildTrafficGroundPose(nx: number, nz: number, yaw: number, car: AICar?, dt: number?, desiredRollOpt: number?): CFrame
 	refreshTrafficGroundRayFilter()
 	local fwdX = -math.sin(yaw)
 	local fwdZ = -math.cos(yaw)
@@ -1793,16 +2084,19 @@ local function buildTrafficGroundPose(nx: number, nz: number, yaw: number, car: 
 
 	local groundY = rawGroundY
 	local pitch = rawPitch
+	local roll = desiredRollOpt or 0.0
 	if car ~= nil then
 		if car.smoothedY == nil or dt == nil then
 			car.smoothedY = rawGroundY
 			car.smoothedPitch = rawPitch
+			car.smoothedRoll = roll
 		else
 			local prevY = car.smoothedY :: number
 			local yDiff = rawGroundY - prevY
 			if math.abs(yDiff) > 12.0 then
 				car.smoothedY = rawGroundY
 				car.smoothedPitch = rawPitch
+				car.smoothedRoll = roll
 			else
 				if math.abs(yDiff) >= 0.10 then
 					car.smoothedY = prevY + yDiff * math.min(1, dt * 10.0)
@@ -1813,29 +2107,94 @@ local function buildTrafficGroundPose(nx: number, nz: number, yaw: number, car: 
 				if math.abs(car.smoothedPitch) < 0.001 then
 					car.smoothedPitch = 0.0
 				end
+				car.smoothedRoll += (roll - car.smoothedRoll) * math.min(1, dt * 10.0)
+				if math.abs(car.smoothedRoll) < 0.0008 then
+					car.smoothedRoll = 0.0
+				end
 			end
 			groundY = car.smoothedY :: number
-			pitch = car.smoothedPitch
+			pitch = car.smoothedPitch + car.dynPitchOffset
+			roll = car.smoothedRoll
 		end
 	end
 
 	local chassisY = groundY + TRAFFIC_WHEEL_CLEARANCE
-	return CFrame.new(nx, chassisY, nz) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+	return CFrame.new(nx, chassisY, nz) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, roll)
 end
 
 local function computeCarCFrame(car: AICar, dt: number?, previewOnly: boolean?): CFrame
-	local laneShift = car.dir * (LANE_OFFSET + car.curbPull * CURB_EXTRA)
+	local extraPull = math.clamp(car.curbPull + car.combatPull, 0, 1.0)
+	local laneShift = car.dir * (LANE_OFFSET + extraPull * CURB_EXTRA)
 	local poseOwner: AICar? = if previewOnly == true then nil else car
+	local swerveRoll = -car.swerveAngle * 0.22
 	if car.axis == "NS" then
 		local x = car.roadLine - laneShift
 		local z = car.posAlong
 		local yaw = (if car.dir > 0 then math.pi else 0) + car.swerveAngle
-		return buildTrafficGroundPose(x, z, yaw, poseOwner, dt)
+		return buildTrafficGroundPose(x, z, yaw, poseOwner, dt, swerveRoll)
 	else
 		local z = car.roadLine + laneShift
 		local x = car.posAlong
 		local yaw = (if car.dir > 0 then -math.pi * 0.5 else math.pi * 0.5) + car.swerveAngle
-		return buildTrafficGroundPose(x, z, yaw, poseOwner, dt)
+		return buildTrafficGroundPose(x, z, yaw, poseOwner, dt, swerveRoll)
+	end
+end
+
+local function setCarBrakeLights(car: AICar, brakingNow: boolean)
+	if car.isBraking == brakingNow then
+		return
+	end
+	car.isBraking = brakingNow
+	local mat = if brakingNow then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	local col = if brakingNow then BRAKE_ON_COLOR else BRAKE_OFF_COLOR
+	for _, p in ipairs(car.brakeLightParts) do
+		if p.Parent then
+			p.Material = mat
+			p.Color = col
+		end
+	end
+end
+
+local function setCarHazardFlashers(car: AICar, litNow: boolean)
+	if car.hazardLitState == litNow then
+		return
+	end
+	car.hazardLitState = litNow
+	local mat = if litNow then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	local col = if litNow then HAZARD_ON_COLOR else HAZARD_OFF_COLOR
+	for _, p in ipairs(car.hazardLightParts) do
+		if p.Parent then
+			p.Material = mat
+			p.Color = col
+		end
+	end
+end
+
+local function setCarEmergencySirens(car: AICar, activeAlert: boolean, phaseFlip: boolean)
+	if #car.sirenLightParts < 2 then
+		return
+	end
+	local nextState = if activeAlert then phaseFlip else true
+	if car.sirenPhaseState == nextState and not activeAlert then
+		return
+	end
+	car.sirenPhaseState = nextState
+	local pL = car.sirenLightParts[1]
+	local pR = car.sirenLightParts[2]
+	if not activeAlert then
+		if pL and pL.Parent then
+			pL.Material = Enum.Material.Neon
+		end
+		if pR and pR.Parent then
+			pR.Material = if car.vehicleRole == "Ambulance" then Enum.Material.Neon else Enum.Material.SmoothPlastic
+		end
+		return
+	end
+	if pL and pL.Parent then
+		pL.Material = if phaseFlip then Enum.Material.Neon else Enum.Material.SmoothPlastic
+	end
+	if pR and pR.Parent then
+		pR.Material = if not phaseFlip then Enum.Material.Neon else Enum.Material.SmoothPlastic
 	end
 end
 
@@ -1845,7 +2204,9 @@ local function skipTutorialCorridor(car: AICar)
 			car.posAlong = if car.dir > 0 then (HQ_SAFE_Z_HI + 16) else (HQ_SAFE_Z_LO - 16)
 			car.curbPhase = "none"
 			car.curbPull = 0
-			car.turnT = 0
+			car.combatPull = 0
+			car.combatYieldTimer = 0
+			car.turnU = 0
 			car.pendingTurn = false
 			car.lastInter = math.huge
 		end
@@ -1854,10 +2215,33 @@ local function skipTutorialCorridor(car: AICar)
 			car.posAlong = if car.dir > 0 then (HQ_SAFE_X + 16) else -(HQ_SAFE_X + 16)
 			car.curbPhase = "none"
 			car.curbPull = 0
-			car.turnT = 0
+			car.combatPull = 0
+			car.combatYieldTimer = 0
+			car.turnU = 0
 			car.pendingTurn = false
 			car.lastInter = math.huge
 		end
+	end
+end
+
+local function archetypeKinematics(vType: string): (number, number, number, number)
+	-- Returns (cruiseSpeed, accelRate, comfortDecel, maxRollRad)
+	if vType == "Sports" or vType == "SportsCar" then
+		return 45.0, 22.0, 28.0, math.rad(3.8)
+	elseif vType == "Police" then
+		return 41.0, 19.0, 26.0, math.rad(3.3)
+	elseif vType == "Compact" then
+		return 37.0, 17.5, 24.0, math.rad(3.4)
+	elseif vType == "Sedan" or vType == "Taxi" or vType == "YellowTaxi" then
+		return 36.0, 16.0, 23.0, math.rad(3.1)
+	elseif vType == "SUV" or vType == "Pickup" then
+		return 35.0, 14.5, 21.0, math.rad(2.9)
+	elseif vType == "Ambulance" then
+		return 38.0, 15.0, 22.0, math.rad(2.4)
+	elseif vType == "DeliveryVan" then
+		return 33.0, 13.0, 19.5, math.rad(2.3)
+	else
+		return 28.5, 9.8, 17.0, math.rad(1.8)
 	end
 end
 
@@ -1870,35 +2254,55 @@ local function spawnTrafficCars(count: number)
 		local roadLine = lines[((i - 1) % #lines) + 1]
 		local posAlong = -CITY_LIMIT + ((i * 89) % (CITY_LIMIT * 2))
 
-		local speedByRole = if vType == "SportsCar"
-			then 44
-			elseif vType == "CityTransitBus" or vType == "FuelTanker" then 28
-			else 34
+		local speedByRole, accelByRole, decelByRole, rollByRole = archetypeKinematics(vType)
 
 		local dummyCar: AICar = {
 			model = nil :: any,
 			primary = nil :: any,
 			surfaceAppearances = {},
 			doorParts = {},
+			brakeLightParts = {},
+			hazardLightParts = {},
+			sirenLightParts = {},
+			isBraking = false,
+			hazardLitState = false,
+			sirenPhaseState = true,
 			vehicleRole = vType,
 			axis = axis,
 			dir = dir,
 			roadLine = roadLine,
 			posAlong = posAlong,
-			baseSpeed = speedByRole + (i % 4) * 2,
-			currentSpeed = speedByRole,
+			baseSpeed = speedByRole + (i % 4) * 1.8,
+			currentSpeed = speedByRole * 0.85,
+			accelRate = accelByRole,
+			comfortDecel = decelByRole,
+			maxRollRad = rollByRole,
+			dynPitchOffset = 0,
+			smoothedRoll = 0,
 			panicTimer = 0,
+			combatYieldTimer = 0,
+			combatPull = 0,
 			swerveAngle = 0,
+			targetSwerveAngle = 0,
 			lastDamageStage = 0,
 			smoothedY = nil,
 			smoothedPitch = 0,
 			smashed = false,
 			turnSeed = i,
-			turnT = 0,
-			turnFrom = CFrame.new(),
-			turnTo = CFrame.new(),
+			turnU = 0,
+			turnArcLen = 22.0,
+			turnCornerSpeed = 17.0,
+			turnRollSign = 1,
+			turnP0 = Vector2.zero,
+			turnP1 = Vector2.zero,
+			turnP2 = Vector2.zero,
+			prevAxis = axis,
+			prevDir = dir,
+			prevRoadLine = roadLine,
+			prevPosAlong = posAlong,
 			lastInter = math.huge,
 			pendingTurn = false,
+			pendingInterCoord = 0,
 			pendingAxis = axis,
 			pendingDir = dir,
 			pendingRoadLine = roadLine,
@@ -1912,16 +2316,20 @@ local function spawnTrafficCars(count: number)
 		skipTutorialCorridor(dummyCar)
 		dummyCar.nextCurb = dummyCar.posAlong + dummyCar.dir * BLOCK_SIZE * (2 + (i % 2))
 		local initialCF = computeCarCFrame(dummyCar)
-		local model, primary, cachedSAs, cachedDoors = buildTrafficVehicleByType(vType, i, initialCF)
+		local model, primary, cachedSAs, cachedDoors, cachedBrakes, cachedHazards, cachedSirens = buildTrafficVehicleByType(vType, i, initialCF)
 		dummyCar.model = model
 		dummyCar.primary = primary
 		dummyCar.surfaceAppearances = cachedSAs
 		dummyCar.doorParts = cachedDoors
+		dummyCar.brakeLightParts = cachedBrakes
+		dummyCar.hazardLightParts = cachedHazards
+		dummyCar.sirenLightParts = cachedSirens
 
 		primary.Touched:Connect(function(hit: BasePart)
 			if not hit.Anchored and hit.AssemblyLinearVelocity.Magnitude > 18 and not hit:IsDescendantOf(model) then
 				dummyCar.panicTimer = 4.5
-				dummyCar.swerveAngle = 0
+				dummyCar.combatYieldTimer = 0
+				dummyCar.targetSwerveAngle = 0
 			end
 		end)
 
@@ -1937,21 +2345,26 @@ trafficRayParams.FilterType = Enum.RaycastFilterType.Exclude
 trafficRayParams.IgnoreWater = true
 trafficRayParams.RespectCanCollide = true
 
-local FORWARD_CHECK_DIST = 32.0 -- cruising follow distance (~2 car lengths bumper to bumper)
-local MIN_STOP_GAP = 8.0 -- bumper gap kept behind a *moving* lead car
-local QUEUE_STOP_GAP = 3.0 -- R2-W3: bumper gap behind a *stopped* lead car so queues bunch at a red
-local CAR_HALF_LENGTH = 8.0 -- centre-to-bumper for the gap maths (bodies are 14-19 studs)
+local FORWARD_CHECK_DIST = 48.0 -- smooth lookahead distance (~3 car lengths bumper to bumper)
+local MIN_STOP_GAP = 8.5 -- dynamic bumper gap kept behind a moving lead car
+local QUEUE_STOP_GAP = 3.4 -- tight bumper gap behind a stopped lead car at red lights
+local PLAYER_STOP_GAP = 6.8 -- respectful stop buffer behind player cars / on-foot defenders
+local CAR_HALF_LENGTH = 7.6
+local TURN_ENTRY_OFFSET = 20.5 -- enter Bezier curve right at the 19-stud intersection mouth
 
 -- Cars grouped by lane (axis/roadLine/dir) each frame so spacing checks are O(lane) instead of O(all cars).
+-- While turning (turnU > 0), a car occupies its outgoing lane bucket (and early in the turn also its incoming lane bucket)
+-- so trailing traffic smoothly brakes behind turning cars!
 local laneBuckets: { [string]: { AICar } } = {}
+local function makeLaneKey(axis: string, roadLine: number, dir: number): string
+	return axis .. ":" .. tostring(roadLine) .. ":" .. tostring(dir)
+end
 local function laneKey(car: AICar): string
-	return car.axis .. ":" .. tostring(car.roadLine) .. ":" .. tostring(car.dir)
+	return makeLaneKey(car.axis, car.roadLine, car.dir)
 end
 local function rebuildLaneBuckets()
 	table.clear(laneBuckets)
 	for _, car in ipairs(aiCars) do
-		-- Dwelling taxis/buses sit in the curb lane so they must not read as a lead car in the travel lane.
-		-- Closed tier-gate barriers are never in these buckets (spacing is AI-car only; no raycasts).
 		if not car.smashed and car.curbPhase ~= "wait" then
 			local key = laneKey(car)
 			local bucket = laneBuckets[key]
@@ -1960,59 +2373,125 @@ local function rebuildLaneBuckets()
 				laneBuckets[key] = bucket
 			end
 			table.insert(bucket, car)
-		end
-	end
-end
 
-local function computeForwardSpacingFactor(car: AICar, playerRoots: { BasePart }): number
-	local cf = car.primary.CFrame
-	local forwardVec = cf.LookVector
-	local rightVec = cf.RightVector
-	local frontBumperPos = cf.Position + forwardVec * 6.5 + Vector3.new(0, 0.35, 0)
-
-	local minGap = FORWARD_CHECK_DIST
-	local leadStopped = false
-	for _, other in ipairs(laneBuckets[laneKey(car)] or {}) do
-		if other ~= car then
-			local centerGap = (other.posAlong - car.posAlong) * car.dir
-			if centerGap > 0 then
-				local bumperGap = math.max(0, centerGap - CAR_HALF_LENGTH * 2)
-				if bumperGap < minGap then
-					minGap = bumperGap
-					leadStopped = other.currentSpeed < 2.0
+			if car.turnU > 0 and car.turnU < 0.55 then
+				local inKey = makeLaneKey(car.prevAxis, car.prevRoadLine, car.prevDir)
+				if inKey ~= key then
+					local inBucket = laneBuckets[inKey]
+					if not inBucket then
+						inBucket = {}
+						laneBuckets[inKey] = inBucket
+					end
+					table.insert(inBucket, car)
 				end
 			end
 		end
 	end
-	-- R2-W3: behind a stopped car (red light / jam) close up to a tight queue gap instead of the cruising gap.
-	local stopGap = if leadStopped then QUEUE_STOP_GAP else MIN_STOP_GAP
+end
+
+-- Kinematic follow-speed cap: smoothly matches lead-car velocity along a physical v = v_lead + sqrt(2*a*gap) curve!
+local function computeForwardSpeedLimit(car: AICar, playerRoots: { BasePart }): number
+	local cf = car.primary.CFrame
+	local forwardVec = cf.LookVector
+	local rightVec = cf.RightVector
+	local frontBumperPos = cf.Position + forwardVec * 6.2 + Vector3.new(0, 0.35, 0)
+
+	local bestSpeedCap = math.huge
+	local decel = car.comfortDecel
+
+	for _, other in ipairs(laneBuckets[laneKey(car)] or {}) do
+		if other ~= car then
+			local otherAlong = if other.turnU > 0 and other.axis ~= car.axis then other.prevPosAlong else other.posAlong
+			local centerGap = (otherAlong - car.posAlong) * car.dir
+			if centerGap > 0 and centerGap < (FORWARD_CHECK_DIST + CAR_HALF_LENGTH * 2) then
+				local bumperGap = math.max(0, centerGap - CAR_HALF_LENGTH * 2)
+				local leadSpeed = if other.turnU > 0 then (other.currentSpeed * 0.75) else other.currentSpeed
+				local stopGap = if leadSpeed < 2.2 then QUEUE_STOP_GAP else MIN_STOP_GAP
+				local netGap = bumperGap - stopGap
+				local cap = if netGap <= 0.15
+					then 0.0
+					else (leadSpeed * 0.85 + math.sqrt(2.0 * decel * netGap))
+				if cap < bestSpeedCap then
+					bestSpeedCap = cap
+				end
+			end
+		end
+	end
 
 	for _, root in ipairs(playerRoots) do
 		local rel = root.Position - frontBumperPos
 		local flatRel = Vector3.new(rel.X, 0, rel.Z)
 		local forwardDist = flatRel:Dot(forwardVec)
 		local lateralDist = math.abs(flatRel:Dot(rightVec))
-		if forwardDist > -3.0 and forwardDist < FORWARD_CHECK_DIST and lateralDist < 5.8 then
-			local effGap = math.max(0, forwardDist - 4.5)
-			if effGap < minGap then
-				minGap = effGap
+		if forwardDist > -3.0 and forwardDist < FORWARD_CHECK_DIST and lateralDist < 6.4 then
+			local netGap = forwardDist - PLAYER_STOP_GAP
+			local cap = if netGap <= 0.2
+				then 0.0
+				else math.sqrt(2.0 * (decel * 1.15) * netGap)
+			if cap < bestSpeedCap then
+				bestSpeedCap = cap
 			end
 		end
 	end
 
-	if minGap <= stopGap then
-		return 0
-	elseif minGap < FORWARD_CHECK_DIST then
-		return math.clamp((minGap - stopGap) / (FORWARD_CHECK_DIST - stopGap), 0, 1)
+	return bestSpeedCap
+end
+
+-- Alien Combat-Zone Hazard Detection: cars approaching active AlienMonsters or weapon combat pulses
+-- execute an emergency hazard brake / defensive curb-side swerve-stop instead of driving blindly through battlefields!
+local COMBAT_AHEAD_DIST = 68.0
+local COMBAT_RADIAL_DIST = 34.0
+local function evaluateCombatZoneReaction(car: AICar): (boolean, number)
+	if car.isRouteBus and car.curbPhase == "wait" then
+		return false, math.huge
 	end
-	return 1.0
+	local cf = car.primary.CFrame
+	local carPos = cf.Position
+	local fwd = cf.LookVector
+	local bestDist = math.huge
+	local triggered = false
+
+	local function checkThreat(tPos: Vector3, maxAhead: number, maxRadial: number)
+		local dx = tPos.X - carPos.X
+		local dz = tPos.Z - carPos.Z
+		local dSq = dx * dx + dz * dz
+		if dSq > (maxAhead * maxAhead) then
+			return
+		end
+		local dist = math.sqrt(dSq)
+		local forwardDot = (dx * fwd.X + dz * fwd.Z)
+		local lateral = math.abs(-dx * fwd.Z + dz * fwd.X)
+		if dist <= maxRadial or (forwardDot > -4.0 and forwardDot <= maxAhead and lateral <= 22.0) then
+			triggered = true
+			if dist < bestDist then
+				bestDist = dist
+			end
+		end
+	end
+
+	for _, aPos in ipairs(cachedAlienPositions) do
+		checkThreat(aPos, COMBAT_AHEAD_DIST, COMBAT_RADIAL_DIST)
+	end
+	for _, pulse in ipairs(recentThreatPulses) do
+		checkThreat(pulse.pos, 52.0, 26.0)
+	end
+
+	if not triggered then
+		return false, math.huge
+	end
+	-- Emergency responders (Police / Ambulance) hold a cordon stop 24 studs back; civilians stop immediately!
+	local cordonGap = if car.vehicleRole == "Police" or car.vehicleRole == "Ambulance" then 24.0 else 28.0
+	local rem = bestDist - cordonGap
+	if rem <= 1.5 then
+		return true, 0.0
+	end
+	return true, math.sqrt(2.0 * 28.0 * rem)
 end
 
 -- R2-W3: speed cap imposed by the next signal on this car's axis. Cars brake on a smooth curve to a stop
--- line just before the crosswalk (STOP_LINE studs from the intersection centre) instead of freezing anywhere
--- inside a 18..40 window, so the first car sits at the line and the rest queue up behind it.
-local STOP_LINE = 26.0 -- half road 19 + crosswalk bars at 21.2 (+/-0.8) + a car nose
-local RED_BRAKE_DECEL = 16.0 -- studs/s^2 used for the braking curve
+-- line just before the crosswalk (STOP_LINE studs from the intersection centre).
+local STOP_LINE = 26.0
+local RED_BRAKE_DECEL = 17.5
 local function redLightSpeedCap(car: AICar): number
 	if car.panicTimer > 0 then
 		return math.huge
@@ -2023,11 +2502,11 @@ local function redLightSpeedCap(car: AICar): number
 	end
 	for _, interCoord in ipairs(crossingCoordsForAxis(car.axis)) do
 		local distToLine = (interCoord - car.posAlong) * car.dir - STOP_LINE
-		if distToLine > -2.0 and distToLine < 60 then
+		if distToLine > -2.0 and distToLine < 68 then
 			if phase == "Yellow" and distToLine < 14 then
 				return math.huge -- too close to stop on yellow: clear the box
 			end
-			if distToLine <= 1.0 then
+			if distToLine <= 0.8 then
 				return 0
 			end
 			return math.sqrt(2 * RED_BRAKE_DECEL * distToLine)
@@ -2037,10 +2516,10 @@ local function redLightSpeedCap(car: AICar): number
 end
 
 --------------------------------------------------------------------------------
--- R4-A1: intersection turns (25% of cars, 1.5 s yaw lerp, >=12 studs free) + taxi curb stops
+-- Smooth Quadratic Bezier Intersection Arcs (C1-continuous tangent + centrifugal body roll!) & Taxi Curb Stops
 --------------------------------------------------------------------------------
 local function laneClearAt(axis: string, roadLine: number, dir: number, posAlong: number, need: number): boolean
-	local key = axis .. ":" .. tostring(roadLine) .. ":" .. tostring(dir)
+	local key = makeLaneKey(axis, roadLine, dir)
 	for _, other in ipairs(laneBuckets[key] or {}) do
 		if math.abs(other.posAlong - posAlong) < need then
 			return false
@@ -2054,7 +2533,7 @@ local function nextIntersectionAhead(car: AICar): (number?, number)
 	local bestDist = math.huge
 	for _, interCoord in ipairs(crossingCoordsForAxis(car.axis)) do
 		local dist = (interCoord - car.posAlong) * car.dir
-		if dist > -2 and dist < 22 and dist < bestDist then
+		if dist > -1.0 and dist < 38.0 and dist < bestDist then
 			bestDist = dist
 			best = interCoord
 		end
@@ -2062,8 +2541,6 @@ local function nextIntersectionAhead(car: AICar): (number?, number)
 	return best, bestDist
 end
 
--- Turning onto Grand Central Ave (NS, x=0) just south of a closed arch would put the car on the gate
--- stop line. Traffic group passes the barrier, but we never queue there.
 local function turnWouldHitGate(newAxis: string, newRoadLine: number, newDir: number, newPosAlong: number): boolean
 	if newAxis ~= "NS" or newRoadLine ~= 0 then
 		return false
@@ -2080,7 +2557,7 @@ local function turnWouldHitGate(newAxis: string, newRoadLine: number, newDir: nu
 end
 
 local function turnWouldEnterHQCorridor(newAxis: string, newRoadLine: number, newDir: number, newPosAlong: number): boolean
-	local nextAlong = newPosAlong + newDir * 24
+	local nextAlong = newPosAlong + newDir * 28
 	local lo = math.min(newPosAlong, nextAlong)
 	local hi = math.max(newPosAlong, nextAlong)
 	if newAxis == "NS" then
@@ -2091,7 +2568,7 @@ local function turnWouldEnterHQCorridor(newAxis: string, newRoadLine: number, ne
 end
 
 local function straightWouldEnterHQCorridor(car: AICar, interCoord: number): boolean
-	local nextAlong = interCoord + car.dir * 24
+	local nextAlong = interCoord + car.dir * 28
 	local lo = math.min(interCoord, nextAlong)
 	local hi = math.max(interCoord, nextAlong)
 	if car.axis == "NS" then
@@ -2102,28 +2579,30 @@ local function straightWouldEnterHQCorridor(car: AICar, interCoord: number): boo
 end
 
 local function tryPlanTurn(car: AICar, interCoord: number): boolean
-	if car.isRouteBus or car.smashed or car.curbPhase ~= "none" or car.panicTimer > 0 then
+	if car.isRouteBus or car.smashed or car.curbPhase ~= "none" or car.panicTimer > 0 or car.combatYieldTimer > 0 then
 		return false
 	end
 	local mustDivertFromHQ = straightWouldEnterHQCorridor(car, interCoord)
-	if not mustDivertFromHQ and car.turnSeed % 4 ~= 0 then
-		return false -- 25% of AI cars (100% divert attempt at HQ boundary intersections!)
+	-- ~33% of AI cars smoothly turn at intersections (100% divert at HQ boundary intersections!)
+	if not mustDivertFromHQ and (car.turnSeed + math.abs(math.floor(interCoord / 90))) % 3 ~= 0 then
+		return false
 	end
-	local leftDir = if car.axis == "NS" then -car.dir else car.dir
-	local candidates = { leftDir, -leftDir }
+	local rightDir = if car.axis == "NS" then car.dir else -car.dir
+	local candidates = if (car.turnSeed % 2 == 0) then { rightDir, -rightDir } else { -rightDir, rightDir }
 	for _, newDir in ipairs(candidates) do
 		local newAxis = if car.axis == "NS" then "EW" else "NS"
 		local newRoadLine = interCoord
-		local newPosAlong = car.roadLine
-		if not turnWouldHitGate(newAxis, newRoadLine, newDir, newPosAlong)
-			and not turnWouldEnterHQCorridor(newAxis, newRoadLine, newDir, newPosAlong)
+		local newExitAlong = car.roadLine + newDir * TURN_ENTRY_OFFSET
+		if not turnWouldHitGate(newAxis, newRoadLine, newDir, newExitAlong)
+			and not turnWouldEnterHQCorridor(newAxis, newRoadLine, newDir, newExitAlong)
 		then
-			if laneClearAt(newAxis, newRoadLine, newDir, newPosAlong, TURN_CLEARANCE) then
+			if laneClearAt(newAxis, newRoadLine, newDir, newExitAlong, TURN_CLEARANCE + 4.0) then
 				car.pendingTurn = true
+				car.pendingInterCoord = interCoord
 				car.pendingAxis = newAxis
 				car.pendingDir = newDir
 				car.pendingRoadLine = newRoadLine
-				car.pendingPosAlong = newPosAlong
+				car.pendingPosAlong = newExitAlong
 				return true
 			end
 		end
@@ -2132,37 +2611,120 @@ local function tryPlanTurn(car: AICar, interCoord: number): boolean
 end
 
 local function beginTurn(car: AICar)
-	car.turnFrom = car.primary.CFrame
-	car.axis = car.pendingAxis
-	car.dir = car.pendingDir
-	car.roadLine = car.pendingRoadLine
-	car.posAlong = car.pendingPosAlong
-	car.currentSpeed = math.min(car.currentSpeed, 12)
-	car.turnTo = computeCarCFrame(car, nil, true)
-	car.turnT = 0.001
+	local oldAxis = car.axis
+	local oldDir = car.dir
+	local oldRoadLine = car.roadLine
+	local interCoord = car.pendingInterCoord
+	local newAxis = car.pendingAxis
+	local newDir = car.pendingDir
+	local newRoadLine = car.pendingRoadLine
+	local newExitAlong = car.pendingPosAlong
+
+	-- Exact current XZ as entry point P0, intersection of incoming & outgoing lane centerlines as P1, and cross-street mouth as P2!
+	local curPos = car.primary.Position
+	local p0 = Vector2.new(curPos.X, curPos.Z)
+	local p1: Vector2
+	local p2: Vector2
+	if oldAxis == "NS" then
+		local xIn = oldRoadLine - oldDir * LANE_OFFSET
+		local zOut = newRoadLine + newDir * LANE_OFFSET
+		p1 = Vector2.new(xIn, zOut)
+		p2 = Vector2.new(newExitAlong, zOut)
+	else
+		local zIn = oldRoadLine + oldDir * LANE_OFFSET
+		local xOut = newRoadLine - newDir * LANE_OFFSET
+		p1 = Vector2.new(xOut, zIn)
+		p2 = Vector2.new(xOut, newExitAlong)
+	end
+
+	local leg1 = (p1 - p0).Magnitude
+	local leg2 = (p2 - p1).Magnitude
+	local approxRadius = math.max(8.0, 0.5 * (leg1 + leg2))
+	local arcLen = math.max(14.0, 0.5 * math.pi * approxRadius)
+
+	-- 2D cross product of incoming leg -> outgoing leg yields exact centrifugal roll sign!
+	local v1 = p1 - p0
+	local v2 = p2 - p1
+	local cross2D = v1.X * v2.Y - v1.Y * v2.X
+	car.turnRollSign = if cross2D >= 0 then 1 else -1
+
+	car.prevAxis = oldAxis
+	car.prevDir = oldDir
+	car.prevRoadLine = oldRoadLine
+	car.prevPosAlong = interCoord
+	car.turnP0 = p0
+	car.turnP1 = p1
+	car.turnP2 = p2
+	car.turnArcLen = arcLen
+	car.turnCornerSpeed = if approxRadius < 18.0
+		then math.clamp(car.baseSpeed * 0.48, 13.5, 18.5)
+		else math.clamp(car.baseSpeed * 0.60, 17.5, 24.0)
+
+	car.axis = newAxis
+	car.dir = newDir
+	car.roadLine = newRoadLine
+	car.posAlong = newExitAlong
+	car.combatPull = 0
+	car.swerveAngle = 0
+	car.targetSwerveAngle = 0
+	car.turnU = 0.001
 	car.pendingTurn = false
 end
 
 local function updateTurn(car: AICar, dt: number): boolean
-	if car.turnT <= 0 then
+	if car.turnU <= 0 then
 		return false
 	end
-	car.turnT = math.min(TURN_DURATION, car.turnT + dt)
-	local alpha = math.clamp(car.turnT / TURN_DURATION, 0, 1)
-	local smooth = alpha * alpha * (3 - 2 * alpha)
-	local lerped = car.turnFrom:Lerp(car.turnTo, smooth)
-	local look = lerped.LookVector
-	local yaw = math.atan2(-look.X, -look.Z)
-	car.primary.CFrame = buildTrafficGroundPose(lerped.Position.X, lerped.Position.Z, yaw, car, dt)
-	if car.turnT >= TURN_DURATION then
-		car.turnT = 0
+
+	-- Smooth cornering speed profile: brake gently toward apex (u < 0.42), accelerate smoothly out of exit (u > 0.58)
+	local desiredArcSpeed = if car.turnU < 0.45
+		then car.turnCornerSpeed
+		else (car.turnCornerSpeed + (car.baseSpeed * 0.86 - car.turnCornerSpeed) * ((car.turnU - 0.45) / 0.55))
+	local rate = if desiredArcSpeed < car.currentSpeed then car.comfortDecel else (car.accelRate * 0.85)
+	local prevSpd = car.currentSpeed
+	if desiredArcSpeed < car.currentSpeed then
+		car.currentSpeed = math.max(desiredArcSpeed, car.currentSpeed - rate * dt)
+	else
+		car.currentSpeed = math.min(desiredArcSpeed, car.currentSpeed + rate * dt)
+	end
+	local decelNow = if dt > 1e-4 then (prevSpd - car.currentSpeed) / dt else 0
+	setCarBrakeLights(car, decelNow > 2.2 or (car.turnU < 0.28 and car.currentSpeed > car.turnCornerSpeed + 1.0))
+
+	local stepU = (math.max(9.0, car.currentSpeed) / car.turnArcLen) * dt
+	car.turnU = math.min(1.0, car.turnU + stepU)
+	local u = car.turnU
+	local omt = 1.0 - u
+
+	-- Quadratic Bezier B(u) and exact tangent B'(u) (zero heading snap at entry u=0 or exit u=1!)
+	local p0, p1, p2 = car.turnP0, car.turnP1, car.turnP2
+	local bx = omt * omt * p0.X + 2.0 * omt * u * p1.X + u * u * p2.X
+	local bz = omt * omt * p0.Y + 2.0 * omt * u * p1.Y + u * u * p2.Y
+	local tx = 2.0 * omt * (p1.X - p0.X) + 2.0 * u * (p2.X - p1.X)
+	local tz = 2.0 * omt * (p1.Y - p0.Y) + 2.0 * u * (p2.Y - p1.Y)
+	local yaw = if (tx * tx + tz * tz) > 1e-5
+		then math.atan2(-tx, -tz)
+		else (if car.axis == "NS"
+			then (if car.dir > 0 then math.pi else 0)
+			else (if car.dir > 0 then -math.pi * 0.5 else math.pi * 0.5))
+
+	local speedRatio = math.clamp(car.currentSpeed / math.max(14.0, car.turnCornerSpeed), 0.55, 1.25)
+	local bankRoll = car.turnRollSign * math.sin(math.pi * u) * car.maxRollRad * speedRatio
+	car.dynPitchOffset += (0.0 - car.dynPitchOffset) * math.min(1, dt * 8.0)
+
+	car.primary.CFrame = buildTrafficGroundPose(bx, bz, yaw, car, dt, bankRoll)
+	if car.turnU >= 1.0 then
+		car.turnU = 0
+		car.posAlong = car.pendingPosAlong
 		car.primary.CFrame = computeCarCFrame(car, dt)
 	end
 	return true
 end
 
 local function updateTaxiCurb(car: AICar, dt: number)
-	if car.vehicleRole ~= "YellowTaxi" or car.isRouteBus or car.smashed then
+	if (car.vehicleRole ~= "Taxi" and car.vehicleRole ~= "YellowTaxi") or car.isRouteBus or car.smashed then
+		return
+	end
+	if car.combatYieldTimer > 0 then
 		return
 	end
 	if car.axis == "NS" and car.roadLine == 0 and gatedAvenueZone(car.posAlong) then
@@ -2360,6 +2922,12 @@ local function spawnGrandCentralBus()
 		primary = nil :: any,
 		surfaceAppearances = {},
 		doorParts = {},
+		brakeLightParts = {},
+		hazardLightParts = {},
+		sirenLightParts = {},
+		isBraking = false,
+		hazardLitState = false,
+		sirenPhaseState = true,
 		vehicleRole = "CityTransitBus",
 		axis = "NS",
 		dir = 1,
@@ -2367,18 +2935,35 @@ local function spawnGrandCentralBus()
 		posAlong = stopAlong[1] - 40,
 		baseSpeed = 26,
 		currentSpeed = 18,
+		accelRate = 9.5,
+		comfortDecel = 17.0,
+		maxRollRad = math.rad(1.6),
+		dynPitchOffset = 0,
+		smoothedRoll = 0,
 		panicTimer = 0,
+		combatYieldTimer = 0,
+		combatPull = 0,
 		swerveAngle = 0,
+		targetSwerveAngle = 0,
 		lastDamageStage = 0,
 		smoothedY = nil,
 		smoothedPitch = 0,
 		smashed = false,
 		turnSeed = 999,
-		turnT = 0,
-		turnFrom = CFrame.new(),
-		turnTo = CFrame.new(),
+		turnU = 0,
+		turnArcLen = 24.0,
+		turnCornerSpeed = 15.0,
+		turnRollSign = 1,
+		turnP0 = Vector2.zero,
+		turnP1 = Vector2.zero,
+		turnP2 = Vector2.zero,
+		prevAxis = "NS",
+		prevDir = 1,
+		prevRoadLine = 0,
+		prevPosAlong = stopAlong[1] - 40,
 		lastInter = math.huge,
 		pendingTurn = false,
+		pendingInterCoord = 0,
 		pendingAxis = "NS",
 		pendingDir = 1,
 		pendingRoadLine = 0,
@@ -2391,7 +2976,7 @@ local function spawnGrandCentralBus()
 	}
 	skipTutorialCorridor(dummy)
 	local initialCF = computeCarCFrame(dummy)
-	local model, primary, cachedSAs, doors = buildTrafficVehicleByType("CityTransitBus", 9001, initialCF)
+	local model, primary, cachedSAs, doors, brakes, hazards, sirens = buildTrafficVehicleByType("CityTransitBus", 9001, initialCF)
 	model.Name = "AI_CityBus"
 	model:SetAttribute("PropType", "TrafficCar")
 	model:SetAttribute("DestructibleType", "TrafficCar")
@@ -2400,6 +2985,9 @@ local function spawnGrandCentralBus()
 	dummy.primary = primary
 	dummy.surfaceAppearances = cachedSAs
 	dummy.doorParts = doors
+	dummy.brakeLightParts = brakes
+	dummy.hazardLightParts = hazards
+	dummy.sirenLightParts = sirens
 	table.insert(aiCars, dummy)
 	cityBusRoute = {
 		car = dummy,
@@ -3478,21 +4066,14 @@ local CITIZEN_PROTECTED_CASH_BONUS = 65
 local CITIZEN_PROTECTED_THROTTLE_SEC = 10.5
 local CITIZEN_COMBAT_ENGAGE_WINDOW = 24.0
 
-type ThreatPulse = {
-	pos: Vector3,
-	expiresAt: number,
-}
-
 type ActiveDefenderInfo = {
 	player: Player,
 	pos: Vector3,
 }
 
-local cachedAlienPositions: { Vector3 } = {}
 local cachedSafeShelterCenters: { Vector3 } = {}
 local cachedChildPedPositions: { Vector3 } = {}
 local fallbackShelterCenters: { Vector3 } = {}
-local recentThreatPulses: { ThreatPulse } = {}
 local lastInvasionCacheAt = -999.0
 local lastProtectedRewardAt: { [Player]: number } = {}
 local lastPlayerCombatAt: { [Player]: number } = {}
@@ -3868,9 +4449,15 @@ if DestructionBindable then
 		end
 		recordThreatPulse(pos, 2.8)
 		for _, car in ipairs(aiCars) do
-			if not car.smashed and (car.primary.Position - pos).Magnitude < 95 then
-				car.panicTimer = 4.5
-				car.swerveAngle = 0
+			if not car.smashed then
+				local dist = (car.primary.Position - pos).Magnitude
+				if dist < 42 then
+					car.panicTimer = 3.8
+					car.combatYieldTimer = 0
+					car.targetSwerveAngle = 0
+				elseif dist < 96 then
+					car.combatYieldTimer = math.max(car.combatYieldTimer, 2.6)
+				end
 			end
 		end
 		for _, ped in ipairs(aiPeds) do
@@ -3985,15 +4572,22 @@ task.spawn(function()
 				car.roadLine = roadLine
 				car.posAlong = along
 				car.panicTimer = 0
+				car.combatYieldTimer = 0
+				car.combatPull = 0
 				car.swerveAngle = 0
+				car.targetSwerveAngle = 0
+				car.dynPitchOffset = 0
+				car.smoothedRoll = 0
 				car.lastDamageStage = tonumber(car.model:GetAttribute("DamageStage")) or 0
 				car.smoothedY = nil
 				car.smoothedPitch = 0
-				car.turnT = 0
+				car.turnU = 0
 				car.pendingTurn = false
 				car.curbPhase = "none"
 				car.curbPull = 0
 				car.lastInter = math.huge
+				setCarBrakeLights(car, false)
+				setCarHazardFlashers(car, false)
 				skipTutorialCorridor(car)
 				car.nextCurb = car.posAlong + car.dir * BLOCK_SIZE * (2 + (car.turnSeed % 2))
 				car.primary.CFrame = computeCarCFrame(car)
@@ -4061,7 +4655,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	-- Update AI Traffic Vehicles (with cached body parts & clean fresh rebuild after multi-stage wrecking!)
+	local hazardBlinkOn = (math.floor(now * 2.6) % 2 == 0)
+	local sirenFlipOn = (math.floor(now * 5.2) % 2 == 0)
+
+	-- Update AI Traffic Vehicles (realistic kinematics, smooth Bezier intersection arcs, reactive brake/hazard lights & combat-zone emergency stops!)
 	for _, car in ipairs(aiCars) do
 		if car.model:GetAttribute("Destroyed") == true then
 			if not car.smashed then
@@ -4074,6 +4671,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 				table.clear(car.surfaceAppearances)
 				table.clear(car.doorParts)
+				table.clear(car.brakeLightParts)
+				table.clear(car.hazardLightParts)
+				table.clear(car.sirenLightParts)
 				task.delay(8.0, function()
 					if wreckedModel then
 						pcall(function()
@@ -4082,19 +4682,30 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 					car.posAlong = -CITY_LIMIT
 					car.panicTimer = 0
+					car.combatYieldTimer = 0
+					car.combatPull = 0
 					car.swerveAngle = 0
+					car.targetSwerveAngle = 0
+					car.dynPitchOffset = 0
+					car.smoothedRoll = 0
+					car.isBraking = false
+					car.hazardLitState = false
 					car.lastDamageStage = 0
 					car.smoothedY = nil
 					car.smoothedPitch = 0
-					car.turnT = 0
+					car.turnU = 0
 					car.pendingTurn = false
 					car.curbPhase = "none"
 					car.curbPull = 0
 					skipTutorialCorridor(car)
 					local freshCF = computeCarCFrame(car)
-					local freshModel, freshPrimary, freshSAs, freshDoors = buildTrafficVehicleByType(car.vehicleRole, car.turnSeed, freshCF)
+					local freshModel, freshPrimary, freshSAs, freshDoors, freshBrakes, freshHazards, freshSirens =
+						buildTrafficVehicleByType(car.vehicleRole, car.turnSeed, freshCF)
 					car.surfaceAppearances = freshSAs
 					car.doorParts = freshDoors
+					car.brakeLightParts = freshBrakes
+					car.hazardLightParts = freshHazards
+					car.sirenLightParts = freshSirens
 					if car.isRouteBus then
 						freshModel.Name = "AI_CityBus"
 						if cityBusRoute and cityBusRoute.car == car then
@@ -4105,7 +4716,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 					freshPrimary.Touched:Connect(function(hit: BasePart)
 						if not hit.Anchored and hit.AssemblyLinearVelocity.Magnitude > 18 and not hit:IsDescendantOf(freshModel) then
 							car.panicTimer = 4.5
-							car.swerveAngle = 0
+							car.combatYieldTimer = 0
+							car.targetSwerveAngle = 0
 						end
 					end)
 					car.model = freshModel
@@ -4120,6 +4732,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		if dmgStage > car.lastDamageStage then
 			car.lastDamageStage = dmgStage
 			car.panicTimer = 4.5
+			car.combatYieldTimer = 0
 		elseif dmgStage < car.lastDamageStage then
 			car.lastDamageStage = dmgStage
 		end
@@ -4135,39 +4748,112 @@ RunService.Heartbeat:Connect(function(dt: number)
 		if car.panicTimer > 0 then
 			car.panicTimer = math.max(0, car.panicTimer - clampedDt)
 		end
-		if math.abs(car.swerveAngle) > 0.0005 then
-			car.swerveAngle *= math.exp(-clampedDt * 8.0)
-		else
-			car.swerveAngle = 0
-		end
 
 		if updateTurn(car, clampedDt) then
+			setCarHazardFlashers(car, false)
+			setCarEmergencySirens(car, false, sirenFlipOn)
 			continue
+		end
+
+		-- Alien Combat-Zone Emergency Hazard Brake / Defensive Curb Swerve-Stop
+		local nearCombatZone, combatSpeedCap = false, math.huge
+		if car.panicTimer <= 0 then
+			nearCombatZone, combatSpeedCap = evaluateCombatZoneReaction(car)
+			if nearCombatZone then
+				car.combatYieldTimer = 1.35
+			elseif car.combatYieldTimer > 0 then
+				car.combatYieldTimer = math.max(0, car.combatYieldTimer - clampedDt)
+			end
+		else
+			car.combatYieldTimer = 0
+		end
+
+		local inCombatStop = (car.combatYieldTimer > 0)
+		local isEmergencyResponder = (car.vehicleRole == "Police" or car.vehicleRole == "Ambulance")
+		if inCombatStop and not car.isRouteBus then
+			local pullGoal = if isEmergencyResponder then 0.16 else 0.30
+			car.combatPull += (pullGoal - car.combatPull) * math.min(1, clampedDt * 3.8)
+			local swerveGoal = if isEmergencyResponder
+				then math.rad((if car.turnSeed % 2 == 0 then 1 else -1) * 9.0)
+				else -math.rad(7.5)
+			car.targetSwerveAngle = swerveGoal
+		else
+			car.combatPull += (0.0 - car.combatPull) * math.min(1, clampedDt * 3.2)
+			if car.combatPull < 0.002 then
+				car.combatPull = 0
+			end
+			car.targetSwerveAngle = 0
+		end
+		car.swerveAngle += (car.targetSwerveAngle - car.swerveAngle) * math.min(1, clampedDt * 6.5)
+		if math.abs(car.swerveAngle) < 0.0005 then
+			car.swerveAngle = 0
 		end
 
 		updateTaxiCurb(car, clampedDt)
 
 		local inter, interDist = nextIntersectionAhead(car)
-		if inter and car.lastInter ~= inter and car.turnT <= 0 and car.curbPhase == "none" then
+		if inter and car.lastInter ~= inter and car.turnU <= 0 and car.curbPhase == "none" and not inCombatStop then
 			car.lastInter = inter
 			tryPlanTurn(car, inter)
 		end
-		if car.pendingTurn and ((inter and interDist <= 2.5) or not inter) then
-			beginTurn(car)
-			if updateTurn(car, 0) then
-				continue
+
+		local signalCap = redLightSpeedCap(car)
+		local followCap = computeForwardSpeedLimit(car, playerRoots)
+
+		-- Pre-intersection turn entry deceleration + smooth Bezier arc initiation at the intersection mouth!
+		local turnApproachCap = math.huge
+		if car.pendingTurn and inter then
+			if inCombatStop then
+				car.pendingTurn = false
+			else
+				local phase = if car.axis == "NS" then nsPhase else ewPhase
+				local isRightTurn = (car.pendingDir == (if car.axis == "NS" then car.dir else -car.dir))
+				local canEnterTurn = (phase ~= "Red") or (isRightTurn and car.currentSpeed < 10.0)
+				local distToMouth = math.max(0, interDist - TURN_ENTRY_OFFSET)
+				local entryCornerSpd = math.clamp(car.baseSpeed * 0.52, 14.0, 21.0)
+				turnApproachCap = entryCornerSpd + math.sqrt(2.0 * car.comfortDecel * distToMouth)
+				if canEnterTurn and interDist <= TURN_ENTRY_OFFSET + 0.8 and followCap > 4.0 then
+					beginTurn(car)
+					if updateTurn(car, 0) then
+						continue
+					end
+				end
 			end
 		end
 
-		local signalCap = redLightSpeedCap(car)
-		local spacingFactor = computeForwardSpacingFactor(car, playerRoots)
-		local desiredCruise = if car.panicTimer > 0 then car.baseSpeed * 1.65 else car.baseSpeed
-		local targetSpeed = math.min(desiredCruise, signalCap) * spacingFactor
+		local desiredCruise = if car.panicTimer > 0 then car.baseSpeed * 1.55 else car.baseSpeed
+		local targetSpeed = math.min(desiredCruise, signalCap, followCap, turnApproachCap, if inCombatStop then math.min(combatSpeedCap, 4.0) else math.huge)
+		if inCombatStop and combatSpeedCap <= 1.0 then
+			targetSpeed = 0
+		end
 		if car.curbPhase == "wait" then
 			targetSpeed = 0
 		end
-		local accelRate = if targetSpeed < car.currentSpeed then 14.0 else 6.0
-		car.currentSpeed += (targetSpeed - car.currentSpeed) * math.min(1, clampedDt * accelRate)
+
+		-- Realistic linear kinematic acceleration & emergency/comfort braking + weight-transfer pitch squat/dive!
+		local prevSpeed = car.currentSpeed
+		if targetSpeed < prevSpeed then
+			local decelRate = if inCombatStop or followCap < 5.0 then (car.comfortDecel * 1.32) else car.comfortDecel
+			car.currentSpeed = math.max(targetSpeed, prevSpeed - decelRate * clampedDt)
+		else
+			local effAccel = if car.panicTimer > 0 then (car.accelRate * 1.45) else car.accelRate
+			car.currentSpeed = math.min(targetSpeed, prevSpeed + effAccel * clampedDt)
+		end
+
+		local signedAccel = if clampedDt > 1e-4 then (car.currentSpeed - prevSpeed) / clampedDt else 0
+		local pitchGoal = math.clamp(signedAccel * 0.0011, -math.rad(1.65), math.rad(0.95))
+		car.dynPitchOffset += (pitchGoal - car.dynPitchOffset) * math.min(1, clampedDt * 9.0)
+
+		-- Reactive glowing red brake lights, 4-way amber hazard blinkers & Police/Ambulance emergency sirens!
+		local brakingNow = (signedAccel < -2.4)
+			or (car.currentSpeed < 1.6 and targetSpeed < 1.0)
+			or (car.curbPhase == "pull" or car.curbPhase == "wait")
+			or inCombatStop
+		setCarBrakeLights(car, brakingNow)
+
+		local wantsHazards = inCombatStop or (car.curbPhase == "pull" or car.curbPhase == "wait")
+		setCarHazardFlashers(car, wantsHazards and hazardBlinkOn)
+		setCarEmergencySirens(car, isEmergencyResponder and (inCombatStop or car.panicTimer > 0), sirenFlipOn)
 
 		if car.curbPhase ~= "wait" then
 			car.posAlong += car.dir * car.currentSpeed * clampedDt

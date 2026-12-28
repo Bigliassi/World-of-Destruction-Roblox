@@ -641,6 +641,94 @@ local function getNextGoalSpec(): NextGoalSpec?
 	return nil
 end
 
+local HUD_WEAPON_UPGRADE_TRACKS = { "WeaponOverclock", "ReloadServos", "WeakpointOptics" }
+local HUD_VEHICLE_UPGRADE_TRACKS = { "Plow", "Engine", "Armor", "Nitro", "Turbo", "RoofTurretCore" }
+local HUD_ARMOR_UPGRADE_TRACKS = { "ExoShield", "VestPlating", "DashThrusters" }
+
+local function estimateTrackNextCost(trackId: string, curLvl: number): (number?, number)
+	if curLvl >= 10 then
+		return nil, 0
+	end
+	if GameConfig and type(GameConfig.GetUpgradeCost) == "function" then
+		local ok, c, cc = pcall(GameConfig.GetUpgradeCost, trackId, curLvl)
+		if ok and type(c) == "number" and c > 0 then
+			return math.floor(c), math.max(0, math.floor(tonumber(cc) or 0))
+		end
+	end
+	-- Calibrated fallback curve matching SpeedShopUI 10-level tracks
+	local baseCost = 180
+	local cost = math.floor(baseCost * (1.52 ^ (curLvl - 1)))
+	local coreCost = if curLvl >= 6 then (curLvl - 4) else 0
+	return cost, coreCost
+end
+
+local function evaluateTrackListProgress(trackIds: { string }, cash: number, cores: number): (boolean, number)
+	local bestProgress = 0.0
+	for _, tid in ipairs(trackIds) do
+		local rawLvl = tonumber(player:GetAttribute("Upgrade_" .. tid) or player:GetAttribute(tid .. "Level")) or 1
+		local lvl = math.clamp(math.floor(rawLvl), 1, 10)
+		local cost, coreCost = estimateTrackNextCost(tid, lvl)
+		if cost and cost > 0 then
+			if cash >= cost and cores >= coreCost then
+				return true, 1.0
+			end
+			local cashRatio = math.clamp(cash / math.max(1, cost), 0, 0.96)
+			local coreRatio = if coreCost > 0 then math.clamp(cores / coreCost, 0, 0.96) else 1.0
+			local combined = math.min(cashRatio, coreRatio)
+			if combined > bestProgress then
+				bestProgress = combined
+			end
+		end
+	end
+	return false, bestProgress
+end
+
+local function evaluateWeaponUnlockOrUpgradeProgress(cash: number, cores: number): (boolean, number)
+	local bestRatio = 0.0
+	if GameConfig and type(GameConfig.Weapons) == "table" then
+		for wid, wSpec in pairs(GameConfig.Weapons) do
+			if type(wid) == "string" and type(wSpec) == "table" and not isWeaponOwnedLocal(wid) then
+				local wCost = math.max(0, math.floor(tonumber(wSpec.Cost or wSpec.Price) or 0))
+				local wCoreCost = math.max(0, math.floor(tonumber(wSpec.CoreCost or wSpec.Cores) or 0))
+				if wCost > 0 or wCoreCost > 0 then
+					if cash >= wCost and cores >= wCoreCost then
+						return true, 1.0
+					end
+					local cRatio = if wCost > 0 then math.clamp(cash / wCost, 0, 0.96) else 1.0
+					local kRatio = if wCoreCost > 0 then math.clamp(cores / wCoreCost, 0, 0.96) else 1.0
+					local r = math.min(cRatio, kRatio)
+					if r > bestRatio then
+						bestRatio = r
+					end
+				end
+			end
+		end
+	end
+	local upgReady, upgRatio = evaluateTrackListProgress(HUD_WEAPON_UPGRADE_TRACKS, cash, cores)
+	if upgReady then
+		return true, 1.0
+	end
+	return false, math.max(bestRatio, upgRatio)
+end
+
+local function evaluateVehicleUnlockOrUpgradeProgress(cash: number, cores: number, nextSpec: NextGoalSpec?): (boolean, number)
+	if nextSpec and nextSpec.affordable then
+		return true, 1.0
+	end
+	local carRatio = if nextSpec and nextSpec.cost > 0
+		then math.clamp(cash / nextSpec.cost, 0, 0.96)
+		else 0.0
+	local upgReady, upgRatio = evaluateTrackListProgress(HUD_VEHICLE_UPGRADE_TRACKS, cash, cores)
+	if upgReady then
+		return true, 1.0
+	end
+	return false, math.max(carRatio, upgRatio)
+end
+
+local function evaluateArmorUnlockOrUpgradeProgress(cash: number, cores: number): (boolean, number)
+	return evaluateTrackListProgress(HUD_ARMOR_UPGRADE_TRACKS, cash, cores)
+end
+
 local function isCharacterSeatedInVehicle(): boolean
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -3118,16 +3206,80 @@ local quickGearUi = (function()
 	barScale.Scale = 1.0
 	barScale.Parent = bar
 
+	type DockProgressDecor = {
+		stroke: UIStroke,
+		track: Frame,
+		fill: Frame,
+		readyPip: Frame,
+		readyPipScale: UIScale,
+		isHovered: () -> boolean,
+	}
+
+	local function attachDockUpgradeProgress(btn: TextButton, st: UIStroke, isHoveredFn: () -> boolean): DockProgressDecor
+		local progTrack = makeFrame(
+			"UnlockProgressTrack",
+			UDim2.new(1, -12, 0, 2),
+			UDim2.new(0, 6, 1, -4),
+			Vector2.zero,
+			SURFACE_TRACK,
+			0.20,
+			btn
+		)
+		progTrack.ClipsDescendants = true
+		progTrack.ZIndex = 7
+		addCorner(progTrack, 1)
+
+		local progFill = makeFrame(
+			"UnlockProgressFill",
+			UDim2.fromScale(0, 1),
+			UDim2.fromOffset(0, 0),
+			Vector2.zero,
+			ACCENT_GOLD,
+			0,
+			progTrack
+		)
+		progFill.ZIndex = 8
+		addCorner(progFill, 1)
+
+		local readyPip = makeFrame(
+			"UpgradeReadyPip",
+			UDim2.fromOffset(9, 9),
+			UDim2.new(1, -2, 0, 2),
+			Vector2.new(1, 0),
+			EMERALD_CTA,
+			0,
+			btn
+		)
+		readyPip.Visible = false
+		readyPip.ZIndex = 10
+		addCorner(readyPip, 5)
+		addStroke(readyPip, DARK_INK, 1.2, 0.0)
+
+		local pipScale = Instance.new("UIScale")
+		pipScale.Scale = 1.0
+		pipScale.Parent = readyPip
+
+		return {
+			stroke = st,
+			track = progTrack,
+			fill = progFill,
+			readyPip = readyPip,
+			readyPipScale = pipScale,
+			isHovered = isHoveredFn,
+		}
+	end
+
 	local function buildDockBtn(
 		name: string,
 		order: number,
 		widthPx: number,
 		labelText: string,
 		goldHighlight: boolean?
-	): (TextButton, UIStroke, TextLabel)
+	): (TextButton, UIStroke, TextLabel, () -> boolean)
 		local isGold = (goldHighlight == true)
 		local baseBorderCol = if isGold then ACCENT_GOLD else BORDER_DOCK_BTN
 		local baseBorderTrans = if isGold then 0.16 else 0.18
+		local hoveredNow = false
 
 		local btn = Instance.new("TextButton")
 		btn.Name = name
@@ -3147,7 +3299,7 @@ local quickGearUi = (function()
 		local mainLbl = makeLabel(
 			"MainGearTitle",
 			labelText,
-			UDim2.new(1, -10, 1, 0),
+			UDim2.new(1, -10, 1, -2),
 			UDim2.fromOffset(5, 0),
 			Enum.Font.GothamBlack,
 			14,
@@ -3163,6 +3315,7 @@ local quickGearUi = (function()
 		mainTc.Parent = mainLbl
 
 		local function setHovered(hov: boolean)
+			hoveredNow = hov
 			btn.BackgroundColor3 = if hov then SURFACE_BUTTON_HOVER else SURFACE_BUTTON
 			st.Color = if hov then ACCENT_GOLD else baseBorderCol
 			st.Thickness = if hov then 1.6 else (if isGold then 1.4 else 1.0)
@@ -3181,48 +3334,56 @@ local quickGearUi = (function()
 			setHovered(false)
 		end)
 
-		return btn, st, mainLbl
+		return btn, st, mainLbl, function(): boolean
+			return hoveredNow
+		end
 	end
 
-	local weaponsBtn, _, _ = buildDockBtn("WeaponsShopBtn", 1, 92, "WEAPONS", false)
+	local weaponsBtn, weaponsStroke, _, weaponsHovered = buildDockBtn("WeaponsShopBtn", 1, 92, "WEAPONS", false)
+	local weaponsProg = attachDockUpgradeProgress(weaponsBtn, weaponsStroke, weaponsHovered)
 	weaponsBtn.Activated:Connect(function()
 		openSpeedShopDirectTab("Weapons")
 	end)
 
-	local vehiclesBtn, _, _ = buildDockBtn("CarsShopBtn", 2, 92, "VEHICLES", false)
+	local vehiclesBtn, vehiclesStroke, _, vehiclesHovered = buildDockBtn("CarsShopBtn", 2, 92, "VEHICLES", false)
+	local vehiclesProg = attachDockUpgradeProgress(vehiclesBtn, vehiclesStroke, vehiclesHovered)
 	vehiclesBtn.Activated:Connect(function()
 		openSpeedShopDirectTab("Vehicles")
 	end)
 
-	local armorBtn, _, _ = buildDockBtn("ArmorShopBtn", 3, 78, "ARMOR", false)
+	local armorBtn, armorStroke, _, armorHovered = buildDockBtn("ArmorShopBtn", 3, 78, "ARMOR", false)
+	local armorProg = attachDockUpgradeProgress(armorBtn, armorStroke, armorHovered)
 	armorBtn.Visible = false
 	armorBtn.Activated:Connect(function()
 		openSpeedShopDirectTab("Vests")
 	end)
 
-	local vipBtn, _, _ = buildDockBtn("VipShopBtn", 4, 64, "VIP", false)
+	local vipBtn, _, _, _ = buildDockBtn("VipShopBtn", 4, 64, "VIP", false)
 	vipBtn.Visible = false
 	vipBtn.Activated:Connect(function()
 		openSpeedShopDirectTab("VIP")
 	end)
 
-	local carToggleBtn, carToggleStroke, carToggleMainLbl = buildDockBtn("CarToggleBtn", 5, 76, "DRIVE", true)
+	local carToggleBtn, carToggleStroke, carToggleMainLbl, _ = buildDockBtn("CarToggleBtn", 5, 76, "DRIVE", true)
 	carToggleBtn.Activated:Connect(toggleCarOrFootAction)
 
-	local mapBtn, _, _ = buildDockBtn("MapToggleBtn", 6, 62, "MAP", false)
+	local mapBtn, _, _, _ = buildDockBtn("MapToggleBtn", 6, 62, "MAP", false)
 	mapBtn.Activated:Connect(function()
 		triggerQuickAction("Map")
 	end)
 
-	local lobbyBtn, _, _ = buildDockBtn("LobbyReturnBtn", 7, 72, "LOBBY", false)
+	local lobbyBtn, _, _, _ = buildDockBtn("LobbyReturnBtn", 7, 72, "LOBBY", false)
 	lobbyBtn.Activated:Connect(fireReturnToCommandLobby)
 
 	return {
 		bar = bar,
 		barScale = barScale,
 		weaponsBtn = weaponsBtn,
+		weaponsProg = weaponsProg,
 		vehiclesBtn = vehiclesBtn,
+		vehiclesProg = vehiclesProg,
 		armorBtn = armorBtn,
+		armorProg = armorProg,
 		vipBtn = vipBtn,
 		carToggleBtn = carToggleBtn,
 		carToggleStroke = carToggleStroke,
@@ -4026,6 +4187,10 @@ local tracker = {
 	missionTrackerArmed = false,
 	hudBootClock = os.clock(),
 	canAffordNextCar = false,
+	weaponUnlockReady = false,
+	vehicleUnlockReady = false,
+	armorUnlockReady = false,
+	prevAnyUnlockReady = false,
 }
 
 local function readMissionState(): (number, number, number, number, number, string)
@@ -4138,7 +4303,7 @@ local function refreshHUDStats()
 		waveUi.touchRewardsBadgeLbl.Text = countTxt
 	end
 
-	-- Background Next-Vehicle Unlock Attribute Sync
+	-- Background Next-Vehicle & Gear Unlock Progress + Perimeter Dock Ready Pulse Sync (Zero Crosshair Clutter!)
 	local nextSpec = getNextGoalSpec()
 	local carAffordable = if nextSpec then nextSpec.affordable else false
 	tracker.canAffordNextCar = carAffordable
@@ -4148,6 +4313,36 @@ local function refreshHUDStats()
 	if nextSpec and player:GetAttribute("WODNextCarTargetId") ~= nextSpec.id then
 		player:SetAttribute("WODNextCarTargetId", nextSpec.id)
 	end
+
+	local wepReady, wepRatio = evaluateWeaponUnlockOrUpgradeProgress(currentCash, currentCores)
+	local vehReady, vehRatio = evaluateVehicleUnlockOrUpgradeProgress(currentCash, currentCores, nextSpec)
+	local armReady, armRatio = evaluateArmorUnlockOrUpgradeProgress(currentCash, currentCores)
+	tracker.weaponUnlockReady = wepReady
+	tracker.vehicleUnlockReady = vehReady
+	tracker.armorUnlockReady = armReady
+
+	local function applyDockProgressVisual(prog: any, ready: boolean, ratio: number)
+		local clamped = if ready then 1.0 else math.clamp(ratio, 0.0, 0.96)
+		prog.track.Visible = (clamped > 0.02) or ready
+		prog.fill.Size = UDim2.fromScale(clamped, 1)
+		prog.fill.BackgroundColor3 = if ready then EMERALD_CTA else ACCENT_GOLD
+		prog.readyPip.Visible = ready
+		if not ready and not prog.isHovered() then
+			prog.stroke.Color = BORDER_DOCK_BTN
+			prog.stroke.Thickness = 1.0
+			prog.stroke.Transparency = 0.18
+			prog.readyPipScale.Scale = 1.0
+		end
+	end
+	applyDockProgressVisual(quickGearUi.weaponsProg, wepReady, wepRatio)
+	applyDockProgressVisual(quickGearUi.vehiclesProg, vehReady, vehRatio)
+	applyDockProgressVisual(quickGearUi.armorProg, armReady, armRatio)
+
+	local anyReadyNow = wepReady or vehReady or armReady
+	if anyReadyNow and not tracker.prevAnyUnlockReady and tracker.missionTrackerArmed and not isAnyModalOrMenuOpen() then
+		playUiChime(1.22, 0.20)
+	end
+	tracker.prevAnyUnlockReady = anyReadyNow
 
 	-- 2. Compact Loadout Pill (`208x58px`)
 	local wCfg = resolveActiveWeaponConfig()
@@ -4250,23 +4445,23 @@ local function refreshHUDStats()
 			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
 			waveUi.statusLabel.Text = "ABDUCTED! ALIEN MOTHERSHIP"
 			waveUi.statusLabel.TextColor3 = ESCAPE_LAVENDER
-			waveUi.escapeObjectiveLabel.Text = "STEP 1: SHOOT OR TAP THE RED CELL CORE!"
+			waveUi.escapeObjectiveLabel.Text = "STEP 1: SHOOT CORE OR STEP ON RED PAD!"
 			waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.counterLabel.Text = "1 / 2"
 			waveUi.counterLabel.TextColor3 = ESCAPE_PURPLE
 			waveUi.progressFill.BackgroundColor3 = ESCAPE_PURPLE
-			waveUi.progressFill.Size = UDim2.fromScale(0.5, 1)
+			waveUi.progressFill.Size = UDim2.fromScale(0.38, 1)
 			waveUi.barStroke.Color = ESCAPE_PURPLE
 		elseif spaceshipStage == "DROPPING" then
 			waveUi.waveBadge.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.waveBadgeLabel.Text = "DROP POD"
 			waveUi.waveBadgeLabel.TextColor3 = DARK_INK
-			waveUi.statusLabel.Size = UDim2.new(1, -104, 0, 22)
+			waveUi.statusLabel.Size = UDim2.new(1, -112, 0, 22)
 			waveUi.statusLabel.Text = "ESCAPE POD LAUNCHED!"
 			waveUi.statusLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.escapeObjectiveLabel.Text = "DROPPING BACK TO LEO'S CITY!"
 			waveUi.escapeObjectiveLabel.TextColor3 = TEXT_PRIMARY
-			waveUi.counterLabel.Text = ""
+			waveUi.counterLabel.Text = "100%"
 			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.progressFill.Size = UDim2.fromScale(1.0, 1)
@@ -4279,12 +4474,12 @@ local function refreshHUDStats()
 			waveUi.statusLabel.Size = UDim2.new(1, -156, 0, 22)
 			waveUi.statusLabel.Text = "ESCAPE THE MOTHERSHIP!"
 			waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
-			waveUi.escapeObjectiveLabel.Text = "STEP 2: FOLLOW GREEN ARROWS TO ESCAPE POD!"
+			waveUi.escapeObjectiveLabel.Text = "STEP 2: RUN TO GREEN ESCAPE POD!"
 			waveUi.escapeObjectiveLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.counterLabel.Text = "2 / 2"
 			waveUi.counterLabel.TextColor3 = ESCAPE_EMERALD_BRIGHT
 			waveUi.progressFill.BackgroundColor3 = ESCAPE_EMERALD
-			waveUi.progressFill.Size = UDim2.fromScale(0.88, 1)
+			waveUi.progressFill.Size = UDim2.fromScale(0.50, 1)
 			waveUi.barStroke.Color = ESCAPE_EMERALD
 		end
 	else
@@ -4696,22 +4891,40 @@ do
 
 		local pos = hrp.Position
 
-		-- 1) Instant Walk-Up Sky Lobby Shop Booth Pad Prediction (5.25 trigger, 6.60 release hysteresis)
+		-- 1) Instant Walk-Up Sky Lobby Shop Booth Pad Prediction (5.35 trigger matching BoothFloorSteelOuterRing, 6.60 release hysteresis)
 		if not hum.Sit and hum.SeatPart == nil then
+			local latchedDistXZ = math.huge
 			if clientLatchedShopPad ~= nil then
 				local stillNear = false
 				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
 					if pad.ModalTarget == clientLatchedShopPad and math.abs(pos.Y - pad.Y) <= 8.5 then
 						local dx = pos.X - pad.X
 						local dz = pos.Z - pad.Z
-						if math.sqrt(dx * dx + dz * dz) <= 6.60 then
+						local distXZ = math.sqrt(dx * dx + dz * dz)
+						if distXZ <= 6.60 then
 							stillNear = true
+							latchedDistXZ = distXZ
 							break
 						end
 					end
 				end
 				if not stillNear then
 					clientLatchedShopPad = nil
+				else
+					-- Allow 1-frame instant switch if player steps directly onto a different closer shop ring
+					for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+						if pad.ModalTarget ~= clientLatchedShopPad and math.abs(pos.Y - pad.Y) <= 7.8 then
+							local dx = pos.X - pad.X
+							local dz = pos.Z - pad.Z
+							local distXZ = math.sqrt(dx * dx + dz * dz)
+							if distXZ <= 5.35 and (distXZ + 0.25) < latchedDistXZ then
+								clientLatchedShopPad = pad.ModalTarget
+								openSpeedShopDirectTab(pad.ModalTarget)
+								fireTouchShopPadImmediate(pad.ModalTarget)
+								break
+							end
+						end
+					end
 				end
 			end
 
@@ -4719,7 +4932,7 @@ do
 				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
 					local dx = pos.X - pad.X
 					local dz = pos.Z - pad.Z
-					if math.sqrt(dx * dx + dz * dz) <= 5.25 and math.abs(pos.Y - pad.Y) <= 7.8 then
+					if math.sqrt(dx * dx + dz * dz) <= 5.35 and math.abs(pos.Y - pad.Y) <= 7.8 then
 						clientLatchedShopPad = pad.ModalTarget
 						if predictedBoothId ~= 0 then
 							predictedBoothId = 0
@@ -5131,6 +5344,22 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local inLobbyNow = (player:GetAttribute("InCommandLobby") == true)
 	syncExternalEmotePill()
 
+	-- Crisp Perimeter Dock Next-Unlock / Upgrade Ready Pulse (Runs in Lobby & Combat; 0 Crosshair Clutter!)
+	local dockReadyPulse = (math.sin(animClock * 5.2) + 1.0) * 0.5
+	local function stepDockReadyPulse(prog: any, isReady: boolean, btnVisible: boolean)
+		if isReady and btnVisible then
+			prog.readyPipScale.Scale = 0.96 + dockReadyPulse * 0.22
+			if not prog.isHovered() then
+				prog.stroke.Color = BORDER_DOCK_BTN:Lerp(EMERALD_CTA, 0.45 + dockReadyPulse * 0.50)
+				prog.stroke.Thickness = 1.4
+				prog.stroke.Transparency = 0.06
+			end
+		end
+	end
+	stepDockReadyPulse(quickGearUi.weaponsProg, tracker.weaponUnlockReady, quickGearUi.weaponsBtn.Visible)
+	stepDockReadyPulse(quickGearUi.vehiclesProg, tracker.vehicleUnlockReady, quickGearUi.vehiclesBtn.Visible)
+	stepDockReadyPulse(quickGearUi.armorProg, tracker.armorUnlockReady, quickGearUi.armorBtn.Visible)
+
 	if vitalsUi.advisorBtn.Visible then
 		vitalsUi.advisorBtn.Visible = false
 	end
@@ -5343,6 +5572,27 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local baseStroke = if escStage == "CELL" then ESCAPE_PURPLE else ESCAPE_EMERALD
 		local escPulse = (math.sin(animClock * 4.5) + 1.0) * 0.5
 		waveUi.barStroke.Color = baseStroke:Lerp(ESCAPE_EMERALD_BRIGHT, escPulse * 0.65)
+
+		-- Real-Time Escape Pod Corridor Progress & Crisp Distance Counter inside Alien Mothership!
+		if root then
+			if escStage == "CELL" then
+				local cellSlot = math.clamp(math.floor(tonumber(player:GetAttribute("SpaceshipCellIndex")) or 1), 1, 4)
+				local cellXs = { -27.0, -9.0, 9.0, 27.0 }
+				local padPos = Vector3.new(cellXs[cellSlot] or -27.0, 460.12, -241.3)
+				local padDist = Vector3.new(root.Position.X - padPos.X, 0, root.Position.Z - padPos.Z).Magnitude
+				local cellProg = math.clamp(0.24 + (1.0 - math.clamp(padDist / 10.0, 0, 1)) * 0.24, 0.24, 0.48)
+				waveUi.progressFill.Size = UDim2.fromScale(cellProg, 1)
+			elseif escStage ~= "DROPPING" then
+				-- Corridor run from Z = -244.0 (Cell Doors) north to EscapePodLaunchPad at (0, 460.15, -338.0)
+				local podCenter = Vector3.new(0.0, 460.15, -338.0)
+				local flatDist = Vector3.new(root.Position.X - podCenter.X, 0, root.Position.Z - podCenter.Z).Magnitude
+				local corridorRatio = math.clamp((-242.0 - root.Position.Z) / 96.0, 0.0, 1.0)
+				local barAlpha = math.clamp(0.48 + corridorRatio * 0.52, 0.48, 1.0)
+				waveUi.progressFill.Size = UDim2.fromScale(barAlpha, 1)
+				local podMeters = math.max(1, math.floor(flatDist / 3.5 + 0.5))
+				waveUi.counterLabel.Text = if flatDist <= 10.5 then "POD!" else string.format("%dm", podMeters)
+			end
+		end
 	elseif tracker.currentCityIntegrity <= 30 then
 		local critPulse = (math.sin(animClock * 6.0) + 1) * 0.5
 		waveUi.barStroke.Color = BORDER_SUBTLE:Lerp(ACCENT_THREAT, critPulse * 0.70)
@@ -5459,47 +5709,71 @@ RunService.RenderStepped:Connect(function(dt: number)
 			return UDim2.fromScale(0.5 + nx, 0.5 + ny), clamped
 		end
 
-		-- Nearest Safe Shelter Ring (subtle, only when within radar range)
-		local nearestShelterIdx = 1
-		local nearestShelterDistSq = math.huge
-		for idx, sh in ipairs(radarUi.shelters) do
-			local dx = sh.center.X - pPos.X
-			local dz = sh.center.Z - pPos.Z
-			local dSq = dx * dx + dz * dz
-			if dSq < nearestShelterDistSq then
-				nearestShelterDistSq = dSq
-				nearestShelterIdx = idx
+		local insideSpaceshipRadar = (player:GetAttribute("InsideAlienSpaceship") == true)
+
+		-- Nearest Safe Shelter Ring (subtle, only when outdoors in Leo's City within radar range)
+		if insideSpaceshipRadar then
+			radarUi.safeZoneRing.Visible = false
+		else
+			local nearestShelterIdx = 1
+			local nearestShelterDistSq = math.huge
+			for idx, sh in ipairs(radarUi.shelters) do
+				local dx = sh.center.X - pPos.X
+				local dz = sh.center.Z - pPos.Z
+				local dSq = dx * dx + dz * dz
+				if dSq < nearestShelterDistSq then
+					nearestShelterDistSq = dSq
+					nearestShelterIdx = idx
+				end
 			end
-		end
-		local nearestSh = radarUi.shelters[nearestShelterIdx]
-		if nearestSh and nearestShelterDistSq <= (RADAR_WORLD_SPAN * 0.40) * (RADAR_WORLD_SPAN * 0.40) then
-			local posUDim, isOut = projectCircularRadar(nearestSh.center)
-			if not isOut then
-				local diamPx = math.clamp(math.floor(((nearestSh.radius * 2) / RADAR_WORLD_SPAN) * RADAR_SIZE + 0.5), 16, 30)
-				radarUi.safeZoneRing.Size = UDim2.fromOffset(diamPx, diamPx)
-				radarUi.safeZoneCorner.CornerRadius = UDim.new(0, diamPx // 2)
-				radarUi.safeZoneRing.Position = posUDim
-				radarUi.safeZoneRing.Visible = true
+			local nearestSh = radarUi.shelters[nearestShelterIdx]
+			if nearestSh and nearestShelterDistSq <= (RADAR_WORLD_SPAN * 0.40) * (RADAR_WORLD_SPAN * 0.40) then
+				local posUDim, isOut = projectCircularRadar(nearestSh.center)
+				if not isOut then
+					local diamPx = math.clamp(math.floor(((nearestSh.radius * 2) / RADAR_WORLD_SPAN) * RADAR_SIZE + 0.5), 16, 30)
+					radarUi.safeZoneRing.Size = UDim2.fromOffset(diamPx, diamPx)
+					radarUi.safeZoneCorner.CornerRadius = UDim.new(0, diamPx // 2)
+					radarUi.safeZoneRing.Position = posUDim
+					radarUi.safeZoneRing.Visible = true
+				else
+					radarUi.safeZoneRing.Visible = false
+				end
 			else
 				radarUi.safeZoneRing.Visible = false
 			end
-		else
-			radarUi.safeZoneRing.Visible = false
 		end
 
-		-- Active Objective Marker (#F59E0B gold diamond, or #EF4444 on Boss)
-		local exactTargetPos = player:GetAttribute("MissionExactTargetPos")
-		local fallbackMissionPos = player:GetAttribute("MissionTargetPos") or player:GetAttribute("ActiveMissionPos")
-		local activeMissionPos = if typeof(exactTargetPos) == "Vector3" then exactTargetPos else fallbackMissionPos
-		if typeof(activeMissionPos) == "Vector3" then
-			local mUDim, _ = projectCircularRadar(activeMissionPos)
+		-- Active Objective Marker (#F59E0B gold diamond, #EF4444 on Boss, or Emerald Escape Pod inside Mothership!)
+		if insideSpaceshipRadar then
+			local escStage = string.upper(tostring(player:GetAttribute("SpaceshipEscapeStage") or ""))
+			local indoorGoalPos: Vector3
+			if escStage == "CELL" then
+				local cellSlot = math.clamp(math.floor(tonumber(player:GetAttribute("SpaceshipCellIndex")) or 1), 1, 4)
+				local cellXs = { -27.0, -9.0, 9.0, 27.0 }
+				indoorGoalPos = Vector3.new((cellXs[cellSlot] or -27.0) + 2.5, 460.15, -242.0)
+			else
+				indoorGoalPos = Vector3.new(0.0, 460.15, -338.0)
+			end
+			local mUDim, _ = projectCircularRadar(indoorGoalPos)
 			radarUi.objectiveBlip.Visible = true
 			radarUi.objectiveBlip.Position = mUDim
-			radarUi.objectiveBlip.BackgroundColor3 = if tracker.activeStepNumber == 2
-				then ACCENT_THREAT
-				else ACCENT_GOLD
+			radarUi.objectiveBlip.BackgroundColor3 = if escStage == "CELL"
+				then ESCAPE_PURPLE
+				else ESCAPE_EMERALD_BRIGHT
 		else
-			radarUi.objectiveBlip.Visible = false
+			local exactTargetPos = player:GetAttribute("MissionExactTargetPos")
+			local fallbackMissionPos = player:GetAttribute("MissionTargetPos") or player:GetAttribute("ActiveMissionPos")
+			local activeMissionPos = if typeof(exactTargetPos) == "Vector3" then exactTargetPos else fallbackMissionPos
+			if typeof(activeMissionPos) == "Vector3" then
+				local mUDim, _ = projectCircularRadar(activeMissionPos)
+				radarUi.objectiveBlip.Visible = true
+				radarUi.objectiveBlip.Position = mUDim
+				radarUi.objectiveBlip.BackgroundColor3 = if tracker.activeStepNumber == 2
+					then ACCENT_THREAT
+					else ACCENT_GOLD
+			else
+				radarUi.objectiveBlip.Visible = false
+			end
 		end
 
 		-- 10 Hz Distance-Sorted High-Contrast #EF4444 Enemy Dots

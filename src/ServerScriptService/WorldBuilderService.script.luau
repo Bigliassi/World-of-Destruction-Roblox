@@ -3529,12 +3529,24 @@ local function refreshShowroom(sr: Showroom)
 	applyShowroomAffordable(sr, affordable)
 end
 
+local SHOWROOM_SPIN_RADIUS = 265
+
+local function hasObserverNearPosition(pos: Vector3, maxRadius: number): boolean
+	for _, p in ipairs(Players:GetPlayers()) do
+		local pPos = playerWorldPosition(p)
+		if pPos and (pPos - pos).Magnitude <= maxRadius then
+			return true
+		end
+	end
+	return false
+end
+
 local function tickShowroom(dt: number)
 	local sr = showroom
 	if not sr then
 		return
 	end
-	if sr.shownKey ~= "" then
+	if sr.shownKey ~= "" and hasObserverNearPosition(sr.center, SHOWROOM_SPIN_RADIUS) then
 		for _, slot in ipairs(sr.slots) do
 			local car = slot.car
 			local chassis = if car then car.PrimaryPart else nil
@@ -3764,6 +3776,178 @@ local function buildSpeedShop(pos: Vector3, yawDeg: number, withShowroom: boolea
 	m.Parent = localZonesFolder
 end
 
+function W18.attachSafeShelterOverheadSign(signPart: BasePart, headerText: string)
+	local emeraldText = Color3.fromRGB(78, 250, 162)
+	local emeraldBorder = Color3.fromRGB(48, 228, 138)
+	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+		local sg = Instance.new("SurfaceGui")
+		sg.Name = if face == Enum.NormalId.Front then "ShelterSignFront" else "ShelterSignBack"
+		sg.Face = face
+		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		sg.PixelsPerStud = 36
+		sg.MaxDistance = 780
+		sg.LightInfluence = 0
+		sg.Brightness = 1.25
+		sg.Parent = signPart
+
+		local bg = Instance.new("Frame")
+		bg.Name = "HeaderPlate"
+		bg.Size = UDim2.fromScale(0.96, 0.84)
+		bg.Position = UDim2.fromScale(0.02, 0.08)
+		bg.BackgroundColor3 = Color3.fromRGB(16, 28, 26)
+		bg.BorderSizePixel = 0
+		bg.Parent = sg
+
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0, 8)
+		corner.Parent = bg
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = emeraldBorder
+		stroke.Thickness = 3
+		stroke.Parent = bg
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "TitleLabel"
+		lbl.Size = UDim2.fromScale(0.94, 0.80)
+		lbl.Position = UDim2.fromScale(0.03, 0.10)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = headerText
+		lbl.TextColor3 = emeraldText
+		lbl.TextScaled = true
+		lbl.Font = Enum.Font.GothamBlack
+		lbl.TextStrokeColor3 = Color3.fromRGB(8, 16, 14)
+		lbl.TextStrokeTransparency = 0.12
+		lbl.Parent = bg
+	end
+end
+
+function W18.spawnHolographicDefenseTable(parentModel: Model, tableCF: CFrame)
+	local gunmetal = Color3.fromRGB(44, 52, 64)
+	local titanium = Color3.fromRGB(124, 136, 150)
+	local holoCyan = Color3.fromRGB(64, 228, 255)
+	local holoEmerald = Color3.fromRGB(68, 246, 158)
+	local alertAmber = Color3.fromRGB(255, 168, 48)
+
+	local function hPart(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(parentModel, name, size, tableCF * relCF, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	hPart("HoloTableBasePlinth", Vector3.new(0.32, 4.6, 4.6), CFrame.new(0, 0.16, 0) * CFrame.Angles(0, 0, math.rad(90)), gunmetal, Enum.Material.Metal, 0, Enum.PartType.Cylinder)
+	hPart("HoloTablePedestalColumn", Vector3.new(2.2, 2.4, 2.4), CFrame.new(0, 1.35, 0) * CFrame.Angles(0, 0, math.rad(90)), titanium, Enum.Material.Metal, 0, Enum.PartType.Cylinder)
+	hPart("HoloTableArmorRim", Vector3.new(0.36, 5.4, 5.4), CFrame.new(0, 2.58, 0) * CFrame.Angles(0, 0, math.rad(90)), gunmetal, Enum.Material.Metal, 0, Enum.PartType.Cylinder)
+	hPart("HoloTableProjectionGlass", Vector3.new(0.14, 4.85, 4.85), CFrame.new(0, 2.78, 0) * CFrame.Angles(0, 0, math.rad(90)), holoCyan, Enum.Material.Glass, 0.32, Enum.PartType.Cylinder)
+	local coreEmitter = hPart("HoloTableEmitterRing", Vector3.new(0.08, 4.2, 4.2), CFrame.new(0, 2.86, 0) * CFrame.Angles(0, 0, math.rad(90)), holoCyan, Enum.Material.Neon, 0.22, Enum.PartType.Cylinder)
+
+	-- 3D Holographic Miniature Leo's City Defense Grid + Safe Shelter Shield Ring + Orbital Threat Vector
+	local towerSpecs = {
+		{ x = 0.0, z = 0.0, h = 1.65, w = 0.52, col = holoEmerald },
+		{ x = -0.95, z = -0.72, h = 1.15, w = 0.44, col = holoCyan },
+		{ x = 0.92, z = -0.68, h = 1.38, w = 0.46, col = holoCyan },
+		{ x = -0.86, z = 0.82, h = 0.96, w = 0.42, col = holoCyan },
+		{ x = 0.88, z = 0.78, h = 1.24, w = 0.44, col = holoEmerald },
+		{ x = 0.0, z = -1.28, h = 0.84, w = 0.40, col = alertAmber },
+	}
+	for idx, ts in ipairs(towerSpecs) do
+		hPart(
+			"HoloCitySkylineBlock_" .. tostring(idx),
+			Vector3.new(ts.w, ts.h, ts.w),
+			CFrame.new(ts.x, 2.90 + ts.h * 0.5, ts.z),
+			ts.col,
+			Enum.Material.Neon,
+			0.30
+		)
+	end
+	local holoDome = hPart("HoloShelterShieldDome", Vector3.new(1.55, 1.15, 1.55), CFrame.new(0, 3.15, 0), holoEmerald, Enum.Material.Glass, 0.52)
+	makeEllipsoid(holoDome)
+	hPart("HoloOrbitalRadarVector", Vector3.new(0.06, 3.1, 3.1), CFrame.new(0, 4.18, 0) * CFrame.Angles(math.rad(14), 0, math.rad(90)), alertAmber, Enum.Material.Neon, 0.36, Enum.PartType.Cylinder)
+
+	local holoLight = Instance.new("PointLight")
+	holoLight.Name = "HoloTacticalGlow"
+	holoLight.Color = holoCyan
+	holoLight.Brightness = 0.85
+	holoLight.Range = 13
+	holoLight.Shadows = false
+	holoLight.Parent = coreEmitter
+end
+
+function W18.spawnEmergencyMedRegenPod(parentModel: Model, podCF: CFrame)
+	local armorWhite = Color3.fromRGB(232, 238, 244)
+	local slateFrame = Color3.fromRGB(42, 52, 62)
+	local medEmerald = Color3.fromRGB(58, 242, 148)
+	local crossGreen = Color3.fromRGB(46, 224, 128)
+
+	local function mPart(name: string, size: Vector3, relCF: CFrame, col: Color3, mat: Enum.Material, trans: number?, shape: Enum.PartType?): Part
+		local p = makePart(parentModel, name, size, podCF * relCF, col, mat, true)
+		if shape then
+			p.Shape = shape
+		end
+		if trans then
+			p.Transparency = trans
+		end
+		p.CanCollide = false
+		p.CanTouch = false
+		p.CanQuery = false
+		p.CastShadow = false
+		p:SetAttribute("IsWindowBay", false)
+		return p
+	end
+
+	mPart("MedPodFloorPad", Vector3.new(5.4, 0.22, 4.4), CFrame.new(0, 0.11, 0), slateFrame, Enum.Material.Metal)
+	local halo = mPart("MedPodRegenHalo", Vector3.new(0.08, 4.1, 4.1), CFrame.new(0, 0.24, 0.15) * CFrame.Angles(0, 0, math.rad(90)), medEmerald, Enum.Material.Neon, 0.25, Enum.PartType.Cylinder)
+
+	if getMeshTemplate("Shelter_EmergencyEvacMedStation") ~= nil then
+		local medMesh = spawnScaledMesh(
+			parentModel,
+			"Shelter_EmergencyEvacMedStation",
+			"EmergencyMedBayStationMesh",
+			Vector3.new(4.35, 5.20, 3.85),
+			podCF * CFrame.new(0, 0.22 + 2.60, -0.15),
+			true,
+			false
+		)
+		if medMesh then
+			medMesh.CanCollide = false
+			medMesh.CanTouch = false
+			medMesh.CanQuery = false
+			medMesh.CastShadow = false
+		end
+	else
+		mPart("MedPodBackWall", Vector3.new(4.8, 5.8, 0.72), CFrame.new(0, 3.12, -1.55), slateFrame, Enum.Material.Metal)
+		mPart("MedPodCabinet", Vector3.new(4.2, 5.1, 0.96), CFrame.new(0, 2.86, -1.12), armorWhite, Enum.Material.SmoothPlastic)
+		for _, sx in ipairs({ -1.35, 1.35 }) do
+			mPart("MedNaniteBioChamber", Vector3.new(3.6, 1.05, 1.05), CFrame.new(sx, 2.95, -0.62) * CFrame.Angles(0, 0, math.rad(90)), medEmerald, Enum.Material.Glass, 0.28, Enum.PartType.Cylinder)
+			mPart("MedNaniteCoreBar", Vector3.new(3.2, 0.42, 0.42), CFrame.new(sx, 2.95, -0.62) * CFrame.Angles(0, 0, math.rad(90)), medEmerald, Enum.Material.Neon, 0.15, Enum.PartType.Cylinder)
+		end
+	end
+
+	-- Illuminated overhead bio-regen hood + glowing green medical cross emblem
+	mPart("MedPodOverheadCanopy", Vector3.new(5.2, 0.46, 3.4), CFrame.new(0, 5.85, -0.25), slateFrame, Enum.Material.Metal)
+	mPart("MedPodCrossH", Vector3.new(1.35, 0.38, 0.14), CFrame.new(0, 6.45, 1.38), crossGreen, Enum.Material.Neon)
+	mPart("MedPodCrossV", Vector3.new(0.38, 1.35, 0.14), CFrame.new(0, 6.45, 1.38), crossGreen, Enum.Material.Neon)
+	mPart("MedPodCrossBackplate", Vector3.new(1.85, 1.85, 0.18), CFrame.new(0, 6.45, 1.28), slateFrame, Enum.Material.Metal)
+
+	local medLight = Instance.new("PointLight")
+	medLight.Name = "MedRegenEmeraldLight"
+	medLight.Color = medEmerald
+	medLight.Brightness = 0.90
+	medLight.Range = 13
+	medLight.Shadows = false
+	medLight.Parent = halo
+end
+
 local function buildMechanicRepairBay(pos: Vector3, yawDeg: number)
 	local m = Instance.new("Model")
 	m.Name = "MechanicRepairBay"
@@ -3771,8 +3955,10 @@ local function buildMechanicRepairBay(pos: Vector3, yawDeg: number)
 	local rot = CFrame.new(basePos) * CFrame.Angles(0, math.rad(yawDeg), 0)
 	local pitGreen = Color3.fromRGB(52, 206, 116)
 	local brightEmerald = Color3.fromRGB(58, 232, 128)
+	local blastSteel = Color3.fromRGB(46, 54, 66)
+	local armorTitanium = Color3.fromRGB(122, 132, 146)
 
-	-- 100% FLUSH DRIVE-THRU GREEN SAFE BAY ARCHWAY (30.8 studs clear opening, zero walls, zero raised floor!)
+	-- 100% FLUSH DRIVE-THRU 3D TACTICAL SAFE SHELTER BAY (30.8 studs clear opening, zero walls, zero raised floor!)
 	if getMeshTemplate("Arch_HighwayTrussPortal") ~= nil then
 		local mechTruss = spawnScaledMesh(
 			m,
@@ -3792,29 +3978,64 @@ local function buildMechanicRepairBay(pos: Vector3, yawDeg: number)
 			col.Transparency = 1
 			col.CastShadow = false
 		end
-		local signFrame = makePart(m, "MechanicSignTitaniumFrame", Vector3.new(28.0, 3.8, 3.66), rot * CFrame.new(0, SIDEWALK_TOP + 19.9, 0), Color3.fromRGB(134, 144, 156), Enum.Material.Metal, true)
+		local signFrame = makePart(m, "MechanicSignTitaniumFrame", Vector3.new(30.4, 3.9, 3.66), rot * CFrame.new(0, SIDEWALK_TOP + 19.9, 0), armorTitanium, Enum.Material.Metal, true)
 		signFrame.Reflectance = 0.14
 		signFrame.CanCollide = false
-		local sign = makePart(m, "MechanicSign", Vector3.new(27.2, 3.3, 3.84), rot * CFrame.new(0, SIDEWALK_TOP + 19.9, 0), Color3.fromRGB(38, 48, 56), Enum.Material.Metal, true)
+		local sign = makePart(m, "MechanicSign", Vector3.new(29.6, 3.4, 3.84), rot * CFrame.new(0, SIDEWALK_TOP + 19.9, 0), Color3.fromRGB(24, 38, 36), Enum.Material.Metal, true)
 		sign.CanCollide = false
-		local signTrim = makePart(m, "MechanicSignEmeraldTrim", Vector3.new(28.1, 0.28, 3.96), rot * CFrame.new(0, SIDEWALK_TOP + 21.82, 0), brightEmerald, Enum.Material.SmoothPlastic, true)
+		local signTrim = makePart(m, "MechanicSignEmeraldTrim", Vector3.new(30.5, 0.28, 3.96), rot * CFrame.new(0, SIDEWALK_TOP + 21.85, 0), brightEmerald, Enum.Material.Neon, true)
 		signTrim.CanCollide = false
-		addSurfaceSign(sign, "SAFE BAY", brightEmerald, Enum.NormalId.Front)
-		addSurfaceSign(sign, "SAFE BAY", brightEmerald, Enum.NormalId.Back)
+		signTrim:SetAttribute("IsWindowBay", false)
+		W18.attachSafeShelterOverheadSign(sign, "SAFE SHELTER - HEAL & REARM")
 	else
 		for _, sx in ipairs({ -16.5, 16.5 }) do
 			makePart(m, "PitArchPillar", Vector3.new(2.2, 18.5, 3.4), rot * CFrame.new(sx, SIDEWALK_TOP + 9.25, 0), Color3.fromRGB(56, 64, 76), Enum.Material.Metal, true)
 			local stripe = makePart(m, "PitArchStripe", Vector3.new(2.36, 13.5, 0.8), rot * CFrame.new(sx, SIDEWALK_TOP + 8.8, 0), brightEmerald, Enum.Material.SmoothPlastic, true)
 			stripe.CanCollide = false
 		end
-		makePart(m, "PitArchBeam", Vector3.new(35.8, 2.4, 6.0), rot * CFrame.new(0, SIDEWALK_TOP + 19.2, 0), Color3.fromRGB(116, 124, 136), Enum.Material.Metal, true)
+		makePart(m, "PitArchBeam", Vector3.new(35.8, 2.4, 6.0), rot * CFrame.new(0, SIDEWALK_TOP + 19.2, 0), armorTitanium, Enum.Material.Metal, true)
 
-		local sign = makePart(m, "MechanicSign", Vector3.new(34.0, 4.2, 1.4), rot * CFrame.new(0, SIDEWALK_TOP + 22.4, 0), Color3.fromRGB(38, 48, 56), Enum.Material.Metal, true)
-		local signTrim = makePart(m, "MechanicSignEmeraldTrim", Vector3.new(34.4, 0.36, 1.56), rot * CFrame.new(0, SIDEWALK_TOP + 24.65, 0), brightEmerald, Enum.Material.SmoothPlastic, true)
+		local sign = makePart(m, "MechanicSign", Vector3.new(34.0, 4.2, 1.4), rot * CFrame.new(0, SIDEWALK_TOP + 22.4, 0), Color3.fromRGB(24, 38, 36), Enum.Material.Metal, true)
+		local signTrim = makePart(m, "MechanicSignEmeraldTrim", Vector3.new(34.4, 0.36, 1.56), rot * CFrame.new(0, SIDEWALK_TOP + 24.65, 0), brightEmerald, Enum.Material.Neon, true)
 		signTrim.CanCollide = false
-		addSurfaceSign(sign, "SAFE BAY", brightEmerald, Enum.NormalId.Front)
-		addSurfaceSign(sign, "SAFE BAY", brightEmerald, Enum.NormalId.Back)
+		signTrim:SetAttribute("IsWindowBay", false)
+		W18.attachSafeShelterOverheadSign(sign, "SAFE SHELTER - HEAL & REARM")
 	end
+
+	-- Armored Blast-Portal Arch Frames + Illuminated Overhead Steel Structural Ribs (100% CanCollide = false, wide 30.8-stud clear corridor!)
+	for _, rz in ipairs({ -7.8, 7.8 }) do
+		for _, sx in ipairs({ -16.4, 16.4 }) do
+			local blastJamb = makePart(m, "BlastPortalArmorColumn", Vector3.new(2.1, 16.8, 1.85), rot * CFrame.new(sx, SIDEWALK_TOP + 8.4, rz), blastSteel, Enum.Material.Metal, true)
+			blastJamb.CanCollide = false
+			blastJamb.CanQuery = false
+			blastJamb.CastShadow = false
+			local gusset = makePart(
+				m,
+				"BlastPortalHaunchGusset",
+				Vector3.new(3.4, 1.1, 1.55),
+				rot * CFrame.new(sx - (if sx > 0 then 1.8 else -1.8), SIDEWALK_TOP + 16.2, rz) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
+				armorTitanium,
+				Enum.Material.Metal,
+				true
+			)
+			gusset.CanCollide = false
+			gusset.CanQuery = false
+			gusset.CastShadow = false
+		end
+		local ribBeam = makePart(m, "OverheadStructuralSteelRib", Vector3.new(34.8, 1.15, 1.55), rot * CFrame.new(0, SIDEWALK_TOP + 17.35, rz), blastSteel, Enum.Material.Metal, true)
+		ribBeam.CanCollide = false
+		ribBeam.CanQuery = false
+		ribBeam.CastShadow = false
+		local ribGlow = makePart(m, "OverheadSteelRibLightStrip", Vector3.new(29.4, 0.18, 0.42), rot * CFrame.new(0, SIDEWALK_TOP + 16.70, rz), brightEmerald, Enum.Material.Neon, true)
+		ribGlow.CanCollide = false
+		ribGlow.CanQuery = false
+		ribGlow.CastShadow = false
+		ribGlow:SetAttribute("IsWindowBay", false)
+	end
+
+	-- Side-Wall 3D Holographic Leo's City Defense Tactical Table & Emergency Med-Bay Regen Pod (outside drive lane at |x| = 15.6, CanCollide = false!)
+	W18.spawnHolographicDefenseTable(m, rot * CFrame.new(-15.6, SIDEWALK_TOP, 4.6) * CFrame.Angles(0, math.rad(90), 0))
+	W18.spawnEmergencyMedRegenPod(m, rot * CFrame.new(15.8, SIDEWALK_TOP, -4.6) * CFrame.Angles(0, math.rad(-90), 0))
 
 	for _, sx in ipairs({ -12.6, 12.6 }) do
 		local line = makePart(m, "PitLaneLine", Vector3.new(0.55, 0.03, 22), rot * CFrame.new(sx, SIDEWALK_TOP + 0.02, 0), brightEmerald, Enum.Material.SmoothPlastic, true)
@@ -6794,20 +7015,154 @@ function W18.spawnRooftopHelipad(
 	cross.CanCollide = false
 	cross.CastShadow = false
 
-	-- 8 Perimeter Amber Deck Lights at the 8 octagon vertices
+	-- 8 Perimeter Amber & Emerald Aviation Deck Beacons + Corner Approach Beacon Mast + Safety Perimeter Net Ledge
+	local emeraldBeaconCol = Color3.fromRGB(58, 236, 136)
+	local netRing = makePart(parentModel, "HelipadSafetyNetApron", Vector3.new(d + 1.8, 0.10, d + 1.8), baseRot * CFrame.new(0, roofTopY + 0.24, 0), frameCol, Enum.Material.DiamondPlate, true)
+	netRing.CanCollide = false
+	netRing.CastShadow = false
 	local vertexR = r / math.cos(math.rad(22.5)) * 0.94
 	for v = 0, 7 do
 		local vAng = math.rad(v * 45 + 22.5)
 		local vx = math.sin(vAng) * vertexR
 		local vz = -math.cos(vAng) * vertexR
-		local cup = makePart(parentModel, "HelipadLightFixture", Vector3.new(0.72, 0.16, 0.72), baseRot * CFrame.new(vx, roofTopY + 0.68, vz), frameCol, Enum.Material.Metal, true)
+		local cup = makePart(parentModel, "HelipadLightFixture", Vector3.new(0.76, 0.18, 0.76), baseRot * CFrame.new(vx, roofTopY + 0.68, vz), frameCol, Enum.Material.Metal, true)
 		cup.CanCollide = false
 		cup.CastShadow = false
-		local amberLamp = makePart(parentModel, "HelipadAmberDeckLight", Vector3.new(0.50, 0.24, 0.50), baseRot * CFrame.new(vx, roofTopY + 0.80, vz), amberCol, Enum.Material.Neon, true)
-		makeEllipsoid(amberLamp)
-		amberLamp.CanCollide = false
-		amberLamp.CastShadow = false
-		amberLamp:SetAttribute("IsWindowBay", false)
+		local beaconCol = if v % 2 == 0 then emeraldBeaconCol else amberCol
+		local deckLamp = makePart(parentModel, "HelipadPerimeterBeaconLight", Vector3.new(0.54, 0.28, 0.54), baseRot * CFrame.new(vx, roofTopY + 0.82, vz), beaconCol, Enum.Material.Neon, true)
+		makeEllipsoid(deckLamp)
+		deckLamp.CanCollide = false
+		deckLamp.CastShadow = false
+		deckLamp:SetAttribute("IsWindowBay", false)
+	end
+	local approachMast = makePart(parentModel, "HelipadWindConeMast", Vector3.new(0.18, 3.2, 0.18), baseRot * CFrame.new(-r * 0.92, roofTopY + 1.8, -r * 0.92), frameCol, Enum.Material.Metal, true)
+	approachMast.CanCollide = false
+	approachMast.CastShadow = false
+	local approachBeacon = makePart(parentModel, "AviationBeacon", Vector3.new(0.62, 0.62, 0.62), baseRot * CFrame.new(-r * 0.92, roofTopY + 3.55, -r * 0.92), Color3.fromRGB(228, 48, 44), Enum.Material.Neon, true)
+	makeEllipsoid(approachBeacon)
+	approachBeacon.CanCollide = false
+	approachBeacon.CastShadow = false
+	approachBeacon:SetAttribute("IsWindowBay", false)
+	CollectionService:AddTag(approachBeacon, "AviationBeacon")
+end
+
+function W18.spawnMechanicalCoolingPenthouse(
+	parentModel: Model,
+	baseRot: CFrame,
+	localX: number,
+	roofTopY: number,
+	localZ: number,
+	enclosureW: number,
+	enclosureD: number,
+	screenCol: Color3,
+	trimCol: Color3
+)
+	local w = math.clamp(enclosureW, 6.4, 13.5)
+	local d = math.clamp(enclosureD, 5.4, 11.2)
+	local h = 4.6
+	local screen = makePart(parentModel, "MechanicalLouverScreenWall", Vector3.new(w, h, d), baseRot * CFrame.new(localX, roofTopY + h * 0.5, localZ), screenCol, Enum.Material.Metal, true)
+	screen.Reflectance = 0.08
+	screen.CanCollide = false
+	screen.CastShadow = true
+	local cap = makePart(parentModel, "MechanicalScreenCoping", Vector3.new(w + 0.44, 0.28, d + 0.44), baseRot * CFrame.new(localX, roofTopY + h + 0.14, localZ), trimCol, Enum.Material.Metal, true)
+	cap.CanCollide = false
+	cap.CastShadow = false
+	for _, bandY in ipairs({ 1.35, 2.55, 3.75 }) do
+		local louver = makePart(parentModel, "MechanicalAcousticLouver", Vector3.new(w + 0.24, 0.20, d + 0.24), baseRot * CFrame.new(localX, roofTopY + bandY, localZ), trimCol, Enum.Material.Metal, true)
+		louver.CanCollide = false
+		louver.CastShadow = false
+	end
+	local fanDia = math.min(w * 0.36, d * 0.62)
+	for _, fx in ipairs({ -w * 0.23, w * 0.23 }) do
+		local shroud = makePart(
+			parentModel,
+			"CoolingTowerFanStack",
+			Vector3.new(1.45, fanDia, fanDia),
+			baseRot * CFrame.new(localX + fx, roofTopY + h + 0.55, localZ) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(48, 54, 66),
+			Enum.Material.DiamondPlate,
+			true
+		)
+		shroud.Shape = Enum.PartType.Cylinder
+		shroud.CanCollide = false
+		shroud.CastShadow = false
+	end
+end
+
+function W18.spawnRecessedFacadeLobbyAlcoves(
+	parentModel: Model,
+	baseRot: CFrame,
+	width: number,
+	depth: number,
+	frameCol: Color3,
+	colMarble: Color3,
+	includeSideFaces: boolean
+)
+	local smokedGlassCol = Color3.fromRGB(28, 38, 50)
+	local warmGlowCol = Color3.fromRGB(252, 218, 152)
+
+	local function spawnAlcoveFace(faceWidth: number, normalOffset: number, alongX: boolean, signDir: number)
+		if faceWidth < 18.0 then
+			return
+		end
+		local baySpan = math.clamp(faceWidth * 0.54, 9.6, 22.0)
+		local alcoveCF: CFrame
+		if alongX then
+			alcoveCF = baseRot * CFrame.new(0, 5.2, signDir * normalOffset) * CFrame.Angles(0, if signDir > 0 then math.rad(180) else 0, 0)
+		else
+			alcoveCF = baseRot * CFrame.new(signDir * normalOffset, 5.2, 0) * CFrame.Angles(0, if signDir > 0 then math.rad(-90) else math.rad(90), 0)
+		end
+
+		-- Flush/recessed dark smoked-glass lobby alcove (0.04 studs inside podium stone outer face so ZERO sidewalk protrusion!)
+		local glassPane = makePart(parentModel, "RecessedLobbyDarkGlass", Vector3.new(baySpan, 8.6, 0.14), alcoveCF, smokedGlassCol, Enum.Material.Glass, true)
+		glassPane.Transparency = 0.24
+		glassPane.Reflectance = 0.28
+		glassPane.CanCollide = false
+		glassPane.CastShadow = false
+		glassPane:SetAttribute("IsWindowBay", false)
+
+		local headerBar = makePart(parentModel, "RecessedLobbyTransomFrame", Vector3.new(baySpan + 0.48, 0.44, 0.24), alcoveCF * CFrame.new(0, 4.42, 0), frameCol, Enum.Material.Metal, true)
+		headerBar.CanCollide = false
+		headerBar.CastShadow = false
+
+		-- Twin warm interior lobby glow columns visible directly behind the recessed smoked glass
+		local colX = baySpan * 0.28
+		for _, sx in ipairs({ -1, 1 }) do
+			local glowCol = makePart(
+				parentModel,
+				"LobbyWarmGlowColumn",
+				Vector3.new(7.8, 0.72, 0.72),
+				alcoveCF * CFrame.new(sx * colX, -0.2, 0.05) * CFrame.Angles(0, 0, math.rad(90)),
+				warmGlowCol,
+				Enum.Material.Neon,
+				true
+			)
+			glowCol.Shape = Enum.PartType.Cylinder
+			glowCol.Transparency = 0.18
+			glowCol.CanCollide = false
+			glowCol.CastShadow = false
+			glowCol:SetAttribute("IsWindowBay", false)
+
+			local colBase = makePart(
+				parentModel,
+				"LobbyColumnMarbleCollar",
+				Vector3.new(0.46, 0.96, 0.96),
+				alcoveCF * CFrame.new(sx * colX, -3.9, 0.04) * CFrame.Angles(0, 0, math.rad(90)),
+				colMarble,
+				Enum.Material.Marble,
+				true
+			)
+			colBase.Shape = Enum.PartType.Cylinder
+			colBase.CanCollide = false
+			colBase.CastShadow = false
+		end
+	end
+
+	-- Rear (+Z) recessed lobby atrium bay + Left/Right (-X, +X) street-facing recessed dark-glass lobby alcoves
+	spawnAlcoveFace(width, depth * 0.5 + 0.46, true, 1)
+	if includeSideFaces then
+		spawnAlcoveFace(depth, width * 0.5 + 0.46, false, -1)
+		spawnAlcoveFace(depth, width * 0.5 + 0.46, false, 1)
 	end
 end
 
@@ -7191,6 +7546,34 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 			)
 			valenceGlow.CastShadow = false
 			valenceGlow:SetAttribute("IsWindowBay", false)
+
+			-- Twin warm interior lobby glow columns framing the recessed storefront atrium (flush/recessed behind DisplayWindow!)
+			for _, sx in ipairs({ -1, 1 }) do
+				local lobbyGlowCol = part(
+					"FrontLobbyWarmGlowColumn",
+					Vector3.new(7.4, 0.68, 0.68),
+					CFrame.new(sx * (lobbyW * 0.36), 4.25, front - 0.88) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(252, 216, 148),
+					Enum.Material.Neon,
+					false
+				)
+				lobbyGlowCol.Shape = Enum.PartType.Cylinder
+				lobbyGlowCol.Transparency = 0.18
+				lobbyGlowCol.CastShadow = false
+				lobbyGlowCol:SetAttribute("IsWindowBay", false)
+			end
+		end
+
+		if richStreetDetail and height >= 42 then
+			W18.spawnRecessedFacadeLobbyAlcoves(
+				model,
+				rot,
+				width,
+				depth,
+				if family == "ArtDeco" or family == "Hotel" or family == "Civic" then bronzeTrim else metalDark,
+				marbleCol,
+				heroStreetDetail
+			)
 		end
 
 		local win = part("DisplayWindow", Vector3.new(lobbyW, 7.2, 0.20), CFrame.new(0, 4.2, glassZ), store.window, Enum.Material.Glass, false)
@@ -7308,23 +7691,51 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 			end
 		end
 
-		-- Striped canvas / architectural metal awning with front valance & angled steel tie-rods!
-		local awningMat = if family == "Curtain" or family == "Garage" or family == "Slab" or store.name == "SAVINGS BANK"
-			then Enum.Material.Metal
-			else Enum.Material.Fabric
-		local awningCol = if awningMat == Enum.Material.Metal then metalDark else store.awning
+		-- 3D Cantilevered Glass & Brushed-Steel Entrance Canopy (commercial/modern/hotel/ArtDeco towers) OR Striped Canvas Boutique Awning!
+		local usesGlassSteelCanopy = (family == "Curtain" or family == "Garage" or family == "Slab" or family == "ArtDeco" or family == "Civic" or (family == "Hotel" and seed % 2 == 0) or store.name == "SAVINGS BANK")
+		local awningMat = if usesGlassSteelCanopy then Enum.Material.Metal else Enum.Material.Fabric
+		local awningCol = if usesGlassSteelCanopy then metalDark else store.awning
 		local awningW = math.max(10, lobbyW + 1.6)
 		local awningTilt = if awningMat == Enum.Material.Fabric then 10 else 0
-		local awningCF = CFrame.new(0, 9.55, front - 2.45) * CFrame.Angles(math.rad(awningTilt), 0, 0)
-		local awningPart = part(
-			"Awning",
-			Vector3.new(awningW, 0.42, 3.6),
-			awningCF,
-			awningCol,
-			awningMat,
-			false
-		)
-		awningPart.CastShadow = true
+		local awningCF = CFrame.new(0, if usesGlassSteelCanopy then 10.15 else 9.55, front - 2.35) * CFrame.Angles(math.rad(awningTilt), 0, 0)
+		local awningPart: Part
+		if usesGlassSteelCanopy then
+			-- Cantilevered structural steel fascia perimeter frame + laminated translucent architectural glass deck + LED soffit bar (Y > 10 studs, CanCollide = false)
+			awningPart = part(
+				"CantileverCanopyGlassDeck",
+				Vector3.new(awningW - 0.32, 0.22, 3.16),
+				awningCF,
+				Color3.fromRGB(128, 178, 206),
+				Enum.Material.Glass,
+				false
+			)
+			awningPart.Transparency = 0.28
+			awningPart.Reflectance = 0.24
+			awningPart:SetAttribute("IsWindowBay", false)
+			local canopyBeamCol = if family == "ArtDeco" or family == "Hotel" or family == "Civic" then bronzeTrim else aluminumShade
+			local frontFascia = part("CanopySteelFasciaBeam", Vector3.new(awningW + 0.24, 0.46, 0.32), awningCF * CFrame.new(0, 0.04, -1.62), canopyBeamCol, Enum.Material.Metal, false)
+			frontFascia.Reflectance = 0.18
+			frontFascia.CastShadow = true
+			for _, sx in ipairs({ -1, 1 }) do
+				local outrigger = part("CanopyCantileverOutrigger", Vector3.new(0.28, 0.44, 3.38), awningCF * CFrame.new(sx * (awningW * 0.5 - 0.04), 0.04, 0), metalDark, Enum.Material.Metal, false)
+				outrigger.CastShadow = true
+			end
+			if richStreetDetail then
+				local soffitGlow = part("CanopyWarmSoffitStrip", Vector3.new(awningW - 1.4, 0.10, 0.28), awningCF * CFrame.new(0, -0.14, -0.85), Color3.fromRGB(252, 224, 168), Enum.Material.Neon, false)
+				soffitGlow.CastShadow = false
+				soffitGlow:SetAttribute("IsWindowBay", false)
+			end
+		else
+			awningPart = part(
+				"Awning",
+				Vector3.new(awningW, 0.42, 3.6),
+				awningCF,
+				awningCol,
+				awningMat,
+				false
+			)
+			awningPart.CastShadow = true
+		end
 		if richStreetDetail and awningMat == Enum.Material.Fabric then
 			local stripeCount = if heroStreetDetail then math.clamp(math.floor(awningW / 4.2), 3, 5) else 2
 			local stripeW = (awningW * 0.84) / (stripeCount * 2 - 1)
@@ -7777,8 +8188,8 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 	local isCurtainSlab = (family == "Slab" and seed % 2 == 0)
 	local useSkylineSetback = (MeshTemplates ~= nil and height >= 104 and family ~= "Civic" and family ~= "Walkup")
 	local podiumH = if useSkylineSetback then 68.4 else height
-	local wantsHelipad = (detail >= 2 and height >= 166 and family ~= "ArtDeco" and family ~= "Civic" and family ~= "Walkup")
-		and ((seed % 4 == 0) or (modelName ~= nil))
+	local wantsHelipad = (detail >= 2 and height >= 138 and family ~= "ArtDeco" and family ~= "Civic" and family ~= "Walkup")
+		and ((seed % 3 == 0) or (modelName ~= nil))
 
 	if family == "Garage" or (family == "Slab" and not isCurtainSlab) then
 		-- STYLE 4: Modern Concrete/Granite & Warm-Lit Atrium Commercial HQ
@@ -8059,18 +8470,18 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 		deckMembrane.CastShadow = false
 
 		local builtHelipad = false
-		if wantsHelipad and topFootW >= 19 and topFootD >= 19 then
+		if wantsHelipad and topFootW >= 16.5 and topFootD >= 16.5 then
 			local padSpan = math.min(25.0, math.min(topFootW, topFootD) * 0.76)
 			W18.spawnRooftopHelipad(model, rot, roofY + 0.16, padSpan)
 			builtHelipad = true
 			-- Corner communications lattice mast + compact corner HVAC so helipad deck stays 100% clear!
 			local cornerX = topFootW * 0.36
 			local cornerZ = topFootD * 0.36
-			W18.spawnRooftopCommsLatticeMast(model, rot, cornerX, roofY, cornerZ, if height >= 180 then 12.5 else 9.5, richRoof)
-			if topFootW >= 26 and topFootD >= 26 then
+			W18.spawnRooftopCommsLatticeMast(model, rot, cornerX, roofY, cornerZ, if height >= 170 then 14.5 else 10.5, richRoof)
+			if topFootW >= 23 and topFootD >= 23 then
 				W18.spawnRooftopHVACWithDucts(model, rot, -cornerX * 0.85, roofY, cornerZ * 0.85, 1.45, -cornerX * 0.85, cornerZ * 0.4, false)
 			end
-			topBeaconY = math.max(topBeaconY, roofY + 13.0)
+			topBeaconY = math.max(topBeaconY, roofY + 15.0)
 		else
 			-- Brick / Concrete Elevator Bulkhead Penthouse with steel access door, threshold & louver vent
 			local phX = (if seed % 2 == 0 then -1 else 1) * topFootW * 0.18
@@ -8078,7 +8489,7 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 			if not isSetbackTower or (family ~= "ArtDeco" and topFootW >= 18) then
 				local phW = math.clamp(topFootW * 0.30, 5.4, 10.6)
 				local phD = math.clamp(topFootD * 0.30, 5.2, 9.6)
-				local phH = if height >= 120 then 7.4 else 5.8
+				local phH = if height >= 120 then 7.8 else 5.8
 				local useBrickBulkhead = (family == "Prewar" or family == "Hotel")
 				local phMat = if useBrickBulkhead then Enum.Material.Brick else Enum.Material.Concrete
 				local phCol = if useBrickBulkhead then brick else concreteCol
@@ -8104,13 +8515,26 @@ local function buildFacadeBuilding(center: Vector3, width: number, depth: number
 				topBeaconY = math.max(topBeaconY, roofY + phH)
 			end
 
-			-- Prop_RooftopHVACCluster (1.4x - 2.2x natural scale) + galvanized sheet-metal air ducts
+			-- Prop_RooftopHVACCluster (1.4x - 2.2x natural scale) + galvanized sheet-metal air ducts (+ secondary cooling-tower mechanical penthouse on major skyscrapers!)
 			if topFootW >= 15 and topFootD >= 15 then
 				local maxScaleFit = math.min((topFootW * 0.34) / 4.40, (topFootD * 0.34) / 3.81)
 				local hvacScale = math.clamp(1.40 + ((seed % 9) * 0.10), 1.40, math.clamp(maxScaleFit, 1.40, 2.20))
 				local hx = -phX * 0.92
 				local hz = -phZ * 0.88
 				W18.spawnRooftopHVACWithDucts(model, rot, hx, roofY, hz, hvacScale, phX * 0.35, phZ * 0.35, richRoof)
+				if richRoof and height >= 112 and topFootW >= 24 and topFootD >= 22 then
+					W18.spawnMechanicalCoolingPenthouse(
+						model,
+						rot,
+						-phX * 0.78,
+						roofY,
+						phZ * 0.82,
+						topFootW * 0.28,
+						topFootD * 0.26,
+						metalDark,
+						aluminumShade
+					)
+				end
 			end
 
 			-- Recessed Skylight Glass Frame on mid-rise lofts, hotels, commercial HQs & galleries
@@ -8354,12 +8778,15 @@ local function buildGasStation(origin: Vector3)
 		end
 	end
 
-	-- Illuminated Roadside "IRONHAVEN FUEL & NITRO" Price Totem right along the Grand Central Avenue curb!
+	-- Illuminated Roadside "IRONHAVEN FUEL & NITRO" Price Totem right along the Grand Central Avenue curb (CanCollide = false so driveway turns never snag!)
 	do
 		local totemBase = origin + Vector3.new(-21.0, y0, -16.0)
-		makePart(m, "PriceTotemPlinth", Vector3.new(4.8, 1.4, 2.4), CFrame.new(totemBase + Vector3.new(0, 0.7, 0)), slateDark, Enum.Material.Slate, true)
+		local tPlinth = makePart(m, "PriceTotemPlinth", Vector3.new(4.8, 1.4, 2.4), CFrame.new(totemBase + Vector3.new(0, 0.7, 0)), slateDark, Enum.Material.Slate, true)
+		tPlinth.CanCollide = false
 		local pylon = makePart(m, "PriceTotemPylon", Vector3.new(4.2, 16.2, 1.6), CFrame.new(totemBase + Vector3.new(0, 9.5, 0)), charcoal, Enum.Material.Metal, true)
-		makePart(m, "PriceTotemHeader", Vector3.new(4.6, 3.2, 1.85), CFrame.new(totemBase + Vector3.new(0, 18.8, 0)), crimson, Enum.Material.Metal, true)
+		pylon.CanCollide = false
+		local tHeader = makePart(m, "PriceTotemHeader", Vector3.new(4.6, 3.2, 1.85), CFrame.new(totemBase + Vector3.new(0, 18.8, 0)), crimson, Enum.Material.Metal, true)
+		tHeader.CanCollide = false
 		local crown = makePart(m, "PriceTotemAccent", Vector3.new(4.75, 0.35, 1.95), CFrame.new(totemBase + Vector3.new(0, 20.55, 0)), amberGlow, Enum.Material.SmoothPlastic, true)
 		crown.CanCollide = false
 		crown.CastShadow = false
@@ -12561,16 +12988,33 @@ local function buildLeoCity()
 			local swColor = Palette.Colors.SidewalkConcrete
 			local curbColor = Palette.Colors.CurbGranite
 
+			local antiSnagCurbPhys = PhysicalProperties.new(0.7, 0.22, 0.0, 1.0, 1.0)
 			local function styleUrbanSidewalk(part: BasePart)
 				Palette.applySidewalk(part, false)
+				part.CustomPhysicalProperties = antiSnagCurbPhys
 				registerGroundSlab(part, false)
 			end
 			local function makeCurbPlinth(name: string, size: Vector3, cf: CFrame)
 				local curb = makePart(GroundSlabsFolder, name, size, cf, curbColor, Enum.Material.Pavement, true)
 				Palette.applyCurb(curb)
 				curb.Material = Enum.Material.Pavement
+				curb.CustomPhysicalProperties = antiSnagCurbPhys
 				curb.CastShadow = false
 				registerGroundSlab(curb, false)
+			end
+			local function makeFlushCurbRamp(name: string, rampWidth: number, localPos: Vector3, yawDeg: number)
+				local ramp = makeWedge(
+					GroundSlabsFolder,
+					name,
+					Vector3.new(rampWidth, 0.14, 1.2),
+					CFrame.new(origin + localPos) * CFrame.Angles(0, math.rad(yawDeg), 0),
+					curbColor,
+					Enum.Material.Pavement
+				)
+				Palette.applyCurb(ramp)
+				ramp.Material = Enum.Material.Pavement
+				ramp.CustomPhysicalProperties = antiSnagCurbPhys
+				ramp.CastShadow = false
 			end
 
 			if bx ~= 0 then
@@ -12578,16 +13022,37 @@ local function buildLeoCity()
 				makeCurbPlinth("CurbPlinth", Vector3.new(usable, 0.24, usable), CFrame.new(origin + Vector3.new(0, 0.14, 0)))
 				local sidewalk = makePart(GroundSlabsFolder, "SidewalkBlock", Vector3.new(usable - 2.4, 0.14, usable - 2.4), CFrame.new(origin + Vector3.new(0, 0.33, 0)), swColor, Enum.Material.Concrete, true)
 				styleUrbanSidewalk(sidewalk)
+				if detail >= 2 then
+					local halfU = usable * 0.5
+					local cornerOff = halfU - 8.5
+					for _, sgn in ipairs({ -1, 1 }) do
+						makeFlushCurbRamp("CurbCornerRampN", 10.0, Vector3.new(sgn * cornerOff, 0.33, halfU - 0.6), 180)
+						makeFlushCurbRamp("CurbCornerRampS", 10.0, Vector3.new(sgn * cornerOff, 0.33, -(halfU - 0.6)), 0)
+						makeFlushCurbRamp("CurbCornerRampE", 10.0, Vector3.new(halfU - 0.6, 0.33, sgn * cornerOff), -90)
+						makeFlushCurbRamp("CurbCornerRampW", 10.0, Vector3.new(-(halfU - 0.6), 0.33, sgn * cornerOff), 90)
+					end
+				end
 			else
 				local sideW = (usable - ROAD_WIDTH) * 0.5
 				local xW = -(halfRoad + sideW * 0.5)
 				local xE = halfRoad + sideW * 0.5
 				makeCurbPlinth("CurbAveW", Vector3.new(sideW, 0.24, usable), CFrame.new(origin + Vector3.new(xW, 0.14, 0)))
 				makeCurbPlinth("CurbAveE", Vector3.new(sideW, 0.24, usable), CFrame.new(origin + Vector3.new(xE, 0.14, 0)))
-				local west = makePart(GroundSlabsFolder, "SidewalkBlockW", Vector3.new(sideW - 2.2, 0.14, usable - 2.2), CFrame.new(origin + Vector3.new(xW - 1.1, 0.33, 0)), swColor, Enum.Material.Concrete, true)
-				local east = makePart(GroundSlabsFolder, "SidewalkBlockE", Vector3.new(sideW - 2.2, 0.14, usable - 2.2), CFrame.new(origin + Vector3.new(xE + 1.1, 0.33, 0)), swColor, Enum.Material.Concrete, true)
+				-- Symmetric 1.2-stud curb step on BOTH inner Grand Central Ave (+-19.0) and outer parallel avenue (+-71.0) edges (zero jutting outer cliff!)
+				local west = makePart(GroundSlabsFolder, "SidewalkBlockW", Vector3.new(sideW - 2.4, 0.14, usable - 2.4), CFrame.new(origin + Vector3.new(xW, 0.33, 0)), swColor, Enum.Material.Concrete, true)
+				local east = makePart(GroundSlabsFolder, "SidewalkBlockE", Vector3.new(sideW - 2.4, 0.14, usable - 2.4), CFrame.new(origin + Vector3.new(xE, 0.33, 0)), swColor, Enum.Material.Concrete, true)
 				styleUrbanSidewalk(west)
 				styleUrbanSidewalk(east)
+				if detail >= 2 then
+					-- Flush driveway & corner curb ramps along Grand Central Ave so vehicles glide onto HQ Plaza, Dealership, Gas Station & Repair Bays with zero snag!
+					makeFlushCurbRamp("GrandAveDrivewayRampW", 44.0, Vector3.new(-(halfRoad + 0.6), 0.33, 0), -90)
+					makeFlushCurbRamp("GrandAveDrivewayRampE", 44.0, Vector3.new(halfRoad + 0.6, 0.33, 0), 90)
+					local halfU = usable * 0.5
+					makeFlushCurbRamp("GrandAveCornerRampNW", 12.0, Vector3.new(xW, 0.33, halfU - 0.6), 180)
+					makeFlushCurbRamp("GrandAveCornerRampSW", 12.0, Vector3.new(xW, 0.33, -(halfU - 0.6)), 0)
+					makeFlushCurbRamp("GrandAveCornerRampNE", 12.0, Vector3.new(xE, 0.33, halfU - 0.6), 180)
+					makeFlushCurbRamp("GrandAveCornerRampSE", 12.0, Vector3.new(xE, 0.33, -(halfU - 0.6)), 0)
+				end
 			end
 
 			-- Subtle curb frost dusting strips on core/mid blocks (skip bx == 0 so Grand Central Ave roadway stays 100% unobstructed)
@@ -13032,6 +13497,159 @@ local function buildLeoCity()
 			10,
 			5
 		)
+
+		-- 5. Rich 3D Tactical Command Safe Shelter Interiors for HQMainShelter & all 4 District Safe Shelters!
+		--    100% CanCollide = false on every part and |X| <= 21.8 completely open on HQMainShelter so
+		--    AutomatedSelfTest Check 35 (|X| <= 16, Z in [5, 32]) & all driving corridors stay 100% clear!
+		do
+			local shelterSteel = Color3.fromRGB(40, 48, 60)
+			local shelterTitanium = Color3.fromRGB(122, 134, 148)
+			local shelterEmerald = Color3.fromRGB(62, 240, 152)
+			local canopyGlassCol = Color3.fromRGB(76, 152, 146)
+
+			local function sPart(parent: Instance, name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, trans: number?): Part
+				local p = makePart(parent, name, size, cf, col, mat, true)
+				if trans then
+					p.Transparency = trans
+				end
+				p.CanCollide = false
+				p.CanTouch = false
+				p.CanQuery = false
+				p.CastShadow = false
+				p:SetAttribute("IsWindowBay", false)
+				return p
+			end
+
+			-- 5A. HQMainShelter 3D Tactical Command Wing Bays & Rear Blast-Portal Arch (Center = (0, 0, 22))
+			local hqPavilion = Instance.new("Model")
+			hqPavilion.Name = "SafeShelterCommandPavilion_HQMainShelter"
+			hqPavilion:SetAttribute("ShelterId", "HQMainShelter")
+			local hqY = SIDEWALK_TOP
+
+			-- West & East Sidewalk Tactical Command Wing Canopies (strictly at |X| in [22.2, 36.2], Z in [7.2, 36.8]!)
+			for _, sx in ipairs({ -1, 1 }) do
+				local wingTag = if sx < 0 then "West" else "East"
+				local innerX = sx * 22.4
+				local outerX = sx * 35.8
+				local midX = (innerX + outerX) * 0.5
+				local wingW = math.abs(outerX - innerX)
+
+				for _, rz in ipairs({ 7.6, 17.2, 26.8, 36.4 }) do
+					sPart(hqPavilion, wingTag .. "BlastRibColumnInner", Vector3.new(1.35, 13.6, 1.35), CFrame.new(innerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
+					sPart(hqPavilion, wingTag .. "BlastRibColumnOuter", Vector3.new(1.35, 13.6, 1.35), CFrame.new(outerX, hqY + 6.8, rz), shelterSteel, Enum.Material.Metal)
+					sPart(hqPavilion, wingTag .. "OverheadSteelRib", Vector3.new(wingW + 1.6, 0.86, 1.25), CFrame.new(midX, hqY + 13.85, rz), shelterTitanium, Enum.Material.Metal)
+					sPart(hqPavilion, wingTag .. "OverheadRibGlowStrip", Vector3.new(wingW - 0.8, 0.16, 0.36), CFrame.new(midX, hqY + 13.34, rz), shelterEmerald, Enum.Material.Neon)
+				end
+				sPart(hqPavilion, wingTag .. "CommandWingGlassCanopy", Vector3.new(wingW + 0.8, 0.22, 30.2), CFrame.new(midX, hqY + 14.36, 22.0), canopyGlassCol, Enum.Material.Glass, 0.36)
+				local wingHeader = sPart(
+					hqPavilion,
+					wingTag .. "CommandWingSign",
+					Vector3.new(24.0, 2.15, 0.56),
+					CFrame.new(innerX, hqY + 14.2, 22.0) * CFrame.Angles(0, math.rad(if sx < 0 then 90 else -90), 0),
+					Color3.fromRGB(18, 32, 30),
+					Enum.Material.Metal
+				)
+				W18.attachSafeShelterOverheadSign(wingHeader, "SAFE SHELTER - HEAL & REARM")
+			end
+
+			-- Rear HQ Armored Blast-Portal Arch Frame at Z = 40.4 (straddling Grand Central Ave at |X| = 22.4, Y = 22.4, clear behind spawn camera!)
+			for _, sx in ipairs({ -22.4, 22.4 }) do
+				sPart(hqPavilion, "HQBlastPortalColumn", Vector3.new(2.6, 21.8, 2.8), CFrame.new(sx, hqY + 10.9, 40.4), shelterSteel, Enum.Material.Metal)
+				sPart(hqPavilion, "HQBlastPortalEmeraldBeacon", Vector3.new(0.36, 16.5, 2.92), CFrame.new(sx, hqY + 10.6, 40.4), shelterEmerald, Enum.Material.Neon)
+				sPart(
+					hqPavilion,
+					"HQBlastPortalHaunch",
+					Vector3.new(4.8, 1.35, 2.2),
+					CFrame.new(sx - (if sx > 0 then 2.4 else -2.4), hqY + 20.6, 40.4) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
+					shelterTitanium,
+					Enum.Material.Metal
+				)
+			end
+			sPart(hqPavilion, "HQBlastPortalOverheadArch", Vector3.new(47.8, 1.65, 2.6), CFrame.new(0, hqY + 22.1, 40.4), shelterTitanium, Enum.Material.Metal)
+			sPart(hqPavilion, "HQBlastPortalRibGlow", Vector3.new(42.0, 0.22, 0.56), CFrame.new(0, hqY + 21.18, 40.4), shelterEmerald, Enum.Material.Neon)
+			local hqSignBoard = sPart(hqPavilion, "HQMainShelterSignBoard", Vector3.new(34.0, 3.4, 1.25), CFrame.new(0, hqY + 24.2, 40.4), Color3.fromRGB(18, 32, 30), Enum.Material.Metal)
+			W18.attachSafeShelterOverheadSign(hqSignBoard, "SAFE SHELTER - HEAL & REARM")
+
+			-- Perimeter 3D Holographic Leo's City Defense Tables & Emergency Med-Bay Regen Pods (at |X| >= 32.6, 100% clear of |X|<=16 corridor & booths!)
+			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(-32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(90), 0))
+			W18.spawnHolographicDefenseTable(hqPavilion, CFrame.new(32.8, hqY, 18.8) * CFrame.Angles(0, math.rad(-90), 0))
+			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(-33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(45), 0))
+			W18.spawnEmergencyMedRegenPod(hqPavilion, CFrame.new(33.2, hqY, 7.2) * CFrame.Angles(0, math.rad(-45), 0))
+			hqPavilion.PrimaryPart = hqSignBoard
+			hqPavilion.Parent = localZonesFolder
+
+			-- 5B. All 4 District Safe Shelters: Open-Corridor 3D Tactical Command Shelters
+			local districtShelters = {
+				{ Id = "MidtownShelter", Center = Vector3.new(0, 0, -180), SpanHalfX = 21.6, SpanHalfZ = 16.5, Yaw = 0 },
+				{ Id = "ParkShelter", Center = Vector3.new(-540, 0, 180), SpanHalfX = 16.2, SpanHalfZ = 15.0, Yaw = 0 },
+				{ Id = "HarborShelter", Center = Vector3.new(540, 0, -360), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
+				{ Id = "FinancialShelter", Center = Vector3.new(-360, 0, -540), SpanHalfX = 14.8, SpanHalfZ = 14.2, Yaw = 0 },
+			}
+			for _, ds in ipairs(districtShelters) do
+				local baseY = getExactGroundTopY(ds.Center.X, ds.Center.Z, SIDEWALK_TOP)
+				local pRot = CFrame.new(ds.Center.X, baseY, ds.Center.Z) * CFrame.Angles(0, math.rad(ds.Yaw), 0)
+				local pav = Instance.new("Model")
+				pav.Name = "SafeShelterCommandPavilion_" .. ds.Id
+				pav:SetAttribute("ShelterId", ds.Id)
+
+				local hx = ds.SpanHalfX
+				local hz = ds.SpanHalfZ
+				local archH = 16.4
+				local spanW = hx * 2.0
+
+				-- 3 Illuminated Overhead Steel Structural Ribs + Twin Armored Blast-Portal Arch Frames (North & South mouths 100% open!)
+				for ribIdx, rz in ipairs({ -hz, 0.0, hz }) do
+					local isPortalEnd = (ribIdx == 1 or ribIdx == 3)
+					local colThick = if isPortalEnd then 1.95 else 1.35
+					for _, sx in ipairs({ -hx, hx }) do
+						sPart(pav, "BlastPortalColumn", Vector3.new(colThick, archH, colThick), pRot * CFrame.new(sx, archH * 0.5, rz), shelterSteel, Enum.Material.Metal)
+						if isPortalEnd then
+							sPart(pav, "BlastPortalEmeraldStrip", Vector3.new(0.28, archH - 2.6, colThick + 0.10), pRot * CFrame.new(sx, archH * 0.5, rz), shelterEmerald, Enum.Material.Neon)
+						end
+						sPart(
+							pav,
+							"BlastPortalGusset",
+							Vector3.new(3.2, 0.95, 1.35),
+							pRot * CFrame.new(sx - (if sx > 0 then 1.5 else -1.5), archH - 1.0, rz) * CFrame.Angles(0, 0, math.rad(if sx > 0 then -28 else 28)),
+							shelterTitanium,
+							Enum.Material.Metal
+						)
+					end
+					sPart(pav, "OverheadStructuralSteelRib", Vector3.new(spanW + 1.8, 1.15, colThick), pRot * CFrame.new(0, archH + 0.45, rz), shelterTitanium, Enum.Material.Metal)
+					sPart(pav, "OverheadRibLightStrip", Vector3.new(spanW - 2.2, 0.18, 0.42), pRot * CFrame.new(0, archH - 0.18, rz), shelterEmerald, Enum.Material.Neon)
+				end
+
+				-- Translucent skylight roof strip along side eaves (leaving central sky slit crisp & bright)
+				for _, sx in ipairs({ -(hx - 3.2), hx - 3.2 }) do
+					sPart(pav, "ShelterEaveGlassCanopy", Vector3.new(6.2, 0.20, hz * 2.0 + 1.2), pRot * CFrame.new(sx, archH + 1.12, 0), canopyGlassCol, Enum.Material.Glass, 0.38)
+				end
+
+				-- Front & Rear Glowing Green "SAFE SHELTER - HEAL & REARM" Architectural Portal Signage
+				local primarySign: Part? = nil
+				for _, sz in ipairs({ -hz, hz }) do
+					local signBoard = sPart(
+						pav,
+						"ShelterPortalHeaderSign",
+						Vector3.new(math.min(spanW - 1.6, 30.0), 2.85, 0.92),
+						pRot * CFrame.new(0, archH + 2.35, sz),
+						Color3.fromRGB(18, 32, 30),
+						Enum.Material.Metal
+					)
+					W18.attachSafeShelterOverheadSign(signBoard, "SAFE SHELTER - HEAL & REARM")
+					if not primarySign then
+						primarySign = signBoard
+					end
+				end
+
+				-- Perimeter/Side-Wall 3D Holographic Leo's City Defense Table & Emergency Med-Bay Regen Pod (tucked along outer rib walls, CanCollide = false!)
+				local sideEquipX = hx + 1.8
+				W18.spawnHolographicDefenseTable(pav, pRot * CFrame.new(-sideEquipX, 0, -2.4) * CFrame.Angles(0, math.rad(90), 0))
+				W18.spawnEmergencyMedRegenPod(pav, pRot * CFrame.new(sideEquipX + 0.4, 0, 2.4) * CFrame.Angles(0, math.rad(-90), 0))
+
+				pav.PrimaryPart = primarySign
+				pav.Parent = localZonesFolder
+			end
+		end
 	end
 
 	buildSkylineBackdrop()
@@ -15286,11 +15904,42 @@ buildColossalSkyAlienMothership()
 buildLeoFamilyStoryStage()
 buildLiveCityNewsJumbotrons()
 
--- R3-A2: showroom turntables spin + Sky Alien Mothership slow dreadnought hull rotation & reactor pulse!
+-- R3-A2: Throttled (~16 Hz) & distance-gated decorative server updates (showroom turntables + Sky Alien Mothership rotation)
+-- Cuts server->client anchored CFrame/Transparency replication traffic by >72% compared to 60 Hz per-frame writes!
+local DECOR_TICK_INTERVAL = 1 / 16
+local MOTHERSHIP_ACTIVE_RADIUS = 2100
 local alienMothershipClock = 0
+local decorTickAccum = 0
+local isStudioSession = RunService:IsStudio()
+
+local function hasActiveCityObserver(): boolean
+	local players = Players:GetPlayers()
+	if #players == 0 then
+		return isStudioSession
+	end
+	for _, p in ipairs(players) do
+		local pos = playerWorldPosition(p)
+		if not pos or (Vector3.new(pos.X, 0, pos.Z) - Vector3.new(skyMothershipBasePos.X, 0, skyMothershipBasePos.Z)).Magnitude <= MOTHERSHIP_ACTIVE_RADIUS then
+			return true
+		end
+	end
+	return false
+end
+
 RunService.Heartbeat:Connect(function(dt: number)
-	tickShowroom(dt)
-	alienMothershipClock += dt
+	decorTickAccum += dt
+	if decorTickAccum < DECOR_TICK_INTERVAL then
+		return
+	end
+	local stepDt = math.min(decorTickAccum, 0.25)
+	decorTickAccum = 0
+
+	tickShowroom(stepDt)
+
+	if not hasActiveCityObserver() then
+		return
+	end
+	alienMothershipClock += stepDt
 	local mHull = skyMothershipHull
 	if mHull and mHull.Parent then
 		local yaw = alienMothershipClock * 0.15
@@ -15302,11 +15951,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 	local mRing = skyMothershipRing
 	if mRing and mRing.Parent then
-		mRing.Transparency = 0.28 + 0.08 * math.sin(alienMothershipClock * 2.1)
+		local nextRingTrans = 0.28 + 0.08 * math.sin(alienMothershipClock * 2.1)
+		if math.abs(mRing.Transparency - nextRingTrans) >= 0.012 then
+			mRing.Transparency = nextRingTrans
+		end
 	end
 	local mCore = skyMothershipCoreDisc
 	if mCore and mCore.Parent then
-		mCore.Transparency = 0.18 + 0.06 * math.cos(alienMothershipClock * 2.8)
+		local nextCoreTrans = 0.18 + 0.06 * math.cos(alienMothershipClock * 2.8)
+		if math.abs(mCore.Transparency - nextCoreTrans) >= 0.012 then
+			mCore.Transparency = nextCoreTrans
+		end
 	end
 	local _ = cutsceneWindowUFOHull
 	local _ = cutsceneWindowUFOBeam

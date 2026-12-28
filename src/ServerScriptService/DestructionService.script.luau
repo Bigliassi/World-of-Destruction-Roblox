@@ -210,6 +210,9 @@ local DEBRIS_SETTLE_SECONDS = 4.0
 local DEBRIS_FADE_SECONDS = 0.6
 local MAX_LIVE_FRAGMENTS = 56
 local liveFragmentCount = 0
+local MAX_PHYSICS_PARTS_PER_PROP = 8
+local MAX_TOTAL_PROP_PHYSICS_DEBRIS = 72
+local livePropPhysicsDebrisCount = 0
 local MAX_GLASS_HIGHLIGHTS = 2
 local liveHighlightCount = 0
 local FX_CARRIER_LIFETIME = 4.0
@@ -1424,15 +1427,58 @@ local function resolveMaterialFamily(inst: Instance, propType: string, baseMater
 	return "Other"
 end
 
+local cachedFxFolder: Folder? = nil
 local function ensureFxFolder(): Folder
+	if cachedFxFolder and cachedFxFolder.Parent == Workspace then
+		return cachedFxFolder
+	end
 	local existing = Workspace:FindFirstChild("WoDSmashFXPool")
 	if existing and existing:IsA("Folder") then
+		cachedFxFolder = existing
 		return existing
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "WoDSmashFXPool"
 	folder.Parent = Workspace
+	cachedFxFolder = folder
 	return folder
+end
+
+local cachedDebrisFolder: Folder? = nil
+local function ensureDebrisFolder(): Folder
+	if cachedDebrisFolder and cachedDebrisFolder.Parent == Workspace then
+		return cachedDebrisFolder
+	end
+	local existing = Workspace:FindFirstChild("WoDDebrisPool")
+	if existing and existing:IsA("Folder") then
+		cachedDebrisFolder = existing
+		return existing
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "WoDDebrisPool"
+	folder.Parent = Workspace
+	cachedDebrisFolder = folder
+	return folder
+end
+
+local function trackLiveFragmentRelease(frag: BasePart)
+	local released = false
+	frag.AncestryChanged:Connect(function(_, parent)
+		if parent == nil and not released then
+			released = true
+			liveFragmentCount = math.max(0, liveFragmentCount - 1)
+		end
+	end)
+end
+
+local function trackPropPhysicsDebrisRelease(part: BasePart)
+	local released = false
+	part.AncestryChanged:Connect(function(_, parent)
+		if parent == nil and not released then
+			released = true
+			livePropPhysicsDebrisCount = math.max(0, livePropPhysicsDebrisCount - 1)
+		end
+	end)
 end
 
 local function releaseFxCarrier(carrier: BasePart)
@@ -1765,7 +1811,7 @@ local function spawnShatterDebrisBurst(
 			)
 			frag.CFrame = CFrame.new(originPos + offset)
 				* CFrame.Angles(math.random() * math.pi * 2, math.random() * math.pi * 2, math.random() * math.pi * 2)
-			frag.Parent = Workspace
+			frag.Parent = ensureDebrisFolder()
 
 			local scatterScale = if family == "Glass" or family == "Neon" then 1.3 elseif family == "Snow" then 0.7 else 1.0
 			local scatter = Vector3.new(
@@ -1781,11 +1827,7 @@ local function spawnShatterDebrisBurst(
 			)
 
 			table.insert(spawned, frag)
-			frag.AncestryChanged:Connect(function(_, parent)
-				if parent == nil then
-					liveFragmentCount = math.max(0, liveFragmentCount - 1)
-				end
-			end)
+			trackLiveFragmentRelease(frag)
 		end
 		scheduleDebrisLifecycle(spawned, DEBRIS_SETTLE_SECONDS - 0.6 - (delaySeconds or 0))
 	end
@@ -1879,6 +1921,57 @@ end
 --------------------------------------------------------------------------------
 local handleDestructibleImpact: (inst: Instance, attacker: Player?, hitVel: Vector3, isFromExplosion: boolean, attackerVehModel: Model?) -> ()
 
+local blastQueryOverlapParams = OverlapParams.new()
+blastQueryOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+blastQueryOverlapParams.MaxParts = 72
+local blastExcludeScratch: { Instance } = {}
+
+local function collectDestructiblesNearPoint(
+	centerPos: Vector3,
+	radius: number,
+	maxProps: number,
+	ignoreA: Instance?,
+	ignoreB: Instance?
+): { Instance }
+	table.clear(blastExcludeScratch)
+	if cachedDebrisFolder and cachedDebrisFolder.Parent then
+		table.insert(blastExcludeScratch, cachedDebrisFolder)
+	end
+	if cachedFxFolder and cachedFxFolder.Parent then
+		table.insert(blastExcludeScratch, cachedFxFolder)
+	end
+	local lobbyInst = Workspace:FindFirstChild("CommandLobbyBase")
+	if lobbyInst then
+		table.insert(blastExcludeScratch, lobbyInst)
+	end
+	local shipInst = Workspace:FindFirstChild("AlienMothershipInterior")
+	if shipInst then
+		table.insert(blastExcludeScratch, shipInst)
+	end
+	if ignoreA then
+		table.insert(blastExcludeScratch, ignoreA)
+	end
+	if ignoreB then
+		table.insert(blastExcludeScratch, ignoreB)
+	end
+	blastQueryOverlapParams.FilterDescendantsInstances = blastExcludeScratch
+
+	local hitParts = Workspace:GetPartBoundsInRadius(centerPos, radius, blastQueryOverlapParams)
+	local results: { Instance } = {}
+	local seen: { [Instance]: boolean } = {}
+	for _, part in ipairs(hitParts) do
+		local prop = resolveDestructibleInstance(part)
+		if prop and prop ~= ignoreA and prop ~= ignoreB and not seen[prop] and prop:GetAttribute("Destroyed") ~= true then
+			seen[prop] = true
+			table.insert(results, prop)
+			if #results >= maxProps then
+				break
+			end
+		end
+	end
+	return results
+end
+
 local function triggerChainExplosion(pos: Vector3, attacker: Player?, sourcePropType: string?)
 	local exp = Instance.new("Explosion")
 	exp.BlastRadius = EXPLOSION_BLAST_RADIUS
@@ -1898,7 +1991,8 @@ local function triggerChainExplosion(pos: Vector3, attacker: Player?, sourceProp
 
 	task.delay(0.08, function()
 		local attackerTier = if attacker then (tonumber(attacker:GetAttribute("SmashPowerTier")) or 2) else 3
-		for _, prop in ipairs(CollectionService:GetTagged("Destructible")) do
+		local nearbyProps = collectDestructiblesNearPoint(pos, EXPLOSION_BLAST_RADIUS, 18, nil, nil)
+		for _, prop in ipairs(nearbyProps) do
 			if prop:GetAttribute("Destroyed") ~= true then
 				local pPos = getDestructiblePosition(prop)
 				if pPos then
@@ -1994,8 +2088,15 @@ local function ensureSavedVehicleClone(inst: Instance)
 end
 
 local function spawnSyntheticCarPanelDebris(originPos: Vector3, bodyColor: Color3, launchDir: Vector3, launchSpeed: number, count: number)
+	local headroom = MAX_LIVE_FRAGMENTS - liveFragmentCount
+	if headroom <= 0 then
+		return
+	end
+	local spawnCount = math.min(count, headroom)
+	liveFragmentCount += spawnCount
+	local debrisParent = ensureDebrisFolder()
 	local panels: { BasePart } = {}
-	for i = 1, count do
+	for i = 1, spawnCount do
 		local panel = Instance.new("Part")
 		panel.Name = if i == 1 then "PoppedCarHood" else "PoppedCarDoorPanel"
 		panel.Size = if i == 1 then Vector3.new(3.8, 0.28, 3.2) else Vector3.new(0.28, 1.9, 3.4)
@@ -2012,7 +2113,7 @@ local function spawnSyntheticCarPanelDebris(originPos: Vector3, bodyColor: Color
 		local sideSign = if i % 2 == 0 then 1 else -1
 		panel.CFrame = CFrame.new(originPos + Vector3.new(sideSign * 1.8, 2.2 + i * 0.4, -1.2))
 			* CFrame.Angles(math.random() * 1.4, math.random() * math.pi, math.random() * 1.4)
-		panel.Parent = Workspace
+		panel.Parent = debrisParent
 		panel.AssemblyLinearVelocity = launchDir * math.clamp(launchSpeed * 0.95, 28, 62)
 			+ Vector3.new(sideSign * (12 + math.random() * 10), 18 + math.random() * 12, (math.random() - 0.5) * 14)
 		panel.AssemblyAngularVelocity = Vector3.new(
@@ -2021,6 +2122,7 @@ local function spawnSyntheticCarPanelDebris(originPos: Vector3, bodyColor: Color
 			(math.random() - 0.5) * 20
 		)
 		table.insert(panels, panel)
+		trackLiveFragmentRelease(panel)
 	end
 	scheduleDebrisLifecycle(panels, DEBRIS_SETTLE_SECONDS)
 end
@@ -2088,7 +2190,7 @@ local function processVehicleImpact(
 					d.Transparency = 0.88
 				elseif #poppedParts < 3 and nameMatchesAny(string.lower(d.Name), STAGE1_PANEL_KEYWORDS) then
 					breakWeldsOnPart(d, inst)
-					d.Parent = Workspace
+					d.Parent = ensureDebrisFolder()
 					d.Anchored = false
 					d.CanCollide = false
 					d.Massless = false
@@ -2190,7 +2292,7 @@ local function processVehicleImpact(
 				d.Transparency = 1
 			elseif d ~= primary and #detachedParts < 10 and nameMatchesAny(lower, STAGE2_DETACH_KEYWORDS) then
 				breakWeldsOnPart(d, inst)
-				d.Parent = Workspace
+				d.Parent = ensureDebrisFolder()
 				d.Anchored = false
 				d.CanCollide = false
 				d.Massless = false
@@ -2256,7 +2358,8 @@ local function processVehicleImpact(
 			ExplosionRemote:FireAllClients(propPos + Vector3.new(0, 1.5, 0), 22, "ChainDetonator")
 		end
 		task.delay(0.06, function()
-			for _, prop in ipairs(CollectionService:GetTagged("Destructible")) do
+			local nearbyProps = collectDestructiblesNearPoint(propPos, 22.0, 14, inst, nil)
+			for _, prop in ipairs(nearbyProps) do
 				if prop ~= inst and prop:GetAttribute("Destroyed") ~= true then
 					local pPos = getDestructiblePosition(prop)
 					if pPos then
@@ -2325,7 +2428,7 @@ local function shedTowerSection(tower: Model, stageTag: string, launchDir: Vecto
 	for _, d in ipairs(tower:GetDescendants()) do
 		if d:IsA("BasePart") and d:GetAttribute("TowerSection") == stageTag then
 			breakWeldsOnPart(d, tower)
-			d.Parent = Workspace
+			d.Parent = ensureDebrisFolder()
 			d.Anchored = false
 			d.CanCollide = false
 			markDebris(d)
@@ -2690,32 +2793,55 @@ handleDestructibleImpact = function(
 
 		if inst:IsA("Model") then
 			breakAllInternalWelds(inst)
+			-- Sort larger structural parts ahead of tiny decorative trim so capped multi-prop shatters stay crisp
+			if #parts > MAX_PHYSICS_PARTS_PER_PROP then
+				table.sort(parts, function(a: BasePart, b: BasePart): boolean
+					local volA = a.Size.X * a.Size.Y * a.Size.Z
+					local volB = b.Size.X * b.Size.Y * b.Size.Z
+					return volA > volB
+				end)
+			end
 		end
 
 		local upwardLift = math.clamp(launchSpeed * 0.45, 18, 28)
 		local spreadScale = math.clamp(launchSpeed * 0.25, 8, 18)
+		local availDebrisHeadroom = math.max(1, MAX_TOTAL_PROP_PHYSICS_DEBRIS - livePropPhysicsDebrisCount)
+		local maxActiveParts = math.min(#parts, MAX_PHYSICS_PARTS_PER_PROP, availDebrisHeadroom)
+		local activePhysicsParts: { BasePart } = {}
 
 		for idx, p in ipairs(parts) do
-			p.Anchored = false
-			p.CanCollide = false
-			markDebris(p)
-			local partSpeedScale = math.clamp(1.08 - (idx - 1) * 0.05, 0.78, 1.15)
-			local spread = Vector3.new(
-				(math.random() - 0.5) * 2.2,
-				math.random() * 0.55 + 0.15,
-				(math.random() - 0.5) * 2.2
-			) * spreadScale
-			p.AssemblyLinearVelocity = launchDir * (launchSpeed * partSpeedScale)
-				+ Vector3.new(0, upwardLift, 0)
-				+ spread
-			p.AssemblyAngularVelocity = Vector3.new(
-				(math.random() - 0.5) * 22,
-				(math.random() - 0.5) * 22,
-				(math.random() - 0.5) * 22
-			)
+			if idx <= maxActiveParts then
+				p.Anchored = false
+				p.CanCollide = false
+				markDebris(p)
+				local partSpeedScale = math.clamp(1.08 - (idx - 1) * 0.05, 0.78, 1.15)
+				local spread = Vector3.new(
+					(math.random() - 0.5) * 2.2,
+					math.random() * 0.55 + 0.15,
+					(math.random() - 0.5) * 2.2
+				) * spreadScale
+				p.AssemblyLinearVelocity = launchDir * (launchSpeed * partSpeedScale)
+					+ Vector3.new(0, upwardLift, 0)
+					+ spread
+				p.AssemblyAngularVelocity = Vector3.new(
+					(math.random() - 0.5) * 22,
+					(math.random() - 0.5) * 22,
+					(math.random() - 0.5) * 22
+				)
+				livePropPhysicsDebrisCount += 1
+				trackPropPhysicsDebrisRelease(p)
+				table.insert(activePhysicsParts, p)
+			else
+				-- Hide excess micro-trim subparts without spawning redundant physics rigidbodies
+				p.Anchored = true
+				p.CanCollide = false
+				p.CanQuery = false
+				p.CanTouch = false
+				p.Transparency = 1
+			end
 		end
 
-		scheduleDebrisLifecycle(parts, DEBRIS_SETTLE_SECONDS)
+		scheduleDebrisLifecycle(activePhysicsParts, DEBRIS_SETTLE_SECONDS)
 		if inst:IsA("Model") and not isRoamingAlienTarget then
 			task.delay(DEBRIS_SETTLE_SECONDS + DEBRIS_FADE_SECONDS + 0.15, function()
 				cleanupInstanceTracking(inst)
@@ -9082,6 +9208,9 @@ do
 		Model: Model,
 		RootPart: BasePart,
 		OpticEye: BasePart,
+		LeftThruster: BasePart?,
+		RightThruster: BasePart?,
+		StabilizerRing: BasePart?,
 		BaseZ: number,
 		PatrolPhase: number,
 		PatrolDir: number,
@@ -9089,6 +9218,8 @@ do
 		MaxHP: number,
 		Alive: boolean,
 		RespawnRemaining: number,
+		HitJoltRemaining: number,
+		HitFlashRemaining: number,
 	}
 
 	type SpaceshipTechCrateRig = {
@@ -9121,8 +9252,10 @@ do
 	local spaceshipDrones: { SpaceshipSentryDroneRig } = {}
 	local spaceshipCrates: { SpaceshipTechCrateRig } = {}
 	local spaceshipFloorArrows: { { Parts: { BasePart }, Index: number } } = {}
+	local spaceshipReactorRings: { { Part: BasePart, BaseCF: CFrame, Speed: number, TiltRad: number } } = {}
 	local spaceshipHoloSpinner: Model? = nil
 	local spaceshipHoloClock = 0
+	local spaceshipDecorAccum = 0
 	local nextHoldingCellRoundRobin = 0
 
 	local activeSpaceshipSessions: { [Player]: SpaceshipEscapeSession } = setmetatable({}, { __mode = "k" }) :: any
@@ -9411,9 +9544,28 @@ do
 		local dPos = drone.RootPart.Position
 
 		if drone.HP > 0 then
-			local sparkHost = makeFxCarrier(dPos, 0.45)
-			flashLight(sparkHost, Color3.fromRGB(255, 196, 84), 2.4, 14, 0.16)
+			drone.HitJoltRemaining = 0.24
+			drone.HitFlashRemaining = 0.14
+			if drone.OpticEye and drone.OpticEye.Parent then
+				drone.OpticEye.Color = Color3.fromRGB(255, 232, 124)
+			end
+			local sparkHost = makeFxCarrier(dPos, 0.55)
+			flashLight(sparkHost, Color3.fromRGB(255, 196, 84), 2.8, 16, 0.18)
+			burstEmitter(sparkHost, {
+				name = "SpaceshipDroneHitSparks",
+				color = ColorSequence.new(Color3.fromRGB(255, 236, 132), Color3.fromRGB(88, 238, 255)),
+				size = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 0.36),
+					NumberSequenceKeypoint.new(1, 0.03),
+				}),
+				lifetime = NumberRange.new(0.18, 0.42),
+				speed = NumberRange.new(16, 32),
+				lightEmission = 1,
+				lightInfluence = 0,
+				acceleration = Vector3.new(0, -28, 0),
+			}, 22)
 			playSmashSound(sparkHost, "rbxasset://sounds/metal.ogg", 1.35, 0.28, 0)
+			playSmashSound(sparkHost, "rbxasset://sounds/electronicpingshort.wav", 1.75, 0.22, 0.03)
 			local bb = drone.Model:FindFirstChild("DroneHPBillboard")
 			if bb and bb:IsA("BillboardGui") then
 				local fill = bb:FindFirstChild("Fill", true)
@@ -9747,6 +9899,7 @@ do
 		table.clear(spaceshipDrones)
 		table.clear(spaceshipCrates)
 		table.clear(spaceshipFloorArrows)
+		table.clear(spaceshipReactorRings)
 
 		local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
 		local ribsTemplate = if meshTemplates then meshTemplates:FindFirstChild("Alien_BiomechanicalTorsoRibs") else nil
@@ -9814,12 +9967,183 @@ do
 		makeShipPart(viewportFolder, "BellyViewportTrimWest", Vector3.new(0.45, 0.16, 74.0), CFrame.new(-9.0, 460.04, -289), colNeonCyan, Enum.Material.Neon, false, 0.15)
 		makeShipPart(viewportFolder, "BellyViewportTrimEast", Vector3.new(0.45, 0.16, 74.0), CFrame.new(9.0, 460.04, -289), colNeonCyan, Enum.Material.Neon, false, 0.15)
 
-		-- Enclosed Thick Outer Hull Walls, Angled Hull Bulkheads & Ceiling (Width=84, Length=132, Height=24)
+		-- Enclosed Thick Outer Hull Walls, North Armored Reactor Vista Window Bulkhead & Ceiling (Width=84, Length=132, Height=24)
 		makeShipPart(ship, "WestOuterHullWall", Vector3.new(4.0, 26.0, 136.0), CFrame.new(-44.0, 472.0, -290.0), colHullDark, Enum.Material.Metal, true, 0)
 		makeShipPart(ship, "EastOuterHullWall", Vector3.new(4.0, 26.0, 136.0), CFrame.new(44.0, 472.0, -290.0), colHullDark, Enum.Material.Metal, true, 0)
 		makeShipPart(ship, "SouthOuterHullWall", Vector3.new(88.0, 26.0, 4.0), CFrame.new(0, 472.0, -222.0), colHullDark, Enum.Material.Metal, true, 0)
-		makeShipPart(ship, "NorthOuterHullWall", Vector3.new(88.0, 26.0, 4.0), CFrame.new(0, 472.0, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		-- North Bulkhead framed around a 44x15 Armored Blast-Glass Reactor Core Vista Window (100% sealed & void-proof!)
+		makeShipPart(ship, "NorthOuterHullWallWest", Vector3.new(22.0, 26.0, 4.0), CFrame.new(-33.0, 472.0, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "NorthOuterHullWallEast", Vector3.new(22.0, 26.0, 4.0), CFrame.new(33.0, 472.0, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "NorthOuterHullWallLower", Vector3.new(44.0, 5.2, 4.0), CFrame.new(0, 461.6, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "NorthOuterHullWallUpper", Vector3.new(44.0, 5.8, 4.0), CFrame.new(0, 482.1, -358.0), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(ship, "NorthReactorVistaArmoredGlass", Vector3.new(44.0, 15.0, 1.2), CFrame.new(0, 471.7, -357.2), colNeonCyan, Enum.Material.Glass, true, 0.42)
 		makeShipPart(ship, "SpaceshipArmoredCeiling", Vector3.new(88.0, 3.0, 136.0), CFrame.new(0, 485.5, -290.0), colObsidian, Enum.Material.Metal, true, 0)
+
+		-- Sculpted Alien Warp Reactor Core Vista Chamber behind North Armored Glass (Z = -358 to -371)
+		local reactorVistaFolder = Instance.new("Folder")
+		reactorVistaFolder.Name = "NorthAlienReactorCoreVista"
+		reactorVistaFolder.Parent = ship
+
+		makeShipPart(reactorVistaFolder, "ReactorChamberRearBulkhead", Vector3.new(50.0, 26.0, 2.4), CFrame.new(0, 472.0, -371.0), colObsidian, Enum.Material.Metal, true, 0)
+		makeShipPart(reactorVistaFolder, "ReactorChamberWestWall", Vector3.new(2.2, 26.0, 14.0), CFrame.new(-24.0, 472.0, -364.2), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(reactorVistaFolder, "ReactorChamberEastWall", Vector3.new(2.2, 26.0, 14.0), CFrame.new(24.0, 472.0, -364.2), colHullDark, Enum.Material.Metal, true, 0)
+		makeShipPart(reactorVistaFolder, "ReactorChamberFloor", Vector3.new(50.0, 2.4, 14.0), CFrame.new(0, 458.8, -364.2), colObsidian, Enum.Material.Metal, true, 0)
+		makeShipPart(reactorVistaFolder, "ReactorChamberCeiling", Vector3.new(50.0, 2.4, 14.0), CFrame.new(0, 485.2, -364.2), colObsidian, Enum.Material.Metal, true, 0)
+
+		-- Heavy Beveled Blast-Window Frame & Armored Vertical Mullions
+		makeShipPart(reactorVistaFolder, "VistaWindowSillTrim", Vector3.new(45.2, 0.75, 2.4), CFrame.new(0, 464.35, -357.1), colTitanium, Enum.Material.Metal, false, 0)
+		makeShipPart(reactorVistaFolder, "VistaWindowHeaderTrim", Vector3.new(45.2, 0.75, 2.4), CFrame.new(0, 479.05, -357.1), colTitanium, Enum.Material.Metal, false, 0)
+		for _, mX in ipairs({ -14.5, 0.0, 14.5 }) do
+			makeShipPart(
+				reactorVistaFolder,
+				"VistaWindowArmoredMullion_" .. tostring(math.round(mX)),
+				Vector3.new(1.15, 15.2, 1.85),
+				CFrame.new(mX, 471.7, -357.1),
+				colObsidian,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+		end
+
+		-- Central Alien Singularity Reactor Column, Magnetic Collector Cones & Gyro Containment Rings at (0, 471.8, -364.4)
+		local reactorCenter = Vector3.new(0, 471.8, -364.4)
+		local lowerBell = makeShipPart(
+			reactorVistaFolder,
+			"ReactorLowerMagneticBell",
+			Vector3.new(3.4, 9.6, 9.6),
+			CFrame.new(0, 461.7, -364.4) * CFrame.Angles(0, 0, math.rad(90)),
+			colTitanium,
+			Enum.Material.Metal,
+			false,
+			0
+		)
+		lowerBell.Shape = Enum.PartType.Cylinder
+
+		local upperBell = makeShipPart(
+			reactorVistaFolder,
+			"ReactorUpperMagneticBell",
+			Vector3.new(3.4, 9.6, 9.6),
+			CFrame.new(0, 482.1, -364.4) * CFrame.Angles(0, 0, math.rad(90)),
+			colTitanium,
+			Enum.Material.Metal,
+			false,
+			0
+		)
+		upperBell.Shape = Enum.PartType.Cylinder
+
+		local plasmaColumn = makeShipPart(
+			reactorVistaFolder,
+			"ReactorPlasmaSingularityColumn",
+			Vector3.new(17.8, 3.4, 3.4),
+			CFrame.new(reactorCenter) * CFrame.Angles(0, 0, math.rad(90)),
+			colNeonCyan,
+			Enum.Material.Neon,
+			false,
+			0.12
+		)
+		plasmaColumn.Shape = Enum.PartType.Cylinder
+
+		local heartOrb = makeShipPart(
+			reactorVistaFolder,
+			"ReactorSingularityHeartOrb",
+			Vector3.new(5.8, 5.8, 5.8),
+			CFrame.new(reactorCenter),
+			colNeonViolet,
+			Enum.Material.Neon,
+			false,
+			0.06
+		)
+		heartOrb.Shape = Enum.PartType.Ball
+
+		local reactorLight = Instance.new("PointLight")
+		reactorLight.Name = "AlienReactorCoreGlow"
+		reactorLight.Color = Color3.fromRGB(142, 188, 255)
+		reactorLight.Brightness = 2.6
+		reactorLight.Range = 42
+		reactorLight.Shadows = false
+		reactorLight.Parent = heartOrb
+
+		for rIdx, ringSpec in ipairs({
+			{ Diam = 8.4, TiltDeg = 22, Speed = 0.95, Col = colNeonViolet },
+			{ Diam = 10.2, TiltDeg = -26, Speed = -0.72, Col = colNeonCyan },
+			{ Diam = 11.8, TiltDeg = 12, Speed = 0.54, Col = colNeonEmerald },
+		}) do
+			local rBaseCF = CFrame.new(reactorCenter)
+			local ringPart = makeShipPart(
+				reactorVistaFolder,
+				"ReactorContainmentGyroRing_" .. tostring(rIdx),
+				Vector3.new(0.42, ringSpec.Diam, ringSpec.Diam),
+				rBaseCF * CFrame.Angles(math.rad(ringSpec.TiltDeg), 0, math.rad(90)),
+				ringSpec.Col,
+				Enum.Material.Neon,
+				false,
+				0.14
+			)
+			ringPart.Shape = Enum.PartType.Cylinder
+			table.insert(spaceshipReactorRings, {
+				Part = ringPart,
+				BaseCF = rBaseCF,
+				Speed = ringSpec.Speed,
+				TiltRad = math.rad(ringSpec.TiltDeg),
+			})
+		end
+
+		for pIdx, px in ipairs({ -16.5, -8.5, 8.5, 16.5 }) do
+			local stabPipe = makeShipPart(
+				reactorVistaFolder,
+				"ReactorBioConduitPylon_" .. tostring(pIdx),
+				Vector3.new(21.5, 1.15, 1.15),
+				CFrame.new(px, 471.8, -366.8) * CFrame.Angles(0, 0, math.rad(90)),
+				if pIdx % 2 == 0 then colNeonCyan else colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.16
+			)
+			stabPipe.Shape = Enum.PartType.Cylinder
+		end
+
+		-- Overhead Dorsal Bio-Plasma Ceiling Trunk Conduit Pipes & Manifold Nodes
+		local ceilingConduitsFolder = Instance.new("Folder")
+		ceilingConduitsFolder.Name = "OverheadBioPlasmaConduits"
+		ceilingConduitsFolder.Parent = ship
+
+		makeShipPart(
+			ceilingConduitsFolder,
+			"DorsalConduitArmorSpine",
+			Vector3.new(3.6, 1.1, 118.0),
+			CFrame.new(0, 483.85, -291.0),
+			colObsidian,
+			Enum.Material.Metal,
+			false,
+			0
+		)
+		for _, cSign in ipairs({ -1, 1 }) do
+			local pipeTag = if cSign < 0 then "West" else "East"
+			local mainPipe = makeShipPart(
+				ceilingConduitsFolder,
+				"DorsalBioPlasmaPipe_" .. pipeTag,
+				Vector3.new(118.0, 0.72, 0.72),
+				CFrame.new(cSign * 2.35, 483.45, -291.0) * CFrame.Angles(0, math.rad(90), 0),
+				colNeonCyan,
+				Enum.Material.Neon,
+				false,
+				0.12
+			)
+			mainPipe.Shape = Enum.PartType.Cylinder
+
+			local outerPipe = makeShipPart(
+				ceilingConduitsFolder,
+				"UpperFlankBioPlasmaPipe_" .. pipeTag,
+				Vector3.new(118.0, 0.62, 0.62),
+				CFrame.new(cSign * 17.5, 483.35, -291.0) * CFrame.Angles(0, math.rad(90), 0),
+				colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.14
+			)
+			outerPipe.Shape = Enum.PartType.Cylinder
+		end
 
 		-- Angled chamfered dreadnought hull plates & longitudinal plasma conduits
 		for _, sideSign in ipairs({ -1, 1 }) do
@@ -9914,6 +10238,43 @@ do
 				false,
 				0.08
 			)
+			-- Sculpted Overhead Bio-Plasma Ceiling Rib Veins & Transverse Conduit Manifold Pipes
+			for _, sideSign in ipairs({ -1, 1 }) do
+				local bioVein = makeShipPart(
+					archModel,
+					if sideSign < 0 then "BioPlasmaCeilingRibL" else "BioPlasmaCeilingRibR",
+					Vector3.new(12.2, 0.36, 0.65),
+					CFrame.new(sideSign * 32.6, 479.45, az) * CFrame.Angles(0, 0, sideSign * math.rad(22)),
+					if (archIdx % 2) == 1 then colNeonViolet else colNeonEmerald,
+					Enum.Material.Neon,
+					false,
+					0.14
+				)
+				local _ = bioVein
+
+				local branchPipe = makeShipPart(
+					archModel,
+					if sideSign < 0 then "CeilingConduitManifoldL" else "CeilingConduitManifoldR",
+					Vector3.new(14.6, 0.48, 0.48),
+					CFrame.new(sideSign * 10.0, 483.35, az),
+					colTitanium,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+				branchPipe.Shape = Enum.PartType.Cylinder
+			end
+			local junctionNode = makeShipPart(
+				archModel,
+				"CeilingPlasmaJunctionOrb",
+				Vector3.new(1.35, 0.85, 1.35),
+				CFrame.new(0, 483.15, az),
+				if (archIdx % 2) == 1 then colNeonCyan else colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.10
+			)
+			junctionNode.Shape = Enum.PartType.Ball
 			if (archIdx % 2) == 1 or archIdx == 8 then
 				local shipLight = Instance.new("PointLight")
 				shipLight.Name = "SpaceshipOverheadLight"
@@ -10095,6 +10456,86 @@ do
 				false,
 				0.14
 			)
+
+			-- Circular Tractor-Beam Arrival Decompression Pad centered on each Holding Cell spawn floor (cellX, 460.04, -234.5)
+			local arrivalPadCenter = Vector3.new(cellX, 460.04, -234.5)
+			local decompBezel = makeShipPart(
+				cellModel,
+				"TractorArrivalOuterBezel",
+				Vector3.new(0.14, 7.2, 7.2),
+				CFrame.new(arrivalPadCenter) * CFrame.Angles(0, 0, math.rad(90)),
+				colTitanium,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+			decompBezel.Shape = Enum.PartType.Cylinder
+
+			local decompPlate = makeShipPart(
+				cellModel,
+				"TractorArrivalGratingPlate",
+				Vector3.new(0.16, 6.2, 6.2),
+				CFrame.new(arrivalPadCenter + Vector3.new(0, 0.015, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colObsidian,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+			decompPlate.Shape = Enum.PartType.Cylinder
+
+			local decompRingOuter = makeShipPart(
+				cellModel,
+				"TractorArrivalPlasmaRing",
+				Vector3.new(0.18, 5.4, 5.4),
+				CFrame.new(arrivalPadCenter + Vector3.new(0, 0.025, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.16
+			)
+			decompRingOuter.Shape = Enum.PartType.Cylinder
+
+			local decompInnerMask = makeShipPart(
+				cellModel,
+				"TractorArrivalInnerDeck",
+				Vector3.new(0.20, 4.5, 4.5),
+				CFrame.new(arrivalPadCenter + Vector3.new(0, 0.032, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colHullDark,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+			decompInnerMask.Shape = Enum.PartType.Cylinder
+
+			local decompCoreDisc = makeShipPart(
+				cellModel,
+				"TractorArrivalCoreEmitter",
+				Vector3.new(0.22, 1.95, 1.95),
+				CFrame.new(arrivalPadCenter + Vector3.new(0, 0.04, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonCyan,
+				Enum.Material.Neon,
+				false,
+				0.14
+			)
+			decompCoreDisc.Shape = Enum.PartType.Cylinder
+
+			for clampIdx = 1, 4 do
+				local cAng = (clampIdx - 1) * (math.pi * 0.5) + (math.pi * 0.25)
+				makeShipPart(
+					cellModel,
+					"TractorArrivalClamp_" .. tostring(clampIdx),
+					Vector3.new(0.55, 0.24, 1.15),
+					CFrame.new(
+						arrivalPadCenter.X + math.cos(cAng) * 3.15,
+						arrivalPadCenter.Y + 0.08,
+						arrivalPadCenter.Z + math.sin(cAng) * 3.15
+					) * CFrame.Angles(0, -cAng, 0),
+					colTitanium,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+			end
 
 			table.insert(spaceshipCells, {
 				SlotIndex = slotIdx,
@@ -10415,6 +10856,49 @@ do
 			eyeLight.Shadows = false
 			eyeLight.Parent = opticEye
 
+			-- Sculpted Side Hover-Thruster Nacelles & Cyan/Violet Stabilizer Ring for Banking Patrol Motion
+			local leftThruster = makeShipPart(
+				dModel,
+				"DroneHoverThrusterL",
+				Vector3.new(0.85, 1.45, 1.45),
+				CFrame.new(startPos + Vector3.new(-2.45, -0.15, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonCyan,
+				Enum.Material.Neon,
+				false,
+				0.12
+			)
+			leftThruster.Shape = Enum.PartType.Cylinder
+			leftThruster.CanQuery = true
+			leftThruster:SetAttribute("OrigTransparency", 0.12)
+
+			local rightThruster = makeShipPart(
+				dModel,
+				"DroneHoverThrusterR",
+				Vector3.new(0.85, 1.45, 1.45),
+				CFrame.new(startPos + Vector3.new(2.45, -0.15, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonCyan,
+				Enum.Material.Neon,
+				false,
+				0.12
+			)
+			rightThruster.Shape = Enum.PartType.Cylinder
+			rightThruster.CanQuery = true
+			rightThruster:SetAttribute("OrigTransparency", 0.12)
+
+			local stabRing = makeShipPart(
+				dModel,
+				"DroneStabilizerHalo",
+				Vector3.new(0.22, 5.4, 5.4),
+				CFrame.new(startPos) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonViolet,
+				Enum.Material.Neon,
+				false,
+				0.18
+			)
+			stabRing.Shape = Enum.PartType.Cylinder
+			stabRing.CanQuery = true
+			stabRing:SetAttribute("OrigTransparency", 0.18)
+
 			local hpBB = Instance.new("BillboardGui")
 			hpBB.Name = "DroneHPBillboard"
 			hpBB.Adornee = rootPart
@@ -10446,6 +10930,9 @@ do
 				Model = dModel,
 				RootPart = rootPart,
 				OpticEye = opticEye,
+				LeftThruster = leftThruster,
+				RightThruster = rightThruster,
+				StabilizerRing = stabRing,
 				BaseZ = dz,
 				PatrolPhase = (dIdx - 1) * math.pi,
 				PatrolDir = if dIdx == 1 then 1 else -1,
@@ -10453,6 +10940,8 @@ do
 				MaxHP = 2,
 				Alive = true,
 				RespawnRemaining = 0,
+				HitJoltRemaining = 0,
+				HitFlashRemaining = 0,
 			})
 		end
 
@@ -10600,6 +11089,74 @@ do
 					0
 				)
 			end
+
+			-- Illuminated 3D Escape Pod Bay Launch Arch framing each Escape Pod (`EscapePod_1..3`)
+			local podDockRing = makeShipPart(
+				podModel,
+				"PodLaunchBayFloorHalo",
+				Vector3.new(0.18, 9.8, 9.8),
+				CFrame.new(podBase + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.14
+			)
+			podDockRing.Shape = Enum.PartType.Cylinder
+
+			for _, aSign in ipairs({ -1, 1 }) do
+				local aTag = if aSign < 0 then "L" else "R"
+				makeShipPart(
+					podModel,
+					"PodLaunchArchPillar_" .. aTag,
+					Vector3.new(1.35, 10.4, 1.65),
+					CFrame.new(podBase + Vector3.new(aSign * 5.65, 5.2, 0.65)),
+					colTitanium,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+				makeShipPart(
+					podModel,
+					"PodLaunchArchNeonStrip_" .. aTag,
+					Vector3.new(0.28, 9.6, 0.36),
+					CFrame.new(podBase + Vector3.new(aSign * 4.92, 5.2, 1.38)),
+					if pIdx == 2 then colNeonEmerald else colNeonCyan,
+					Enum.Material.Neon,
+					false,
+					0.08
+				)
+				makeShipPart(
+					podModel,
+					"PodLaunchArchHaunch_" .. aTag,
+					Vector3.new(4.4, 1.25, 1.55),
+					CFrame.new(podBase + Vector3.new(aSign * 3.95, 11.45, 0.65))
+						* CFrame.Angles(0, 0, -aSign * math.rad(28)),
+					colObsidian,
+					Enum.Material.Metal,
+					false,
+					0
+				)
+			end
+			makeShipPart(
+				podModel,
+				"PodLaunchArchCrownHeader",
+				Vector3.new(5.8, 1.25, 1.75),
+				CFrame.new(podBase + Vector3.new(0, 12.6, 0.65)),
+				colTitanium,
+				Enum.Material.Metal,
+				false,
+				0
+			)
+			makeShipPart(
+				podModel,
+				"PodLaunchArchCrownBeacon",
+				Vector3.new(4.6, 0.42, 0.48),
+				CFrame.new(podBase + Vector3.new(0, 12.55, 1.52)),
+				colNeonEmerald,
+				Enum.Material.Neon,
+				false,
+				0.06
+			)
 		end
 
 		-- Wide 16 x 12 Glowing Emerald-Cyan `EscapePodLaunchPad` at (0, 460.15, -338)
@@ -10981,9 +11538,7 @@ do
 	end
 
 	local function stepAlienSpaceshipInteriorHeartbeat(dt: number, _now: number)
-		spaceshipHoloClock += dt
-
-		-- Animate central Leo's City hologram, pulsing green floor arrows, and patrolling sentry drones
+		-- Animate central Leo's City hologram, reactor core rings, pulsing green floor arrows, and banking sentry drones
 		local anyPlayerInside = (next(activeSpaceshipSessions) ~= nil)
 		if not anyPlayerInside then
 			for _, p in ipairs(Players:GetPlayers()) do
@@ -11000,6 +11555,11 @@ do
 				if drone.RespawnRemaining <= 0 then
 					drone.Alive = true
 					drone.HP = drone.MaxHP
+					drone.HitJoltRemaining = 0
+					drone.HitFlashRemaining = 0
+					if drone.OpticEye and drone.OpticEye.Parent then
+						drone.OpticEye.Color = Color3.fromRGB(255, 42, 62)
+					end
 					local bb = drone.Model:FindFirstChild("DroneHPBillboard")
 					if bb and bb:IsA("BillboardGui") then
 						local fill = bb:FindFirstChild("Fill", true)
@@ -11011,35 +11571,81 @@ do
 				end
 			elseif anyPlayerInside and drone.RootPart and drone.RootPart.Parent then
 				drone.PatrolPhase += dt * 1.15
+				if drone.HitFlashRemaining > 0 then
+					drone.HitFlashRemaining = math.max(0, drone.HitFlashRemaining - dt)
+					if drone.HitFlashRemaining <= 0 and drone.OpticEye and drone.OpticEye.Parent then
+						drone.OpticEye.Color = Color3.fromRGB(255, 42, 62)
+					end
+				end
+				local joltTilt = 0.0
+				local joltLift = 0.0
+				if drone.HitJoltRemaining > 0 then
+					drone.HitJoltRemaining = math.max(0, drone.HitJoltRemaining - dt)
+					local jAlpha = drone.HitJoltRemaining / 0.24
+					joltTilt = math.sin(jAlpha * math.pi * 3.0) * math.rad(14.0) * jAlpha
+					joltLift = jAlpha * 0.28
+				end
+
 				local px = math.sin(drone.PatrolPhase) * 26.0
-				local py = 465.2 + math.sin(drone.PatrolPhase * 2.4) * 0.55
+				local py = 465.2 + math.sin(drone.PatrolPhase * 2.4) * 0.55 + joltLift
 				local velX = math.cos(drone.PatrolPhase)
 				local faceTarget = Vector3.new(px + (if velX >= 0 then 4.0 else -4.0), py, drone.BaseZ + 2.2)
 				local dPos = Vector3.new(px, py, drone.BaseZ)
-				drone.RootPart.CFrame = CFrame.lookAt(dPos, faceTarget)
+
+				-- Dynamic banking roll into horizontal strafing turns + subtle hover pitch + hit recoil jolt
+				local bankRoll = -velX * math.rad(16.5) + joltTilt
+				local hoverPitch = math.sin(drone.PatrolPhase * 2.4) * math.rad(4.5) - math.abs(joltTilt) * 0.35
+				local baseDroneCF = CFrame.lookAt(dPos, faceTarget) * CFrame.Angles(hoverPitch, 0, bankRoll)
+
+				if drone.RootPart:IsA("Part") and drone.RootPart.Shape == Enum.PartType.Cylinder then
+					drone.RootPart.CFrame = baseDroneCF * CFrame.Angles(0, 0, math.rad(90))
+				else
+					drone.RootPart.CFrame = baseDroneCF
+				end
 				if drone.OpticEye and drone.OpticEye.Parent then
-					local fwd = (faceTarget - dPos).Unit
-					drone.OpticEye.CFrame = CFrame.new(dPos + fwd * 2.25)
+					drone.OpticEye.CFrame = baseDroneCF * CFrame.new(0, -0.08, -2.22)
+				end
+				if drone.LeftThruster and drone.LeftThruster.Parent then
+					drone.LeftThruster.CFrame = baseDroneCF * CFrame.new(-2.45, -0.14, 0) * CFrame.Angles(0, 0, math.rad(90))
+				end
+				if drone.RightThruster and drone.RightThruster.Parent then
+					drone.RightThruster.CFrame = baseDroneCF * CFrame.new(2.45, -0.14, 0) * CFrame.Angles(0, 0, math.rad(90))
+				end
+				if drone.StabilizerRing and drone.StabilizerRing.Parent then
+					drone.StabilizerRing.CFrame = baseDroneCF * CFrame.Angles(0, drone.PatrolPhase * 1.8, math.rad(90))
 				end
 			end
 		end
 
 		if anyPlayerInside then
-			if spaceshipHoloSpinner and spaceshipHoloSpinner.PrimaryPart then
-				spaceshipHoloSpinner:PivotTo(
-					CFrame.new(0, 463.2, -290.0)
-						* CFrame.Angles(0, spaceshipHoloClock * 0.65, math.rad(90))
-				)
-			end
-			for _, arrow in ipairs(spaceshipFloorArrows) do
-				local wave = 0.5 + 0.5 * math.sin(spaceshipHoloClock * 5.2 - arrow.Index * 0.85)
-				local tr = 0.04 + (1.0 - wave) * 0.36
-				for _, part in ipairs(arrow.Parts) do
-					if part.Parent then
-						part.Transparency = tr
+			spaceshipHoloClock += dt
+			spaceshipDecorAccum += dt
+			if spaceshipDecorAccum >= 0.05 then
+				spaceshipDecorAccum = 0
+				if spaceshipHoloSpinner and spaceshipHoloSpinner.PrimaryPart then
+					spaceshipHoloSpinner:PivotTo(
+						CFrame.new(0, 463.2, -290.0)
+							* CFrame.Angles(0, spaceshipHoloClock * 0.65, math.rad(90))
+					)
+				end
+				for _, rEntry in ipairs(spaceshipReactorRings) do
+					if rEntry.Part and rEntry.Part.Parent then
+						rEntry.Part.CFrame = rEntry.BaseCF
+							* CFrame.Angles(rEntry.TiltRad, spaceshipHoloClock * rEntry.Speed, math.rad(90))
+					end
+				end
+				for _, arrow in ipairs(spaceshipFloorArrows) do
+					local wave = 0.5 + 0.5 * math.sin(spaceshipHoloClock * 5.2 - arrow.Index * 0.85)
+					local tr = 0.04 + (1.0 - wave) * 0.36
+					for _, part in ipairs(arrow.Parts) do
+						if part.Parent then
+							part.Transparency = tr
+						end
 					end
 				end
 			end
+		else
+			spaceshipDecorAccum = 0.05
 		end
 
 		-- Step active abducted players inside Workspace.AlienMothershipInterior & dropping escape pods!
@@ -12492,7 +13098,6 @@ end)
 		local baseInterval = tonumber(weaponCfg.FireInterval) or 0.24
 		local minInterval = math.max(0.028, ((baseInterval * reloadMult) / fireRateMult) * 0.80)
 		local prevAt = lastDestructionWeaponFireAt[player.UserId] or 0
-		local prevAt = lastDestructionWeaponFireAt[player.UserId] or 0
 		local isInsideSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
 		if not isInsideSpaceship and (now - prevAt) < minInterval then
 			return
@@ -12984,7 +13589,8 @@ end)
 					end
 				end
 				-- Also shatter Tier 1..3 destructible street props caught inside the vertical orbital beam!
-				for _, prop in ipairs(CollectionService:GetTagged("Destructible")) do
+				local orbitalProps = collectDestructiblesNearPoint(finalHitPos, 16.0, 16, seatedVeh, char)
+				for _, prop in ipairs(orbitalProps) do
 					if prop ~= seatedVeh and prop:GetAttribute("Destroyed") ~= true and prop:GetAttribute("IsRoamingPatrolAlien") ~= true then
 						local pPos = getDestructiblePosition(prop)
 						if pPos and (pPos - finalHitPos).Magnitude <= 16.0 and getPropRequiredTier(prop) <= 3 then
@@ -13019,13 +13625,61 @@ end
 Players.PlayerAdded:Connect(bindPlayerSmashTierSync)
 
 --------------------------------------------------------------------------------
--- SERVER-SIDE VEHICLE PROXIMITY SMASH SWEEP (EVERY 0.06s)
+-- SERVER-SIDE VEHICLE PROXIMITY SMASH SWEEP (12 HZ, ZERO-ALLOCATION FILTER)
 --------------------------------------------------------------------------------
 local sweepOverlapParams = OverlapParams.new()
 sweepOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
+sweepOverlapParams.MaxParts = 28
+local sweepFilterScratch: { Instance } = {}
+local cachedVehicleSeats: { [Model]: VehicleSeat } = setmetatable({}, { __mode = "k" }) :: any
 local sweepAccumulator = 0
 
+local function resolveCachedVehicleSeat(vehicleModel: Model): VehicleSeat?
+	local cached = cachedVehicleSeats[vehicleModel]
+	if cached and cached.Parent and cached:IsDescendantOf(vehicleModel) then
+		return cached
+	end
+	local direct = vehicleModel:FindFirstChild("DriveSeat")
+	if direct and direct:IsA("VehicleSeat") then
+		cachedVehicleSeats[vehicleModel] = direct
+		return direct
+	end
+	local found = vehicleModel:FindFirstChildWhichIsA("VehicleSeat", true)
+	if found then
+		cachedVehicleSeats[vehicleModel] = found
+	end
+	return found
+end
+
+local function populateSweepFilter(primaryIgnore: Instance?, secondaryIgnore: Instance?)
+	table.clear(sweepFilterScratch)
+	if primaryIgnore then
+		table.insert(sweepFilterScratch, primaryIgnore)
+	end
+	if secondaryIgnore then
+		table.insert(sweepFilterScratch, secondaryIgnore)
+	end
+	if cachedDebrisFolder and cachedDebrisFolder.Parent then
+		table.insert(sweepFilterScratch, cachedDebrisFolder)
+	end
+	if cachedFxFolder and cachedFxFolder.Parent then
+		table.insert(sweepFilterScratch, cachedFxFolder)
+	end
+	local lobbyInst = Workspace:FindFirstChild("CommandLobbyBase")
+	if lobbyInst then
+		table.insert(sweepFilterScratch, lobbyInst)
+	end
+	local shipInst = Workspace:FindFirstChild("AlienMothershipInterior")
+	if shipInst then
+		table.insert(sweepFilterScratch, shipInst)
+	end
+	sweepOverlapParams.FilterDescendantsInstances = sweepFilterScratch
+end
+
 local function sweepAroundVehicle(vehicleModel: Model, driver: Player?)
+	if driver and (driver:GetAttribute("InCommandLobby") == true or driver:GetAttribute("InsideAlienSpaceship") == true) then
+		return
+	end
 	local chassis = vehicleModel.PrimaryPart or vehicleModel:FindFirstChild("Chassis") :: BasePart?
 	if not chassis then
 		return
@@ -13036,18 +13690,14 @@ local function sweepAroundVehicle(vehicleModel: Model, driver: Player?)
 	local vel = chassis.AssemblyLinearVelocity
 	local speed = vel.Magnitude
 	local attrSpeed = if driver then (tonumber(driver:GetAttribute("VehicleSpeed")) or 0) else 0
-	local seat = vehicleModel:FindFirstChildWhichIsA("VehicleSeat", true)
+	local seat = resolveCachedVehicleSeat(vehicleModel)
 	local throttleActive = seat ~= nil and math.abs(seat.ThrottleFloat) > 0.05
 
 	if speed < 2.5 and attrSpeed < 2.5 and not throttleActive then
 		return
 	end
 
-	local filter: { Instance } = { vehicleModel }
-	if driver and driver.Character then
-		table.insert(filter, driver.Character)
-	end
-	sweepOverlapParams.FilterDescendantsInstances = filter
+	populateSweepFilter(vehicleModel, if driver then driver.Character else nil)
 
 	local boxCF = chassis.CFrame * CFrame.new(0, 0, -1.75)
 	local boxSize = chassis.Size + Vector3.new(4.5, 3.0, 6.5)
@@ -13079,6 +13729,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 	table.clear(sweptVehiclesScratch)
 
 	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr:GetAttribute("InCommandLobby") == true or plr:GetAttribute("InsideAlienSpaceship") == true then
+			continue
+		end
 		local char = plr.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
@@ -13090,7 +13743,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				sweepAroundVehicle(vehModel, plr)
 			end
 		elseif hrp and hrp.AssemblyLinearVelocity.Magnitude >= 22 then
-			sweepOverlapParams.FilterDescendantsInstances = if char then { char } else {}
+			populateSweepFilter(char, nil)
 			local hitParts = Workspace:GetPartBoundsInBox(hrp.CFrame, Vector3.new(5.5, 6.0, 5.5), sweepOverlapParams)
 			for _, part in ipairs(hitParts) do
 				local propInst = resolveDestructibleInstance(part)
@@ -13108,7 +13761,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	for _, inst in ipairs(candidateVehicles) do
 		if inst:IsA("Model") and not sweptVehiclesScratch[inst] and not CollectionService:HasTag(inst, "AITrafficVehicle") then
-			local seat = inst:FindFirstChildWhichIsA("VehicleSeat", true)
+			local seat = resolveCachedVehicleSeat(inst)
 			local driver: Player? = nil
 			if seat and seat.Occupant and seat.Occupant.Parent then
 				driver = Players:GetPlayerFromCharacter(seat.Occupant.Parent)
@@ -13119,7 +13772,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					driver = Players:GetPlayerByUserId(ownerId)
 				end
 			end
-			if driver then
+			if driver and driver:GetAttribute("InCommandLobby") ~= true and driver:GetAttribute("InsideAlienSpaceship") ~= true then
 				sweptVehiclesScratch[inst] = true
 				sweepAroundVehicle(inst, driver)
 			end

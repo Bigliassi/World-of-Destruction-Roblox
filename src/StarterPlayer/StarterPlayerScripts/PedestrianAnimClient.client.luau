@@ -21,7 +21,16 @@ local localPlayer = Players.LocalPlayer
 -- SECTION 1: 60 FPS REALISTIC CITIZEN GAIT & EMOTIONAL INVASION BODY LANGUAGE
 --------------------------------------------------------------------------------
 
-local ANIM_RADIUS = 260 -- studs from the player inside which rigs are animated (matches server near-LOD band)
+local ANIM_RADIUS = 260 -- studs from the player inside which rigs are animated (sleep > 260 studs)
+local LOD_NEAR_RADIUS = 110 -- 60 Hz full biomechanical stride/flee/cower/turn-bank/stumble inside 110 studs
+local LOD_NEAR_RADIUS_SQ = LOD_NEAR_RADIUS * LOD_NEAR_RADIUS
+local LOD_MID_RADIUS = 240 -- 20 Hz smooth mid-range cadence across 110..240 studs
+local LOD_MID_RADIUS_SQ = LOD_MID_RADIUS * LOD_MID_RADIUS
+local ANIM_RADIUS_SQ = ANIM_RADIUS * ANIM_RADIUS
+local LOD_MID_INTERVAL = 1 / 20 -- 20 Hz mid-range update cadence (0.05s)
+local LOD_FRINGE_INTERVAL = 1 / 12 -- 12 Hz outer fringe transition band (240..260 studs on-screen)
+local OFFSCREEN_AWAKE_BUBBLE_SQ = 26 * 26 -- keep peds within 26 studs awake so close shadows/edges never pop
+local OFFSCREEN_BEHIND_CAM_DOT = -0.22 -- sleep off-screen peds behind camera frustum
 local REFRESH_INTERVAL = 0.5 -- seconds between distance re-sorts
 local HEAD_TURN_RADIUS = 30 -- studs: heads follow the player/car with living curiosity inside this radius
 local HEAD_MAX_YAW = math.rad(72)
@@ -37,6 +46,9 @@ local STROLLER_ARM_PITCH = math.rad(35)
 local MOVING_SPEED = 1.25 -- studs/s of root displacement that counts as walking
 local BLEND_RATE = 7.0 -- per second: swing amplitude eases in/out with movement
 local MOOD_BLEND_RATE = 8.5 -- per second: smooth emotional transitions across InvasionMood states
+local PANIC_MAX_BANK_ROLL = math.rad(16) -- natural lean-into-turn banking angle while fleeing around corners
+local PANIC_MAX_TURN_YAW = math.rad(10) -- upper-torso cornering lead twist
+local STUMBLE_DURATION = 0.48 -- seconds for natural panic trip-and-catch-balance recovery arc
 
 -- Wave 18 Cloud R15 Creature & Citizen Animations
 local ANIM_ALIEN_HUNCHED_PREDATOR_STALK = "rbxassetid://111167460310168"
@@ -58,6 +70,13 @@ type PedAnim = {
 	scale: number,
 	hasStroller: boolean,
 	lastPos: Vector3?,
+	lastMoveDirXZ: Vector3?,
+	turnBankRoll: number,
+	turnTorsoYaw: number,
+	stumbleTimer: number,
+	stumbleCooldown: number,
+	lodAccumDt: number,
+	isSleeping: boolean,
 	phase: number,
 	seedPhase: number,
 	blend: number,
@@ -215,6 +234,8 @@ local function refreshTracked(focus: Vector3)
 				if not anim then
 					local seedNum = tonumber(inst:GetAttribute("NPCSeed")) or (#nextList * 137)
 					local initPhase = (seedNum % 19) * 0.33
+					local staggerOffset = ((seedNum % 17) / 17.0) * LOD_MID_INTERVAL
+					local initStumbleWait = 4.5 + (seedNum % 23) * 0.38
 					anim = {
 						model = inst,
 						root = root,
@@ -227,6 +248,13 @@ local function refreshTracked(focus: Vector3)
 						scale = math.clamp(root.Size.Y, 0.60, 1.30),
 						hasStroller = false,
 						lastPos = nil,
+						lastMoveDirXZ = nil,
+						turnBankRoll = 0,
+						turnTorsoYaw = 0,
+						stumbleTimer = 0,
+						stumbleCooldown = initStumbleWait,
+						lodAccumDt = staggerOffset,
+						isSleeping = false,
 						phase = initPhase,
 						seedPhase = initPhase,
 						blend = 0,
@@ -280,7 +308,7 @@ local function refreshTracked(focus: Vector3)
 	tracked = nextList
 end
 
-local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, clock: number)
+local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, clock: number, isMidLod: boolean)
 	local root = anim.root
 	if not root.Parent then
 		return
@@ -357,15 +385,29 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 	local parentW = anim.parentEvacBlend
 	local restW = anim.shelterRestBlend
 
-	-- Real horizontal displacement of the server-moved root
+	-- Real horizontal displacement & cornering yaw rate of the server-moved root
 	local pos = root.Position
 	local speed = 0
+	local yawRate = 0
 	if anim.lastPos then
 		local moved = pos - anim.lastPos
-		local flatMoved = Vector3.new(moved.X, 0, moved.Z).Magnitude
+		local flatVec = Vector3.new(moved.X, 0, moved.Z)
+		local flatMoved = flatVec.Magnitude
 		-- Ignore large respawn/recycle teleports across city blocks
 		if flatMoved < 28 then
-			speed = flatMoved / dt
+			speed = flatMoved / math.max(dt, 1 / 240)
+			if flatMoved > 0.035 then
+				local curDir = flatVec / flatMoved
+				local prevDir = anim.lastMoveDirXZ
+				if prevDir then
+					local crossY = prevDir.X * curDir.Z - prevDir.Z * curDir.X
+					local dotXZ = math.clamp(prevDir.X * curDir.X + prevDir.Z * curDir.Z, -1, 1)
+					yawRate = math.atan2(crossY, dotXZ) / math.max(dt, 0.016)
+				end
+				anim.lastMoveDirXZ = curDir
+			end
+		else
+			anim.lastMoveDirXZ = nil
 		end
 	end
 	anim.lastPos = pos
@@ -375,8 +417,46 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 	local targetBlend = if moving then 1 else 0
 	anim.blend += (targetBlend - anim.blend) * math.min(1, dt * BLEND_RATE)
 
-	-- Advance gait phase (1.85x urgent run cadence during "FleeSprint")
-	local cadenceMult = 1.0 + (FLEE_CADENCE_MULT - 1.0) * fleeW
+	-- Natural panic-turn banking & upper-torso lead twist when rounding corners or dodging threats
+	local speedBankFactor = math.clamp(speed / 15.0, 0.25, 1.15) * anim.blend * (1.0 - cowerW)
+	local bankGain = (0.11 + 0.19 * fleeW) * speedBankFactor
+	local targetBankRoll = math.clamp(-yawRate * bankGain, -PANIC_MAX_BANK_ROLL, PANIC_MAX_BANK_ROLL)
+	local targetTurnYaw = math.clamp(-yawRate * 0.075 * speedBankFactor, -PANIC_MAX_TURN_YAW, PANIC_MAX_TURN_YAW)
+	local turnEase = math.min(1, dt * (7.5 + 4.5 * fleeW))
+	anim.turnBankRoll += (targetBankRoll - anim.turnBankRoll) * turnEase
+	anim.turnTorsoYaw += (targetTurnYaw - anim.turnTorsoYaw) * turnEase
+
+	-- Natural panic stumble-and-recovery arc for fleeing citizens (stroller parents keep steady grip)
+	local stumbleEnvelope = 0.0
+	local stumbleCatchOsc = 0.0
+	if not anim.hasStroller and fleeW > 0.48 and moving and cowerW < 0.2 then
+		if anim.stumbleTimer > 0 then
+			anim.stumbleTimer = math.max(0, anim.stumbleTimer - dt)
+			local u = 1.0 - (anim.stumbleTimer / STUMBLE_DURATION) -- 0 -> 1 across stumble recovery
+			-- Sharp initial trip dip (0..0.34), followed by quick athletic catch-step recovery (0.34..1.0)
+			if u < 0.34 then
+				local k = u / 0.34
+				stumbleEnvelope = k * (2.0 - k)
+			else
+				local k = (1.0 - u) / 0.66
+				stumbleEnvelope = k * k * (3.0 - 2.0 * k)
+			end
+			stumbleCatchOsc = math.sin(u * math.pi * 2.5) * stumbleEnvelope
+		else
+			-- Sharp panic turns accelerate stumble likelihood naturally
+			local turnStress = if math.abs(yawRate) > 2.3 then 2.8 else 1.0
+			anim.stumbleCooldown -= dt * turnStress
+			if anim.stumbleCooldown <= 0 then
+				anim.stumbleTimer = STUMBLE_DURATION
+				anim.stumbleCooldown = 7.2 + ((anim.seedPhase * 3.7 + clock * 1.9) % 6.4)
+			end
+		end
+	elseif anim.stumbleTimer > 0 then
+		anim.stumbleTimer = math.max(0, anim.stumbleTimer - dt * 2.2)
+	end
+
+	-- Advance gait phase (1.85x urgent run cadence during "FleeSprint", brief rapid catch-step during stumble)
+	local cadenceMult = 1.0 + (FLEE_CADENCE_MULT - 1.0) * fleeW + 0.38 * stumbleEnvelope
 	if anim.blend > 0.01 then
 		anim.phase = (anim.phase + dt * WALK_PHASE_RATE * cadenceMult) % (math.pi * 200)
 	end
@@ -397,11 +477,12 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 	local cheerWave = math.sin(cheerPhase) * math.rad(24)
 
 	-- 1. TORSO KINEMATICS: vertical stride bounce (0.11), counter-rotation (5 deg),
-	--    FleeSprint forward lean, Cower -22 deg crouch/lean + tremble, ShelterCheer joyful bounce
+	--    FleeSprint forward lean + panic-turn bank + stumble-recovery dip, Cower crouch, ShelterCheer bounce
 	local torsoWeld = anim.torsoWeld
 	local fleeLeanPitch = math.rad(-14) * fleeW * math.max(0.45, anim.blend)
+	local stumblePitch = math.rad(-13.5) * stumbleEnvelope
 	local cowerLeanPitch = (math.rad(-22) + tremble * 0.35) * cowerW
-	local totalForwardPitch = fleeLeanPitch + cowerLeanPitch
+	local totalForwardPitch = fleeLeanPitch + stumblePitch + cowerLeanPitch
 
 	if torsoWeld and torsoWeld.Parent then
 		local restT = restOf(torsoWeld)
@@ -409,28 +490,37 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 		local cheerBounceY = math.abs(math.sin(cheerPhase)) * 0.19 * cheerW
 		local idleBreathY = math.sin(clock * 2.1 + anim.seedPhase) * 0.014 * (1.0 - walkActivity) * (1.0 - cowerW)
 		local cowerDropY = -0.15 * s * cowerW
+		local stumbleDropY = -0.14 * s * stumbleEnvelope
 
 		local counterRotYaw = sinPhase * (TORSO_COUNTER_ROT_AMP + math.rad(3.5) * fleeW) * walkActivity
+			+ anim.turnTorsoYaw
+			+ stumbleCatchOsc * math.rad(7)
 			+ tremble * 0.45 * cowerW
 		local swayRoll = cosPhase * math.rad(1.5) * walkActivity
+			+ anim.turnBankRoll
+			+ stumbleCatchOsc * math.rad(8.5)
 			+ math.sin(cheerPhase * 0.5) * math.rad(4.5) * cheerW
 
 		local jitterX = tremble * 0.42 * cowerW
 		local jitterZ = math.cos(clock * 31.0 + anim.seedPhase) * 0.016 * cowerW
 		local hipY = -1.40 * s
 
-		-- Pivot forward leans around the hip socket so feet stay grounded over the sidewalk
+		-- Pivot forward leans & panic turn banking around the hip socket so feet stay grounded over the sidewalk
 		torsoWeld.C0 = restT
-			* CFrame.new(jitterX, hipY + strideBounceY + cheerBounceY + idleBreathY + cowerDropY, jitterZ)
+			* CFrame.new(jitterX, hipY + strideBounceY + cheerBounceY + idleBreathY + cowerDropY + stumbleDropY, jitterZ)
 			* CFrame.Angles(totalForwardPitch, counterRotYaw, swayRoll)
 			* CFrame.new(0, -hipY, 0)
 	end
 
-	-- 2. ARMS: calm swing / stroller grip <-> FleeSprint 46 deg pump <-> Cower overhead shield <-> ShelterCheer dual-arm wave
-	local baseLeftArmPitch = if anim.hasStroller then STROLLER_ARM_PITCH else swing
-	local baseRightArmPitch = if anim.hasStroller then STROLLER_ARM_PITCH else -swing
-	local baseLeftArmRoll = if anim.hasStroller then 0 else (-math.rad(2.5) * (1.0 + fleeW))
-	local baseRightArmRoll = if anim.hasStroller then 0 else (math.rad(2.5) * (1.0 + fleeW))
+	-- 2. ARMS: calm swing / stroller grip <-> FleeSprint 46 deg pump + stumble balance flare <-> Cower shield <-> ShelterCheer wave
+	local baseLeftArmPitch = if anim.hasStroller then STROLLER_ARM_PITCH else (swing + math.rad(26) * stumbleEnvelope + stumbleCatchOsc * math.rad(18))
+	local baseRightArmPitch = if anim.hasStroller then STROLLER_ARM_PITCH else (-swing + math.rad(32) * stumbleEnvelope - stumbleCatchOsc * math.rad(18))
+	local baseLeftArmRoll = if anim.hasStroller
+		then 0
+		else (-math.rad(2.5) * (1.0 + fleeW) - math.rad(21) * stumbleEnvelope + math.min(0, anim.turnBankRoll) * 0.35)
+	local baseRightArmRoll = if anim.hasStroller
+		then 0
+		else (math.rad(2.5) * (1.0 + fleeW) + math.rad(21) * stumbleEnvelope + math.max(0, anim.turnBankRoll) * 0.35)
 
 	-- In FleeSprint even stroller pushers pump arms urgently if fleeing without stroller, else push leaning forward
 	if anim.hasStroller and fleeW > 0.1 then
@@ -484,34 +574,37 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 	posePedLimb(anim, 1, leftArmPitch, 0, leftArmRoll)
 	posePedLimb(anim, 2, rightArmPitch, 0, rightArmRoll)
 
-	-- 3. LEGS: counter-compensate hip forward lean so feet stay planted, plus stride/sprint swing or braced cower crouch
-	local legLeanComp = -fleeLeanPitch
+	-- 3. LEGS: counter-compensate hip forward lean & turn bank so feet stay planted, plus stride/sprint swing or braced crouch
+	local legLeanComp = -(fleeLeanPitch + stumblePitch * 0.75)
 	local leftLegPitch = (-swing + legLeanComp) * (1.0 - cowerW) + math.rad(34) * cowerW
 	local rightLegPitch = (swing + legLeanComp) * (1.0 - cowerW) + math.rad(16) * cowerW
-	local leftLegRoll = -math.rad(3.5) * cowerW
-	local rightLegRoll = math.rad(3.5) * cowerW
+	local leftLegRoll = -math.rad(3.5) * cowerW - anim.turnBankRoll * 0.30
+	local rightLegRoll = math.rad(3.5) * cowerW - anim.turnBankRoll * 0.30
 
 	posePedLimb(anim, 3, leftLegPitch, 0, leftLegRoll)
 	posePedLimb(anim, 4, rightLegPitch, 0, rightLegRoll)
 
-	-- 4. HEAD: curiosity tracking toward player/street life, FleeSprint panicked shoulder-glances, Cower tuck, Cheer lift
+	-- 4. HEAD: curiosity tracking inside near LOD, FleeSprint panicked shoulder-glances, Cower tuck, Cheer lift
 	local headWeld = anim.headWeld
 	if headWeld and headWeld.Parent then
 		local calmTargetYaw = 0
 		local calmTargetPitch = 0
-		local toFocus = focus - pos
-		local flatDist = Vector3.new(toFocus.X, 0, toFocus.Z).Magnitude
-		if flatDist <= HEAD_TURN_RADIUS and flatDist > 0.25 then
-			local localDir = root.CFrame:VectorToObjectSpace(toFocus)
-			calmTargetYaw = math.clamp(math.atan2(-localDir.X, -localDir.Z), -HEAD_MAX_YAW, HEAD_MAX_YAW)
-			calmTargetPitch = math.clamp(math.atan2(localDir.Y, math.max(flatDist, 1.0)) * 0.55, -HEAD_MAX_PITCH, HEAD_MAX_PITCH)
-		else
-			-- Gentle living-city curiosity glance toward shopfronts while strolling
-			calmTargetYaw = math.sin(clock * 0.82 + anim.seedPhase * 2.1) * math.rad(11) * walkActivity
+		if not isMidLod then
+			local toFocus = focus - pos
+			local flatDist = Vector3.new(toFocus.X, 0, toFocus.Z).Magnitude
+			if flatDist <= HEAD_TURN_RADIUS and flatDist > 0.25 then
+				local localDir = root.CFrame:VectorToObjectSpace(toFocus)
+				calmTargetYaw = math.clamp(math.atan2(-localDir.X, -localDir.Z), -HEAD_MAX_YAW, HEAD_MAX_YAW)
+				calmTargetPitch = math.clamp(math.atan2(localDir.Y, math.max(flatDist, 1.0)) * 0.55, -HEAD_MAX_PITCH, HEAD_MAX_PITCH)
+			else
+				-- Gentle living-city curiosity glance toward shopfronts while strolling
+				calmTargetYaw = math.sin(clock * 0.82 + anim.seedPhase * 2.1) * math.rad(11) * walkActivity
+			end
 		end
 
 		-- Periodic panicked head-glances over their shoulder during "FleeSprint" (sin(clock * 3.4) * rad(52))
-		local panicGlanceYaw = math.sin(clock * 3.4 + anim.seedPhase) * math.rad(52)
+		local panicGlanceYaw = math.sin(clock * 3.4 + anim.seedPhase) * math.rad(52) * (1.0 - stumbleEnvelope * 0.65)
+			+ anim.turnTorsoYaw * 0.65
 		local cowerHeadPitch = math.rad(-20) + tremble * 0.55
 		local cheerHeadPitch = math.rad(10) + math.sin(cheerPhase) * math.rad(4)
 		local cheerHeadYaw = math.sin(cheerPhase * 0.5) * math.rad(14)
@@ -521,7 +614,7 @@ local function animatePedestrian(anim: PedAnim, dt: number, focus: Vector3, cloc
 			+ (tremble * 0.85) * cowerW
 			+ cheerHeadYaw * cheerW
 		local goalPitch = calmTargetPitch * math.clamp(1.0 - fleeW - cowerW - cheerW, 0, 1)
-			+ math.rad(6) * fleeW
+			+ (math.rad(6) + math.rad(9) * stumbleEnvelope) * fleeW
 			+ cowerHeadPitch * cowerW
 			+ cheerHeadPitch * cheerW
 
@@ -4242,8 +4335,64 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 	end
 	local clampedDt = math.clamp(rawDt, 1 / 240, 0.1)
 	local now = os.clock()
-	for _, anim in ipairs(tracked) do
-		animatePedestrian(anim, clampedDt, focus, now)
+	local cam = Workspace.CurrentCamera
+	local camPos = if cam then cam.CFrame.Position else focus
+	local camLook = if cam then cam.CFrame.LookVector else nil
+
+	for i = 1, #tracked do
+		local anim = tracked[i]
+		local root = anim.root
+		if not root or not root.Parent then
+			continue
+		end
+
+		local pos = root.Position
+		local df = pos - focus
+		local distFocusSq = df.X * df.X + df.Y * df.Y + df.Z * df.Z
+
+		-- Sleep tier (> 260 studs OR off-screen behind camera beyond close personal bubble)
+		local shouldSleep = (distFocusSq > ANIM_RADIUS_SQ)
+		if not shouldSleep and camLook then
+			local dc = pos - camPos
+			local distCamSq = dc.X * dc.X + dc.Y * dc.Y + dc.Z * dc.Z
+			if distCamSq > OFFSCREEN_AWAKE_BUBBLE_SQ then
+				local invDist = 1.0 / math.sqrt(distCamSq)
+				local camDot = (dc.X * camLook.X + dc.Y * camLook.Y + dc.Z * camLook.Z) * invDist
+				if camDot < OFFSCREEN_BEHIND_CAM_DOT then
+					shouldSleep = true
+				end
+			end
+		end
+
+		if shouldSleep then
+			if not anim.isSleeping then
+				anim.isSleeping = true
+				anim.lastPos = nil
+				anim.lastMoveDirXZ = nil
+				anim.lodAccumDt = 0
+			end
+			continue
+		end
+
+		if anim.isSleeping then
+			anim.isSleeping = false
+			anim.lastPos = pos
+		end
+
+		-- Tier 0 (<= 110 studs): smooth 60 Hz full biomechanics
+		if distFocusSq <= LOD_NEAR_RADIUS_SQ then
+			anim.lodAccumDt = 0
+			animatePedestrian(anim, clampedDt, focus, now, false)
+		else
+			-- Tier 1 (110..240 studs @ 20 Hz, 240..260 fringe @ 12 Hz): staggered accumulated step
+			local stepInterval = if distFocusSq <= LOD_MID_RADIUS_SQ then LOD_MID_INTERVAL else LOD_FRINGE_INTERVAL
+			anim.lodAccumDt += clampedDt
+			if anim.lodAccumDt >= stepInterval then
+				local simDt = math.min(anim.lodAccumDt, 0.16)
+				anim.lodAccumDt %= stepInterval
+				animatePedestrian(anim, simDt, focus, now, true)
+			end
+		end
 	end
 end)
 

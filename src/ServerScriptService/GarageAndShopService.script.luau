@@ -2069,7 +2069,62 @@ local function scale10To5VisualTier(lvl10: number): number
 	return math.clamp(1 + math.ceil(((lvl10 - 1) / math.max(1, MAX_UPGRADE_LEVEL - 1)) * 4), 2, 5)
 end
 
-local function attachLiveExoticVehicleKitIfNeeded(player: Player, model: Model)
+local attachLiveExoticVehicleKitIfNeeded: (player: Player, model: Model) -> ()
+local applyLiveCustomizationToVehicle: (player: Player, model: Model, onlyUpgradeTrack: string?) -> ()
+do
+	type GarageCachedVehicleParts = {
+		ChildCount: number,
+		BodyPaintParts: { BasePart },
+		RimParts: { BasePart },
+		NeonTrimParts: { BasePart },
+	}
+
+	local garageVehiclePartCache: { [Model]: GarageCachedVehicleParts } = setmetatable({} :: any, { __mode = "k" })
+
+	local function getCachedGarageVehicleParts(model: Model): GarageCachedVehicleParts
+		local childCount = #model:GetChildren()
+		local cached = garageVehiclePartCache[model]
+		if cached and cached.ChildCount == childCount then
+			return cached
+		end
+
+		local bodyPaintParts: { BasePart } = {}
+		local rimParts: { BasePart } = {}
+		local neonTrimParts: { BasePart } = {}
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				local pName = desc.Name
+				if desc:GetAttribute("BodyPaint") == true then
+					table.insert(bodyPaintParts, desc)
+				elseif string.find(pName, "_Rim", 1, true) or string.find(pName, "_Spoke", 1, true) or pName == "SpareTireHub" then
+					table.insert(rimParts, desc)
+				elseif NEON_TRIM_PART_NAMES[pName] or desc:GetAttribute("NeonTrimCandidate") == true then
+					table.insert(neonTrimParts, desc)
+				end
+			end
+		end
+
+		local entry: GarageCachedVehicleParts = {
+			ChildCount = childCount,
+			BodyPaintParts = bodyPaintParts,
+			RimParts = rimParts,
+			NeonTrimParts = neonTrimParts,
+		}
+		garageVehiclePartCache[model] = entry
+		return entry
+	end
+
+	local VISUAL_VEHICLE_UPGRADE_TRACKS: { [string]: boolean } = {
+		Engine = true,
+		Turbo = true,
+		Armor = true,
+		Rollcage = true,
+		Nitro = true,
+		Plow = true,
+		BountyMagnet = true,
+	}
+
+	attachLiveExoticVehicleKitIfNeeded = function(player: Player, model: Model)
 	local equippedId = normalizeVehicleId(player:GetAttribute("EquippedVehicle") or player:GetAttribute("SelectedVehicle")) or "Compact"
 	local spec = VEHICLE_CATALOG[equippedId]
 	local existingKit = model:FindFirstChild("WODExoticCombatKit")
@@ -2173,8 +2228,9 @@ local function attachLiveExoticVehicleKitIfNeeded(player: Player, model: Model)
 			0.18
 		)
 	elseif equippedId == "GoldenDozer" then
-		for _, desc in ipairs(model:GetDescendants()) do
-			if desc:IsA("BasePart") and desc:GetAttribute("BodyPaint") == true then
+		local cachedParts = getCachedGarageVehicleParts(model)
+		for _, desc in ipairs(cachedParts.BodyPaintParts) do
+			if desc.Parent then
 				desc.Color = Color3.fromRGB(255, 205, 46)
 				desc.Material = Enum.Material.Metal
 				desc.Reflectance = 0.38
@@ -2219,10 +2275,71 @@ local function attachLiveExoticVehicleKitIfNeeded(player: Player, model: Model)
 	end
 end
 
-local function applyLiveCustomizationToVehicle(player: Player, model: Model)
+local function refreshVehicleVisualUpgradesOnly(player: Player, model: Model)
 	if not model or not model.Parent then
 		return
 	end
+	if not (VehicleCatalog and type(VehicleCatalog.AttachVisualUpgrades) == "function") then
+		return
+	end
+
+	local finishId = getPlayerFinishId(player)
+	local rimIdx = getPlayerRimIndex(player)
+	local glowIdx = getPlayerUnderglowIndex(player)
+	local finishEntry = FINISH_PALETTE[finishId] or FINISH_PALETTE.Metallic
+	local rimEntry = RIM_PALETTE[rimIdx] or RIM_PALETTE[1]
+	local glowEntry = UNDERGLOW_PALETTE[glowIdx] or UNDERGLOW_PALETTE[0]
+	local neonTrimColor = if glowEntry.Enabled
+		then glowEntry.Color
+		elseif rimEntry.Material == Enum.Material.Neon then rimEntry.Color
+		else Color3.fromRGB(45, 228, 255)
+
+	local engVis = scale10To5VisualTier(math.max(getTrackLevel(player, "Engine"), getTrackLevel(player, "Turbo")))
+	local armVis = scale10To5VisualTier(math.max(getTrackLevel(player, "Armor"), getTrackLevel(player, "Rollcage")))
+	local nitVis = scale10To5VisualTier(getTrackLevel(player, "Nitro"))
+	local plwVis = scale10To5VisualTier(getTrackLevel(player, "Plow"))
+	local magVis = scale10To5VisualTier(getTrackLevel(player, "BountyMagnet"))
+	local vType = tostring(model:GetAttribute("VehicleType") or "")
+	if (vType == "Bulldozer" or vType == "ApexLeviathan" or vType == "GoldenDozer") and plwVis < 3 then
+		plwVis = 3
+	end
+
+	local accentOpt: Color3? = if finishEntry.NeonTrim then neonTrimColor else nil
+	local accentSig = if accentOpt
+		then string.format("%d_%d_%d", math.round(accentOpt.R * 255), math.round(accentOpt.G * 255), math.round(accentOpt.B * 255))
+		else "none"
+	local visSig = string.format("%d|%d|%d|%d|%d|%s", engVis, armVis, nitVis, plwVis, magVis, accentSig)
+	if model:GetAttribute("_GarageVisUpgSig") == visSig then
+		return
+	end
+
+	pcall(VehicleCatalog.AttachVisualUpgrades, model, {
+		Engine = engVis,
+		Armor = armVis,
+		Nitro = nitVis,
+		Plow = plwVis,
+		Magnet = magVis,
+		AccentColor = accentOpt,
+	})
+	model:SetAttribute("_GarageVisUpgSig", visSig)
+end
+
+	applyLiveCustomizationToVehicle = function(player: Player, model: Model, onlyUpgradeTrack: string?)
+		if not model or not model.Parent then
+			return
+		end
+
+		if onlyUpgradeTrack ~= nil then
+			if VISUAL_VEHICLE_UPGRADE_TRACKS[onlyUpgradeTrack] then
+				refreshVehicleVisualUpgradesOnly(player, model)
+			elseif onlyUpgradeTrack == "RoofTurretCore" then
+				local attachFn = (shared :: any)._attachWoDRoofTurret
+				if type(attachFn) == "function" then
+					attachFn(player, model)
+				end
+			end
+			return
+		end
 
 	local paintIdx = getPlayerPaintIndex(player)
 	local finishId = getPlayerFinishId(player)
@@ -2246,37 +2363,51 @@ local function applyLiveCustomizationToVehicle(player: Player, model: Model)
 		elseif rimEntry.Material == Enum.Material.Neon then rimEntry.Color
 		else Color3.fromRGB(45, 228, 255)
 
-	local appliedViaCatalog = false
-	if VehicleCatalog and type(VehicleCatalog.ApplyCustomization) == "function" then
-		local ok = pcall(VehicleCatalog.ApplyCustomization, model, {
-			PaintIndex = paintIdx,
-			PrimaryColor = paintEntry.Color,
-			PaintColor = paintEntry.Color,
-			Finish = finishId,
-			RimIndex = rimIdx,
-			UnderglowIndex = glowIdx,
-		})
-		appliedViaCatalog = ok
-	end
-
-	-- Deterministic part-level sync ensures MatteArmor, Rims 5..6, and Underglow 5 always apply cleanly
 	local hasRebirthOverride = (tonumber(player:GetAttribute("RebirthCount")) or 0) >= 1
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			local pName = desc.Name
-			if desc:GetAttribute("BodyPaint") == true and not hasRebirthOverride and desc:GetAttribute("RebirthGoldApplied") ~= true then
-				if Palette and type(Palette.applyVehicleFinish) == "function" then
-					Palette.applyVehicleFinish(desc, paintEntry.Color, finishId)
-				else
-					desc.Color = paintEntry.Color
-					desc.Material = finishEntry.Material
-					desc.Reflectance = finishEntry.Reflectance
+	local custSig = string.format("%d|%s|%d|%d|%d", paintIdx, finishId, rimIdx, glowIdx, if hasRebirthOverride then 1 else 0)
+	if model:GetAttribute("_GarageCustSig") ~= custSig then
+		local appliedViaCatalog = false
+		if VehicleCatalog and type(VehicleCatalog.ApplyCustomization) == "function" then
+			local ok = pcall(VehicleCatalog.ApplyCustomization, model, {
+				PaintIndex = paintIdx,
+				PrimaryColor = paintEntry.Color,
+				PaintColor = paintEntry.Color,
+				Finish = finishId,
+				RimIndex = rimIdx,
+				UnderglowIndex = glowIdx,
+			})
+			appliedViaCatalog = ok
+		end
+
+		-- Refresh cached part buckets if ApplyCustomization mounted/removed roof or rim kits
+		garageVehiclePartCache[model] = nil
+		local cachedParts = getCachedGarageVehicleParts(model)
+
+		-- Deterministic part-level sync ensures MatteArmor, Rims 5..6, and Underglow 5 always apply cleanly without repeated GetDescendants scans
+		if not hasRebirthOverride then
+			for _, desc in ipairs(cachedParts.BodyPaintParts) do
+				if desc.Parent and desc:GetAttribute("RebirthGoldApplied") ~= true then
+					if Palette and type(Palette.applyVehicleFinish) == "function" then
+						Palette.applyVehicleFinish(desc, paintEntry.Color, finishId)
+					else
+						desc.Color = paintEntry.Color
+						desc.Material = finishEntry.Material
+						desc.Reflectance = finishEntry.Reflectance
+					end
 				end
-			elseif string.find(pName, "_Rim", 1, true) or string.find(pName, "_Spoke", 1, true) or pName == "SpareTireHub" then
+			end
+		end
+
+		for _, desc in ipairs(cachedParts.RimParts) do
+			if desc.Parent then
 				desc.Color = rimEntry.Color
 				desc.Material = rimEntry.Material
 				desc.Reflectance = rimEntry.Reflectance
-			elseif NEON_TRIM_PART_NAMES[pName] or desc:GetAttribute("NeonTrimCandidate") == true then
+			end
+		end
+
+		for _, desc in ipairs(cachedParts.NeonTrimParts) do
+			if desc.Parent then
 				if finishEntry.NeonTrim then
 					if desc:GetAttribute("OrigTrimColor") == nil then
 						desc:SetAttribute("OrigTrimColor", desc.Color)
@@ -2301,87 +2432,71 @@ local function applyLiveCustomizationToVehicle(player: Player, model: Model)
 				end
 			end
 		end
-	end
 
-	if not appliedViaCatalog then
-		local existingGlow = model:FindFirstChild("CustomUnderglowKit")
-		if existingGlow then
-			existingGlow:Destroy()
-		end
+		if not appliedViaCatalog then
+			local existingGlow = model:FindFirstChild("CustomUnderglowKit")
+			if existingGlow then
+				existingGlow:Destroy()
+			end
 
-		local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
-		if chassis and glowEntry.Enabled and glowIdx > 0 then
-			local glowContainer = Instance.new("Model")
-			glowContainer.Name = "CustomUnderglowKit"
-			glowContainer.Parent = model
+			local chassis = model.PrimaryPart or model:FindFirstChild("Chassis") :: BasePart?
+			if chassis and glowEntry.Enabled and glowIdx > 0 then
+				local glowContainer = Instance.new("Model")
+				glowContainer.Name = "CustomUnderglowKit"
+				glowContainer.Parent = model
 
-			local cSize = chassis.Size
-			local bottomY = -cSize.Y * 0.48
-			local groupName = tostring(model:GetAttribute("CollisionGroupName") or "")
+				local cSize = chassis.Size
+				local bottomY = -cSize.Y * 0.48
+				local groupName = tostring(model:GetAttribute("CollisionGroupName") or "")
 
-			local barSpecs = {
-				{ Name = "UnderglowL", Size = Vector3.new(0.22, 0.14, cSize.Z * 0.68), Offset = CFrame.new(-cSize.X * 0.44, bottomY, 0) },
-				{ Name = "UnderglowR", Size = Vector3.new(0.22, 0.14, cSize.Z * 0.68), Offset = CFrame.new(cSize.X * 0.44, bottomY, 0) },
-				{ Name = "UnderglowF", Size = Vector3.new(cSize.X * 0.72, 0.14, 0.22), Offset = CFrame.new(0, bottomY, -cSize.Z * 0.40) },
-				{ Name = "UnderglowB", Size = Vector3.new(cSize.X * 0.72, 0.14, 0.22), Offset = CFrame.new(0, bottomY, cSize.Z * 0.40) },
-			}
+				local barSpecs = {
+					{ Name = "UnderglowL", Size = Vector3.new(0.22, 0.14, cSize.Z * 0.68), Offset = CFrame.new(-cSize.X * 0.44, bottomY, 0) },
+					{ Name = "UnderglowR", Size = Vector3.new(0.22, 0.14, cSize.Z * 0.68), Offset = CFrame.new(cSize.X * 0.44, bottomY, 0) },
+					{ Name = "UnderglowF", Size = Vector3.new(cSize.X * 0.72, 0.14, 0.22), Offset = CFrame.new(0, bottomY, -cSize.Z * 0.40) },
+					{ Name = "UnderglowB", Size = Vector3.new(cSize.X * 0.72, 0.14, 0.22), Offset = CFrame.new(0, bottomY, cSize.Z * 0.40) },
+				}
 
-			for idx, bs in ipairs(barSpecs) do
-				local bar = Instance.new("Part")
-				bar.Name = bs.Name
-				bar.Size = bs.Size
-				bar.Color = glowEntry.Color
-				bar.Material = Enum.Material.Neon
-				bar.CanCollide = false
-				bar.Massless = true
-				if groupName ~= "" then
-					pcall(function()
-						bar.CollisionGroup = groupName
-					end)
-				end
-				bar.CFrame = chassis.CFrame * bs.Offset
-				bar.Parent = glowContainer
+				for idx, bs in ipairs(barSpecs) do
+					local bar = Instance.new("Part")
+					bar.Name = bs.Name
+					bar.Size = bs.Size
+					bar.Color = glowEntry.Color
+					bar.Material = Enum.Material.Neon
+					bar.CanCollide = false
+					bar.Massless = true
+					if groupName ~= "" then
+						pcall(function()
+							bar.CollisionGroup = groupName
+						end)
+					end
+					bar.CFrame = chassis.CFrame * bs.Offset
+					bar.Parent = glowContainer
 
-				local weld = Instance.new("Weld")
-				weld.Name = bs.Name .. "_Weld"
-				weld.Part0 = chassis
-				weld.Part1 = bar
-				weld.C0 = bs.Offset
-				weld.Parent = bar
+					local weld = Instance.new("Weld")
+					weld.Name = bs.Name .. "_Weld"
+					weld.Part0 = chassis
+					weld.Part1 = bar
+					weld.C0 = bs.Offset
+					weld.Parent = bar
 
-				if idx == 1 or idx == 2 then
-					local pl = Instance.new("PointLight")
-					pl.Name = "UnderglowPool"
-					pl.Color = glowEntry.Color
-					pl.Range = 20
-					pl.Brightness = 2.2
-					pl.Shadows = false
-					pl.Parent = bar
+					if idx == 1 or idx == 2 then
+						local pl = Instance.new("PointLight")
+						pl.Name = "UnderglowPool"
+						pl.Color = glowEntry.Color
+						pl.Range = 20
+						pl.Brightness = 2.2
+						pl.Shadows = false
+						pl.Parent = bar
+					end
 				end
 			end
 		end
+
+		model:SetAttribute("_GarageCustSig", custSig)
 	end
 
-	-- Refresh 3D Visual Upgrades (maps 1..25 track levels onto VehicleCatalog's 1..5 visual mesh tiers)
-	if VehicleCatalog and type(VehicleCatalog.AttachVisualUpgrades) == "function" then
-		local engVis = scale10To5VisualTier(math.max(getTrackLevel(player, "Engine"), getTrackLevel(player, "Turbo")))
-		local armVis = scale10To5VisualTier(math.max(getTrackLevel(player, "Armor"), getTrackLevel(player, "Rollcage")))
-		local nitVis = scale10To5VisualTier(getTrackLevel(player, "Nitro"))
-		local plwVis = scale10To5VisualTier(getTrackLevel(player, "Plow"))
-		local magVis = scale10To5VisualTier(getTrackLevel(player, "BountyMagnet"))
-		local vType = tostring(model:GetAttribute("VehicleType") or "")
-		if (vType == "Bulldozer" or vType == "ApexLeviathan" or vType == "GoldenDozer") and plwVis < 3 then
-			plwVis = 3
-		end
-		pcall(VehicleCatalog.AttachVisualUpgrades, model, {
-			Engine = engVis,
-			Armor = armVis,
-			Nitro = nitVis,
-			Plow = plwVis,
-			Magnet = magVis,
-			AccentColor = if finishEntry.NeonTrim then neonTrimColor else nil,
-		})
-	end
+	-- Refresh 3D Visual Upgrades only when visual tier or accent changed (0ms memoized fast-path)
+	refreshVehicleVisualUpgradesOnly(player, model)
 
 	attachLiveExoticVehicleKitIfNeeded(player, model)
 
@@ -2394,6 +2509,7 @@ local function applyLiveCustomizationToVehicle(player: Player, model: Model)
 				end
 			end
 		end)
+	end
 	end
 end
 
@@ -3317,7 +3433,7 @@ local function purchaseUpgrade(player: Player, rawTrack: any): (boolean, string)
 
 	local activeVeh = findPlayerVehicleModel(player)
 	if activeVeh then
-		applyLiveCustomizationToVehicle(player, activeVeh)
+		applyLiveCustomizationToVehicle(player, activeVeh, track)
 	else
 		local eq = normalizeVehicleId(player:GetAttribute("EquippedVehicle")) or "Compact"
 		spawnOrRefreshPlayerVehicle(player, eq, false)
@@ -4585,6 +4701,7 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 		return
 	end
 	if isShowcaseDisplayHierarchy(veh)
+		or veh:GetAttribute("StreetPropVehicle") == true
 		or veh:GetAttribute("IsTraffic") == true
 		or CollectionService:HasTag(veh, "AITrafficVehicle")
 	then
@@ -4598,10 +4715,36 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 
 	local equippedId = getAuthoritativeEquippedWeaponId(player)
 	local weaponCfg = getWeaponConfigById(equippedId)
+	local turretCoreLvl = math.max(
+		getTrackLevel(player, "RoofTurretCore"),
+		math.floor(tonumber(player:GetAttribute("Upgrade_RoofTurret")) or 1),
+		math.floor(tonumber(player:GetAttribute("RoofTurretLevel")) or 1),
+		math.floor(tonumber(veh:GetAttribute("RoofTurretCoreLevel")) or 1)
+	)
+	local hasTurretOverdrive = (player:GetAttribute("Pass_TurretOverdrive") == true)
+		or (player:GetAttribute("TurretOverdrive") == true)
+		or (veh:GetAttribute("Pass_TurretOverdrive") == true)
+	local rawVehType = tostring(veh:GetAttribute("VehicleType") or veh.Name)
+	local vehicleType = if VehicleCatalog and type(VehicleCatalog.ResolveArchetypeId) == "function"
+		then VehicleCatalog.ResolveArchetypeId(rawVehType)
+		else (normalizeVehicleId(rawVehType) or rawVehType)
 
 	local existingTurret = veh:FindFirstChild("DefenderRoofTurret")
+
+	-- Starter "Compact" hatchback mounts its roof turret once RoofTurretCore reaches Lv.2+ or Pass_TurretOverdrive is owned (matching VehicleService!)
+	if vehicleType == "Compact" and turretCoreLvl < 2 and not hasTurretOverdrive then
+		veh:SetAttribute("RoofTurretActive", false)
+		return
+	end
+	veh:SetAttribute("RoofTurretActive", true)
+	veh:SetAttribute("RoofTurretCoreLevel", turretCoreLvl)
+
 	if existingTurret and existingTurret:IsA("Model") then
-		if existingTurret:GetAttribute("WeaponId") == weaponCfg.Id and existingTurret.PrimaryPart ~= nil then
+		if existingTurret:GetAttribute("IsArmoredDualBarrelRWS") == true
+			and existingTurret:GetAttribute("WeaponId") == weaponCfg.Id
+			and existingTurret:GetAttribute("RoofTurretCoreLevel") == turretCoreLvl
+			and existingTurret.PrimaryPart ~= nil
+		then
 			return
 		end
 		existingTurret:Destroy()
@@ -4614,18 +4757,24 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 		else Color3.fromRGB(65, 225, 255)
 	local roofTopY = tonumber(veh:GetAttribute("RoofTopY")) or 2.4
 	local mountOffsetY = math.max(2.4, roofTopY + 0.12)
+	local barrelScale = 1.0 + math.min(20, turretCoreLvl - 1) * 0.015
 
 	local turretModel = Instance.new("Model")
 	turretModel.Name = "DefenderRoofTurret"
+	turretModel:SetAttribute("IsArmoredDualBarrelRWS", true)
 	turretModel:SetAttribute("WeaponId", weaponCfg.Id)
 	turretModel:SetAttribute("WeaponLevel", weaponCfg.Level)
+	turretModel:SetAttribute("RoofTurretCoreLevel", turretCoreLvl)
 	turretModel:SetAttribute("MountOffsetY", mountOffsetY)
 
 	-- 1. Sculpted dark-titanium recessed base ring bezel & turret bearing pedestal welded to vehicle Chassis
 	local darkTitanium = Color3.fromRGB(26, 32, 42)
 	local midTitanium = Color3.fromRGB(44, 52, 68)
 	local trimSteel = Color3.fromRGB(68, 78, 96)
+	local chromeSteel = Color3.fromRGB(205, 214, 226)
+	local brassFeedCol = Color3.fromRGB(206, 162, 68)
 	local sensorCyan = Color3.fromRGB(72, 238, 255)
+	local laserRuby = Color3.fromRGB(255, 62, 84)
 	local baseOriginCF = chassis.CFrame * CFrame.new(0, mountOffsetY, 0.15)
 
 	local pedestal = Instance.new("Part")
@@ -4711,6 +4860,13 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 			nil,
 			0.20
 		)
+		addBaseBezelPart(
+			"TurretStatusPip_" .. tostring(lugIdx),
+			Vector3.new(0.14, 0.08, 0.24),
+			CFrame.Angles(0, (lugIdx - 1) * (math.pi * 0.5), 0) * CFrame.new(0, 0.14, -1.16),
+			boltColor,
+			Enum.Material.Neon
+		)
 	end
 
 	local haloRing = addBaseBezelPart(
@@ -4779,7 +4935,18 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 		return p
 	end
 
-	-- Left/Right sculpted dark-titanium RWS trunnion cheek armor plates & pivot axle caps
+	-- Sloped front composite glacis shield
+	addGimbalPart(
+		"TurretFrontGlacis",
+		Vector3.new(1.06, 0.36, 0.62),
+		CFrame.new(0, 0.28, -0.58) * CFrame.Angles(math.rad(24), 0, 0),
+		trimSteel,
+		Enum.Material.Metal,
+		nil,
+		0.22
+	)
+
+	-- Left/Right sculpted dark-titanium RWS trunnion cheek armor plates, pivot axle caps & hydraulic elevation actuators
 	for _, side in ipairs({ -1, 1 }) do
 		local sideTag = if side < 0 then "L" else "R"
 		addGimbalPart(
@@ -4809,9 +4976,52 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 			Enum.PartType.Cylinder,
 			0.26
 		)
+		-- Hydraulic elevation actuator sleeve & polished chrome piston rod
+		addGimbalPart(
+			"TurretElevationCylinder_" .. sideTag,
+			Vector3.new(0.46, 0.16, 0.16),
+			CFrame.new(side * 0.46, 0.14, -0.34) * CFrame.Angles(math.rad(34), 0, 0) * CFrame.Angles(0, math.rad(90), 0),
+			darkTitanium,
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder,
+			0.24
+		)
+		addGimbalPart(
+			"TurretElevationPiston_" .. sideTag,
+			Vector3.new(0.42, 0.10, 0.10),
+			CFrame.new(side * 0.46, 0.34, -0.48) * CFrame.Angles(math.rad(34), 0, 0) * CFrame.Angles(0, math.rad(90), 0),
+			chromeSteel,
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder,
+			0.48
+		)
+
+		-- Coaxial recoil-animated dual RWS barrels (compatible with VehicleService auto-fire recoil!)
+		local barrelLen = 1.95 * barrelScale
+		local barrelRestC0 = CFrame.new(side * 0.28, 0.46, -0.52 - barrelLen * 0.5) * CFrame.Angles(0, math.rad(90), 0)
+		local barrel = Instance.new("Part")
+		barrel.Name = "TurretBarrel" .. sideTag
+		barrel.Shape = Enum.PartType.Cylinder
+		barrel.Size = Vector3.new(barrelLen, 0.18, 0.18)
+		barrel.Color = darkTitanium
+		barrel.Material = Enum.Material.Metal
+		barrel.Reflectance = 0.24
+		barrel.TopSurface = Enum.SurfaceType.Smooth
+		barrel.BottomSurface = Enum.SurfaceType.Smooth
+		configureNonPhysicalWeaponPart(barrel)
+		barrel.CFrame = swivelHub.CFrame * barrelRestC0
+		barrel.Parent = turretModel
+
+		local bWeld = Instance.new("Weld")
+		bWeld.Name = "TurretBarrelWeld" .. sideTag
+		bWeld.Part0 = swivelHub
+		bWeld.Part1 = barrel
+		bWeld.C0 = barrelRestC0
+		bWeld:SetAttribute("RestBarrelC0", barrelRestC0)
+		bWeld.Parent = barrel
 	end
 
-	-- Side armored ammo-cell feed box (left trunnion) + glowing power charge gauge & feed bridge
+	-- Side armored ammo-cell drum + articulated 4-segment curved Ammo Feed Chute sweeping into the breech!
 	addGimbalPart(
 		"TurretArmoredAmmoBox",
 		Vector3.new(0.58, 0.68, 0.98),
@@ -4822,23 +5032,42 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 		0.18
 	)
 	addGimbalPart(
-		"TurretAmmoFeedBridge",
-		Vector3.new(0.36, 0.24, 0.52),
-		CFrame.new(-0.62, 0.56, -0.04),
-		trimSteel,
-		Enum.Material.Metal,
-		nil,
-		0.22
-	)
-	addGimbalPart(
 		"TurretAmmoCellChargeStrip",
 		Vector3.new(0.08, 0.16, 0.70),
 		CFrame.new(-1.31, 0.42, 0.04),
 		boltColor,
 		Enum.Material.Neon
 	)
+	local chuteArcSpecs = {
+		{ X = -0.82, Y = 0.54, Z = 0.00, RollDeg = 12 },
+		{ X = -0.64, Y = 0.61, Z = -0.06, RollDeg = 22 },
+		{ X = -0.45, Y = 0.65, Z = -0.12, RollDeg = 14 },
+		{ X = -0.26, Y = 0.64, Z = -0.18, RollDeg = 4 },
+	}
+	for segIdx, cs in ipairs(chuteArcSpecs) do
+		addGimbalPart(
+			"TurretAmmoFeedChuteSeg_" .. tostring(segIdx),
+			Vector3.new(0.24, 0.16, 0.38),
+			CFrame.new(cs.X, cs.Y, cs.Z) * CFrame.Angles(0, 0, math.rad(cs.RollDeg)),
+			trimSteel,
+			Enum.Material.Metal,
+			nil,
+			0.24
+		)
+		if segIdx <= 3 then
+			addGimbalPart(
+				"TurretAmmoBrassLink_" .. tostring(segIdx),
+				Vector3.new(0.14, 0.06, 0.26),
+				CFrame.new(cs.X, cs.Y + 0.08, cs.Z) * CFrame.Angles(0, 0, math.rad(cs.RollDeg)),
+				brassFeedCol,
+				Enum.Material.Metal,
+				nil,
+				0.34
+			)
+		end
+	end
 
-	-- Rear/side electro-optical RWS sensor optic pod with armored sunshade & glowing cyan lens
+	-- Rear counterweight & Dual-Lens Optical Laser Rangefinder + Target-Designator Pod (right elevation gimbal)
 	addGimbalPart(
 		"TurretRearCounterweightShroud",
 		Vector3.new(1.06, 0.52, 0.48),
@@ -4850,31 +5079,57 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 	)
 	addGimbalPart(
 		"TurretSensorOpticStalk",
-		Vector3.new(0.22, 0.34, 0.26),
-		CFrame.new(0.88, 0.54, 0.28),
+		Vector3.new(0.22, 0.36, 0.28),
+		CFrame.new(0.88, 0.54, 0.24),
 		midTitanium,
 		Enum.Material.Metal
 	)
 	addGimbalPart(
-		"TurretSensorOpticPod",
-		Vector3.new(0.42, 0.38, 0.74),
-		CFrame.new(0.94, 0.78, 0.12),
+		"TurretLaserRangefinderPod",
+		Vector3.new(0.48, 0.40, 0.82),
+		CFrame.new(0.96, 0.80, 0.08),
 		darkTitanium,
+		Enum.Material.Metal,
+		nil,
+		0.24
+	)
+	addGimbalPart(
+		"TurretRangefinderSunshade",
+		Vector3.new(0.52, 0.10, 0.24),
+		CFrame.new(0.96, 0.98, -0.26) * CFrame.Angles(math.rad(10), 0, 0),
+		midTitanium,
 		Enum.Material.Metal,
 		nil,
 		0.22
 	)
 	addGimbalPart(
-		"TurretSensorOpticLens",
-		Vector3.new(0.10, 0.24, 0.24),
-		CFrame.new(0.94, 0.78, -0.24) * CFrame.Angles(0, math.rad(90), 0),
+		"TurretRangefinderPrimaryLens",
+		Vector3.new(0.10, 0.22, 0.22),
+		CFrame.new(0.87, 0.80, -0.31) * CFrame.Angles(0, math.rad(90), 0),
 		sensorCyan,
 		Enum.Material.Neon,
 		Enum.PartType.Cylinder
 	)
+	addGimbalPart(
+		"TurretLaserDesignatorLens",
+		Vector3.new(0.10, 0.13, 0.13),
+		CFrame.new(1.08, 0.80, -0.31) * CFrame.Angles(0, math.rad(90), 0),
+		laserRuby,
+		Enum.Material.Neon,
+		Enum.PartType.Cylinder
+	)
+	addGimbalPart(
+		"TurretRangefinderWhipAntenna",
+		Vector3.new(0.62, 0.06, 0.06),
+		CFrame.new(1.08, 1.24, 0.34) * CFrame.Angles(math.rad(-14), 0, math.rad(90)),
+		chromeSteel,
+		Enum.Material.Metal,
+		Enum.PartType.Cylinder,
+		0.32
+	)
 
-	-- 3. Scaled 3D Sci-Fi Weapon Mesh mounted atop the swiveling hub
-	local corePart, extraParts, _barrelHalfLen = buildWeaponVisualBody(weaponCfg, 1.28)
+	-- 3. Scaled 3D Sci-Fi Weapon Mesh + Sculpted Multi-Baffle Slotted Muzzle Brake mounted atop the swiveling hub
+	local corePart, extraParts, barrelHalfLen = buildWeaponVisualBody(weaponCfg, 1.28)
 	local relTransforms: { CFrame } = {}
 	for i, ep in ipairs(extraParts) do
 		relTransforms[i] = corePart.CFrame:ToObjectSpace(ep.CFrame)
@@ -4890,16 +5145,11 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 	cannonWeld.Part1 = corePart
 	cannonWeld.Parent = corePart
 
+	local muzzlePart: BasePart? = nil
 	for i, ep in ipairs(extraParts) do
 		if ep.Name == "MuzzlePoint" then
 			ep.Name = "TurretMuzzle"
-			local glow = Instance.new("PointLight")
-			glow.Name = "TurretMuzzleGlow"
-			glow.Color = boltColor
-			glow.Brightness = 1.45
-			glow.Range = 11
-			glow.Shadows = false
-			glow.Parent = ep
+			muzzlePart = ep
 		end
 		ep.CFrame = cannonMountCF * relTransforms[i]
 		ep.Parent = turretModel
@@ -4908,6 +5158,97 @@ local function attachOrUpdateVehicleRoofTurret(player: Player, vehicleModelArg: 
 		subWeld.Part0 = corePart
 		subWeld.Part1 = ep
 		subWeld.Parent = ep
+	end
+
+	local muzzleForwardZ = -(math.max(1.25, barrelHalfLen) + 0.18)
+	if not muzzlePart then
+		local fallbackMuz = Instance.new("Part")
+		fallbackMuz.Name = "TurretMuzzle"
+		fallbackMuz.Size = Vector3.new(0.24, 0.24, 0.24)
+		fallbackMuz.Transparency = 1
+		configureNonPhysicalWeaponPart(fallbackMuz)
+		fallbackMuz.CFrame = cannonMountCF * CFrame.new(0, 0, muzzleForwardZ - 0.34)
+		fallbackMuz.Parent = turretModel
+		local mw = Instance.new("WeldConstraint")
+		mw.Name = "TurretMuzzle_Weld"
+		mw.Part0 = corePart
+		mw.Part1 = fallbackMuz
+		mw.Parent = fallbackMuz
+		muzzlePart = fallbackMuz
+	end
+
+	if muzzlePart then
+		local glow = Instance.new("PointLight")
+		glow.Name = "TurretMuzzleGlow"
+		glow.Color = boltColor
+		glow.Brightness = 1.45
+		glow.Range = 11
+		glow.Shadows = false
+		glow.Parent = muzzlePart
+
+		local flash = Instance.new("ParticleEmitter")
+		flash.Name = "TurretMuzzleFlash"
+		flash.Color = ColorSequence.new(Color3.fromRGB(255, 245, 196), boltColor)
+		flash.LightEmission = 1
+		flash.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.65),
+			NumberSequenceKeypoint.new(1, 0.0),
+		})
+		flash.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(1, 1.0),
+		})
+		flash.Lifetime = NumberRange.new(0.05, 0.09)
+		flash.Speed = NumberRange.new(3, 8)
+		flash.SpreadAngle = Vector2.new(16, 16)
+		flash.Rate = 0
+		flash.Enabled = false
+		flash.Parent = muzzlePart
+
+		-- Sculpted 3D perforated barrel thermal shroud & multi-baffle slotted muzzle brake around the muzzle axis
+		local muzzleLocalPos = swivelHub.CFrame:PointToObjectSpace(muzzlePart.Position)
+		local brakeZ = muzzleLocalPos.Z + 0.16
+		local brakeY = muzzleLocalPos.Y
+		addGimbalPart(
+			"TurretBarrelThermalShroud",
+			Vector3.new(0.62, 0.34, 0.34),
+			CFrame.new(0, brakeY, brakeZ + 0.52) * CFrame.Angles(0, math.rad(90), 0),
+			midTitanium,
+			Enum.Material.DiamondPlate,
+			Enum.PartType.Cylinder,
+			0.16
+		)
+		addGimbalPart(
+			"TurretMuzzleBrakeBody",
+			Vector3.new(0.44, 0.32, 0.48),
+			CFrame.new(0, brakeY, brakeZ),
+			darkTitanium,
+			Enum.Material.Metal,
+			nil,
+			0.28
+		)
+		for bIdx = 1, 2 do
+			local bz = brakeZ + (if bIdx == 1 then 0.12 else -0.10)
+			addGimbalPart(
+				"TurretMuzzleBrakeBaffle_" .. tostring(bIdx),
+				Vector3.new(0.52, 0.36, 0.08),
+				CFrame.new(0, brakeY, bz),
+				chromeSteel,
+				Enum.Material.Metal,
+				nil,
+				0.36
+			)
+		end
+		for _, vSide in ipairs({ -1, 1 }) do
+			local vTag = if vSide < 0 then "L" else "R"
+			addGimbalPart(
+				"TurretMuzzleBrakeVent_" .. vTag,
+				Vector3.new(0.06, 0.14, 0.28),
+				CFrame.new(vSide * 0.23, brakeY, brakeZ + 0.01),
+				boltColor,
+				Enum.Material.Neon
+			)
+		end
 	end
 
 	turretModel.PrimaryPart = swivelHub
@@ -4940,7 +5281,11 @@ local function aimRoofTurretAtWorldPos(veh: Model, targetWorldPos: Vector3)
 end
 
 -- 3D Wearable Tactical Body Armor Vest ("ArmorVest3DModel") welded to UpperTorso / Torso
-local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
+local attachArmorVestToCharacter: (player: Player, characterArg: Model?) -> ()
+do
+	local characterVestPartsCache: { [Model]: { BasePart } } = setmetatable({} :: any, { __mode = "k" })
+
+	attachArmorVestToCharacter = function(player: Player, characterArg: Model?)
 	if not player or not player.Parent then
 		return
 	end
@@ -4972,19 +5317,43 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 	local primaryCol = if typeof(vestCfg.PrimaryColor) == "Color3" then vestCfg.PrimaryColor else Color3.fromRGB(44, 54, 68)
 	local accentCol = if typeof(vestCfg.AccentColor) == "Color3" then vestCfg.AccentColor else Color3.fromRGB(64, 218, 255)
 
-	local existingVest = character:FindFirstChild("ArmorVest3DModel")
-	if existingVest then
-		existingVest:Destroy()
-	end
-
 	local hum = character:FindFirstChildOfClass("Humanoid")
 	local isSeatedInVehicle = (hum ~= nil and hum.SeatPart ~= nil)
+
+	local existingVest = character:FindFirstChild("ArmorVest3DModel")
+	if existingVest and existingVest:IsA("Model") and existingVest:GetAttribute("ArmorVestId") == vestCfg.Id and existingVest.PrimaryPart ~= nil then
+		-- O(1) seat-visibility toggle without rebuilding or calling GetDescendants()
+		if existingVest:GetAttribute("SeatedHidden") ~= isSeatedInVehicle then
+			existingVest:SetAttribute("SeatedHidden", isSeatedInVehicle)
+			local cachedParts = characterVestPartsCache[existingVest]
+			if cachedParts then
+				for _, vp in ipairs(cachedParts) do
+					if vp.Parent then
+						if isSeatedInVehicle then
+							vp:SetAttribute("PreSeatTransparency", vp.Transparency)
+							vp.Transparency = 1
+						else
+							vp.Transparency = tonumber(vp:GetAttribute("PreSeatTransparency")) or 0
+						end
+					end
+				end
+			end
+		end
+		return
+	end
+	if existingVest then
+		characterVestPartsCache[existingVest :: any] = nil
+		existingVest:Destroy()
+	end
 
 	local vestModel = Instance.new("Model")
 	vestModel.Name = "ArmorVest3DModel"
 	vestModel:SetAttribute("ArmorVestId", vestCfg.Id)
 	vestModel:SetAttribute("VestTier", tier)
 	vestModel:SetAttribute("MeshTemplate", vestCfg.MeshTemplate)
+	vestModel:SetAttribute("SeatedHidden", isSeatedInVehicle)
+
+	local vestParts: { BasePart } = {}
 
 	local tSize = torso.Size
 	local isExoTemplate = (vestCfg.MeshTemplate == "Gear_ExoShieldReactorVest") or (tier >= 6)
@@ -5026,6 +5395,7 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 		vestCore = plate
 	end
 	vestCore:SetAttribute("ArmorVestId", vestCfg.Id)
+	table.insert(vestParts, vestCore)
 
 	local torsoWeld = Instance.new("WeldConstraint")
 	torsoWeld.Name = "ArmorVestTorsoWeld"
@@ -5039,7 +5409,8 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 		relCF: CFrame,
 		col: Color3,
 		mat: Enum.Material,
-		shape: Enum.PartType?
+		shape: Enum.PartType?,
+		refl: number?
 	): Part
 		local p = Instance.new("Part")
 		p.Name = partName
@@ -5049,6 +5420,11 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 		p.Size = size
 		p.Color = col
 		p.Material = mat
+		if refl then
+			p.Reflectance = refl
+		elseif mat == Enum.Material.Metal then
+			p.Reflectance = 0.16
+		end
 		p.TopSurface = Enum.SurfaceType.Smooth
 		p.BottomSurface = Enum.SurfaceType.Smooth
 		configureNonPhysicalWeaponPart(p)
@@ -5060,40 +5436,121 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 		w.Part0 = vestCore
 		w.Part1 = p
 		w.Parent = p
+		table.insert(vestParts, p)
 		return p
 	end
 
-	-- Tier 2+ glowing tactical pauldron accent strips & chest reactor core light (kept compact below collar/chin!)
+	local darkPlateCol = Color3.fromRGB(
+		math.clamp(math.round(primaryCol.R * 255 * 0.68), 16, 220),
+		math.clamp(math.round(primaryCol.G * 255 * 0.68), 18, 220),
+		math.clamp(math.round(primaryCol.B * 255 * 0.72), 22, 230)
+	)
+	local pouchFabricCol = Color3.fromRGB(28, 34, 44)
+	local chromeTrimCol = Color3.fromRGB(196, 206, 220)
+	local chestFrontZ = -(targetVestSize.Z * 0.50 + 0.025)
+	local backRearZ = (targetVestSize.Z * 0.50 + 0.025)
+
+	-- All Tiers (1..10): Sculpted 3D ballistic front trauma strike plate, 3 chest-rig mag pouches, clavicle shoulder straps & dorsal spine pack!
+	addVestDetail(
+		"VestFrontTraumaPlate",
+		Vector3.new(targetVestSize.X * 0.62, targetVestSize.Y * 0.58, 0.07),
+		CFrame.new(0, 0.05, chestFrontZ) * CFrame.Angles(math.rad(-5), 0, 0),
+		darkPlateCol,
+		Enum.Material.Metal,
+		nil,
+		0.20
+	)
+	for pouchIdx = 1, 3 do
+		local px = (pouchIdx - 2) * (targetVestSize.X * 0.21)
+		addVestDetail(
+			"VestMagPouch_" .. tostring(pouchIdx),
+			Vector3.new(0.24, 0.30, 0.13),
+			CFrame.new(px, -targetVestSize.Y * 0.24, chestFrontZ - 0.05),
+			pouchFabricCol,
+			Enum.Material.SmoothPlastic
+		)
+	end
+	for _, side in ipairs({ -1, 1 }) do
+		local tag = if side < 0 then "L" else "R"
+		addVestDetail(
+			"VestHarnessStrap" .. tag,
+			Vector3.new(0.24, 0.10, targetVestSize.Z * 0.88),
+			CFrame.new(side * (targetVestSize.X * 0.32), targetVestSize.Y * 0.49, 0),
+			darkPlateCol,
+			Enum.Material.Metal,
+			nil,
+			0.18
+		)
+	end
+	addVestDetail(
+		"VestDorsalSpinePlate",
+		Vector3.new(targetVestSize.X * 0.54, targetVestSize.Y * 0.66, 0.09),
+		CFrame.new(0, 0.04, backRearZ),
+		darkPlateCol,
+		Enum.Material.Metal,
+		nil,
+		0.18
+	)
+	addVestDetail(
+		"VestTacticalBackPack",
+		Vector3.new(targetVestSize.X * 0.44, targetVestSize.Y * 0.44, 0.18),
+		CFrame.new(0, 0.06, backRearZ + 0.09),
+		pouchFabricCol,
+		Enum.Material.Metal,
+		nil,
+		0.14
+	)
+
+	-- Tier 2+: Sculpted 3D angled shoulder pauldron plates, side cummerbund armor & glowing chest reactor core
 	if tier >= 2 then
-		local shoulderX = targetVestSize.X * 0.45
-		local shoulderY = targetVestSize.Y * 0.40
-		local stripDepth = targetVestSize.Z * 0.62
+		local shoulderX = targetVestSize.X * 0.48
+		local shoulderY = targetVestSize.Y * 0.38
+		local stripDepth = targetVestSize.Z * 0.64
 		for _, side in ipairs({ -1, 1 }) do
 			local tag = if side < 0 then "L" else "R"
 			addVestDetail(
+				"VestShoulderPauldron" .. tag,
+				Vector3.new(0.32, 0.18, stripDepth + 0.12),
+				CFrame.new(side * (shoulderX + 0.04), shoulderY - 0.02, 0) * CFrame.Angles(0, 0, math.rad(side * -18)),
+				primaryCol,
+				Enum.Material.Metal,
+				nil,
+				0.24
+			)
+			addVestDetail(
 				"VestPauldronStrip" .. tag,
-				Vector3.new(0.16, 0.08, stripDepth),
-				CFrame.new(side * shoulderX, shoulderY, 0) * CFrame.Angles(0, 0, math.rad(side * -12)),
+				Vector3.new(0.14, 0.07, stripDepth),
+				CFrame.new(side * (shoulderX + 0.05), shoulderY + 0.06, 0) * CFrame.Angles(0, 0, math.rad(side * -18)),
 				accentCol,
 				Enum.Material.Neon,
 				nil
 			)
+			addVestDetail(
+				"VestSidePlate" .. tag,
+				Vector3.new(0.08, targetVestSize.Y * 0.48, targetVestSize.Z * 0.66),
+				CFrame.new(side * (targetVestSize.X * 0.51), -0.08, 0),
+				darkPlateCol,
+				Enum.Material.Metal,
+				nil,
+				0.20
+			)
 		end
 
 		local coreDiam = if tier >= 6 then 0.40 else 0.30
-		local chestZ = -(targetVestSize.Z * 0.50 + 0.03)
+		local chestZ = chestFrontZ - 0.04
 		addVestDetail(
 			"VestReactorHousing",
-			Vector3.new(0.08, coreDiam + 0.12, coreDiam + 0.12),
-			CFrame.new(0, 0.12, chestZ + 0.02) * CFrame.Angles(0, math.rad(90), 0),
+			Vector3.new(0.09, coreDiam + 0.13, coreDiam + 0.13),
+			CFrame.new(0, 0.14, chestZ + 0.02) * CFrame.Angles(0, math.rad(90), 0),
 			Color3.fromRGB(24, 30, 40),
 			Enum.Material.Metal,
-			Enum.PartType.Cylinder
+			Enum.PartType.Cylinder,
+			0.26
 		)
 		local reactorCore = addVestDetail(
 			"VestReactorCore",
-			Vector3.new(0.09, coreDiam, coreDiam),
-			CFrame.new(0, 0.12, chestZ) * CFrame.Angles(0, math.rad(90), 0),
+			Vector3.new(0.10, coreDiam, coreDiam),
+			CFrame.new(0, 0.14, chestZ) * CFrame.Angles(0, math.rad(90), 0),
 			accentCol,
 			Enum.Material.Neon,
 			Enum.PartType.Cylinder
@@ -5107,17 +5564,75 @@ local function attachArmorVestToCharacter(player: Player, characterArg: Model?)
 		coreLight.Parent = reactorCore
 	end
 
+	-- Tier 4+: Twin dorsal pressurized exo-shield canisters + shoulder threat-scanner comms antenna
+	if tier >= 4 then
+		for _, side in ipairs({ -1, 1 }) do
+			local tag = if side < 0 then "L" else "R"
+			addVestDetail(
+				"VestBackCanister" .. tag,
+				Vector3.new(targetVestSize.Y * 0.46, 0.20, 0.20),
+				CFrame.new(side * (targetVestSize.X * 0.22), 0.08, backRearZ + 0.16) * CFrame.Angles(0, 0, math.rad(90)),
+				chromeTrimCol,
+				Enum.Material.Metal,
+				Enum.PartType.Cylinder,
+				0.34
+			)
+			addVestDetail(
+				"VestBackCanisterCore" .. tag,
+				Vector3.new(targetVestSize.Y * 0.26, 0.22, 0.22),
+				CFrame.new(side * (targetVestSize.X * 0.22), 0.08, backRearZ + 0.16) * CFrame.Angles(0, 0, math.rad(90)),
+				accentCol,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder
+			)
+		end
+		addVestDetail(
+			"VestCommsAntenna",
+			Vector3.new(0.46, 0.05, 0.05),
+			CFrame.new(targetVestSize.X * 0.38, targetVestSize.Y * 0.62, backRearZ * 0.55) * CFrame.Angles(math.rad(-10), 0, math.rad(90)),
+			chromeTrimCol,
+			Enum.Material.Metal,
+			Enum.PartType.Cylinder,
+			0.30
+		)
+	end
+
+	-- Tier 7+: Commander Exo-Aegis dorsal energy winglets & high-polish chest armor trim ribs
+	if tier >= 7 then
+		for _, side in ipairs({ -1, 1 }) do
+			local tag = if side < 0 then "L" else "R"
+			addVestDetail(
+				"VestExoWinglet" .. tag,
+				Vector3.new(0.08, 0.48, 0.26),
+				CFrame.new(side * (targetVestSize.X * 0.38), 0.24, backRearZ + 0.20)
+					* CFrame.Angles(math.rad(-16), math.rad(side * 22), math.rad(side * -14)),
+				accentCol,
+				Enum.Material.Neon
+			)
+			addVestDetail(
+				"VestExoTrimRib" .. tag,
+				Vector3.new(0.08, 0.36, 0.06),
+				CFrame.new(side * (targetVestSize.X * 0.25), 0.14, chestFrontZ - 0.03) * CFrame.Angles(0, 0, math.rad(side * 16)),
+				chromeTrimCol,
+				Enum.Material.Metal,
+				nil,
+				0.38
+			)
+		end
+	end
+
+	characterVestPartsCache[vestModel] = vestParts
+
 	if isSeatedInVehicle then
-		for _, desc in ipairs(vestModel:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				desc:SetAttribute("PreSeatTransparency", desc.Transparency)
-				desc.Transparency = 1
-			end
+		for _, vp in ipairs(vestParts) do
+			vp:SetAttribute("PreSeatTransparency", vp.Transparency)
+			vp.Transparency = 1
 		end
 	end
 
 	vestModel.PrimaryPart = vestCore
 	vestModel.Parent = character
+	end
 end
 
 local function refreshPlayerWeaponVisuals(player: Player)
@@ -5707,6 +6222,27 @@ local function playMuzzleZapAndRecoil(muzzleHost: BasePart?, seatedVeh: Model?, 
 					swivelWeld.C0 = baseC0
 				end
 			end)
+		end
+		if turret then
+			local muz = turret:FindFirstChild("TurretMuzzle")
+			local flash = if muz then muz:FindFirstChild("TurretMuzzleFlash") else nil
+			if flash and flash:IsA("ParticleEmitter") then
+				flash:Emit(3)
+			end
+			for _, sideTag in ipairs({ "L", "R" }) do
+				local barrel = turret:FindFirstChild("TurretBarrel" .. sideTag)
+				local bWeld = if barrel then barrel:FindFirstChild("TurretBarrelWeld" .. sideTag) else nil
+				if bWeld and bWeld:IsA("Weld") then
+					local restAttr = bWeld:GetAttribute("RestBarrelC0")
+					local restC0 = if typeof(restAttr) == "CFrame" then restAttr else bWeld.C0
+					bWeld.C0 = restC0 * CFrame.new(-0.20, 0, 0)
+					task.delay(0.07, function()
+						if bWeld.Parent then
+							bWeld.C0 = restC0
+						end
+					end)
+				end
+			end
 		end
 	end
 end
@@ -7198,25 +7734,105 @@ local function bindVehicleShowcasePad(inst: Instance)
 		CollectionService:RemoveTag(displayCar, "Vehicle")
 		CollectionService:RemoveTag(displayCar, "TrafficVehicle")
 		CollectionService:AddTag(displayCar, "ShowcaseDisplayCar")
-		for _, d in ipairs(displayCar:GetDescendants()) do
-			if d:IsA("VehicleSeat") or d:IsA("Seat") then
-				(d :: any).Disabled = true
-				d.Anchored = true
-				d.CanCollide = false
-				d.CanTouch = false
-				d.CanQuery = false
-			elseif d:IsA("BasePart") then
-				d.Anchored = true
-				d.CanCollide = false
-				d.CanTouch = false
-				d.CanQuery = false
-				d.CastShadow = false
-			elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then
-				d.Enabled = false
-			elseif d:IsA("ProximityPrompt") or d:IsA("BaseScript") or d:IsA("Sound") or d:IsA("JointInstance") or d:IsA("WeldConstraint") then
-				d:Destroy()
+		if displayCar:GetAttribute("ShowcaseSanitized") ~= true then
+			for _, d in ipairs(displayCar:GetDescendants()) do
+				if d:IsA("VehicleSeat") or d:IsA("Seat") then
+					(d :: any).Disabled = true
+					d.Anchored = true
+					d.CanCollide = false
+					d.CanTouch = false
+					d.CanQuery = false
+				elseif d:IsA("BasePart") then
+					d.Anchored = true
+					d.CanCollide = false
+					d.CanTouch = false
+					d.CanQuery = false
+					d.CastShadow = false
+				elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then
+					d.Enabled = false
+				elseif d:IsA("ProximityPrompt") or d:IsA("BaseScript") or d:IsA("Sound") or d:IsA("JointInstance") or d:IsA("WeldConstraint") then
+					d:Destroy()
+				end
 			end
+			displayCar:SetAttribute("ShowcaseSanitized", true)
 		end
+	end
+
+	-- 1b. Sleek flush 3D Showroom Turntable Plinth & 4 angled perimeter uplight pods (non-colliding, zero drive-thru snags!)
+	if not hostParent:FindFirstChild("ShowcaseTurntablePlinth") then
+		local plinthFolder = Instance.new("Model")
+		plinthFolder.Name = "ShowcaseTurntablePlinth"
+		local deckDiam = math.max(13.8, baseHorizSpan + 1.6)
+		local deckCenter = Vector3.new(basePart.Position.X, topY + 0.03, basePart.Position.Z)
+
+		local deck = Instance.new("Part")
+		deck.Name = "ShowcaseTurntableDeck"
+		deck.Shape = Enum.PartType.Cylinder
+		deck.Size = Vector3.new(0.08, deckDiam, deckDiam)
+		deck.CFrame = CFrame.new(deckCenter) * CFrame.Angles(0, 0, math.rad(90))
+		deck.Color = Color3.fromRGB(24, 30, 40)
+		deck.Material = Enum.Material.Metal
+		deck.Reflectance = 0.22
+		deck.Anchored = true
+		deck.CanCollide = false
+		deck.CanTouch = false
+		deck.CanQuery = false
+		deck.CastShadow = false
+		deck.Parent = plinthFolder
+
+		local centerDisc = Instance.new("Part")
+		centerDisc.Name = "ShowcaseTurntableCenterDisc"
+		centerDisc.Shape = Enum.PartType.Cylinder
+		centerDisc.Size = Vector3.new(0.10, deckDiam * 0.78, deckDiam * 0.78)
+		centerDisc.CFrame = CFrame.new(deckCenter + Vector3.new(0, 0.015, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		centerDisc.Color = Color3.fromRGB(40, 48, 62)
+		centerDisc.Material = Enum.Material.DiamondPlate
+		centerDisc.Reflectance = 0.14
+		centerDisc.Anchored = true
+		centerDisc.CanCollide = false
+		centerDisc.CanTouch = false
+		centerDisc.CanQuery = false
+		centerDisc.CastShadow = false
+		centerDisc.Parent = plinthFolder
+
+		local spotRadius = deckDiam * 0.46
+		for spotIdx = 1, 4 do
+			local yaw = (spotIdx - 1) * (math.pi * 0.5) + math.pi * 0.25
+			local podCF = CFrame.new(deckCenter)
+				* CFrame.Angles(0, yaw, 0)
+				* CFrame.new(0, 0.12, -spotRadius)
+				* CFrame.Angles(math.rad(28), 0, 0)
+
+			local pod = Instance.new("Part")
+			pod.Name = "ShowcaseSpotProjector_" .. tostring(spotIdx)
+			pod.Size = Vector3.new(0.42, 0.22, 0.48)
+			pod.CFrame = podCF
+			pod.Color = Color3.fromRGB(30, 36, 48)
+			pod.Material = Enum.Material.Metal
+			pod.Reflectance = 0.24
+			pod.Anchored = true
+			pod.CanCollide = false
+			pod.CanTouch = false
+			pod.CanQuery = false
+			pod.CastShadow = false
+			pod.Parent = plinthFolder
+
+			local lens = Instance.new("Part")
+			lens.Name = "ShowcaseSpotLens_" .. tostring(spotIdx)
+			lens.Size = Vector3.new(0.32, 0.06, 0.30)
+			lens.CFrame = podCF * CFrame.new(0, 0.10, -0.02)
+			lens.Color = tierColor
+			lens.Material = Enum.Material.Neon
+			lens.Transparency = 0.15
+			lens.Anchored = true
+			lens.CanCollide = false
+			lens.CanTouch = false
+			lens.CanQuery = false
+			lens.CastShadow = false
+			lens.Parent = plinthFolder
+		end
+
+		plinthFolder.Parent = hostParent
 	end
 
 	-- 2. Collect existing neon rings on pedestal (strictly excluding displayCar parts like "SteeringWheel" / "SpringCoil" / "Fairing"!) + ensure crisp outer 3D Price/Tier Color Ring
@@ -7875,6 +8491,7 @@ local function applyCharacterSpawnGearAndStats(player: Player, char: Model)
 			if not player.Parent then
 				return
 			end
+			attachArmorVestToCharacter(player, char)
 			if isSeated and seatPart then
 				local seatVeh = seatPart:FindFirstAncestorOfClass("Model")
 				if seatVeh then

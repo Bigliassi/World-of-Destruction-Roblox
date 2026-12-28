@@ -275,6 +275,19 @@ type TutorialState = {
 	hiveLeaderRoot: BasePart?,
 	hiveLeaderHumanoid: Humanoid?,
 	hiveLeaderHighlight: Highlight?,
+	hiveAlignOri: AlignOrientation?,
+	hiveHipCenterY: number,
+	hiveFacingDir: Vector3,
+	hiveSmoothedYawRate: number,
+	hiveTiltPitch: number,
+	hiveTiltRoll: number,
+	hiveTiltPitchVel: number,
+	hiveTiltRollVel: number,
+	hiveLastStaggerAt: number,
+	hiveWindupEndsAt: number,
+	hiveNextTelegraphAt: number,
+	hiveChargeOrb: BasePart?,
+	hiveTelegraphRing: BasePart?,
 	hiveWalkTrack: AnimationTrack?,
 	hiveLungeTrack: AnimationTrack?,
 	hiveStaggerTrack: AnimationTrack?,
@@ -292,6 +305,8 @@ type TutorialState = {
 	baseCenterZ: number,
 	patrolClock: number,
 	cachedGroundY: number,
+	lastGroundSampleX: number,
+	lastGroundSampleZ: number,
 	nextGroundSampleAt: number,
 	invulnUntil: number,
 	flashUntil: number,
@@ -341,6 +356,19 @@ local function getState(player: Player): TutorialState
 		hiveLeaderRoot = nil,
 		hiveLeaderHumanoid = nil,
 		hiveLeaderHighlight = nil,
+		hiveAlignOri = nil,
+		hiveHipCenterY = 3.9,
+		hiveFacingDir = Vector3.new(0, 0, 1),
+		hiveSmoothedYawRate = 0,
+		hiveTiltPitch = 0,
+		hiveTiltRoll = 0,
+		hiveTiltPitchVel = 0,
+		hiveTiltRollVel = 0,
+		hiveLastStaggerAt = -10.0,
+		hiveWindupEndsAt = 0,
+		hiveNextTelegraphAt = 2.4,
+		hiveChargeOrb = nil,
+		hiveTelegraphRing = nil,
 		hiveWalkTrack = nil,
 		hiveLungeTrack = nil,
 		hiveStaggerTrack = nil,
@@ -358,6 +386,8 @@ local function getState(player: Player): TutorialState
 		baseCenterZ = GOLDEN_CHEST_Z,
 		patrolClock = 0,
 		cachedGroundY = 0.16,
+		lastGroundSampleX = 0,
+		lastGroundSampleZ = GOLDEN_CHEST_Z,
 		nextGroundSampleAt = 0,
 		invulnUntil = 0,
 		flashUntil = 0,
@@ -386,41 +416,49 @@ local groundRayParams = RaycastParams.new()
 groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
 groundRayParams.IgnoreWater = true
 groundRayParams.RespectCanCollide = true
+local tutorialGroundExcludeScratch: { Instance } = {}
 
 local function sampleRoadGroundY(x: number, z: number, excludeContainer: Instance?): number
-	local excludes: { Instance } = {}
+	table.clear(tutorialGroundExcludeScratch)
 	if excludeContainer then
-		table.insert(excludes, excludeContainer)
+		table.insert(tutorialGroundExcludeScratch, excludeContainer)
 	end
-	for _, folderName in ipairs({ "Vehicles", "PlayerVehicles", "PoliceUnits", "LeoCityMissions", "IronhavenMissionZones", "LeoCityDistrictTowers" }) do
+	for _, folderName in ipairs({ "Vehicles", "PlayerVehicles", "PoliceUnits", "LeoCityMissions", "IronhavenMissionZones", "LeoCityDistrictTowers", "Debris" }) do
 		local f = Workspace:FindFirstChild(folderName)
 		if f then
-			table.insert(excludes, f)
+			table.insert(tutorialGroundExcludeScratch, f)
 		end
 	end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Character then
-			table.insert(excludes, plr.Character)
+			table.insert(tutorialGroundExcludeScratch, plr.Character)
 		end
 	end
 	local leoCity = Workspace:FindFirstChild("LeoCity")
 	if leoCity then
-		local propsFolder = leoCity:FindFirstChild("DestructibleProps")
-		if propsFolder then
-			table.insert(excludes, propsFolder)
+		for _, subName in ipairs({ "DestructibleProps", "TrafficLights", "CityProps", "Landmarks" }) do
+			local sub = leoCity:FindFirstChild(subName)
+			if sub then
+				table.insert(tutorialGroundExcludeScratch, sub)
+			end
 		end
-		local lightsFolder = leoCity:FindFirstChild("TrafficLights")
-		if lightsFolder then
-			table.insert(excludes, lightsFolder)
+		local slabsFolder = leoCity:FindFirstChild("GroundSlabs")
+		local bedrock = if slabsFolder then slabsFolder:FindFirstChild("SafetyBedrockFloor") else nil
+		if bedrock then
+			table.insert(tutorialGroundExcludeScratch, bedrock)
 		end
 	end
-	groundRayParams.FilterDescendantsInstances = excludes
+	local wsBedrock = Workspace:FindFirstChild("SafetyBedrockFloor")
+	if wsBedrock then
+		table.insert(tutorialGroundExcludeScratch, wsBedrock)
+	end
+	groundRayParams.FilterDescendantsInstances = tutorialGroundExcludeScratch
 
-	local hit = Workspace:Raycast(Vector3.new(x, 80, z), Vector3.new(0, -120, 0), groundRayParams)
-	if hit and hit.Position.Y > 28 then
-		hit = Workspace:Raycast(Vector3.new(x, 26, z), Vector3.new(0, -50, 0), groundRayParams)
+	local hit = Workspace:Raycast(Vector3.new(x, 40, z), Vector3.new(0, -65, 0), groundRayParams)
+	if hit and hit.Position.Y > 16 then
+		hit = Workspace:Raycast(Vector3.new(x, 15, z), Vector3.new(0, -32, 0), groundRayParams)
 	end
-	if hit then
+	if hit and hit.Instance.Name ~= "SafetyBedrockFloor" and hit.Position.Y >= -0.10 and hit.Position.Y <= 12.0 then
 		return hit.Position.Y
 	end
 	return 0.16
@@ -815,13 +853,34 @@ local function destroyAnimationTrackSafe(track: AnimationTrack?)
 	end)
 end
 
+local function clearHiveTelegraphFX(st: TutorialState)
+	st.hiveWindupEndsAt = 0
+	if st.hiveChargeOrb and st.hiveChargeOrb.Parent then
+		st.hiveChargeOrb:Destroy()
+	end
+	st.hiveChargeOrb = nil
+	if st.hiveTelegraphRing and st.hiveTelegraphRing.Parent then
+		st.hiveTelegraphRing:Destroy()
+	end
+	st.hiveTelegraphRing = nil
+	if st.hiveLeaderRig and st.hiveLeaderRig.Parent and st.hiveLeaderRig:GetAttribute("AttackState") ~= "Idle" then
+		st.hiveLeaderRig:SetAttribute("AttackState", "Idle")
+		st.hiveLeaderRig:SetAttribute("AttackStateClock", Workspace:GetServerTimeNow())
+	end
+end
+
 local function cleanupHiveAnimationTracks(st: TutorialState)
+	clearHiveTelegraphFX(st)
 	destroyAnimationTrackSafe(st.hiveWalkTrack)
 	destroyAnimationTrackSafe(st.hiveLungeTrack)
 	destroyAnimationTrackSafe(st.hiveStaggerTrack)
 	st.hiveWalkTrack = nil
 	st.hiveLungeTrack = nil
 	st.hiveStaggerTrack = nil
+	if st.hiveAlignOri and st.hiveAlignOri.Parent then
+		st.hiveAlignOri.Enabled = false
+	end
+	st.hiveAlignOri = nil
 end
 
 local function applyChestHighlightStyle(st: TutorialState, isBossStep: boolean)
@@ -888,22 +947,24 @@ local function syncBossHPAttributes(player: Player?, st: TutorialState)
 		if tonumber(player:GetAttribute("MissionNumber")) == 1 and tonumber(player:GetAttribute("MissionStep")) == 2 then
 			player:SetAttribute("MissionBossMaxHP", st.bossMaxHP)
 			player:SetAttribute("MissionBossHP", st.bossHP)
-			AlienWaveStateUpdatedRemote:FireClient(player, {
-				WaveNumber = 1,
-				TotalWaves = 10,
-				Step = 2,
-				WaveTitle = "DEFEND HQ OUTSKIRTS",
-				DistrictName = "HQ Defender Base",
-				AliensDefeated = 4,
-				AliensGoal = 4,
-				AliensRemaining = 0,
-				BossActive = (st.bossHP > 0),
-				BossName = "ALIEN HIVE LEADER",
-				BossHP = st.bossHP,
-				BossMaxHP = st.bossMaxHP,
-				CityIntegrity = tonumber(player:GetAttribute("CityIntegrity")) or 100,
-				AlienCores = tonumber(player:GetAttribute("AlienCores")) or 0,
-			})
+			if Workspace:GetAttribute("MissionServiceAuthoritative") ~= true then
+				AlienWaveStateUpdatedRemote:FireClient(player, {
+					WaveNumber = 1,
+					TotalWaves = 50,
+					Step = 2,
+					WaveTitle = "WAVE 1: RECON SCOUT POD",
+					DistrictName = "Grand Central Frontline",
+					AliensDefeated = 3,
+					AliensGoal = 3,
+					AliensRemaining = 0,
+					BossActive = (st.bossHP > 0),
+					BossName = "ALIEN HIVE LEADER",
+					BossHP = st.bossHP,
+					BossMaxHP = st.bossMaxHP,
+					CityIntegrity = tonumber(player:GetAttribute("CityIntegrity")) or 100,
+					AlienCores = tonumber(player:GetAttribute("AlienCores")) or 0,
+				})
+			end
 		end
 	end
 end
@@ -1148,15 +1209,17 @@ local function buildHiveLeaderR15Rig(container: Model, st: TutorialState, basePo
 	hum.WalkSpeed = HIVE_LEADER_BASE_SPEED
 	hum.MaxHealth = WAVE1_BOSS_MAX_HP
 	hum.Health = WAVE1_BOSS_MAX_HP
-	hum.AutoRotate = true
+	hum.AutoRotate = false
+	hum.AutomaticScalingEnabled = false
 	pcall(function()
 		hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Dead, false)
 		hum:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
+		hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
 	end)
 
-	local hipCenterY = math.max(3.1 * scale, hum.HipHeight + hrp.Size.Y * 0.5)
+	local hipCenterY = math.max(2.6 * scale, hum.HipHeight + hrp.Size.Y * 0.5)
 	local spawnCenter = Vector3.new(0, basePos.Y + hipCenterY, GOLDEN_CHEST_Z + 1.2)
 	rig:PivotTo(CFrame.lookAt(spawnCenter, Vector3.new(0, spawnCenter.Y, 20)))
 
@@ -1190,6 +1253,52 @@ local function buildHiveLeaderR15Rig(container: Model, st: TutorialState, basePo
 
 	attachHiveCommanderAnatomy(rig)
 
+	-- Exact visible sole-to-root ground clearance calibration (zero underground feet, zero floating!)
+	do
+		local minVisBot = math.huge
+		for _, d in ipairs(rig:GetDescendants()) do
+			if d:IsA("BasePart") and d ~= hrp and d.Transparency < 0.95 then
+				local dcf = d.CFrame
+				local dsz = d.Size
+				local halfY = 0.5
+					* (
+						math.abs(dcf.RightVector.Y) * dsz.X
+						+ math.abs(dcf.UpVector.Y) * dsz.Y
+						+ math.abs(dcf.LookVector.Y) * dsz.Z
+					)
+				local botY = dcf.Position.Y - halfY
+				if botY < minVisBot then
+					minVisBot = botY
+				end
+			end
+		end
+		if minVisBot < math.huge then
+			local measuredHip = (hrp.Position.Y - hrp.Size.Y * 0.5) - minVisBot + 0.06
+			hum.HipHeight = math.clamp(measuredHip, 1.35 * scale, 3.65 * scale)
+		end
+		hipCenterY = hum.HipHeight + hrp.Size.Y * 0.5
+		spawnCenter = Vector3.new(0, basePos.Y + hipCenterY, GOLDEN_CHEST_Z + 1.2)
+		rig:PivotTo(CFrame.lookAt(spawnCenter, Vector3.new(0, spawnCenter.Y, 20)))
+	end
+
+	local rootAtt = hrp:FindFirstChild("RootAttachment") :: Attachment?
+	if not rootAtt then
+		local att = Instance.new("Attachment")
+		att.Name = "HiveFacingAttachment"
+		att.Parent = hrp
+		rootAtt = att
+	end
+	local alignOri = Instance.new("AlignOrientation")
+	alignOri.Name = "HiveSmoothAlignOrientation"
+	alignOri.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	alignOri.Attachment0 = rootAtt
+	alignOri.RigidityEnabled = false
+	alignOri.MaxTorque = 120000
+	alignOri.Responsiveness = 13
+	alignOri.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, 1))
+	alignOri.Enabled = true
+	alignOri.Parent = hrp
+
 	local hl = Instance.new("Highlight")
 	hl.Name = "HiveLeaderBiolumHighlight"
 	hl.DepthMode = Enum.HighlightDepthMode.Occluded
@@ -1218,8 +1327,13 @@ local function buildHiveLeaderR15Rig(container: Model, st: TutorialState, basePo
 	rig:SetAttribute("BossTitle", "ALIEN BOSS")
 	rig:SetAttribute("BossMaxHP", WAVE1_BOSS_MAX_HP)
 	rig:SetAttribute("BossHP", WAVE1_BOSS_MAX_HP)
+	rig:SetAttribute("AttackState", "Idle")
+	rig:SetAttribute("AttackStateClock", Workspace:GetServerTimeNow())
 
 	rig.Parent = container
+	pcall(function()
+		hrp:SetNetworkOwner(nil)
+	end)
 	CollectionService:AddTag(rig, "AlienMonster")
 	CollectionService:AddTag(rig, "MissionBossTarget")
 
@@ -1250,6 +1364,16 @@ local function buildHiveLeaderR15Rig(container: Model, st: TutorialState, basePo
 	st.hiveLeaderRoot = hrp
 	st.hiveLeaderHumanoid = hum
 	st.hiveLeaderHighlight = hl
+	st.hiveAlignOri = alignOri
+	st.hiveHipCenterY = hipCenterY
+	st.hiveFacingDir = Vector3.new(0, 0, 1)
+	st.hiveSmoothedYawRate = 0
+	st.hiveTiltPitch = 0
+	st.hiveTiltRoll = 0
+	st.hiveTiltPitchVel = 0
+	st.hiveTiltRollVel = 0
+	st.hiveWindupEndsAt = 0
+	st.hiveNextTelegraphAt = os.clock() + 2.2
 	st.hiveWalkTrack = walkTrack
 	st.hiveLungeTrack = lungeTrack
 	st.hiveStaggerTrack = staggerTrack
@@ -1273,6 +1397,8 @@ local function buildGoldenLandingChest(container: Model, st: TutorialState, owne
 	st.baseCenterZ = GOLDEN_CHEST_Z
 	st.patrolClock = 0
 	st.cachedGroundY = groundY
+	st.lastGroundSampleX = 0
+	st.lastGroundSampleZ = GOLDEN_CHEST_Z
 	st.nextGroundSampleAt = 0
 	st.invulnUntil = 0
 	st.flashUntil = 0
@@ -2094,6 +2220,17 @@ local function ragdollAndLaunchHiveLeader(rig: Model)
 		end)
 	end
 
+	if st.hiveAlignOri and st.hiveAlignOri.Parent then
+		st.hiveAlignOri.Enabled = false
+		st.hiveAlignOri:Destroy()
+	end
+	for _, d in ipairs(rig:GetDescendants()) do
+		if d:IsA("AlignOrientation") or d:IsA("LinearVelocity") then
+			d.Enabled = false
+			d:Destroy()
+		end
+	end
+
 	-- Reparent to Workspace so GoldenLandingChest container stays strictly inside Z in [-69, -54]
 	-- and destroyCluster does not truncate the 1.45s avenue tumble!
 	rig.Parent = Workspace
@@ -2416,7 +2553,15 @@ local function flashBossWhiteBriefly(player: Player, st: TutorialState)
 	end)
 end
 
-local function playHiveHitReaction(player: Player, st: TutorialState, hitWorldPos: Vector3, chassis: BasePart?, isCarRam: boolean)
+local function playHiveHitReaction(
+	player: Player,
+	st: TutorialState,
+	hitWorldPos: Vector3,
+	chassis: BasePart?,
+	isCarRam: boolean,
+	carSmashTierArg: number?,
+	carSpeedArg: number?
+)
 	local now = os.clock()
 	if isCarRam then
 		st.invulnUntil = now + 0.75
@@ -2424,6 +2569,12 @@ local function playHiveHitReaction(player: Player, st: TutorialState, hitWorldPo
 
 	syncBossHPAttributes(player, st)
 	flashBossWhiteBriefly(player, st)
+
+	-- Interrupt any active pre-attack windup telegraph on ram or gunfire flinch!
+	if st.hiveWindupEndsAt > 0 then
+		clearHiveTelegraphFX(st)
+		st.hiveNextTelegraphAt = math.max(st.hiveNextTelegraphAt, now + 1.8)
+	end
 
 	local hiveCenter = if st.hiveLeaderRoot and st.hiveLeaderRoot.Parent
 		then st.hiveLeaderRoot.Position
@@ -2433,9 +2584,30 @@ local function playHiveHitReaction(player: Player, st: TutorialState, hitWorldPo
 		else (getPlayerRunwayPos(player) or (hitWorldPos + Vector3.new(0, 0, 5)))
 	local rawAway = Vector3.new(hiveCenter.X - attackerOrigin.X, 0, hiveCenter.Z - attackerOrigin.Z)
 	local knockDir = if rawAway.Magnitude > 0.25 then rawAway.Unit else Vector3.new(0, 0, -1)
-	local knockMag = if isCarRam then 22.0 else 13.5
-	local hitImpulseVec = knockDir * knockMag + Vector3.new(0, if isCarRam then 5.5 else 3.0, 0)
+
+	local carTier = math.max(1, math.floor(tonumber(carSmashTierArg) or 1))
+	local carSpd = math.max(0, tonumber(carSpeedArg) or 0)
+	local knockMag = if isCarRam
+		then math.clamp((16.0 + carSpd * 0.24) * (1.0 + (carTier - 1) * 0.16), 18.0, 34.0)
+		else 14.0
+	local hitImpulseVec = knockDir * knockMag + Vector3.new(0, if isCarRam then 6.0 else 3.2, 0)
 	local hitServerClock = Workspace:GetServerTimeNow()
+
+	-- Apply directional torso recoil tilt spring + off-center car bumper spin
+	local faceCF = CFrame.lookAt(Vector3.zero, if st.hiveFacingDir.Magnitude > 0.05 then st.hiveFacingDir else Vector3.new(0, 0, 1))
+	local localPush = faceCF:VectorToObjectSpace(knockDir)
+	local recoilGain = if isCarRam then math.clamp(7.5 + carTier * 1.4, 8.5, 14.0) else 6.8
+	st.hiveTiltPitchVel = math.clamp(st.hiveTiltPitchVel + localPush.Z * recoilGain, -16.0, 16.0)
+	st.hiveTiltRollVel = math.clamp(st.hiveTiltRollVel - localPush.X * recoilGain, -16.0, 16.0)
+	if isCarRam and chassis and chassis.Parent then
+		local lateralOffset = chassis.CFrame.RightVector:Dot(rawAway)
+		local spinYaw = (if lateralOffset >= 0 then 1 else -1) * math.rad(34)
+		local curAng = math.atan2(st.hiveFacingDir.Z, st.hiveFacingDir.X) + spinYaw
+		st.hiveFacingDir = Vector3.new(math.cos(curAng), 0, math.sin(curAng))
+		st.hiveNextMoveToAt = math.max(st.hiveNextMoveToAt, now + 0.28)
+	else
+		st.hiveNextMoveToAt = math.max(st.hiveNextMoveToAt, now + 0.12)
+	end
 
 	if st.hiveLeaderRig and st.hiveLeaderRig.Parent then
 		st.hiveLeaderRig:SetAttribute("LastHitImpulse", hitImpulseVec)
@@ -2447,12 +2619,13 @@ local function playHiveHitReaction(player: Player, st: TutorialState, hitWorldPo
 	end
 
 	st.hiveKnockVel = Vector3.new(
-		math.clamp(st.hiveKnockVel.X + knockDir.X * knockMag, -26, 26),
+		math.clamp(st.hiveKnockVel.X + knockDir.X * knockMag, -32, 32),
 		0,
-		math.clamp(st.hiveKnockVel.Z + knockDir.Z * knockMag, -26, 26)
+		math.clamp(st.hiveKnockVel.Z + knockDir.Z * knockMag, -32, 32)
 	)
 
-	if st.hiveStaggerTrack then
+	if st.hiveStaggerTrack and (isCarRam or (now - st.hiveLastStaggerAt) >= 0.55) then
+		st.hiveLastStaggerAt = now
 		pcall(function()
 			if st.hiveStaggerTrack.IsPlaying then
 				st.hiveStaggerTrack:Stop(0.04)
@@ -2717,16 +2890,119 @@ end)
 --------------------------------------------------------------------------------
 -- Live Heartbeat Loop: R15 Hive Leader MoveTo Patrol, EggPod Pulse & Car-Ram Combat
 --------------------------------------------------------------------------------
+local function stepHiveFacingSmooth(curDir: Vector3, desiredDir: Vector3, maxRadPerSec: number, dt: number): (Vector3, number)
+	local flatCur = Vector3.new(curDir.X, 0, curDir.Z)
+	local flatDes = Vector3.new(desiredDir.X, 0, desiredDir.Z)
+	if flatDes.Magnitude < 0.02 then
+		return (if flatCur.Magnitude > 0.02 then flatCur.Unit else Vector3.new(0, 0, 1)), 0
+	end
+	if flatCur.Magnitude < 0.02 then
+		return flatDes.Unit, 0
+	end
+	local uCur = flatCur.Unit
+	local uDes = flatDes.Unit
+	local curAng = math.atan2(uCur.Z, uCur.X)
+	local desAng = math.atan2(uDes.Z, uDes.X)
+	local diff = math.atan2(math.sin(desAng - curAng), math.cos(desAng - curAng))
+	local maxStep = math.max(0.02, maxRadPerSec * dt)
+	local stepAng = math.clamp(diff * (1.0 - math.exp(-9.0 * dt)), -maxStep, maxStep)
+	local nextAng = curAng + stepAng
+	local yawRate = if dt > 1e-4 then (stepAng / dt) else 0
+	return Vector3.new(math.cos(nextAng), 0, math.sin(nextAng)), yawRate
+end
+
+local function beginHivePreAttackTelegraph(st: TutorialState, hiveRoot: BasePart, targetPos: Vector3, now: number)
+	clearHiveTelegraphFX(st)
+	local duration = 0.56
+	st.hiveWindupEndsAt = now + duration
+	st.hiveNextTelegraphAt = now + 3.4
+	if st.hiveLeaderRig and st.hiveLeaderRig.Parent then
+		st.hiveLeaderRig:SetAttribute("AttackState", "Windup")
+		st.hiveLeaderRig:SetAttribute("AttackStateClock", Workspace:GetServerTimeNow())
+	end
+
+	local orb = Instance.new("Part")
+	orb.Name = "HivePreAttackChargeOrb"
+	orb.Shape = Enum.PartType.Ball
+	orb.Size = Vector3.new(0.42, 0.42, 0.42)
+	orb.Color = Color3.fromRGB(165, 255, 118)
+	orb.Material = Enum.Material.Neon
+	orb.Transparency = 0.08
+	orb.Anchored = false
+	orb.CanCollide = false
+	orb.CanQuery = false
+	orb.CanTouch = false
+	orb.Massless = true
+	orb.CastShadow = false
+	orb.CFrame = hiveRoot.CFrame * CFrame.new(0, 0.85, -1.35)
+	orb.Parent = st.hiveLeaderRig or Workspace
+	local wc = Instance.new("WeldConstraint")
+	wc.Part0 = hiveRoot
+	wc.Part1 = orb
+	wc.Parent = orb
+	playAndCleanupTween(orb, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(1.45, 1.45, 1.45),
+	})
+	Debris:AddItem(orb, duration + 0.08)
+	st.hiveChargeOrb = orb
+
+	local ring = Instance.new("Part")
+	ring.Name = "HivePreAttackDangerRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.10, 2.8, 2.8)
+	ring.CFrame = CFrame.new(hiveRoot.Position.X, st.cachedGroundY + 0.09, hiveRoot.Position.Z)
+		* CFrame.Angles(0, 0, math.rad(90))
+	ring.Color = Color3.fromRGB(255, 178, 58)
+	ring.Material = Enum.Material.Neon
+	ring.Transparency = 0.30
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.CanQuery = false
+	ring.CanTouch = false
+	ring.CastShadow = false
+	ring.Parent = Workspace
+	playAndCleanupTween(ring, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.10, 12.5, 12.5),
+		Transparency = 0.72,
+	})
+	Debris:AddItem(ring, duration + 0.08)
+	st.hiveTelegraphRing = ring
+
+	local aimVec = Vector3.new(targetPos.X - hiveRoot.Position.X, 0, targetPos.Z - hiveRoot.Position.Z)
+	if aimVec.Magnitude > 0.2 then
+		st.hiveFacingDir = aimVec.Unit
+	end
+end
+
 local spinClock = 0
 RunService.Heartbeat:Connect(function(dt: number)
+	local hasActiveTutorial = false
+	for _, stCheck in pairs(states) do
+		if stCheck.active then
+			hasActiveTutorial = true
+			break
+		end
+	end
+	if not hasActiveTutorial then
+		return
+	end
+
 	spinClock += dt
 	local now = os.clock()
+	local isMissionAuthoritative = (Workspace:GetAttribute("MissionServiceAuthoritative") == true)
 	local canPatrolLive = (Workspace:GetAttribute("LeoCityReady") == true)
 		and (ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil)
 
 	for userId, st in pairs(states) do
 		if st.active then
 			local player = Players:GetPlayerByUserId(userId)
+			if isMissionAuthoritative and player and player.Parent then
+				local curWave = tonumber(player:GetAttribute("MissionNumber")) or 1
+				if curWave >= 2 then
+					finalizeTutorialOnboarding(player, false)
+					continue
+				end
+			end
 			local playerPos = if player and player.Parent then getPlayerRunwayPos(player) else nil
 
 			if not st.chestOpened then
@@ -2773,38 +3049,82 @@ RunService.Heartbeat:Connect(function(dt: number)
 					end
 				end
 
-				-- Drive R15 Alien Hive Leader patrol across Z = -62.5 (X = +-8 studs) via Humanoid:MoveTo!
+				-- Drive R15 Alien Hive Leader patrol across Z = -62.5 (X = +-8 studs) with ground-conforming elevation & banking!
 				local hiveRoot = st.hiveLeaderRoot
 				local hiveHum = st.hiveLeaderHumanoid
 				if canPatrolLive and hiveRoot and hiveRoot.Parent and hiveHum and hiveHum.Parent then
 					st.patrolClock += dt
 					local liveRootPos = hiveRoot.Position
+
+					-- Re-sample accurate street ground elevation whenever XY moves > 1.5 studs
+					local dxG = liveRootPos.X - st.lastGroundSampleX
+					local dzG = liveRootPos.Z - st.lastGroundSampleZ
+					if (dxG * dxG + dzG * dzG) > 2.25 or now >= st.nextGroundSampleAt then
+						st.cachedGroundY = sampleRoadGroundY(liveRootPos.X, liveRootPos.Z, st.container)
+						st.lastGroundSampleX = liveRootPos.X
+						st.lastGroundSampleZ = liveRootPos.Z
+						st.nextGroundSampleAt = now + 0.55
+					end
+
+					local desiredRootY = st.cachedGroundY + st.hiveHipCenterY
 					if liveRootPos.Y < -8 then
 						hiveRoot.AssemblyLinearVelocity = Vector3.zero
-						hiveRoot.CFrame = CFrame.new(0, st.cachedGroundY + 4.2, GOLDEN_CHEST_Z + 1.0)
+						hiveRoot.CFrame = CFrame.new(0, desiredRootY, GOLDEN_CHEST_Z + 1.0) * hiveRoot.CFrame.Rotation
+						liveRootPos = hiveRoot.Position
+					elseif liveRootPos.Y < desiredRootY - 0.08 then
+						local curVel = hiveRoot.AssemblyLinearVelocity
+						hiveRoot.AssemblyLinearVelocity = Vector3.new(curVel.X, math.max(0, curVel.Y), curVel.Z)
+						hiveRoot.CFrame = CFrame.new(liveRootPos.X, desiredRootY, liveRootPos.Z) * hiveRoot.CFrame.Rotation
 						liveRootPos = hiveRoot.Position
 					end
 
-					-- Apply damped hit-stagger knockback & clamp strictly inside |X| <= 9.5, Z in [-66, -58.5]
+					-- Apply damped hit-stagger knockback & clamp strictly inside |X| <= 9.2, Z in [-66, -58.5] (outside HQ Safe Shelter!)
 					if st.hiveKnockVel.Magnitude > 0.12 then
-						local knockedX = math.clamp(liveRootPos.X + st.hiveKnockVel.X * dt, -9.5, 9.5)
+						local knockedX = math.clamp(liveRootPos.X + st.hiveKnockVel.X * dt, -9.2, 9.2)
 						local knockedZ = math.clamp(liveRootPos.Z + st.hiveKnockVel.Z * dt, -66.0, -58.5)
 						hiveRoot.CFrame = CFrame.new(knockedX, liveRootPos.Y, knockedZ) * hiveRoot.CFrame.Rotation
 						liveRootPos = hiveRoot.Position
-						st.hiveKnockVel *= math.exp(-9.0 * dt)
+						st.hiveKnockVel *= math.exp(-8.5 * dt)
 						if st.hiveKnockVel.Magnitude <= 0.12 then
 							st.hiveKnockVel = Vector3.zero
 						end
 					end
 
-					if math.abs(liveRootPos.X) > 9.5 or liveRootPos.Z < -66.0 or liveRootPos.Z > -58.5 then
-						local clampedX = math.clamp(liveRootPos.X, -9.5, 9.5)
+					if math.abs(liveRootPos.X) > 9.2 or liveRootPos.Z < -66.0 or liveRootPos.Z > -58.5 then
+						local clampedX = math.clamp(liveRootPos.X, -9.2, 9.2)
 						local clampedZ = math.clamp(liveRootPos.Z, -66.0, -58.5)
-						hiveRoot.CFrame = CFrame.new(clampedX, liveRootPos.Y, clampedZ) * hiveRoot.CFrame.Rotation
+						hiveRoot.CFrame = CFrame.new(clampedX, math.max(desiredRootY, liveRootPos.Y), clampedZ) * hiveRoot.CFrame.Rotation
 						liveRootPos = hiveRoot.Position
 					end
 
 					st.hiveWorldPos = Vector3.new(liveRootPos.X, st.cachedGroundY + 2.4, liveRootPos.Z)
+
+					-- Resolve or trigger clear 0.56s pre-attack visual telegraph when player approaches within 13 studs outside HQ shelter
+					if st.hiveWindupEndsAt > 0 and now >= st.hiveWindupEndsAt then
+						clearHiveTelegraphFX(st)
+						if st.hiveLeaderRig and st.hiveLeaderRig.Parent then
+							st.hiveLeaderRig:SetAttribute("AttackState", "Strike")
+							st.hiveLeaderRig:SetAttribute("AttackStateClock", Workspace:GetServerTimeNow())
+						end
+						if st.hiveLungeTrack then
+							pcall(function()
+								st.hiveLungeTrack:Stop(0.04)
+								st.hiveLungeTrack:Play(0.05, 1.0, 1.12)
+							end)
+						end
+						pulseBioSporeRing(Vector3.new(liveRootPos.X, st.cachedGroundY, liveRootPos.Z))
+						task.delay(0.28, function()
+							if st.active and not st.chestOpened and st.hiveWindupEndsAt == 0 and st.hiveLeaderRig and st.hiveLeaderRig.Parent then
+								st.hiveLeaderRig:SetAttribute("AttackState", "Idle")
+								st.hiveLeaderRig:SetAttribute("AttackStateClock", Workspace:GetServerTimeNow())
+							end
+						end)
+					elseif st.hiveWindupEndsAt == 0 and playerPos and playerPos.Z < -32.0 and now >= st.hiveNextTelegraphAt then
+						local dPlr = Vector3.new(playerPos.X - liveRootPos.X, 0, playerPos.Z - liveRootPos.Z).Magnitude
+						if dPlr <= 13.5 then
+							beginHivePreAttackTelegraph(st, hiveRoot, playerPos, now)
+						end
+					end
 
 					local goalX = st.hivePatrolSign * HIVE_PATROL_HALF_X
 					local goalZ = st.baseCenterZ + 1.0
@@ -2814,32 +3134,64 @@ RunService.Heartbeat:Connect(function(dt: number)
 						goalX = st.hivePatrolSign * HIVE_PATROL_HALF_X
 					end
 
-					-- Stuck check fallback nudge if blocked > 2.5s
-					if Vector3.new(liveRootPos.X - st.hiveLastProgressPos.X, 0, liveRootPos.Z - st.hiveLastProgressPos.Z).Magnitude >= 1.1 then
-						st.hiveLastProgressPos = liveRootPos
-						st.hiveStuckTimer = 0
-					else
-						st.hiveStuckTimer += dt
-						if st.hiveStuckTimer >= 2.5 then
+					-- Stuck check (> 2.2s) -> smooth lane reposition inside patrol corridor
+					if st.hiveWindupEndsAt == 0 then
+						if Vector3.new(liveRootPos.X - st.hiveLastProgressPos.X, 0, liveRootPos.Z - st.hiveLastProgressPos.Z).Magnitude >= 1.1 then
+							st.hiveLastProgressPos = liveRootPos
 							st.hiveStuckTimer = 0
-							st.hivePatrolSign = -st.hivePatrolSign
-							st.hiveLastFlipAt = now
-							local nudgeX = math.clamp(liveRootPos.X + st.hivePatrolSign * 2.5, -HIVE_PATROL_HALF_X, HIVE_PATROL_HALF_X)
-							hiveRoot.CFrame = CFrame.new(nudgeX, liveRootPos.Y + 0.3, st.baseCenterZ + 1.0) * hiveRoot.CFrame.Rotation
+						else
+							st.hiveStuckTimer += dt
+							if st.hiveStuckTimer >= 2.2 then
+								st.hiveStuckTimer = 0
+								st.hivePatrolSign = -st.hivePatrolSign
+								st.hiveLastFlipAt = now
+								local nudgeX = math.clamp(liveRootPos.X + st.hivePatrolSign * 3.0, -HIVE_PATROL_HALF_X, HIVE_PATROL_HALF_X)
+								hiveRoot.AssemblyLinearVelocity = Vector3.zero
+								hiveRoot.CFrame = CFrame.new(nudgeX, desiredRootY, st.baseCenterZ + 1.0) * hiveRoot.CFrame.Rotation
+								liveRootPos = hiveRoot.Position
+								st.hiveLastProgressPos = liveRootPos
+							end
 						end
 					end
 
+					-- Smooth angular turn-rate banking, stride lean, wind-up rearing pitch & damped hit-recoil spring!
+					local desiredFace = if st.hiveWindupEndsAt > 0 and playerPos
+						then Vector3.new(playerPos.X - liveRootPos.X, 0, playerPos.Z - liveRootPos.Z)
+						else Vector3.new(goalX - liveRootPos.X, 0, goalZ - liveRootPos.Z)
+					local nextFace, rawYawRate = stepHiveFacingSmooth(st.hiveFacingDir, desiredFace, math.rad(235), dt)
+					st.hiveFacingDir = nextFace
+					st.hiveSmoothedYawRate += (rawYawRate - st.hiveSmoothedYawRate) * math.min(1, dt * 10.0)
+
+					st.hiveTiltPitchVel += (-48.0 * st.hiveTiltPitch - 8.5 * st.hiveTiltPitchVel) * dt
+					st.hiveTiltRollVel += (-48.0 * st.hiveTiltRoll - 8.5 * st.hiveTiltRollVel) * dt
+					st.hiveTiltPitch = math.clamp(st.hiveTiltPitch + st.hiveTiltPitchVel * dt, -math.rad(24), math.rad(24))
+					st.hiveTiltRoll = math.clamp(st.hiveTiltRoll + st.hiveTiltRollVel * dt, -math.rad(24), math.rad(24))
+
+					local horizVel = Vector3.new(hiveRoot.AssemblyLinearVelocity.X, 0, hiveRoot.AssemblyLinearVelocity.Z)
+					local speedRatio = math.clamp(horizVel.Magnitude / HIVE_LEADER_BASE_SPEED, 0, 1.2)
+					local strideLeanPitch = if st.hiveWindupEndsAt > 0
+						then math.rad(11.5)
+						else (-math.rad(6.0) * speedRatio + math.sin(st.patrolClock * 11.5) * math.rad(2.0) * speedRatio)
+					local turnBankRoll = math.clamp(-st.hiveSmoothedYawRate * speedRatio * 0.095, -math.rad(12), math.rad(12))
+					if st.hiveAlignOri and st.hiveAlignOri.Parent then
+						st.hiveAlignOri.Enabled = true
+						st.hiveAlignOri.CFrame = CFrame.lookAt(Vector3.zero, st.hiveFacingDir)
+							* CFrame.Angles(strideLeanPitch + st.hiveTiltPitch, 0, turnBankRoll + st.hiveTiltRoll)
+					end
+
 					if now >= st.hiveNextMoveToAt then
-						st.hiveNextMoveToAt = now + 0.25
-						local curSpd = HIVE_LEADER_BASE_SPEED * (if now < st.slowUntil then st.slowMultiplier else 1.0)
+						st.hiveNextMoveToAt = now + 0.22
+						local baseSpd = HIVE_LEADER_BASE_SPEED * (if now < st.slowUntil then st.slowMultiplier else 1.0)
+						local curSpd = if st.hiveWindupEndsAt > 0 then (baseSpd * 0.14) else baseSpd
 						hiveHum.WalkSpeed = curSpd
 						hiveHum:MoveTo(Vector3.new(goalX, st.cachedGroundY, goalZ))
 						if st.hiveWalkTrack then
+							local animRatio = math.clamp(math.max(horizVel.Magnitude, curSpd * 0.55) / 14.0, 0.35, 1.6)
 							pcall(function()
 								if not st.hiveWalkTrack.IsPlaying then
 									st.hiveWalkTrack:Play(0.15)
 								end
-								st.hiveWalkTrack:AdjustSpeed(math.clamp(curSpd / 14.0, 0.4, 1.6))
+								st.hiveWalkTrack:AdjustSpeed(animRatio)
 							end)
 						end
 					end
@@ -2917,7 +3269,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 									if st.bossHP <= 0 then
 										handleChestTriggered(player, st)
 									else
-										playHiveHitReaction(rammer, st, hitPos, chassis, true)
+										playHiveHitReaction(rammer, st, hitPos, chassis, true, carSmashTier, effSpeed)
 									end
 									break
 								end

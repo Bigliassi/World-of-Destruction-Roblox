@@ -726,7 +726,7 @@ def build_skyscraper_preview(
     ]
 
     # Clean 4-sided window ribbons across North, South, East, and West facades (compact XML for instant Studio open!)
-    floors = max(3, min(6, int((height - 18.0) // 28)))
+    floors = 3 if is_leo_tower else 2
     for f in range(1, floors + 1):
         y = cy + 16.0 + (f - 0.5) * ((height - 20.0) / floors)
         in_setback = (y - cy) > lower_h
@@ -827,7 +827,7 @@ def build_park_tree_preview(
             ref,
             "CanopyClusterWest",
             (7.4 * scale, 7.4 * scale, 7.4 * scale),
-            (px - 2.6 * scale, py + 9.4 * scale, pz + 1.1 * scale),
+            (px - 2.2 * scale, py + 9.6 * scale, pz + 0.9 * scale),
             (46, 128, 56),
             MAT_LEAFY_GRASS,
             can_collide=False,
@@ -836,31 +836,9 @@ def build_park_tree_preview(
         ),
         make_part_xml(
             ref,
-            "CanopyClusterEast",
-            (7.2 * scale, 7.2 * scale, 7.2 * scale),
-            (px + 2.5 * scale, py + 9.8 * scale, pz - 1.2 * scale),
-            (66, 156, 68),
-            MAT_LEAFY_GRASS,
-            can_collide=False,
-            shape_token=0,
-            indent=indent + 1,
-        ),
-        make_part_xml(
-            ref,
-            "CanopyClusterNorth",
-            (6.8 * scale, 6.8 * scale, 6.8 * scale),
-            (px + 0.5 * scale, py + 10.2 * scale, pz - 2.4 * scale),
-            (58, 148, 64),
-            MAT_LEAFY_GRASS,
-            can_collide=False,
-            shape_token=0,
-            indent=indent + 1,
-        ),
-        make_part_xml(
-            ref,
             "CanopyCrownSphere",
-            (6.6 * scale, 6.6 * scale, 6.6 * scale),
-            (px + 0.3 * scale, py + 14.2 * scale, pz - 0.2 * scale),
+            (6.8 * scale, 6.8 * scale, 6.8 * scale),
+            (px + 1.1 * scale, py + 13.8 * scale, pz - 0.5 * scale),
             (82, 174, 76),
             MAT_LEAFY_GRASS,
             can_collide=False,
@@ -1937,12 +1915,18 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                 p1 = high_contrast_palettes[(seed + 1) % 4]
                 p2 = high_contrast_palettes[(seed + 2) % 4]
                 p3 = high_contrast_palettes[(seed + 3) % 4]
-                quads = [
-                    (-34.0, -34.0, 36.0, 36.0, 145.0 + float((seed * 13) % 75), p0[0], p0[1]),
-                    (34.0, -34.0, 34.0, 34.0, 175.0 + float((seed * 17) % 85), p1[0], p1[1]),
-                    (-34.0, 34.0, 34.0, 34.0, 195.0 + float((seed * 23) % 75), p2[0], p2[1]),
-                    (34.0, 34.0, 36.0, 36.0, 215.0 + float((seed * 29) % 70), p3[0], p3[1]),
-                ]
+                if max(abs(bx), abs(bz)) >= 2:
+                    quads = [
+                        (-26.0, -24.0, 40.0, 40.0, 165.0 + float((seed * 13) % 75), p0[0], p0[1]),
+                        (26.0, 24.0, 40.0, 40.0, 205.0 + float((seed * 29) % 70), p2[0], p2[1]),
+                    ]
+                else:
+                    quads = [
+                        (-34.0, -34.0, 36.0, 36.0, 145.0 + float((seed * 13) % 75), p0[0], p0[1]),
+                        (34.0, -34.0, 34.0, 34.0, 175.0 + float((seed * 17) % 85), p1[0], p1[1]),
+                        (-34.0, 34.0, 34.0, 34.0, 195.0 + float((seed * 23) % 75), p2[0], p2[1]),
+                        (34.0, 34.0, 36.0, 36.0, 215.0 + float((seed * 29) % 70), p3[0], p3[1]),
+                    ]
                 for q_idx, (qx, qz, qw, qd, qh, qtint, qmat) in enumerate(quads, start=1):
                     buildings_items.append(
                         build_skyscraper_preview(

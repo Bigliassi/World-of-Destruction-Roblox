@@ -910,10 +910,10 @@ local WAVE_SUBTITLES_50: { string } = {
 
 local EXACT_BOSS_CURVE: { [number]: { HP: number, Shield: number } } = {
 	[1] = { HP = 950, Shield = 350 },
-	[2] = { HP = 1850, Shield = 650 },
-	[3] = { HP = 3100, Shield = 1100 },
-	[4] = { HP = 4600, Shield = 1600 },
-	[5] = { HP = 3200, Shield = 950 },
+	[2] = { HP = 1550, Shield = 540 },
+	[3] = { HP = 2100, Shield = 720 },
+	[4] = { HP = 2680, Shield = 900 },
+	[5] = { HP = 3350, Shield = 1100 },
 	[6] = { HP = 6200, Shield = 2170 },
 	[7] = { HP = 8300, Shield = 2905 },
 	[8] = { HP = 10700, Shield = 3745 },
@@ -1188,7 +1188,7 @@ end)()
 local TOTAL_MISSIONS = #DEMOLITION_MISSIONS -- 50 Waves across 5 Named Story Acts!
 local PRESTIGE_PAYOUT_BONUS = 0.35
 local SAFE_BAY_PROXIMITY_RADIUS = 24.0
-local WAVE_BREATHER_PAUSE_SEC = 5.5
+local WAVE_BREATHER_PAUSE_SEC = 1.8
 local STREET_BRUISER_SHOWROOM_DEFAULT_POS = Vector3.new(28, 2.0, -60)
 
 local function isMilestoneBossWave(waveNum: number): boolean
@@ -1250,69 +1250,196 @@ end
 -- 3. GROUND RAYCAST, SAFE SHELTERS, BUILDING FACADES & PLAYER POSITION HELPERS
 --------------------------------------------------------------------------------
 local raycastGroundY: (x: number, z: number, extraExclude: Instance?) -> number
+local sampleRoadOnlyGroundY: (x: number, z: number) -> number?
 do
-local groundRayParams = RaycastParams.new()
-groundRayParams.FilterType = Enum.RaycastFilterType.Exclude
-groundRayParams.IgnoreWater = true
-groundRayParams.RespectCanCollide = true
+local groundSurfaceIncludeParams = RaycastParams.new()
+groundSurfaceIncludeParams.FilterType = Enum.RaycastFilterType.Include
+groundSurfaceIncludeParams.IgnoreWater = true
+groundSurfaceIncludeParams.RespectCanCollide = true
 
-raycastGroundY = function(x: number, z: number, extraExclude: Instance?): number
-	local excludes: { Instance } = { LeoCityMissionsFolder }
-	if extraExclude then
-		table.insert(excludes, extraExclude)
+local roadOnlyIncludeParams = RaycastParams.new()
+roadOnlyIncludeParams.FilterType = Enum.RaycastFilterType.Include
+roadOnlyIncludeParams.IgnoreWater = true
+roadOnlyIncludeParams.RespectCanCollide = true
+
+local groundFallbackExcludeParams = RaycastParams.new()
+groundFallbackExcludeParams.FilterType = Enum.RaycastFilterType.Exclude
+groundFallbackExcludeParams.IgnoreWater = true
+groundFallbackExcludeParams.RespectCanCollide = true
+
+local cachedRoadsFolder: Instance? = nil
+local cachedGroundSlabsFolder: Instance? = nil
+local cachedSurfaceIncludeList: { Instance } = {}
+local cachedRoadOnlyList: { Instance } = {}
+local lastSurfaceFolderCheckAt = -10.0
+
+local cachedGroundExcludeScratch: { Instance } = {}
+local lastExcludeRefreshAt = -10.0
+
+-- Fast 2.0 x 2.0-stud spatial ground elevation cache (cleared automatically when LeoCityReady changes or > 2048 cells)
+local groundElevationCache: { [number]: number } = {}
+local groundElevationCacheCount = 0
+local lastCachedLeoCityReady = false
+
+local function refreshCityGroundSurfaceFolders(now: number): boolean
+	if cachedRoadsFolder and cachedRoadsFolder.Parent and cachedGroundSlabsFolder and cachedGroundSlabsFolder.Parent then
+		return true
 	end
-	for _, folderName in ipairs({ "Vehicles", "PlayerVehicles", "PoliceUnits", "LeoCityDistrictTowers", "CommandLobbyBase" }) do
-		local f = Workspace:FindFirstChild(folderName)
-		if f then
-			table.insert(excludes, f)
-		end
+	if (now - lastSurfaceFolderCheckAt) < 0.75 then
+		return (cachedRoadsFolder ~= nil and cachedRoadsFolder.Parent ~= nil)
 	end
-	for _, child in ipairs(Workspace:GetChildren()) do
-		if string.sub(child.Name, 1, 26) == "OnboardingTutorialTargets_" then
-			table.insert(excludes, child)
-		end
-	end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character then
-			table.insert(excludes, plr.Character)
-		end
-	end
+	lastSurfaceFolderCheckAt = now
 	local leoCity = Workspace:FindFirstChild("LeoCity")
-	if leoCity then
-		local propsFolder = leoCity:FindFirstChild("DestructibleProps")
-		if propsFolder then
-			table.insert(excludes, propsFolder)
-		end
-		local lightsFolder = leoCity:FindFirstChild("TrafficLights")
-		if lightsFolder then
-			table.insert(excludes, lightsFolder)
-		end
-		local slabsFolder = leoCity:FindFirstChild("GroundSlabs")
-		local bedrock = if slabsFolder then slabsFolder:FindFirstChild("SafetyBedrockFloor") else nil
-		if not bedrock then
-			bedrock = leoCity:FindFirstChild("SafetyBedrockFloor", true)
-		end
-		if bedrock then
-			table.insert(excludes, bedrock)
-		end
+	local roads = if leoCity then leoCity:FindFirstChild("Roads") else nil
+	local slabs = if leoCity then leoCity:FindFirstChild("GroundSlabs") else nil
+	cachedRoadsFolder = roads
+	cachedGroundSlabsFolder = slabs
+	table.clear(cachedSurfaceIncludeList)
+	table.clear(cachedRoadOnlyList)
+	if roads then
+		table.insert(cachedSurfaceIncludeList, roads)
+		table.insert(cachedRoadOnlyList, roads)
 	end
-	local wsBedrock = Workspace:FindFirstChild("SafetyBedrockFloor")
-	if wsBedrock then
-		table.insert(excludes, wsBedrock)
+	if slabs then
+		table.insert(cachedSurfaceIncludeList, slabs)
 	end
-	groundRayParams.FilterDescendantsInstances = excludes
+	if #cachedSurfaceIncludeList > 0 then
+		groundSurfaceIncludeParams.FilterDescendantsInstances = cachedSurfaceIncludeList
+	end
+	if #cachedRoadOnlyList > 0 then
+		roadOnlyIncludeParams.FilterDescendantsInstances = cachedRoadOnlyList
+	end
+	return #cachedSurfaceIncludeList > 0
+end
 
-	local hit = Workspace:Raycast(Vector3.new(x, 80, z), Vector3.new(0, -120, 0), groundRayParams)
-	local drillAttempts = 0
-	while hit and hit.Position.Y > 3.5 and drillAttempts < 6 do
-		drillAttempts += 1
-		local nextOriginY = hit.Position.Y - 0.55
-		hit = Workspace:Raycast(Vector3.new(x, nextOriginY, z), Vector3.new(0, -(nextOriginY + 25), 0), groundRayParams)
+local function refreshFallbackGroundExcludeList(now: number, extraExclude: Instance?)
+	if (now - lastExcludeRefreshAt) >= 0.75 or #cachedGroundExcludeScratch == 0 then
+		lastExcludeRefreshAt = now
+		table.clear(cachedGroundExcludeScratch)
+		table.insert(cachedGroundExcludeScratch, LeoCityMissionsFolder)
+		table.insert(cachedGroundExcludeScratch, AlienRagdollDebrisFolder)
+		for _, folderName in ipairs({ "Vehicles", "PlayerVehicles", "PoliceUnits", "LeoCityDistrictTowers", "CommandLobbyBase" }) do
+			local f = Workspace:FindFirstChild(folderName)
+			if f then
+				table.insert(cachedGroundExcludeScratch, f)
+			end
+		end
+		for _, child in ipairs(Workspace:GetChildren()) do
+			if string.sub(child.Name, 1, 26) == "OnboardingTutorialTargets_" then
+				table.insert(cachedGroundExcludeScratch, child)
+			end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Character then
+				table.insert(cachedGroundExcludeScratch, plr.Character)
+			end
+		end
+		local leoCity = Workspace:FindFirstChild("LeoCity")
+		if leoCity then
+			for _, subName in ipairs({ "DestructibleProps", "TrafficLights", "CityProps", "Landmarks", "InteractiveZones", "SideStoryLandmarks" }) do
+				local sub = leoCity:FindFirstChild(subName)
+				if sub then
+					table.insert(cachedGroundExcludeScratch, sub)
+				end
+			end
+			local slabsFolder = leoCity:FindFirstChild("GroundSlabs")
+			local bedrock = if slabsFolder then slabsFolder:FindFirstChild("SafetyBedrockFloor") else nil
+			if not bedrock then
+				bedrock = leoCity:FindFirstChild("SafetyBedrockFloor", true)
+			end
+			if bedrock then
+				table.insert(cachedGroundExcludeScratch, bedrock)
+			end
+		end
+		local wsBedrock = Workspace:FindFirstChild("SafetyBedrockFloor")
+		if wsBedrock then
+			table.insert(cachedGroundExcludeScratch, wsBedrock)
+		end
 	end
-	if hit and hit.Instance.Name ~= "SafetyBedrockFloor" and hit.Position.Y >= -0.10 and hit.Position.Y <= 3.5 then
+	if extraExclude and extraExclude ~= LeoCityMissionsFolder and not extraExclude:IsDescendantOf(LeoCityMissionsFolder) then
+		local n = #cachedGroundExcludeScratch
+		cachedGroundExcludeScratch[n + 1] = extraExclude
+		groundFallbackExcludeParams.FilterDescendantsInstances = cachedGroundExcludeScratch
+		cachedGroundExcludeScratch[n + 1] = nil
+	else
+		groundFallbackExcludeParams.FilterDescendantsInstances = cachedGroundExcludeScratch
+	end
+end
+
+sampleRoadOnlyGroundY = function(x: number, z: number): number?
+	local now = os.clock()
+	if not refreshCityGroundSurfaceFolders(now) or #cachedRoadOnlyList == 0 then
+		return nil
+	end
+	local hit = Workspace:Raycast(Vector3.new(x, 18.0, z), Vector3.new(0, -24.0, 0), roadOnlyIncludeParams)
+	if hit and hit.Instance.Name ~= "SafetyBedrockFloor" and hit.Position.Y >= -0.05 and hit.Position.Y <= 8.0 then
 		return math.max(0.16, hit.Position.Y)
 	end
-	return 0.16
+	return nil
+end
+
+raycastGroundY = function(x: number, z: number, extraExclude: Instance?): number
+	local cityReadyNow = (Workspace:GetAttribute("LeoCityReady") == true)
+	if cityReadyNow ~= lastCachedLeoCityReady then
+		lastCachedLeoCityReady = cityReadyNow
+		table.clear(groundElevationCache)
+		groundElevationCacheCount = 0
+		cachedRoadsFolder = nil
+		cachedGroundSlabsFolder = nil
+	end
+
+	-- Quantize to 2.0-stud spatial grid cell key
+	local qx = math.floor(x * 0.5 + 0.5) + 16384
+	local qz = math.floor(z * 0.5 + 0.5) + 16384
+	local cellKey = qx * 32768 + qz
+	local cachedY = groundElevationCache[cellKey]
+	if cachedY ~= nil then
+		return cachedY
+	end
+
+	local now = os.clock()
+	local resolvedY: number? = nil
+
+	-- Tier 1: Direct fast Include raycast against LeoCity.Roads + LeoCity.GroundSlabs (zero tree/prop/car roof hits!)
+	if refreshCityGroundSurfaceFolders(now) then
+		local hit = Workspace:Raycast(Vector3.new(x, 26.0, z), Vector3.new(0, -32.0, 0), groundSurfaceIncludeParams)
+		if hit and hit.Instance.Name == "SafetyBedrockFloor" then
+			hit = nil
+		end
+		if hit and hit.Position.Y >= -0.10 and hit.Position.Y <= 12.0 then
+			resolvedY = math.max(0.16, hit.Position.Y)
+		end
+	end
+
+	-- Tier 2: Reusable zero-allocation Exclude fallback when standalone or outside Roads/GroundSlabs
+	if resolvedY == nil then
+		refreshFallbackGroundExcludeList(now, extraExclude)
+		local hit = Workspace:Raycast(Vector3.new(x, 42.0, z), Vector3.new(0, -64.0, 0), groundFallbackExcludeParams)
+		local drillAttempts = 0
+		while hit and (hit.Position.Y > 12.0 or hit.Instance.Name == "SafetyBedrockFloor") and drillAttempts < 4 do
+			drillAttempts += 1
+			if hit.Instance.Name == "SafetyBedrockFloor" then
+				hit = nil
+				break
+			end
+			local nextOriginY = hit.Position.Y - 0.65
+			hit = Workspace:Raycast(Vector3.new(x, nextOriginY, z), Vector3.new(0, -(nextOriginY + 18.0), 0), groundFallbackExcludeParams)
+		end
+		if hit and hit.Instance.Name ~= "SafetyBedrockFloor" and hit.Position.Y >= -0.10 and hit.Position.Y <= 12.0 then
+			resolvedY = math.max(0.16, hit.Position.Y)
+		end
+	end
+
+	local finalY = resolvedY or 0.16
+	if cityReadyNow then
+		if groundElevationCacheCount >= 2048 then
+			table.clear(groundElevationCache)
+			groundElevationCacheCount = 0
+		end
+		groundElevationCache[cellKey] = finalY
+		groundElevationCacheCount += 1
+	end
+	return finalY
 end
 end
 
@@ -1872,11 +1999,31 @@ end
 
 local getCityBuildingsFolder: () -> Instance?
 local clampToSafeRoadXZ: (originGround: Vector3, candX: number, candZ: number, bufferStuds: number) -> (number, number)
+local clampKnockbackStepAgainstBuildingsAndSheltersXZ: (
+	originGround: Vector3,
+	velXZ: Vector3,
+	dtStep: number,
+	bufferStuds: number,
+	waveNum: number?
+) -> (number, number, Vector3)
+local findNearestClearStreetLanePoint: (
+	fromPos: Vector3,
+	goalXZ: Vector3,
+	arenaHomePos: Vector3,
+	waveNum: number,
+	agentScale: number
+) -> Vector3
 local findNearestBuildingFacadeSpot: (fromPos: Vector3) -> (Vector3?, Vector3?)
 do
 local buildingRayParams = RaycastParams.new()
 buildingRayParams.FilterType = Enum.RaycastFilterType.Include
 buildingRayParams.IgnoreWater = true
+
+local laneClearanceParams = RaycastParams.new()
+laneClearanceParams.FilterType = Enum.RaycastFilterType.Include
+laneClearanceParams.IgnoreWater = true
+laneClearanceParams.RespectCanCollide = true
+local laneClearanceScratch: { Instance } = {}
 
 local cachedBuildingsFolder: Instance? = nil
 local lastBuildingsLookupAt = -10.0
@@ -1893,11 +2040,14 @@ getCityBuildingsFolder = function(): Instance?
 	local leoCity = Workspace:FindFirstChild("LeoCity")
 	local b = if leoCity then leoCity:FindFirstChild("Buildings") else nil
 	cachedBuildingsFolder = b
+	if b then
+		buildingRayParams.FilterDescendantsInstances = { b }
+	end
 	return b
 end
 
 clampToSafeRoadXZ = function(originGround: Vector3, candX: number, candZ: number, bufferStuds: number): (number, number)
-	local safeX, safeZ, _ = pushOutOfSafeSheltersXZ(candX, candZ, 4.5)
+	local safeX, safeZ, _ = pushOutOfSafeSheltersXZ(candX, candZ, 6.0)
 	local dx = safeX - originGround.X
 	local dz = safeZ - originGround.Z
 	local dist = math.sqrt(dx * dx + dz * dz)
@@ -1908,7 +2058,6 @@ clampToSafeRoadXZ = function(originGround: Vector3, candX: number, candZ: number
 	if not buildings then
 		return safeX, safeZ
 	end
-	buildingRayParams.FilterDescendantsInstances = { buildings }
 	local rayOrigin = Vector3.new(originGround.X, originGround.Y + 3.2, originGround.Z)
 	local dirUnit = Vector3.new(dx / dist, 0, dz / dist)
 	local hit = Workspace:Raycast(rayOrigin, dirUnit * (dist + bufferStuds), buildingRayParams)
@@ -1917,11 +2066,197 @@ clampToSafeRoadXZ = function(originGround: Vector3, candX: number, candZ: number
 		if safeDist < dist then
 			local rx = originGround.X + dirUnit.X * safeDist
 			local rz = originGround.Z + dirUnit.Z * safeDist
-			local px, pz, _ = pushOutOfSafeSheltersXZ(rx, rz, 4.5)
+			local px, pz, _ = pushOutOfSafeSheltersXZ(rx, rz, 6.0)
 			return px, pz
 		end
 	end
 	return safeX, safeZ
+end
+
+-- Prevents gun hit-stagger or vehicle-ram knockback from ever clipping an alien into a building facade or Safe Shelter!
+clampKnockbackStepAgainstBuildingsAndSheltersXZ = function(
+	originGround: Vector3,
+	velXZ: Vector3,
+	dtStep: number,
+	bufferStuds: number,
+	waveNum: number?
+): (number, number, Vector3)
+	local flatVel = Vector3.new(velXZ.X, 0, velXZ.Z)
+	local speed = flatVel.Magnitude
+	if speed < 0.05 then
+		local sx, sz, _ = pushOutOfSafeSheltersForWaveXZ(originGround.X, originGround.Z, 8.0, waveNum)
+		return sx, sz, Vector3.zero
+	end
+
+	local rawX = originGround.X + flatVel.X * dtStep
+	local rawZ = originGround.Z + flatVel.Z * dtStep
+	local nextVel = flatVel
+
+	-- 1) Deflect cleanly outside all Safe Shelter exclusion boundaries
+	local inShelterBuf, hitShelter = isPointInsideSafeShelter(Vector3.new(rawX, originGround.Y, rawZ), 8.5)
+	if not inShelterBuf then
+		inShelterBuf, hitShelter = isAlienWithinSafeShelterBuffer(Vector3.new(rawX, originGround.Y, rawZ), waveNum)
+	end
+	if inShelterBuf and hitShelter then
+		local away = Vector3.new(originGround.X - hitShelter.Center.X, 0, originGround.Z - hitShelter.Center.Z)
+		local awayU = if away.Magnitude > 0.1 then away.Unit else Vector3.new(0, 0, -1)
+		local inward = nextVel:Dot(awayU)
+		if inward < 0 then
+			nextVel = nextVel - awayU * (inward * 1.35)
+		end
+		rawX, rawZ, _ = pushOutOfSafeSheltersForWaveXZ(originGround.X + nextVel.X * dtStep, originGround.Z + nextVel.Z * dtStep, 60.5, waveNum)
+	end
+
+	-- 2) Slide tangentially along building facades instead of clipping into walls
+	local buildings = getCityBuildingsFolder()
+	if buildings then
+		local stepVec = Vector3.new(rawX - originGround.X, 0, rawZ - originGround.Z)
+		local stepDist = stepVec.Magnitude
+		local dirU = if stepDist > 0.05 then (stepVec / stepDist) else (flatVel / speed)
+		local probeDist = math.max(stepDist, speed * 0.12) + bufferStuds
+		local rayOrigin = Vector3.new(originGround.X, originGround.Y + 2.8, originGround.Z)
+		local hit = Workspace:Raycast(rayOrigin, dirU * probeDist, buildingRayParams)
+		if hit then
+			local nFlat = Vector3.new(hit.Normal.X, 0, hit.Normal.Z)
+			local nU = if nFlat.Magnitude > 0.1 then nFlat.Unit else -dirU
+			local intoWall = nextVel:Dot(nU)
+			if intoWall < 0 then
+				nextVel = (nextVel - nU * (intoWall * 1.22)) * 0.72
+			end
+			local allowedDist = math.max(0, hit.Distance - bufferStuds)
+			if allowedDist < stepDist then
+				rawX = originGround.X + dirU.X * allowedDist + nU.X * 0.25
+				rawZ = originGround.Z + dirU.Z * allowedDist + nU.Z * 0.25
+			end
+		end
+	end
+
+	rawX, rawZ, _ = pushOutOfSafeSheltersXZ(rawX, rawZ, 8.0)
+	return rawX, rawZ, nextVel
+end
+
+local LANE_ESCAPE_ANGLES: { number } = {
+	0,
+	math.rad(35),
+	-math.rad(35),
+	math.rad(70),
+	-math.rad(70),
+	math.rad(105),
+	-math.rad(105),
+	math.rad(140),
+	-math.rad(140),
+	math.pi,
+}
+
+-- Finds the nearest unobstructed open street lane point toward the combat zone while strictly respecting Safe Shelter radii!
+findNearestClearStreetLanePoint = function(
+	fromPos: Vector3,
+	goalXZ: Vector3,
+	arenaHomePos: Vector3,
+	waveNum: number,
+	agentScale: number
+): Vector3
+	local clearanceBuf = math.clamp(2.8 + agentScale * 1.35, 3.6, 7.2)
+	table.clear(laneClearanceScratch)
+	local buildings = getCityBuildingsFolder()
+	if buildings then
+		table.insert(laneClearanceScratch, buildings)
+	end
+	local vehFolder = Workspace:FindFirstChild("Vehicles")
+	if vehFolder then
+		table.insert(laneClearanceScratch, vehFolder)
+	end
+	if #laneClearanceScratch > 0 then
+		laneClearanceParams.FilterDescendantsInstances = laneClearanceScratch
+	end
+
+	local toGoal = Vector3.new(goalXZ.X - fromPos.X, 0, goalXZ.Z - fromPos.Z)
+	local baseAng = if toGoal.Magnitude > 0.25
+		then math.atan2(toGoal.Z, toGoal.X)
+		else math.atan2(arenaHomePos.Z - fromPos.Z, arenaHomePos.X - fromPos.X)
+
+	local bestCand: Vector3? = nil
+	local bestScore = -math.huge
+	local rayOrigin = Vector3.new(fromPos.X, fromPos.Y + 2.6, fromPos.Z)
+
+	-- 1) Probe radial street escape lanes (11..22 studs)
+	for _, dAng in ipairs(LANE_ESCAPE_ANGLES) do
+		local ang = baseAng + dAng
+		local dir = Vector3.new(math.cos(ang), 0, math.sin(ang))
+		for _, probeDist in ipairs({ 13.0, 21.0 }) do
+			local candX = fromPos.X + dir.X * probeDist
+			local candZ = fromPos.Z + dir.Z * probeDist
+			-- Clamp inside 130-stud arena leash & strictly outside Safe Shelter buffer!
+			local hDx = candX - arenaHomePos.X
+			local hDz = candZ - arenaHomePos.Z
+			local hDist = math.sqrt(hDx * hDx + hDz * hDz)
+			if hDist <= 130.0 and not select(1, isAlienWithinSafeShelterBuffer(Vector3.new(candX, fromPos.Y, candZ), waveNum)) then
+				local blocked = false
+				if #laneClearanceScratch > 0 then
+					local hit = Workspace:Raycast(rayOrigin, dir * (probeDist + clearanceBuf), laneClearanceParams)
+					if hit then
+						blocked = true
+					end
+				end
+				if not blocked then
+					local roadY = sampleRoadOnlyGroundY(candX, candZ)
+					local onRoadBonus = if roadY ~= nil then 28.0 else 0.0
+					local goalDist = Vector3.new(goalXZ.X - candX, 0, goalXZ.Z - candZ).Magnitude
+					local score = onRoadBonus - goalDist * 0.65 - math.abs(dAng) * 4.5
+					if score > bestScore then
+						bestScore = score
+						local gy = roadY or raycastGroundY(candX, candZ, nil)
+						bestCand = Vector3.new(candX, gy, candZ)
+					end
+				end
+			end
+		end
+	end
+
+	-- 2) Also evaluate nearest 180-stud city avenue centerline if wedged deep on a sidewalk corner
+	local snappedAveX = math.floor(fromPos.X / 180.0 + 0.5) * 180.0
+	local snappedAveZ = math.floor(fromPos.Z / 180.0 + 0.5) * 180.0
+	local aveCandidates = {
+		Vector3.new(snappedAveX, fromPos.Y, fromPos.Z),
+		Vector3.new(fromPos.X, fromPos.Y, snappedAveZ),
+	}
+	for _, avePt in ipairs(aveCandidates) do
+		local ax, az, _ = pushOutOfSafeSheltersForWaveXZ(avePt.X, avePt.Z, 62.0, waveNum)
+		local delta = Vector3.new(ax - fromPos.X, 0, az - fromPos.Z)
+		local dist = delta.Magnitude
+		local hDist = Vector3.new(ax - arenaHomePos.X, 0, az - arenaHomePos.Z).Magnitude
+		if dist >= 4.0 and dist <= 42.0 and hDist <= 130.0 then
+			local blocked = false
+			if #laneClearanceScratch > 0 then
+				local checkOrigin = Vector3.new(ax, fromPos.Y + 12.0, az)
+				if buildings then
+					local roofCheck = Workspace:Raycast(checkOrigin, Vector3.new(0, -10.5, 0), buildingRayParams)
+					if roofCheck then
+						blocked = true
+					end
+				end
+			end
+			if not blocked then
+				local roadY = sampleRoadOnlyGroundY(ax, az)
+				local onRoadBonus = if roadY ~= nil then 32.0 else 0.0
+				local goalDist = Vector3.new(goalXZ.X - ax, 0, goalXZ.Z - az).Magnitude
+				local score = onRoadBonus - goalDist * 0.65 - 6.0
+				if score > bestScore then
+					bestScore = score
+					local gy = roadY or raycastGroundY(ax, az, nil)
+					bestCand = Vector3.new(ax, gy, az)
+				end
+			end
+		end
+	end
+
+	if bestCand then
+		return bestCand
+	end
+
+	local hx, hz = ensureArenaHomeOutsideSafeSheltersXZ(arenaHomePos.X, arenaHomePos.Z, waveNum)
+	local hGy = raycastGroundY(hx, hz, nil)
+	return Vector3.new(hx, hGy, hz)
 end
 
 local BUILDING_SCAN_DIRS: { Vector3 } = {
@@ -4168,20 +4503,29 @@ type ActiveAlienEntity = {
 	pathWaypointIdx: number,
 	spawnAnchor: Vector3,
 	livePos: Vector3,
+	prevLivePos: Vector3,
 	cachedGroundY: number,
+	lastGroundSampleX: number,
+	lastGroundSampleZ: number,
 	nextGroundSampleAt: number,
-	-- R15 MoveTo, flanking & stuck check
+	-- R15 MoveTo, flanking & 2-stage anti-stuck recovery
 	nextMoveToAt: number,
 	currentGoalPos: Vector3,
 	lastProgressPos: Vector3,
 	stuckTimer: number,
+	stuckCount: number,
 	flankSign: number,
 	flankAngleOffset: number,
-	-- Smooth 60-FPS kinematic replication attributes (non-humanoid models)
+	-- Smooth 60-FPS kinematic replication & locomotion banking/pitch fields
 	lastPublishedVel: Vector3,
 	lastPublishedYaw: number,
 	lastPublishedHoverY: number,
+	lastPublishedUFOGroundY: number,
+	lastPublishedUFOBeamState: string,
 	nextKinematicAttrAt: number,
+	smoothedYawRate: number,
+	aeroPitch: number,
+	aeroRoll: number,
 	-- BioSpider laser-sight lock, scuttle & ballistic C++ pounce
 	scuttlePhase: number,
 	laserSightBeam: BasePart?,
@@ -4218,7 +4562,8 @@ type ActiveAlienEntity = {
 	lungeDir: Vector3,
 	armorBreakStage: number,
 	chargeOrb: BasePart?,
-	-- Continuous spring-damper knockback, hood-launch & saucer tilt physics
+	telegraphParts: { BasePart },
+	-- Continuous spring-damper knockback, hood-launch & torso/saucer tilt physics
 	knockVelocity: Vector3,
 	knockUpVel: number,
 	knockAirY: number,
@@ -4227,6 +4572,7 @@ type ActiveAlienEntity = {
 	hitTiltPitchVel: number,
 	hitTiltRollVel: number,
 	lastStaggerAt: number,
+	lastMicroFlinchAt: number,
 	-- Debuffs & hit reaction
 	slowUntil: number,
 	slowMultiplier: number,
@@ -4431,6 +4777,33 @@ local function cleanupBossShieldPylonsForBoss(bossEntry: ActiveAlienEntity)
 	bossEntry.aegisBubblePart = nil
 end
 
+local function clearAlienTelegraphParts(entry: ActiveAlienEntity, playInterruptSparks: boolean?)
+	if entry.chargeOrb and entry.chargeOrb.Parent then
+		if playInterruptSparks then
+			spawnSaucerHitSparksFX(entry.chargeOrb.Position, Color3.fromRGB(255, 215, 72))
+		end
+		entry.chargeOrb:Destroy()
+	end
+	entry.chargeOrb = nil
+	if entry.laserSightBeam and entry.laserSightBeam.Parent then
+		entry.laserSightBeam:Destroy()
+	end
+	entry.laserSightBeam = nil
+	if #entry.telegraphParts > 0 then
+		for idx = #entry.telegraphParts, 1, -1 do
+			local p = entry.telegraphParts[idx]
+			if p and p.Parent then
+				p:Destroy()
+			end
+			entry.telegraphParts[idx] = nil
+		end
+	end
+end
+
+local function registerAlienTelegraphPart(entry: ActiveAlienEntity, part: BasePart)
+	table.insert(entry.telegraphParts, part)
+end
+
 local function cleanupAlienEntityTracks(entry: ActiveAlienEntity)
 	destroyAnimationTrackSafe(entry.walkTrack)
 	destroyAnimationTrackSafe(entry.chaseTrack)
@@ -4449,14 +4822,7 @@ local function cleanupAlienEntityTracks(entry: ActiveAlienEntity)
 	entry.spitTrack = nil
 	entry.roarTrack = nil
 	entry.isChasingTrackActive = false
-	if entry.chargeOrb and entry.chargeOrb.Parent then
-		entry.chargeOrb:Destroy()
-	end
-	entry.chargeOrb = nil
-	if entry.laserSightBeam and entry.laserSightBeam.Parent then
-		entry.laserSightBeam:Destroy()
-	end
-	entry.laserSightBeam = nil
+	clearAlienTelegraphParts(entry, false)
 	if entry.shieldBubblePart and entry.shieldBubblePart.Parent then
 		entry.shieldBubblePart:Destroy()
 	end
@@ -4782,7 +5148,7 @@ local function refreshAlienHighlightTint(entry: ActiveAlienEntity, now: number)
 end
 
 local SHOCKWAVE_SEG_COUNT = 12
-local function spawnSlamWarningRingFX(originGround: Vector3, ringColor: Color3, duration: number)
+local function spawnSlamWarningRingFX(originGround: Vector3, ringColor: Color3, duration: number, ownerEntry: ActiveAlienEntity?)
 	local outerRing = Instance.new("Part")
 	outerRing.Name = "AlienSlamWarningPerimeter"
 	outerRing.Shape = Enum.PartType.Cylinder
@@ -4790,7 +5156,7 @@ local function spawnSlamWarningRingFX(originGround: Vector3, ringColor: Color3, 
 	outerRing.CFrame = CFrame.new(originGround + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	outerRing.Color = ringColor
 	outerRing.Material = Enum.Material.Neon
-	outerRing.Transparency = 0.66
+	outerRing.Transparency = 0.56
 	outerRing.Anchored = true
 	outerRing.CanCollide = false
 	outerRing.CanQuery = false
@@ -4805,7 +5171,7 @@ local function spawnSlamWarningRingFX(originGround: Vector3, ringColor: Color3, 
 	fillPulse.CFrame = CFrame.new(originGround + Vector3.new(0, 0.10, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	fillPulse.Color = Color3.fromRGB(255, 110, 185)
 	fillPulse.Material = Enum.Material.Neon
-	fillPulse.Transparency = 0.38
+	fillPulse.Transparency = 0.34
 	fillPulse.Anchored = true
 	fillPulse.CanCollide = false
 	fillPulse.CanQuery = false
@@ -4813,23 +5179,141 @@ local function spawnSlamWarningRingFX(originGround: Vector3, ringColor: Color3, 
 	fillPulse.CastShadow = false
 	fillPulse.Parent = Workspace
 
+	if ownerEntry then
+		registerAlienTelegraphPart(ownerEntry, outerRing)
+		registerAlienTelegraphPart(ownerEntry, fillPulse)
+		if ownerEntry.chargeOrb and ownerEntry.chargeOrb.Parent then
+			ownerEntry.chargeOrb:Destroy()
+		end
+		local slamCore = Instance.new("Part")
+		slamCore.Name = "AlienSlamChargeCore"
+		slamCore.Shape = Enum.PartType.Ball
+		slamCore.Size = Vector3.new(0.45, 0.45, 0.45) * ownerEntry.scale
+		slamCore.Color = Color3.fromRGB(255, 128, 205):Lerp(ringColor, 0.45)
+		slamCore.Material = Enum.Material.Neon
+		slamCore.Transparency = 0.08
+		slamCore.Anchored = false
+		slamCore.CanCollide = false
+		slamCore.CanQuery = false
+		slamCore.CanTouch = false
+		slamCore.Massless = true
+		slamCore.CastShadow = false
+		slamCore.CFrame = ownerEntry.root.CFrame * CFrame.new(0, 1.05 * ownerEntry.scale, -0.95 * ownerEntry.scale)
+		slamCore.Parent = ownerEntry.model
+		local wc = Instance.new("WeldConstraint")
+		wc.Part0 = ownerEntry.root
+		wc.Part1 = slamCore
+		wc.Parent = slamCore
+		playTransientTween(slamCore, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(1.75, 1.75, 1.75) * ownerEntry.scale,
+		})
+		Debris:AddItem(slamCore, duration + 0.08)
+		ownerEntry.chargeOrb = slamCore
+	end
+
 	playTransientTween(
 		fillPulse,
 		TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{
 			Size = Vector3.new(0.11, 26.0, 26.0),
-			Transparency = 0.80,
+			Transparency = 0.78,
 		}
 	)
 	Debris:AddItem(outerRing, duration + 0.08)
 	Debris:AddItem(fillPulse, duration + 0.08)
 end
 
-local function spawnMeleeClawTelegraphArc(originPos: Vector3, facingDir: Vector3, scale: number, glowColor: Color3, isStrikeBurst: boolean)
+local function spawnMeleeClawTelegraphArc(
+	originPos: Vector3,
+	facingDir: Vector3,
+	scale: number,
+	glowColor: Color3,
+	isStrikeBurst: boolean,
+	ownerEntry: ActiveAlienEntity?,
+	windupDuration: number?,
+	lungeReach: number?
+)
 	local flatFace = Vector3.new(facingDir.X, 0, facingDir.Z)
 	local dir = if flatFace.Magnitude > 0.05 then flatFace.Unit else Vector3.new(0, 0, -1)
 	local baseCF = CFrame.lookAt(originPos, originPos + dir)
 	local crimsonAccent = Color3.fromRGB(255, 68, 96)
+	local dur = windupDuration or 0.48
+
+	-- During 0.46..0.62s pre-attack wind-up: display charging neon bio-core + ground lunge danger zone!
+	if not isStrikeBurst and ownerEntry then
+		if ownerEntry.chargeOrb and ownerEntry.chargeOrb.Parent then
+			ownerEntry.chargeOrb:Destroy()
+		end
+		local coreOrb = Instance.new("Part")
+		coreOrb.Name = "AlienMeleeWindupCoreOrb"
+		coreOrb.Shape = Enum.PartType.Ball
+		coreOrb.Size = Vector3.new(0.32, 0.32, 0.32) * scale
+		coreOrb.Color = crimsonAccent:Lerp(glowColor, 0.38)
+		coreOrb.Material = Enum.Material.Neon
+		coreOrb.Transparency = 0.08
+		coreOrb.Anchored = false
+		coreOrb.CanCollide = false
+		coreOrb.CanQuery = false
+		coreOrb.CanTouch = false
+		coreOrb.Massless = true
+		coreOrb.CastShadow = false
+		coreOrb.CFrame = ownerEntry.root.CFrame * CFrame.new(0, 0.65 * scale, -1.05 * scale)
+		coreOrb.Parent = ownerEntry.model
+		local wc = Instance.new("WeldConstraint")
+		wc.Part0 = ownerEntry.root
+		wc.Part1 = coreOrb
+		wc.Parent = coreOrb
+		playTransientTween(coreOrb, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(1.12, 1.12, 1.12) * scale,
+		})
+		Debris:AddItem(coreOrb, dur + 0.06)
+		ownerEntry.chargeOrb = coreOrb
+
+		local reach = math.clamp(lungeReach or (9.6 * math.clamp(scale, 0.95, 1.7)), 7.5, 18.0)
+		local laneWidth = math.clamp(3.8 * math.clamp(scale, 0.95, 1.75), 3.6, 7.2)
+		local gy = ownerEntry.cachedGroundY
+		local laneCenter = Vector3.new(originPos.X + dir.X * (reach * 0.48), gy + 0.09, originPos.Z + dir.Z * (reach * 0.48))
+		local laneStrip = Instance.new("Part")
+		laneStrip.Name = "AlienLungeDangerCorridor"
+		laneStrip.Size = Vector3.new(laneWidth, 0.08, reach)
+		laneStrip.CFrame = CFrame.lookAt(laneCenter, laneCenter + dir)
+		laneStrip.Color = crimsonAccent
+		laneStrip.Material = Enum.Material.Neon
+		laneStrip.Transparency = 0.62
+		laneStrip.Anchored = true
+		laneStrip.CanCollide = false
+		laneStrip.CanQuery = false
+		laneStrip.CanTouch = false
+		laneStrip.CastShadow = false
+		laneStrip.Parent = Workspace
+		playTransientTween(laneStrip, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Transparency = 0.34,
+		})
+		Debris:AddItem(laneStrip, dur + 0.06)
+		registerAlienTelegraphPart(ownerEntry, laneStrip)
+
+		local tipPos = Vector3.new(originPos.X + dir.X * (reach * 0.86), gy + 0.10, originPos.Z + dir.Z * (reach * 0.86))
+		local tipRing = Instance.new("Part")
+		tipRing.Name = "AlienLungeDangerRing"
+		tipRing.Shape = Enum.PartType.Cylinder
+		tipRing.Size = Vector3.new(0.10, 2.2, 2.2)
+		tipRing.CFrame = CFrame.new(tipPos) * CFrame.Angles(0, 0, math.rad(90))
+		tipRing.Color = Color3.fromRGB(255, 162, 58)
+		tipRing.Material = Enum.Material.Neon
+		tipRing.Transparency = 0.36
+		tipRing.Anchored = true
+		tipRing.CanCollide = false
+		tipRing.CanQuery = false
+		tipRing.CanTouch = false
+		tipRing.CastShadow = false
+		tipRing.Parent = Workspace
+		playTransientTween(tipRing, TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.10, laneWidth * 1.45, laneWidth * 1.45),
+			Transparency = 0.72,
+		})
+		Debris:AddItem(tipRing, dur + 0.06)
+		registerAlienTelegraphPart(ownerEntry, tipRing)
+	end
 
 	for bladeIdx = 1, 2 do
 		local sideSign = if bladeIdx == 1 then -1 else 1
@@ -4842,18 +5326,21 @@ local function spawnMeleeClawTelegraphArc(originPos: Vector3, facingDir: Vector3
 		arc.CFrame = startCF
 		arc.Color = if bladeIdx == 1 then crimsonAccent else glowColor
 		arc.Material = Enum.Material.Neon
-		arc.Transparency = if isStrikeBurst then 0.12 else 0.30
+		arc.Transparency = if isStrikeBurst then 0.12 else 0.28
 		arc.Anchored = true
 		arc.CanCollide = false
 		arc.CanQuery = false
 		arc.CanTouch = false
 		arc.CastShadow = false
 		arc.Parent = Workspace
+		if not isStrikeBurst and ownerEntry then
+			registerAlienTelegraphPart(ownerEntry, arc)
+		end
 
-		local life = if isStrikeBurst then 0.22 else 0.42
+		local life = if isStrikeBurst then 0.22 else dur
 		local endCF = if isStrikeBurst
 			then (baseCF * CFrame.new(sideSign * -0.45 * scale, -0.30 * scale, -2.95 * scale) * CFrame.Angles(math.rad(18), sideSign * math.rad(28), sideSign * math.rad(34)))
-			else (startCF * CFrame.new(0, 0.18 * scale, -0.35 * scale))
+			else (startCF * CFrame.new(0, 0.22 * scale, -0.38 * scale))
 		playTransientTween(
 			arc,
 			TweenInfo.new(life, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -4862,8 +5349,56 @@ local function spawnMeleeClawTelegraphArc(originPos: Vector3, facingDir: Vector3
 				Transparency = if isStrikeBurst then 1.0 else 0.10,
 			}
 		)
-		Debris:AddItem(arc, if isStrikeBurst then 0.26 else 0.45)
+		Debris:AddItem(arc, life + 0.05)
 	end
+end
+
+local function spawnGroundTargetDangerRingFX(
+	entry: ActiveAlienEntity,
+	groundPos: Vector3,
+	ringColor: Color3,
+	diamStuds: number,
+	duration: number
+)
+	local ringOuter = Instance.new("Part")
+	ringOuter.Name = "AlienTelegraphDangerPerimeter"
+	ringOuter.Shape = Enum.PartType.Cylinder
+	ringOuter.Size = Vector3.new(0.08, diamStuds, diamStuds)
+	ringOuter.CFrame = CFrame.new(groundPos.X, groundPos.Y + 0.09, groundPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	ringOuter.Color = ringColor
+	ringOuter.Material = Enum.Material.Neon
+	ringOuter.Transparency = 0.46
+	ringOuter.Anchored = true
+	ringOuter.CanCollide = false
+	ringOuter.CanQuery = false
+	ringOuter.CanTouch = false
+	ringOuter.CastShadow = false
+	ringOuter.Parent = Workspace
+
+	local ringFill = Instance.new("Part")
+	ringFill.Name = "AlienTelegraphDangerFill"
+	ringFill.Shape = Enum.PartType.Cylinder
+	ringFill.Size = Vector3.new(0.11, 1.4, 1.4)
+	ringFill.CFrame = CFrame.new(groundPos.X, groundPos.Y + 0.11, groundPos.Z) * CFrame.Angles(0, 0, math.rad(90))
+	ringFill.Color = ringColor:Lerp(Color3.fromRGB(255, 210, 72), 0.35)
+	ringFill.Material = Enum.Material.Neon
+	ringFill.Transparency = 0.30
+	ringFill.Anchored = true
+	ringFill.CanCollide = false
+	ringFill.CanQuery = false
+	ringFill.CanTouch = false
+	ringFill.CastShadow = false
+	ringFill.Parent = Workspace
+
+	registerAlienTelegraphPart(entry, ringOuter)
+	registerAlienTelegraphPart(entry, ringFill)
+
+	playTransientTween(ringFill, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.10, diamStuds, diamStuds),
+		Transparency = 0.82,
+	})
+	Debris:AddItem(ringOuter, duration + 0.08)
+	Debris:AddItem(ringFill, duration + 0.08)
 end
 
 local function spawnSpitterWarningRingAndChargeOrb(
@@ -4956,15 +5491,17 @@ local function spawnSpitterWarningRingAndChargeOrb(
 	Debris:AddItem(ringInner, 1.4)
 end
 
-local function spawnSaucerUnderbellyChargeOrb(entry: ActiveAlienEntity)
+local function spawnSaucerUnderbellyChargeOrb(entry: ActiveAlienEntity, windupDuration: number?, targetGroundPos: Vector3?, isMegaBeam: boolean?)
 	if entry.chargeOrb and entry.chargeOrb.Parent then
 		entry.chargeOrb:Destroy()
 	end
+	local dur = windupDuration or 0.50
+	local orbCol = if isMegaBeam then Color3.fromRGB(255, 58, 172) else ALIEN_PLASMA_GREEN
 	local orb = Instance.new("Part")
 	orb.Name = "SaucerUnderbellyChargeOrb"
 	orb.Shape = Enum.PartType.Ball
 	orb.Size = Vector3.new(0.45, 0.45, 0.45) * entry.scale
-	orb.Color = ALIEN_PLASMA_GREEN
+	orb.Color = orbCol
 	orb.Material = Enum.Material.Neon
 	orb.Transparency = 0.06
 	orb.Anchored = false
@@ -4982,21 +5519,31 @@ local function spawnSaucerUnderbellyChargeOrb(entry: ActiveAlienEntity)
 	wc.Parent = orb
 
 	local pl = Instance.new("PointLight")
-	pl.Color = ALIEN_PLASMA_GREEN
-	pl.Brightness = 1.05
-	pl.Range = 12
+	pl.Color = orbCol
+	pl.Brightness = 1.15
+	pl.Range = 13
 	pl.Shadows = false
 	pl.Parent = orb
 
 	playTransientTween(
 		orb,
-		TweenInfo.new(0.43, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		TweenInfo.new(dur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{
-			Size = Vector3.new(2.15, 2.15, 2.15) * entry.scale,
+			Size = Vector3.new(2.20, 2.20, 2.20) * entry.scale,
 		}
 	)
-	Debris:AddItem(orb, 0.48)
+	Debris:AddItem(orb, dur + 0.06)
 	entry.chargeOrb = orb
+
+	if targetGroundPos then
+		spawnGroundTargetDangerRingFX(
+			entry,
+			targetGroundPos,
+			orbCol,
+			if isMegaBeam then 11.5 else 7.2,
+			dur
+		)
+	end
 end
 
 local function launchAlienShockwaveRing(originGround: Vector3, ownerUserId: number, ringColor: Color3, waveNum: number)
@@ -5140,7 +5687,11 @@ local function spawnAlienPlasmaProjectile(
 	})
 end
 
-local function enforceWaveHighlightBudget()
+local enforceWaveHighlightBudget: (forceDescendantSweep: boolean?) -> ()
+do
+local lastHighlightDescendantSweepAt = -10.0
+
+enforceWaveHighlightBudget = function(forceDescendantSweep: boolean?)
 	-- Regular wave grunts/spiders carry ZERO Highlight outlines so PBR alien textures & shadows render crisp and menacing!
 	-- Only Active Bosses and Active BossShieldPylons carry subtle rim Highlights (FillTransparency = 1, OutlineTransparency = 0.45),
 	-- keeping active Workspace Highlights << 24 at all times!
@@ -5171,7 +5722,11 @@ local function enforceWaveHighlightBudget()
 		end
 	end
 
-	-- Safety sweep in case any stray Highlight was parented on non-boss/non-pylon targets under LeoCityMissionsFolder
+	-- Throttle full GetDescendants safety sweep to spawn/death events or at most once every 2.0s (anti-lag!)
+	if forceDescendantSweep == false and (now - lastHighlightDescendantSweepAt) < 2.0 then
+		return
+	end
+	lastHighlightDescendantSweepAt = now
 	local totalHighlights = 0
 	for _, desc in ipairs(LeoCityMissionsFolder:GetDescendants()) do
 		if desc:IsA("Highlight") then
@@ -5185,6 +5740,7 @@ local function enforceWaveHighlightBudget()
 			end
 		end
 	end
+end
 end
 
 local function spawnBuildingAttackFlash(impactPos: Vector3, glowColor: Color3)
@@ -5378,7 +5934,7 @@ local function spawnAlienMonster(
 				hum:SetStateEnabled(Enum.HumanoidStateType.Swimming, false)
 			end)
 
-			hipCenterY = math.max(3.0 * scale, hum.HipHeight + hrp.Size.Y * 0.5)
+			hipCenterY = math.max(2.5 * scale, hum.HipHeight + hrp.Size.Y * 0.5)
 			local spawnWorld = Vector3.new(px, groundY + hipCenterY, pz)
 			rig:PivotTo(CFrame.lookAt(spawnWorld, spawnWorld + initFace))
 
@@ -5420,7 +5976,7 @@ local function spawnAlienMonster(
 			local resolvedGlow = if isBoss and mission.BossGlowOverride then mission.BossGlowOverride else spec.GlowColor
 			attachR15SpeciesBiomechanicalCarapace(rig, archetypeId, scale, resolvedGlow, nil, nil, isBoss)
 
-			-- Post-scale & post-carapace visible BasePart ground clearance calibration (zero underground legs/armor on 2.5x-3.7x Bosses!)
+			-- Exact geometric sole-to-root ground clearance calibration per archetype scale (zero underground legs/armor AND zero floating!)
 			hum.AutomaticScalingEnabled = false
 			do
 				local minVisBot = math.huge
@@ -5441,8 +5997,9 @@ local function spawnAlienMonster(
 					end
 				end
 				if minVisBot < math.huge then
-					local measuredHip = (hrp.Position.Y - hrp.Size.Y * 0.5) - minVisBot + 0.06
-					hum.HipHeight = math.max(hum.HipHeight, measuredHip)
+					local soleClearance = 0.07 * math.clamp(scale, 0.9, 1.45)
+					local measuredHip = (hrp.Position.Y - hrp.Size.Y * 0.5) - minVisBot + soleClearance
+					hum.HipHeight = math.clamp(measuredHip, 1.35 * scale, 3.85 * scale)
 				end
 			end
 			hipCenterY = hum.HipHeight + hrp.Size.Y * 0.5
@@ -5528,7 +6085,7 @@ local function spawnAlienMonster(
 					end
 				end
 				if minVisBot < math.huge then
-					hipCenterY = math.max(hipCenterY, (root.Position.Y - minVisBot) + 0.08)
+					hipCenterY = math.clamp((root.Position.Y - minVisBot) + 0.06, 1.35 * scale, 3.45 * scale)
 					local calibratedSpiderPos = Vector3.new(px, groundY + hipCenterY, pz)
 					model:PivotTo(CFrame.lookAt(calibratedSpiderPos, calibratedSpiderPos + initFace))
 				end
@@ -5599,7 +6156,7 @@ local function spawnAlienMonster(
 					end
 				end
 				if minVisBot < math.huge then
-					hipCenterY = math.max(hipCenterY, (root.Position.Y - minVisBot) + 0.08)
+					hipCenterY = math.clamp((root.Position.Y - minVisBot) + 0.06, 1.55 * scale, 4.15 * scale)
 					local calibratedFbPos = Vector3.new(px, groundY + hipCenterY, pz)
 					model:PivotTo(CFrame.lookAt(calibratedFbPos, calibratedFbPos + initFace))
 				end
@@ -5755,6 +6312,10 @@ local function spawnAlienMonster(
 		model:SetAttribute("MoveVel", Vector3.zero)
 		model:SetAttribute("TargetYaw", initYaw)
 		model:SetAttribute("HoverBaseY", initHoverBaseY)
+		if spec.IsFlying then
+			model:SetAttribute("UFOGroundY", groundY)
+			model:SetAttribute("UFOBeamState", "Normal")
+		end
 	end
 	if isBoss then
 		model:SetAttribute("IsMissionBoss", true)
@@ -5910,18 +6471,27 @@ local function spawnAlienMonster(
 		pathWaypointIdx = 1,
 		spawnAnchor = arenaHomePos,
 		livePos = liveWorldPos,
+		prevLivePos = liveWorldPos,
 		cachedGroundY = groundY,
-		nextGroundSampleAt = now + 0.15,
+		lastGroundSampleX = px,
+		lastGroundSampleZ = pz,
+		nextGroundSampleAt = now + 0.35,
 		nextMoveToAt = 0,
 		currentGoalPos = originGround,
 		lastProgressPos = originGround,
 		stuckTimer = 0,
+		stuckCount = 0,
 		flankSign = if (targetIdx % 2 == 0) then 1 else -1,
 		flankAngleOffset = flankAng,
 		lastPublishedVel = Vector3.zero,
 		lastPublishedYaw = initYaw,
 		lastPublishedHoverY = initHoverBaseY,
+		lastPublishedUFOGroundY = groundY,
+		lastPublishedUFOBeamState = "Normal",
 		nextKinematicAttrAt = now + 0.08,
+		smoothedYawRate = 0,
+		aeroPitch = 0,
+		aeroRoll = 0,
 		scuttlePhase = targetIdx * 1.4,
 		laserSightBeam = nil,
 		pounceActive = false,
@@ -5956,6 +6526,7 @@ local function spawnAlienMonster(
 		lungeDir = initFace,
 		armorBreakStage = 0,
 		chargeOrb = nil,
+		telegraphParts = {},
 		knockVelocity = Vector3.zero,
 		knockUpVel = 0,
 		knockAirY = 0,
@@ -5964,6 +6535,7 @@ local function spawnAlienMonster(
 		hitTiltPitchVel = 0,
 		hitTiltRollVel = 0,
 		lastStaggerAt = -10.0,
+		lastMicroFlinchAt = -10.0,
 		slowUntil = 0,
 		slowMultiplier = 1.0,
 		slowTintActive = false,
@@ -8296,18 +8868,40 @@ local function applyDamageToAlien(
 		then Vector3.new(knockDir.X, 0, knockDir.Z).Unit
 		else -entry.facingDir
 
-	-- Tactile Car-vs-Alien Knockback & Momentum Physics (computed before Boss Seismic Repulsor modifies hitChassis velocity!)
+	-- Tactile Car-vs-Alien Knockback, Smash-Tier Scaling & Off-Center Lateral Spin Physics (computed before Boss Seismic Repulsor!)
 	local isHeavyArmor = isArmoredHeavy
 	local carVel = Vector3.zero
 	local carSpeed = 0.0
 	local carLook = pushDir
 	local contactNormal = pushDir
+	local carSmashTier = 1
+	local isCarBoosting = false
+	local lateralBumperSign = 0
+	if isVehicleRam then
+		local ramVeh = if hitChassis then hitChassis:FindFirstAncestorOfClass("Model") else (if attacker then findPlayerActiveVehicle(attacker) else nil)
+		carSmashTier = math.max(
+			1,
+			math.floor(
+				(if attacker and attacker.Parent then tonumber(attacker:GetAttribute("SmashPowerTier")) else nil)
+					or (if ramVeh then tonumber(ramVeh:GetAttribute("BaseSmashTier")) else nil)
+					or 1
+			)
+		)
+		isCarBoosting = (attacker ~= nil and attacker.Parent ~= nil and (attacker:GetAttribute("IsBoosting") == true or attacker:GetAttribute("RamJetActive") == true))
+			or (ramVeh ~= nil and ramVeh:GetAttribute("IsBoosting") == true)
+		if attacker and attacker.Parent and attacker:GetAttribute("RamJetActive") == true then
+			carSmashTier += 1
+		end
+	end
 	if isVehicleRam and hitChassis and hitChassis.Parent then
 		local carPos = hitChassis.Position
 		local rawContact = Vector3.new(entry.livePos.X - carPos.X, 0, entry.livePos.Z - carPos.Z)
 		if rawContact.Magnitude > 0.05 then
 			contactNormal = rawContact.Unit
 		end
+		local lateralDot = hitChassis.CFrame.RightVector:Dot(rawContact)
+		lateralBumperSign = if math.abs(lateralDot) > 0.25 then (if lateralDot > 0 then 1 else -1) else (if entry.flankSign >= 0 then 1 else -1)
+
 		local rawLook = hitChassis.CFrame.LookVector
 		local flatChassisLook = Vector3.new(rawLook.X, 0, rawLook.Z)
 		local rawVel = hitChassis.AssemblyLinearVelocity
@@ -8327,7 +8921,7 @@ local function applyDamageToAlien(
 			then flatVel.Unit
 			elseif flatChassisLook.Magnitude > 0.05 then flatChassisLook.Unit
 			else contactNormal
-		local blendedCarLook = primaryDir * 0.80 + contactNormal * 0.28
+		local blendedCarLook = primaryDir * 0.76 + contactNormal * 0.34
 		carLook = if blendedCarLook.Magnitude > 0.05 then blendedCarLook.Unit else contactNormal
 
 		if isHeavyArmor then
@@ -8343,9 +8937,10 @@ local function applyDamageToAlien(
 		triggerBossSeismicRepulsorCounterattack(entry, attacker, ramVeh, hitChassis, now)
 	end
 
-	-- Non-Lethal Hit Reaction: Tactile C++ Knockback, Airborne Car-Ram Launch, Hit-Stagger & Saucer Tilt
+	-- Non-Lethal Hit Reaction: Tactile Gun Micro-Flinch, Torso Recoil Tilt, Smash-Tier Car-Ram Launch & Anti-Wall/Shelter Clamping
 	if newHP > 0 then
 		local reactionMag = math.max(1, totalEffectiveDealt)
+		local isCritHit = (not isVehicleRam and isWeakpointHit == true)
 		entry.flashUntil = now + 0.07
 		entry.flashActive = true
 		refreshAlienHighlightTint(entry, now)
@@ -8353,48 +8948,114 @@ local function applyDamageToAlien(
 			spawnAlienBioSplashFX(entry.livePos, entry.glowColor, entry.isBoss, false)
 		end
 
-		entry.model:SetAttribute("LastHitImpulse", pushDir * math.clamp(reactionMag * 0.35, 6, 42))
+		local tierBoostMult = (1.0 + (carSmashTier - 1) * 0.16) * (if isCarBoosting then 1.18 else 1.0)
+		local hitAttrMag = if isVehicleRam
+			then math.clamp((16.0 + carSpeed * 0.45) * tierBoostMult, 16.0, 56.0)
+			else math.clamp(reactionMag * (if isCritHit then 0.50 else 0.36), 7.5, 42.0)
+		entry.model:SetAttribute("LastHitImpulse", pushDir * hitAttrMag)
 		entry.model:SetAttribute("LastHitClock", Workspace:GetServerTimeNow())
 
+		-- Universal Directional Torso / Carapace Recoil Tilt Kick in local facing space (all archetypes!)
+		local flatFacingCF = CFrame.lookAt(Vector3.zero, if entry.facingDir.Magnitude > 0.05 then entry.facingDir else Vector3.new(0, 0, 1))
+		local localPush = flatFacingCF:VectorToObjectSpace(pushDir)
+		local massTiltScale = if entry.isBoss
+			then 0.34
+			elseif isHeavyArmor then 0.56
+			elseif entry.archetypeId == "AcidSpitter" then 0.92
+			else 1.05
+		local critOrRamTiltBoost = if isVehicleRam
+			then (1.25 * math.min(1.65, tierBoostMult))
+			elseif isCritHit then 1.45
+			else 1.0
+		local tiltKickMag = math.clamp((5.2 + reactionMag * 0.028) * massTiltScale * critOrRamTiltBoost, 2.2, 14.5)
+
 		if entry.isFlying then
-			-- Damped harmonic spring angular torque rock + physical C++ LinearVelocity knockback on ScoutSaucers!
-			local saucerFlatCF = CFrame.lookAt(Vector3.zero, entry.facingDir)
-			local localPush = saucerFlatCF:VectorToObjectSpace(pushDir)
 			local torqueAxis = Vector3.yAxis:Cross(localPush)
-			local torqueMag = math.clamp(4.2 + reactionMag * 0.032, 4.2, 10.5)
-			entry.hitTiltPitchVel = math.clamp(entry.hitTiltPitchVel + torqueAxis.X * torqueMag, -15.0, 15.0)
-			entry.hitTiltRollVel = math.clamp(entry.hitTiltRollVel + torqueAxis.Z * torqueMag, -15.0, 15.0)
-			entry.knockVelocity += pushDir * math.clamp(7.5 + reactionMag * 0.04, 7.5, 20.0)
-			if entry.knockVelocity.Magnitude > 22.0 then
-				entry.knockVelocity = entry.knockVelocity.Unit * 22.0
+			local torqueMag = math.clamp((4.6 + reactionMag * 0.034) * critOrRamTiltBoost, 4.6, 12.5)
+			entry.hitTiltPitchVel = math.clamp(entry.hitTiltPitchVel + torqueAxis.X * torqueMag, -16.0, 16.0)
+			entry.hitTiltRollVel = math.clamp(entry.hitTiltRollVel + torqueAxis.Z * torqueMag, -16.0, 16.0)
+			entry.knockVelocity += pushDir * math.clamp((8.0 + reactionMag * 0.045) * (if isCritHit then 1.25 else 1.0), 8.0, 22.0)
+			if entry.knockVelocity.Magnitude > 24.0 then
+				entry.knockVelocity = entry.knockVelocity.Unit * 24.0
 			end
 			spawnSaucerHitSparksFX(entry.livePos, entry.glowColor)
-		elseif isHeavyArmor then
-			local heavyImpulse = if isVehicleRam
-				then math.clamp(5.0 + carSpeed * 0.08, 5.0, 11.0)
-				else math.clamp(4.0 + reactionMag * 0.008, 4.0, 11.5)
-			entry.knockVelocity += pushDir * heavyImpulse
-			if entry.knockVelocity.Magnitude > 13.0 then
-				entry.knockVelocity = entry.knockVelocity.Unit * 13.0
-			end
 		else
-			if isVehicleRam then
-				-- Launch regular wave aliens (SkitterGrunt, BioSpider, AcidSpitter) with weighty physical C++ impulse!
-				local launchHorizMag = math.clamp(math.max(38.0, carSpeed * 1.15), 38.0, 78.0)
-				local launchImpulse = carLook * launchHorizMag + Vector3.new(0, 18.0, 0)
-				entry.knockVelocity = Vector3.new(launchImpulse.X, 0, launchImpulse.Z)
-				entry.knockUpVel = 18.0
-				entry.knockAirY = math.max(entry.knockAirY, 0.35)
-				entry.nextMoveToAt = math.max(entry.nextMoveToAt, now + 0.45)
-				if entry.root.Parent then
-					entry.root.AssemblyLinearVelocity = launchImpulse
+			entry.hitTiltPitchVel = math.clamp(entry.hitTiltPitchVel + localPush.Z * tiltKickMag, -16.5, 16.5)
+			entry.hitTiltRollVel = math.clamp(
+				entry.hitTiltRollVel - localPush.X * tiltKickMag + lateralBumperSign * (if isVehicleRam then 4.5 else 0.0),
+				-16.5,
+				16.5
+			)
+
+			local curGroundOrigin = Vector3.new(entry.livePos.X, entry.cachedGroundY, entry.livePos.Z)
+			if isHeavyArmor then
+				local heavyImpulse = if isVehicleRam
+					then math.clamp((8.5 + carSpeed * 0.16) * (0.85 + carSmashTier * 0.18), 7.5, if entry.isBoss then 13.5 else 26.0)
+					else math.clamp((4.2 + reactionMag * 0.012) * (if isCritHit then 1.35 else 1.0), 4.2, 13.0)
+				local rawHeavyVel = entry.knockVelocity + pushDir * heavyImpulse
+				local maxHeavyCap = if entry.isBoss then 14.0 else 28.0
+				if rawHeavyVel.Magnitude > maxHeavyCap then
+					rawHeavyVel = rawHeavyVel.Unit * maxHeavyCap
+				end
+				local _, _, safeHeavyVel = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+					curGroundOrigin,
+					rawHeavyVel,
+					0.14,
+					4.2,
+					entry.waveNum
+				)
+				entry.knockVelocity = safeHeavyVel
+				if isVehicleRam and not entry.isBoss and lateralBumperSign ~= 0 then
+					local yawTwist = lateralBumperSign * math.rad(math.clamp(16 + carSmashTier * 5, 18, 42))
+					local nextYaw = math.atan2(entry.facingDir.Z, entry.facingDir.X) + yawTwist
+					entry.facingDir = Vector3.new(math.cos(nextYaw), 0, math.sin(nextYaw))
+					entry.nextMoveToAt = math.max(entry.nextMoveToAt, now + 0.26)
 				end
 			else
-				local massScale = if entry.archetypeId == "AcidSpitter" then 0.88 else 1.0
-				local lightImpulse = math.clamp((13.0 + reactionMag * 0.075) * massScale, 13.0, 34.0)
-				entry.knockVelocity += pushDir * lightImpulse
-				if entry.knockVelocity.Magnitude > 36.0 then
-					entry.knockVelocity = entry.knockVelocity.Unit * 36.0
+				if isVehicleRam then
+					-- Scale directional car-ram launch & lateral spin cleanly by vehicle Smash Tier & impact speed!
+					local launchHorizMag = math.clamp((26.0 + carSpeed * 0.88) * tierBoostMult, 32.0, 82.0)
+					local launchUpMag = math.clamp((13.5 + carSpeed * 0.12) * math.min(1.35, tierBoostMult), 14.0, 24.0)
+					local _, _, safeLaunchHoriz = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+						curGroundOrigin,
+						carLook * launchHorizMag,
+						0.18,
+						3.8,
+						entry.waveNum
+					)
+					entry.knockVelocity = safeLaunchHoriz
+					entry.knockUpVel = launchUpMag
+					entry.knockAirY = math.max(entry.knockAirY, 0.42)
+					entry.nextMoveToAt = math.max(entry.nextMoveToAt, now + 0.48)
+					if lateralBumperSign ~= 0 then
+						local spinYaw = lateralBumperSign * math.rad(math.clamp(36 + carSmashTier * 7, 38, 72))
+						local nextYaw = math.atan2(entry.facingDir.Z, entry.facingDir.X) + spinYaw
+						entry.facingDir = Vector3.new(math.cos(nextYaw), 0, math.sin(nextYaw))
+					end
+					if entry.isHumanoidRig and entry.root.Parent then
+						entry.root.AssemblyLinearVelocity = Vector3.new(safeLaunchHoriz.X, launchUpMag, safeLaunchHoriz.Z)
+					end
+				else
+					-- Tactile gunfire micro-flinch impulse on grunts/stalkers/spitters/spiders!
+					local massScale = if entry.archetypeId == "AcidSpitter" then 0.88 else 1.0
+					local critBoost = if isCritHit then 1.38 else 1.0
+					local lightImpulse = math.clamp((11.5 + reactionMag * 0.085) * massScale * critBoost, 11.5, 34.0)
+					local rawLightVel = entry.knockVelocity + pushDir * lightImpulse
+					if rawLightVel.Magnitude > 35.0 then
+						rawLightVel = rawLightVel.Unit * 35.0
+					end
+					local _, _, safeLightVel = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+						curGroundOrigin,
+						rawLightVel,
+						0.12,
+						3.6,
+						entry.waveNum
+					)
+					entry.knockVelocity = safeLightVel
+					if (now - entry.lastMicroFlinchAt) >= 0.24 then
+						entry.lastMicroFlinchAt = now
+						entry.nextMoveToAt = math.max(entry.nextMoveToAt, now + (if isCritHit then 0.24 else 0.11))
+					end
 				end
 			end
 		end
@@ -8409,34 +9070,42 @@ local function applyDamageToAlien(
 			end
 		end
 
-		-- Heavy / Weakpoint Gunfire & Vehicle Ram Stagger (cancels active melee, laser-lock & spit windups!)
-		local isWindingUp = (entry.attackState == "Windup" or entry.attackState == "SpitWindup")
-		local shouldStagger = (isVehicleRam and not entry.isBoss)
-			or (not entry.isBoss and isWeakpointHit == true)
-			or (entry.isBoss and isWeakpointHit == true and hpDamageToApply >= entry.maxHP * 0.05)
-			or (hpDamageToApply >= entry.maxHP * 0.14)
-			or (not entry.isBoss and reactionMag >= 68)
-		if shouldStagger and (isWindingUp or (now - entry.lastStaggerAt) >= (if entry.isBoss then 1.35 else 0.65)) then
+		-- Per-Entity Cooldown Stagger & Pre-Attack Windup Interrupt (Bosses have 2.4s stagger cooldown so NEVER permastunned!)
+		local isWindingUp = (
+			entry.attackState == "Windup"
+			or entry.attackState == "SpitWindup"
+			or entry.attackState == "SlamWindup"
+			or entry.windupKind ~= ""
+		)
+		local staggerCooldown = if entry.isBoss
+			then 2.40
+			elseif isHeavyArmor then 1.15
+			else 0.55
+		local canTriggerStaggerNow = ((now - entry.lastStaggerAt) >= staggerCooldown)
+			or (isWindingUp and isVehicleRam and not entry.isBoss)
+		local shouldStagger = (isVehicleRam and not entry.isBoss and (not isHeavyArmor or carSmashTier >= 2 or carSpeed >= 36.0))
+			or (not entry.isBoss and not isHeavyArmor and (isCritHit or hpDamageToApply >= entry.maxHP * 0.12 or reactionMag >= 48))
+			or (not entry.isBoss and isHeavyArmor and ((isCritHit and hpDamageToApply >= entry.maxHP * 0.04) or hpDamageToApply >= entry.maxHP * 0.10))
+			or (entry.isBoss and isCritHit and hpDamageToApply >= entry.maxHP * 0.045)
+		if shouldStagger and canTriggerStaggerNow then
 			entry.lastStaggerAt = now
 			if entry.isHumanoidRig and entry.staggerTrack then
 				pcall(function()
 					entry.staggerTrack:Stop(0.05)
-					entry.staggerTrack:Play(0.08, 1.0, 1.15)
+					entry.staggerTrack:Play(0.06, 1.0, if entry.isBoss then 0.95 else 1.18)
 				end)
 			end
 			if isWindingUp then
 				entry.windupKind = ""
-				if entry.chargeOrb and entry.chargeOrb.Parent then
-					entry.chargeOrb:Destroy()
+				entry.lungeDirectionLocked = false
+				entry.comboSlashPendingAt = 0
+				if entry.model.Parent then
+					entry.model:SetAttribute("PounceWindup", false)
 				end
-				entry.chargeOrb = nil
-				if entry.laserSightBeam and entry.laserSightBeam.Parent then
-					entry.laserSightBeam:Destroy()
-				end
-				entry.laserSightBeam = nil
+				clearAlienTelegraphParts(entry, true)
 				setAlienStationaryAimLock(entry, false, nil)
 				setAlienAttackState(entry, "Idle", now)
-				entry.nextAttackAt = math.max(entry.nextAttackAt, now + 1.15)
+				entry.nextAttackAt = math.max(entry.nextAttackAt, now + (if entry.isBoss then 1.45 else 1.15))
 			end
 		end
 		return
@@ -10259,6 +10928,16 @@ end)
 
 	-- 3. Heartbeat Animation & Automatic Kid-Friendly Walk/Drive Proximity Collection
 	stepWaveInteractiveObjectivesHeartbeat = function(dt: number, now: number)
+		local hasAnyInteractive = false
+		for _, stCheck in pairs(playerStates) do
+			if stCheck.step == 1 and stCheck.subObjectiveIndex > 0 and stCheck.activeInteractive ~= nil then
+				hasAnyInteractive = true
+				break
+			end
+		end
+		if not hasAnyInteractive then
+			return
+		end
 		for _, plr in ipairs(Players:GetPlayers()) do
 			if plr.Parent ~= Players then
 				continue
@@ -10834,8 +11513,25 @@ end)
 		}
 	end
 
+	local scratchAbductionReleases: { { uid: number, transfer: boolean, reason: string } } = {}
+
 	stepWaveUFOTractorAbductionsHeartbeat = function(dt: number, now: number)
-		local toRelease: { { uid: number, transfer: boolean, reason: string } } = {}
+		local hasActiveAbductions = (next(activeUFOAbductions) ~= nil)
+		local hasLiveSaucer = false
+		for _, entry in ipairs(activeAliens) do
+			if entry.archetypeId == "ScoutSaucer" and not entry.dead and entry.root.Parent ~= nil then
+				hasLiveSaucer = true
+				break
+			end
+		end
+		if not hasActiveAbductions and not hasLiveSaucer then
+			if next(ufoBeamDwellByUser) ~= nil then
+				table.clear(ufoBeamDwellByUser)
+			end
+			return
+		end
+
+		table.clear(scratchAbductionReleases)
 		for uid, ab in pairs(activeUFOAbductions) do
 			local plr = ab.player
 			local saucer = ab.saucerEntry
@@ -10857,7 +11553,7 @@ end)
 
 			if not saucerAlive or not plrAlive then
 				local reason = if not saucerAlive then "ShotUFO" else "Interrupted"
-				table.insert(toRelease, { uid = uid, transfer = false, reason = reason })
+				table.insert(scratchAbductionReleases, { uid = uid, transfer = false, reason = reason })
 			else
 				ab.elapsedSec += dt
 				local elapsed = math.max(ab.elapsedSec, now - ab.startedAt)
@@ -10903,15 +11599,19 @@ end)
 				end
 
 				if elapsed >= ab.duration or ab.hrp.Position.Y >= (sPos.Y - 2.2) then
-					table.insert(toRelease, { uid = uid, transfer = true, reason = "AbductedIntoSpaceship" })
+					table.insert(scratchAbductionReleases, { uid = uid, transfer = true, reason = "AbductedIntoSpaceship" })
 				end
 			end
 		end
 
-		for _, item in ipairs(toRelease) do
+		for _, item in ipairs(scratchAbductionReleases) do
 			if releasePlayerWaveUFOAbduction then
 				releasePlayerWaveUFOAbduction(item.uid, item.transfer, item.reason)
 			end
+		end
+
+		if not hasLiveSaucer then
+			return
 		end
 
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -11020,7 +11720,26 @@ end)()
 -- 7. LIVE HEARTBEAT LOOP: R15 MOVETO AI, BIOSPIDER POUNCE, SAUCERS & PROJECTILES
 --------------------------------------------------------------------------------
 local refreshLiveGPSForAllPlayers: () -> ()
-local gpsRefreshAccumulator = 0
+;(function()
+
+type FramePlayerSnapshot = {
+	player: Player,
+	userId: number,
+	livePos: Vector3?,
+	isDeadOrSafe: boolean,
+	inSpaceship: boolean,
+	isEvadeDodging: boolean,
+	missionNum: number,
+	vehicle: Model?,
+	chassis: BasePart?,
+	carSmashTier: number,
+	carSpeed: number,
+}
+
+local framePlayerSnapshots: { FramePlayerSnapshot } = {}
+local framePlayerCount = 0
+local frameRammerCount = 0
+local inHeartbeatSnapshotValid = false
 
 local function getPlayerCarRamStats(player: Player, veh: Model?): (number, BasePart?)
 	local chassis: BasePart? = if veh and veh.Parent
@@ -11036,6 +11755,66 @@ local function getPlayerCarRamStats(player: Player, veh: Model?): (number, BaseP
 		tier += 1
 	end
 	return tier, chassis
+end
+
+local function refreshFramePlayerSnapshots()
+	local playersList = Players:GetPlayers()
+	local count = 0
+	local rammers = 0
+	for idx = 1, #playersList do
+		local plr = playersList[idx]
+		if plr.Parent == Players then
+			count += 1
+			local slot = framePlayerSnapshots[count]
+			local uid = plr.UserId
+			local livePos = getPlayerLivePosition(plr)
+			local deadOrSafe = isPlayerDeadOrInSafeZone(plr)
+			local inShip = (plr:GetAttribute("InsideAlienSpaceship") == true)
+			local evade = (plr:GetAttribute("IsEvadeDodging") == true)
+			local st = playerStates[uid]
+			local mNum = if st then st.missionNumber else (tonumber(plr:GetAttribute("MissionNumber")) or 1)
+			local veh = findPlayerActiveVehicle(plr)
+			local smashTier = 1
+			local chassis: BasePart? = nil
+			local carSpd = 0.0
+			if veh and veh.Parent then
+				smashTier, chassis = getPlayerCarRamStats(plr, veh)
+				if chassis then
+					rammers += 1
+					carSpd = math.max(chassis.AssemblyLinearVelocity.Magnitude, tonumber(plr:GetAttribute("VehicleSpeed")) or 0)
+				end
+			end
+			if slot then
+				slot.player = plr
+				slot.userId = uid
+				slot.livePos = livePos
+				slot.isDeadOrSafe = deadOrSafe
+				slot.inSpaceship = inShip
+				slot.isEvadeDodging = evade
+				slot.missionNum = mNum
+				slot.vehicle = veh
+				slot.chassis = chassis
+				slot.carSmashTier = smashTier
+				slot.carSpeed = carSpd
+			else
+				framePlayerSnapshots[count] = {
+					player = plr,
+					userId = uid,
+					livePos = livePos,
+					isDeadOrSafe = deadOrSafe,
+					inSpaceship = inShip,
+					isEvadeDodging = evade,
+					missionNum = mNum,
+					vehicle = veh,
+					chassis = chassis,
+					carSmashTier = smashTier,
+					carSpeed = carSpd,
+				}
+			end
+		end
+	end
+	framePlayerCount = count
+	frameRammerCount = rammers
 end
 
 local function computePredictedPlayerGroundTarget(player: Player, playerPos: Vector3, leadSec: number, excludeFolder: Instance?): Vector3
@@ -11056,7 +11835,7 @@ local function computePredictedPlayerGroundTarget(player: Player, playerPos: Vec
 	if flatLead.Magnitude > 11.0 then
 		flatLead = flatLead.Unit * 11.0
 	end
-	local px, pz, _ = pushOutOfSafeSheltersXZ(playerPos.X + flatLead.X, playerPos.Z + flatLead.Z, 4.5)
+	local px, pz, _ = pushOutOfSafeSheltersXZ(playerPos.X + flatLead.X, playerPos.Z + flatLead.Z, 6.0)
 	local gy = raycastGroundY(px, pz, excludeFolder)
 	return Vector3.new(px, gy, pz)
 end
@@ -11092,14 +11871,7 @@ local function cancelAlienAggroAndTelegraphs(entry: ActiveAlienEntity, now: numb
 			entry.model:SetAttribute("PounceWindup", false)
 		end
 	end
-	if entry.chargeOrb and entry.chargeOrb.Parent then
-		entry.chargeOrb:Destroy()
-	end
-	entry.chargeOrb = nil
-	if entry.laserSightBeam and entry.laserSightBeam.Parent then
-		entry.laserSightBeam:Destroy()
-	end
-	entry.laserSightBeam = nil
+	clearAlienTelegraphParts(entry, false)
 	for idx = #activeSweepingLasers, 1, -1 do
 		local ls = activeSweepingLasers[idx]
 		if ls.ownerEntry == entry then
@@ -11136,24 +11908,47 @@ selectBestCombatTargetPlayer = function(entry: ActiveAlienEntity): (Player?, Vec
 		elseif entry.waveNum == 4 then 108.0
 		else 135.0
 
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Parent == Players and not isPlayerDeadOrInSafeZone(plr) then
-			local pos = getPlayerLivePosition(plr)
-			if pos then
+	if inHeartbeatSnapshotValid then
+		for idx = 1, framePlayerCount do
+			local snap = framePlayerSnapshots[idx]
+			if not snap.isDeadOrSafe and snap.livePos ~= nil then
+				local pos = snap.livePos
 				local dxHome = pos.X - homePos.X
 				local dzHome = pos.Z - homePos.Z
 				local distFromArenaHome = math.sqrt(dxHome * dxHome + dzHome * dzHome)
-				-- Strict Arena Leash & Calm Early-Wave Aggro Radius:
 				if distFromArenaHome <= 135.0 then
 					local d = Vector3.new(pos.X - entry.livePos.X, 0, pos.Z - entry.livePos.Z).Magnitude
 					if d <= waveAggroRadius then
-						local st = playerStates[plr.UserId]
-						local sameWaveBias = if (st and st.missionNumber == entry.waveNum) or plr.UserId == entry.ownerUserId then 0 else 45.0
+						local sameWaveBias = if (snap.missionNum == entry.waveNum or snap.userId == entry.ownerUserId) then 0 else 45.0
 						local score = d + sameWaveBias
 						if score < bestUnshelteredScore then
 							bestUnshelteredScore = score
-							bestUnshelteredPlr = plr
+							bestUnshelteredPlr = snap.player
 							bestUnshelteredPos = pos
+						end
+					end
+				end
+			end
+		end
+	else
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Parent == Players and not isPlayerDeadOrInSafeZone(plr) then
+				local pos = getPlayerLivePosition(plr)
+				if pos then
+					local dxHome = pos.X - homePos.X
+					local dzHome = pos.Z - homePos.Z
+					local distFromArenaHome = math.sqrt(dxHome * dxHome + dzHome * dzHome)
+					if distFromArenaHome <= 135.0 then
+						local d = Vector3.new(pos.X - entry.livePos.X, 0, pos.Z - entry.livePos.Z).Magnitude
+						if d <= waveAggroRadius then
+							local st = playerStates[plr.UserId]
+							local sameWaveBias = if (st and st.missionNumber == entry.waveNum) or plr.UserId == entry.ownerUserId then 0 else 45.0
+							local score = d + sameWaveBias
+							if score < bestUnshelteredScore then
+								bestUnshelteredScore = score
+								bestUnshelteredPlr = plr
+								bestUnshelteredPos = pos
+							end
 						end
 					end
 				end
@@ -11180,6 +11975,27 @@ local losObstacleParams = RaycastParams.new()
 losObstacleParams.FilterType = Enum.RaycastFilterType.Include
 losObstacleParams.IgnoreWater = true
 losObstacleParams.RespectCanCollide = true
+local losObstaclesScratch: { Instance } = {}
+local lastLosObstacleRefreshAt = -10.0
+
+local function ensureLosObstaclesReady(now: number): boolean
+	if (now - lastLosObstacleRefreshAt) >= 0.65 or #losObstaclesScratch == 0 then
+		lastLosObstacleRefreshAt = now
+		table.clear(losObstaclesScratch)
+		local buildings = getCityBuildingsFolder()
+		if buildings then
+			table.insert(losObstaclesScratch, buildings)
+		end
+		local vehFolder = Workspace:FindFirstChild("Vehicles")
+		if vehFolder then
+			table.insert(losObstaclesScratch, vehFolder)
+		end
+		if #losObstaclesScratch > 0 then
+			losObstacleParams.FilterDescendantsInstances = losObstaclesScratch
+		end
+	end
+	return #losObstaclesScratch > 0
+end
 
 resolvePathfindingSteerGoalXZ = function(
 	entry: ActiveAlienEntity,
@@ -11192,32 +12008,21 @@ resolvePathfindingSteerGoalXZ = function(
 	end
 	local toRaw = Vector3.new(rawGoalX - entry.livePos.X, 0, rawGoalZ - entry.livePos.Z)
 	local distRaw = toRaw.Magnitude
-	if distRaw < 7.0 then
-		table.clear(entry.pathWaypoints)
-		entry.pathWaypointIdx = 1
+	if distRaw < 7.0 and entry.stuckTimer < 0.9 then
+		if #entry.pathWaypoints > 0 then
+			table.clear(entry.pathWaypoints)
+			entry.pathWaypointIdx = 1
+		end
 		return rawGoalX, rawGoalZ
 	end
 
-	local obstacles: { Instance } = {}
-	local buildings = getCityBuildingsFolder()
-	if buildings then
-		table.insert(obstacles, buildings)
-	end
-	local vehFolder = Workspace:FindFirstChild("Vehicles")
-	if vehFolder then
-		table.insert(obstacles, vehFolder)
-	end
-
 	local losBlocked = false
-	if #obstacles > 0 then
-		losObstacleParams.FilterDescendantsInstances = obstacles
+	if distRaw >= 4.0 and ensureLosObstaclesReady(now) then
 		local rayStart = Vector3.new(entry.livePos.X, entry.cachedGroundY + 2.6, entry.livePos.Z)
-		local rayDir = (toRaw / distRaw) * math.min(distRaw - 3.5, 46.0)
-		if rayDir.Magnitude > 2.5 then
-			local hit = Workspace:Raycast(rayStart, rayDir, losObstacleParams)
-			if hit then
-				losBlocked = true
-			end
+		local rayDir = (toRaw / math.max(0.1, distRaw)) * math.min(math.max(2.6, distRaw - 3.5), 46.0)
+		local hit = Workspace:Raycast(rayStart, rayDir, losObstacleParams)
+		if hit then
+			losBlocked = true
 		end
 	end
 
@@ -11351,11 +12156,25 @@ local function computeBoidsSeparationXZ(entry: ActiveAlienEntity): Vector3
 end
 
 RunService.Heartbeat:Connect(function(dt: number)
+	local hasAliens = (#activeAliens > 0)
+	local hasProjectilesOrHazards = (#activePlasmaBolts > 0)
+		or (#activeShockwaveRings > 0)
+		or (#activeAcidPools > 0)
+		or (#activeSweepingLasers > 0)
+		or (#activeBossPylons > 0)
+	local hasPlayers = (next(playerStates) ~= nil)
+	if not hasAliens and not hasProjectilesOrHazards and not hasPlayers then
+		return
+	end
+
 	alienClock += dt
 	local t = alienClock
 	local now = os.clock()
 	pathComputesThisFrame = 0
 	local shouldTickBossShieldHud = (math.floor((t - dt) * 5.0) ~= math.floor(t * 5.0))
+
+	refreshFramePlayerSnapshots()
+	inHeartbeatSnapshotValid = true
 
 	-- 1. Live Alien Monsters AI, Strict Safe-Zone Arena Leash, Tactical Pack Flanking, 1.3s Pathfinding & Committed Lunges
 	for i = #activeAliens, 1, -1 do
@@ -11571,28 +12390,57 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 		end
 
-		-- Branch A: Articulated R15 Humanoid Alien Monster driven by Humanoid:MoveTo(goalPos) + Smooth Turn-Damped AlignOrientation!
+		-- Branch A: Articulated R15 Humanoid Alien Monster -- Ground-Conforming Physics, Turn-Banking, Stride Lean & 2-Stage Anti-Stuck!
 		if entry.isHumanoidRig and entry.humanoid and entry.humanoid.Parent then
 			local hrp = entry.root
 			local rawRootPos = hrp.Position
 
-			if rawRootPos.Y < -10 then
-				hrp.AssemblyLinearVelocity = Vector3.zero
-				hrp.CFrame = CFrame.new(entry.arenaHomePos.X, entry.cachedGroundY + entry.hipCenterY, entry.arenaHomePos.Z)
-				rawRootPos = hrp.Position
+			-- Sample accurate street/sidewalk/plaza elevation whenever XY moves > 1.5 studs (2.25 studs^2)
+			local dxGround = rawRootPos.X - entry.lastGroundSampleX
+			local dzGround = rawRootPos.Z - entry.lastGroundSampleZ
+			if (dxGround * dxGround + dzGround * dzGround) > 2.25 or now >= entry.nextGroundSampleAt then
+				entry.cachedGroundY = raycastGroundY(rawRootPos.X, rawRootPos.Z, entry.folder)
+				entry.lastGroundSampleX = rawRootPos.X
+				entry.lastGroundSampleZ = rawRootPos.Z
+				entry.nextGroundSampleAt = now + 0.55
 			end
 
-			-- Physics-driven committed lunge, car-ram launch & boids separation via AssemblyLinearVelocity
+			local desiredRootY = entry.cachedGroundY + entry.hipCenterY
+			if rawRootPos.Y < -10 then
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.CFrame = CFrame.new(entry.arenaHomePos.X, desiredRootY, entry.arenaHomePos.Z)
+				rawRootPos = hrp.Position
+			elseif entry.knockAirY <= 0 then
+				-- Strict Anti-Underground-Clip & Anti-Float Ground Conforming on Roads, Sidewalks & Plazas!
+				if rawRootPos.Y < desiredRootY - 0.08 then
+					local curV = hrp.AssemblyLinearVelocity
+					hrp.AssemblyLinearVelocity = Vector3.new(curV.X, math.max(0, curV.Y), curV.Z)
+					hrp.CFrame = CFrame.new(rawRootPos.X, desiredRootY, rawRootPos.Z) * hrp.CFrame.Rotation
+					rawRootPos = hrp.Position
+				elseif rawRootPos.Y > desiredRootY + 0.52 and not entry.humanoid.Jump and math.abs(hrp.AssemblyLinearVelocity.Y) < 1.8 then
+					local curV = hrp.AssemblyLinearVelocity
+					local settleDown = -math.min(18.0, (rawRootPos.Y - desiredRootY) * 8.5)
+					hrp.AssemblyLinearVelocity = Vector3.new(curV.X, settleDown, curV.Z)
+				end
+			end
+
+			-- Physics-driven committed lunge (clamped against buildings & Safe Shelters!)
 			if entry.lungeRemainingStuds > 0.02 then
 				local stepStuds = math.min(entry.lungeRemainingStuds, 32.0 * dt)
 				entry.lungeRemainingStuds = math.max(0, entry.lungeRemainingStuds - stepStuds)
-				local candX = rawRootPos.X + entry.lungeDir.X * stepStuds
-				local candZ = rawRootPos.Z + entry.lungeDir.Z * stepStuds
-				if not select(1, isAlienWithinSafeShelterBuffer(Vector3.new(candX, rawRootPos.Y, candZ), entry.waveNum)) then
+				local curGroundOrigin = Vector3.new(rawRootPos.X, entry.cachedGroundY, rawRootPos.Z)
+				local _, _, safeLungeVel = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+					curGroundOrigin,
+					entry.lungeDir * 29.0,
+					math.max(dt, 0.05),
+					3.6,
+					entry.waveNum
+				)
+				if safeLungeVel.Magnitude >= 8.0 and not select(1, isAlienWithinSafeShelterBuffer(rawRootPos + safeLungeVel * dt, entry.waveNum)) then
 					hrp.AssemblyLinearVelocity = Vector3.new(
-						entry.lungeDir.X * 29.0,
+						safeLungeVel.X,
 						hrp.AssemblyLinearVelocity.Y,
-						entry.lungeDir.Z * 29.0
+						safeLungeVel.Z
 					)
 				else
 					entry.lungeRemainingStuds = 0
@@ -11603,42 +12451,52 @@ RunService.Heartbeat:Connect(function(dt: number)
 				entry.knockAirY = math.max(0, entry.knockAirY - dt)
 			end
 			if entry.knockVelocity.Magnitude > 0.35 then
-				local candX = rawRootPos.X + entry.knockVelocity.X * dt
-				local candZ = rawRootPos.Z + entry.knockVelocity.Z * dt
-				if not select(1, isPointInsideSafeShelter(Vector3.new(candX, rawRootPos.Y, candZ), 4.6)) then
-					local nextVelY = if entry.knockUpVel > 0 then math.max(hrp.AssemblyLinearVelocity.Y, entry.knockUpVel) else hrp.AssemblyLinearVelocity.Y
-					hrp.AssemblyLinearVelocity = Vector3.new(
-						entry.knockVelocity.X,
-						nextVelY,
-						entry.knockVelocity.Z
-					)
-				else
-					entry.knockVelocity *= -0.25
-				end
+				local curGroundOrigin = Vector3.new(rawRootPos.X, entry.cachedGroundY, rawRootPos.Z)
+				local _, _, safeKnockVel = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+					curGroundOrigin,
+					entry.knockVelocity,
+					math.max(dt, 0.04),
+					3.8,
+					entry.waveNum
+				)
+				entry.knockVelocity = safeKnockVel
+				local nextVelY = if entry.knockUpVel > 0 then math.max(hrp.AssemblyLinearVelocity.Y, entry.knockUpVel) else hrp.AssemblyLinearVelocity.Y
+				hrp.AssemblyLinearVelocity = Vector3.new(
+					entry.knockVelocity.X,
+					nextVelY,
+					entry.knockVelocity.Z
+				)
 				entry.knockUpVel = 0
-				local dragRate = if (entry.knockAirY > 0 or entry.knockVelocity.Magnitude > 20.0) then 3.2 else 7.6
+				local dragRate = if (entry.knockAirY > 0 or entry.knockVelocity.Magnitude > 20.0) then 3.4 else 7.8
 				entry.knockVelocity *= math.exp(-dragRate * dt)
 				if entry.knockVelocity.Magnitude <= 0.35 then
 					entry.knockVelocity = Vector3.zero
 				end
 			end
 
-			-- Hard Safe Shelter Dome Repulsion on R15 HumanoidRootPart
-			local inDomeNow, domeHit = isPointInsideSafeShelter(rawRootPos, 4.2)
+			-- Hard Safe Shelter Perimeter Repulsion on R15 HumanoidRootPart (NEVER enter or chase into Safe Shelters!)
+			local inDomeNow, domeHit = isPointInsideSafeShelter(rawRootPos, 8.0)
+			if not inDomeNow then
+				inDomeNow, domeHit = isAlienWithinSafeShelterBuffer(rawRootPos, entry.waveNum)
+			end
 			if inDomeNow and domeHit then
-				local px, pz, _ = pushOutOfSafeSheltersXZ(rawRootPos.X, rawRootPos.Z, 8.0)
-				hrp.AssemblyLinearVelocity = Vector3.new(0, hrp.AssemblyLinearVelocity.Y, 0)
-				hrp.CFrame = CFrame.new(px, rawRootPos.Y, pz) * hrp.CFrame.Rotation
+				local px, pz, _ = pushOutOfSafeSheltersForWaveXZ(rawRootPos.X, rawRootPos.Z, 61.5, entry.waveNum)
+				local pGy = raycastGroundY(px, pz, entry.folder)
+				entry.cachedGroundY = pGy
+				entry.lastGroundSampleX = px
+				entry.lastGroundSampleZ = pz
+				hrp.AssemblyLinearVelocity = Vector3.new(0, math.max(0, hrp.AssemblyLinearVelocity.Y), 0)
+				hrp.CFrame = CFrame.new(px, pGy + entry.hipCenterY, pz) * hrp.CFrame.Rotation
 				rawRootPos = hrp.Position
 			end
 
-			if now >= entry.nextGroundSampleAt then
-				entry.cachedGroundY = raycastGroundY(rawRootPos.X, rawRootPos.Z, entry.folder)
-				entry.nextGroundSampleAt = now + 0.30
-			end
-			entry.livePos = Vector3.new(rawRootPos.X, entry.cachedGroundY + 2.4, rawRootPos.Z)
+			local measuredMoveXZ = Vector3.new(rawRootPos.X - entry.prevLivePos.X, 0, rawRootPos.Z - entry.prevLivePos.Z)
+			local actualHorizSpeed = if dt > 1e-4 and measuredMoveXZ.Magnitude < 24.0 then (measuredMoveXZ.Magnitude / dt) else 0.0
+			entry.prevLivePos = Vector3.new(rawRootPos.X, entry.cachedGroundY + 2.4, rawRootPos.Z)
+			entry.livePos = entry.prevLivePos
 
-			-- Smooth Damped Heading Turn Rate (NEVER snaps 180 degrees instantaneously!)
+			-- Smooth Damped Heading Turn Rate + Lateral Turn-Banking + Multi-Phase Stride Bob/Lean + Hit-Recoil Tilt!
+			local prevFace = entry.facingDir
 			local desiredFaceVec: Vector3
 			if entry.windupKind == "MeleeSlash" or entry.lungeRemainingStuds > 0.02 then
 				desiredFaceVec = entry.committedLungeDir
@@ -11650,25 +12508,102 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if desiredFaceVec.Magnitude > 0.25 then
 				entry.facingDir = stepFacingDirectionSmooth(entry.facingDir, desiredFaceVec, maxTurnRateRad, dt)
 			end
+			local rawYawDelta = math.atan2(prevFace:Cross(entry.facingDir).Y, math.clamp(prevFace:Dot(entry.facingDir), -1, 1))
+			local instYawRate = if dt > 1e-4 then (rawYawDelta / dt) else 0.0
+			entry.smoothedYawRate += (instYawRate - entry.smoothedYawRate) * math.min(1, dt * 10.5)
+
+			-- Step damped harmonic hit-recoil tilt spring
+			entry.hitTiltPitchVel += (-48.0 * entry.hitTiltPitch - 8.6 * entry.hitTiltPitchVel) * dt
+			entry.hitTiltRollVel += (-48.0 * entry.hitTiltRoll - 8.6 * entry.hitTiltRollVel) * dt
+			entry.hitTiltPitch = math.clamp(entry.hitTiltPitch + entry.hitTiltPitchVel * dt, -math.rad(22), math.rad(22))
+			entry.hitTiltRoll = math.clamp(entry.hitTiltRoll + entry.hitTiltRollVel * dt, -math.rad(22), math.rad(22))
+
+			local strideSpan = math.max(2.4, 3.3 * math.clamp(entry.scale, 0.85, 2.4))
+			entry.scuttlePhase = (entry.scuttlePhase + (actualHorizSpeed * dt / strideSpan) * math.pi * 2.0) % (math.pi * 200)
+			local speedRatio = math.clamp(actualHorizSpeed / math.max(6.0, entry.baseSpeed), 0.0, 1.25)
+
+			local posturePitch: number
+			if entry.attackState == "SlamWindup" then
+				posturePitch = math.rad(15.0)
+			elseif entry.attackState == "Windup" or entry.attackState == "SpitWindup" then
+				posturePitch = math.rad(10.5)
+			elseif entry.attackState == "Strike" then
+				posturePitch = -math.rad(11.0)
+			elseif entry.attackState == "Overheated" then
+				posturePitch = -math.rad(13.5)
+			else
+				local baseLean = if isHeavyOrBossTurn then math.rad(4.6) else math.rad(7.4)
+				local strideBobAmp = if isHeavyOrBossTurn then math.rad(1.8) else math.rad(2.5)
+				posturePitch = -baseLean * speedRatio + math.sin(entry.scuttlePhase * 2.0) * strideBobAmp * speedRatio
+			end
+			local turnBankRoll = math.clamp(
+				-entry.smoothedYawRate * math.max(0.25, speedRatio) * (if isHeavyOrBossTurn then 0.068 else 0.105),
+				-math.rad(13),
+				math.rad(13)
+			)
+			local strideSwayRoll = math.sin(entry.scuttlePhase) * (if isHeavyOrBossTurn then math.rad(2.0) else math.rad(1.6)) * speedRatio
+
 			if entry.alignOrientation and entry.alignOrientation.Parent then
 				entry.alignOrientation.Enabled = true
 				entry.alignOrientation.CFrame = CFrame.lookAt(Vector3.zero, entry.facingDir)
+					* CFrame.Angles(posturePitch + entry.hitTiltPitch, 0, turnBankRoll + strideSwayRoll + entry.hitTiltRoll)
 			end
 
 			local flatDistToGoal = Vector3.new(goalX - rawRootPos.X, 0, goalZ - rawRootPos.Z).Magnitude
 
-			-- Stuck check: trigger jump + Pathfinding re-route (NEVER teleport toward a player!)
-			if flatDistToGoal > 3.5 and curSpeed > 1.0 then
+			-- 2-Stage Anti-Stuck Recovery (> 2.2s wedged against building wall -> steer/reposition onto nearest clear street lane!)
+			if flatDistToGoal > 3.2 and curSpeed > 1.2 and entry.windupKind == "" and entry.attackState == "Idle" then
 				local progressed = Vector3.new(rawRootPos.X - entry.lastProgressPos.X, 0, rawRootPos.Z - entry.lastProgressPos.Z).Magnitude
 				if progressed >= 1.25 then
 					entry.lastProgressPos = rawRootPos
 					entry.stuckTimer = 0
+					entry.stuckCount = 0
 				else
 					entry.stuckTimer += dt
 					if entry.stuckTimer >= 2.2 then
-						entry.stuckTimer = 0.95
+						entry.stuckTimer = 0
+						entry.stuckCount += 1
 						entry.flankSign = -entry.flankSign
-						entry.humanoid.Jump = true
+						table.clear(entry.pathWaypoints)
+						entry.pathWaypointIdx = 1
+
+						local lanePt = findNearestClearStreetLanePoint(
+							Vector3.new(rawRootPos.X, entry.cachedGroundY, rawRootPos.Z),
+							Vector3.new(rawGoalX, entry.cachedGroundY, rawGoalZ),
+							entry.arenaHomePos,
+							entry.waveNum,
+							entry.scale
+						)
+						if entry.stuckCount >= 2 then
+							-- Stage 2: Smooth reposition onto clear street lane (never inside Safe Shelters or on top of players!)
+							entry.stuckCount = 0
+							local tooCloseToPlr = false
+							for pIdx = 1, framePlayerCount do
+								local pSnap = framePlayerSnapshots[pIdx]
+								if pSnap.livePos and Vector3.new(pSnap.livePos.X - lanePt.X, 0, pSnap.livePos.Z - lanePt.Z).Magnitude < 12.5 then
+									tooCloseToPlr = true
+									break
+								end
+							end
+							if not tooCloseToPlr then
+								entry.cachedGroundY = lanePt.Y
+								entry.lastGroundSampleX = lanePt.X
+								entry.lastGroundSampleZ = lanePt.Z
+								hrp.AssemblyLinearVelocity = Vector3.zero
+								hrp.CFrame = CFrame.new(lanePt.X, lanePt.Y + entry.hipCenterY, lanePt.Z) * hrp.CFrame.Rotation
+								rawRootPos = hrp.Position
+								entry.livePos = Vector3.new(rawRootPos.X, lanePt.Y + 2.4, rawRootPos.Z)
+								entry.prevLivePos = entry.livePos
+								spawnSaucerHitSparksFX(entry.livePos, entry.glowColor)
+							end
+						else
+							-- Stage 1: Steer immediately toward clear street lane waypoint + clear low curb lip
+							table.insert(entry.pathWaypoints, lanePt)
+							goalX = lanePt.X
+							goalZ = lanePt.Z
+							entry.nextMoveToAt = 0
+							entry.humanoid.Jump = true
+						end
 						entry.lastProgressPos = rawRootPos
 					end
 				end
@@ -11693,6 +12628,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				entry.currentGoalPos = moveGoal
 				entry.humanoid:MoveTo(moveGoal)
 
+				local effectiveAnimSpeed = math.max(actualHorizSpeed, desiredMoveSpeed * 0.52)
 				local shouldUseChaseRun = (entry.chaseTrack ~= nil) and (flatDistToGoal > 2.2)
 
 				if shouldUseChaseRun and entry.chaseTrack then
@@ -11708,7 +12644,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						if not entry.chaseTrack.IsPlaying then
 							entry.chaseTrack:Play(0.18)
 						end
-						entry.chaseTrack:AdjustSpeed(math.clamp(curSpeed / 15.5, 0.55, 1.95))
+						entry.chaseTrack:AdjustSpeed(math.clamp(effectiveAnimSpeed / 15.5, 0.45, 1.95))
 					end)
 				else
 					if entry.isChasingTrackActive then
@@ -11725,7 +12661,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 								if not entry.walkTrack.IsPlaying then
 									entry.walkTrack:Play(0.18)
 								end
-								entry.walkTrack:AdjustSpeed(math.clamp(curSpeed / 14.0, 0.40, 1.85))
+								entry.walkTrack:AdjustSpeed(math.clamp(effectiveAnimSpeed / 14.0, 0.38, 1.85))
 							else
 								if not entry.walkTrack.IsPlaying then
 									entry.walkTrack:Play(0.22)
@@ -11772,6 +12708,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if entry.windupKind ~= "" and now >= entry.windupEndsAt then
 				local finishedKind = entry.windupKind
 				entry.windupKind = ""
+				clearAlienTelegraphParts(entry, false)
 
 				if finishedKind == "MeleeSlash" then
 					entry.lungeDirectionLocked = false
@@ -11942,16 +12879,18 @@ RunService.Heartbeat:Connect(function(dt: number)
 				)
 
 				if entry.isBoss and entry.bossPhase >= 3 and now >= entry.nextMegaBeamAt and distPlr <= 78.0 then
+					local megaDur = 0.72
 					entry.nextMegaBeamAt = now + 9.2
 					entry.nextAttackAt = math.max(entry.nextAttackAt, now + 5.6)
 					setAlienAttackState(entry, "SpitWindup", now)
 					entry.windupKind = "ChestMegaBeam"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.65
+					entry.windupEndsAt = now + megaDur
 					entry.windupAimPos = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.25, entry.folder)
 					entry.humanoid.WalkSpeed = 0
 					setAlienStationaryAimLock(entry, true, flatToPlr)
 					spawnSpitterWarningRingAndChargeOrb(entry, entry.windupAimPos)
+					spawnGroundTargetDangerRingFX(entry, entry.windupAimPos, Color3.fromRGB(255, 52, 168), 12.0, megaDur)
 					if entry.roarTrack then
 						pcall(function()
 							entry.roarTrack:Stop(0.04)
@@ -11964,23 +12903,53 @@ RunService.Heartbeat:Connect(function(dt: number)
 					and distPlr >= 14.0
 					and distPlr <= 82.0
 				then
+					local missileWindupDur = 0.54
 					entry.nextMissileVolleyAt = now + (if entry.isBoss then 5.6 else 6.8)
 					entry.nextAttackAt = math.max(entry.nextAttackAt, now + 1.4)
 					setAlienAttackState(entry, "SpitWindup", now)
 					entry.windupKind = "MissileVolley"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.45
+					entry.windupEndsAt = now + missileWindupDur
 					entry.windupAimPos = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.30, entry.folder)
 					entry.humanoid.WalkSpeed = curSpeed * 0.15
 					setAlienStationaryAimLock(entry, true, flatToPlr)
+					spawnGroundTargetDangerRingFX(entry, entry.windupAimPos, Color3.fromRGB(255, 78, 108), 11.0, missileWindupDur)
+					if entry.chargeOrb and entry.chargeOrb.Parent then
+						entry.chargeOrb:Destroy()
+					end
+					local lockOrb = Instance.new("Part")
+					lockOrb.Name = "AlienMissileLockOrb"
+					lockOrb.Shape = Enum.PartType.Ball
+					lockOrb.Size = Vector3.new(0.35, 0.35, 0.35) * entry.scale
+					lockOrb.Color = Color3.fromRGB(255, 86, 102)
+					lockOrb.Material = Enum.Material.Neon
+					lockOrb.Transparency = 0.08
+					lockOrb.Anchored = false
+					lockOrb.CanCollide = false
+					lockOrb.CanQuery = false
+					lockOrb.CanTouch = false
+					lockOrb.Massless = true
+					lockOrb.CastShadow = false
+					lockOrb.CFrame = hrp.CFrame * CFrame.new(0, 1.55 * entry.scale, -0.95 * entry.scale)
+					lockOrb.Parent = entry.model
+					local lwc = Instance.new("WeldConstraint")
+					lwc.Part0 = hrp
+					lwc.Part1 = lockOrb
+					lwc.Parent = lockOrb
+					playTransientTween(lockOrb, TweenInfo.new(missileWindupDur, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+						Size = Vector3.new(1.25, 1.25, 1.25) * entry.scale,
+					})
+					Debris:AddItem(lockOrb, missileWindupDur + 0.06)
+					entry.chargeOrb = lockOrb
 
 				elseif isHeavyOrBoss and now >= entry.nextSlamAt and distPlr <= 26.0 then
+					local slamDur = 0.68
 					entry.nextSlamAt = now + 6.2
 					entry.nextAttackAt = math.max(entry.nextAttackAt, now + 1.55)
 					setAlienAttackState(entry, "SlamWindup", now)
 					entry.windupKind = "GroundSlam"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.65
+					entry.windupEndsAt = now + slamDur
 					entry.humanoid.WalkSpeed = curSpeed * 0.10
 					setAlienStationaryAimLock(entry, true, flatToPlr)
 					if entry.attackTrack then
@@ -11992,15 +12961,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 					spawnSlamWarningRingFX(
 						Vector3.new(rawRootPos.X, entry.cachedGroundY, rawRootPos.Z),
 						entry.glowColor,
-						0.65
+						slamDur,
+						entry
 					)
 
 				elseif entry.archetypeId == "AcidSpitter" and now >= entry.nextAttackAt and distPlr <= 74.0 then
+					local spitDur = 0.56
 					entry.nextAttackAt = now + 3.35
 					setAlienAttackState(entry, "SpitWindup", now)
 					entry.windupKind = "PlasmaSpit"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.50
+					entry.windupEndsAt = now + spitDur
 					entry.windupTargetUserId = targetPlayer.UserId
 					entry.humanoid.WalkSpeed = curSpeed * 0.15
 					setAlienStationaryAimLock(entry, true, flatToPlr)
@@ -12022,13 +12993,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 						sideRing.CFrame = CFrame.new(wx, wGy + 0.08, wz) * CFrame.Angles(0, 0, math.rad(90))
 						sideRing.Color = Color3.fromRGB(175, 255, 68)
 						sideRing.Material = Enum.Material.Neon
-						sideRing.Transparency = 0.48
+						sideRing.Transparency = 0.44
 						sideRing.Anchored = true
 						sideRing.CanCollide = false
 						sideRing.CanQuery = false
 						sideRing.CanTouch = false
 						sideRing.CastShadow = false
 						sideRing.Parent = Workspace
+						registerAlienTelegraphPart(entry, sideRing)
 						playTransientTween(sideRing, TweenInfo.new(1.50, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Transparency = 0.96 })
 						Debris:AddItem(sideRing, 1.55)
 					end
@@ -12037,7 +13009,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					if castTrack then
 						pcall(function()
 							castTrack:Stop(0.05)
-							castTrack:Play(0.06, 1.0, 1.10)
+							castTrack:Play(0.06, 1.0, 1.05)
 						end)
 					end
 
@@ -12047,11 +13019,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 						elseif entry.archetypeId == "GoliathBrute" or entry.archetypeId == "CyberMech" then 13.2
 						else 9.8
 					if distPlr <= triggerReach then
-						entry.nextAttackAt = now + (if entry.isBoss then 2.7 else 2.1)
+						local meleeWindupDur = if entry.isBoss
+							then 0.62
+							elseif isHeavyOrBoss then 0.55
+							else 0.48
+						entry.nextAttackAt = now + (if entry.isBoss then 2.7 else 2.15)
 						setAlienAttackState(entry, "Windup", now)
 						entry.windupKind = "MeleeSlash"
 						entry.windupStartedAt = now
-						entry.windupEndsAt = now + (if entry.archetypeId == "SkitterGrunt" then 0.40 else 0.44)
+						entry.windupEndsAt = now + meleeWindupDur
 						entry.windupTargetUserId = targetPlayer.UserId
 						entry.committedLungeDir = if distPlr > 0.15 then (flatToPlr / distPlr) else entry.facingDir
 						entry.lungeDirectionLocked = false
@@ -12062,7 +13038,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						if slashAnim then
 							pcall(function()
 								slashAnim:Stop(0.05)
-								slashAnim:Play(0.06, 1.0, 1.10)
+								slashAnim:Play(0.06, 1.0, 1.05)
 							end)
 						end
 						spawnMeleeClawTelegraphArc(
@@ -12070,7 +13046,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 							entry.committedLungeDir,
 							entry.scale,
 							entry.glowColor,
-							false
+							false,
+							entry,
+							meleeWindupDur,
+							triggerReach
 						)
 					end
 				end
@@ -12107,7 +13086,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 			end
 
-		-- Branch B: Airborne UFO `ScoutSaucer` & `UFO_TacticalGunship` -- Smooth Damped Flight + Arena Leash!
+		-- Branch B: Airborne UFO `ScoutSaucer` & `UFO_TacticalGunship` -- Natural Hover-Banking, Multi-Harmonic Bobbing & Arena Leash!
 		elseif entry.isFlying then
 			local curPos = entry.root.Position
 			if curPos.Y < -15 then
@@ -12121,8 +13100,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 				then 14.0
 				elseif entry.isBoss then 23.0
 				else 18.0
-			local hoverTargetX = goalX + math.cos(entry.orbitPhase) * orbitR + boidsSep.X * 0.45
-			local hoverTargetZ = goalZ + math.sin(entry.orbitPhase) * orbitR + boidsSep.Z * 0.45
+			local weaveOffsetX = math.sin(entry.orbitPhase * 1.7 + 0.6) * 2.6
+			local weaveOffsetZ = math.cos(entry.orbitPhase * 1.35) * 2.6
+			local hoverTargetX = goalX + math.cos(entry.orbitPhase) * orbitR + weaveOffsetX + boidsSep.X * 0.45
+			local hoverTargetZ = goalZ + math.sin(entry.orbitPhase) * orbitR + weaveOffsetZ + boidsSep.Z * 0.45
 			hoverTargetX, hoverTargetZ, _ = pushOutOfSafeSheltersForWaveXZ(hoverTargetX, hoverTargetZ, 61.0, entry.waveNum)
 
 			local toTarget = Vector3.new(hoverTargetX - curPos.X, 0, hoverTargetZ - curPos.Z)
@@ -12130,7 +13111,9 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local desiredSpeed = math.min(curSpeed, distTgt * 2.8)
 			local moveDir = if distTgt > 0.05 then (toTarget / distTgt) else entry.facingDir
 			local rawHorizVel = moveDir * desiredSpeed + boidsSep * 0.65
+			local prevSmoothedVel = entry.smoothedMoveVel
 			entry.smoothedMoveVel = entry.smoothedMoveVel:Lerp(rawHorizVel, 1.0 - math.exp(-7.5 * dt))
+			local accelXZ = if dt > 1e-4 then ((entry.smoothedMoveVel - prevSmoothedVel) / dt) else Vector3.zero
 			local horizVel = entry.smoothedMoveVel + entry.knockVelocity
 
 			if entry.knockVelocity.Magnitude > 0.2 then
@@ -12152,9 +13135,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 			end
 
-			if now >= entry.nextGroundSampleAt then
+			-- Re-sample accurate ground elevation whenever XY moves > 1.5 studs (2.25 studs^2)
+			local dxGround = curPos.X - entry.lastGroundSampleX
+			local dzGround = curPos.Z - entry.lastGroundSampleZ
+			if (dxGround * dxGround + dzGround * dzGround) > 2.25 or now >= entry.nextGroundSampleAt then
 				entry.cachedGroundY = raycastGroundY(curPos.X, curPos.Z, entry.folder)
-				entry.nextGroundSampleAt = now + 0.18
+				entry.lastGroundSampleX = curPos.X
+				entry.lastGroundSampleZ = curPos.Z
+				entry.nextGroundSampleAt = now + 0.45
 			end
 			local saucerLockingOrAbducting = (
 				entry.archetypeId == "ScoutSaucer"
@@ -12164,23 +13152,42 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if saucerLockingOrAbducting then
 				horizVel *= 0.04
 			end
+
+			-- Throttled replication of UFOGroundY & UFOBeamState for 60 FPS client aerodynamic animator!
+			if math.abs(entry.cachedGroundY - entry.lastPublishedUFOGroundY) > 0.08 then
+				entry.lastPublishedUFOGroundY = entry.cachedGroundY
+				entry.model:SetAttribute("UFOGroundY", entry.cachedGroundY)
+			end
+			local desiredBeamState = if saucerLockingOrAbducting then "Abducting" else "Normal"
+			if desiredBeamState ~= entry.lastPublishedUFOBeamState then
+				entry.lastPublishedUFOBeamState = desiredBeamState
+				entry.model:SetAttribute("UFOBeamState", desiredBeamState)
+			end
+
 			local hoverAlt = if (entry.isBoss and entry.attackState == "Overheated")
 				then math.max(8.5, entry.hoverHeight * 0.62)
 				else math.max(13.8, entry.hoverHeight)
 			local hoverBaseY = entry.cachedGroundY + hoverAlt
+			local multiHarmonicBob = math.sin(t * 2.35 + entry.orbitPhase * 0.75) * 0.56
+				+ math.sin(t * 4.15 + entry.orbitPhase * 1.65) * 0.24
+			local strafeAttackDip = if (entry.windupKind ~= "" or entry.attackState == "Strike") and not saucerLockingOrAbducting then -0.45 else 0.0
 			local desiredHoverY = math.max(
 				entry.cachedGroundY + (if (entry.isBoss and entry.attackState == "Overheated") then 8.5 else 13.8),
-				hoverBaseY + math.sin(t * 2.7 + entry.orbitPhase * 0.7) * 0.45
+				hoverBaseY + multiHarmonicBob + strafeAttackDip
 			)
 			local vy = math.clamp((desiredHoverY - curPos.Y) * 8.5, -38.0, 38.0)
 			if curPos.Y < entry.cachedGroundY + 10.5 then
 				vy = math.max(vy, math.clamp((entry.cachedGroundY + 14.2 - curPos.Y) * 6.5, 10.0, 28.0))
 			end
 
+			local prevFace = entry.facingDir
 			local aimFace = if targetPlayer and playerPos and Vector3.new(playerPos.X - curPos.X, 0, playerPos.Z - curPos.Z).Magnitude > 1.0
 				then Vector3.new(playerPos.X - curPos.X, 0, playerPos.Z - curPos.Z).Unit
 				else moveDir
 			entry.facingDir = stepFacingDirectionSmooth(entry.facingDir, aimFace, math.rad(210), dt)
+			local rawYawDelta = math.atan2(prevFace:Cross(entry.facingDir).Y, math.clamp(prevFace:Dot(entry.facingDir), -1, 1))
+			local instYawRate = if dt > 1e-4 then (rawYawDelta / dt) else 0.0
+			entry.smoothedYawRate += (instYawRate - entry.smoothedYawRate) * math.min(1, dt * 11.0)
 
 			local springK = 46.0
 			local springDamp = 7.6
@@ -12192,8 +13199,17 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local rightVec = Vector3.new(-entry.facingDir.Z, 0, entry.facingDir.X)
 			local lateralSpeed = horizVel:Dot(rightVec)
 			local forwardSpeed = horizVel:Dot(entry.facingDir)
-			local bankRoll = math.clamp(-lateralSpeed * 0.017, -math.rad(22), math.rad(22))
-			local pitchTilt = math.clamp(-forwardSpeed * 0.011, -math.rad(14), math.rad(14))
+			local lateralAccel = accelXZ:Dot(rightVec)
+			local forwardAccel = accelXZ:Dot(entry.facingDir)
+			local goalBankRoll = if saucerLockingOrAbducting
+				then 0.0
+				else math.clamp(-lateralSpeed * 0.016 - lateralAccel * 0.006 - entry.smoothedYawRate * 0.085, -math.rad(24), math.rad(24))
+			local goalPitchTilt = if saucerLockingOrAbducting
+				then 0.0
+				else math.clamp(-forwardSpeed * 0.011 - forwardAccel * 0.005 + vy * 0.005, -math.rad(16), math.rad(16))
+			local aeroEase = math.min(1, dt * 10.5)
+			entry.aeroRoll += (goalBankRoll - entry.aeroRoll) * aeroEase
+			entry.aeroPitch += (goalPitchTilt - entry.aeroPitch) * aeroEase
 
 			local targetVel3D = Vector3.new(horizVel.X, vy, horizVel.Z)
 			if entry.linearVelocity and entry.linearVelocity.Parent then
@@ -12203,7 +13219,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 			if entry.alignOrientation and entry.alignOrientation.Parent then
 				entry.alignOrientation.CFrame = CFrame.lookAt(Vector3.zero, entry.facingDir)
-					* CFrame.Angles(pitchTilt + entry.hitTiltPitch, 0, bankRoll + entry.hitTiltRoll)
+					* CFrame.Angles(entry.aeroPitch + entry.hitTiltPitch, 0, entry.aeroRoll + entry.hitTiltRoll)
 			end
 
 			-- Keep every ScoutSaucer & massive Boss UFO tractor searchlight cone + ground ring strictly vertical & flush with street groundY!
@@ -12252,10 +13268,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if entry.windupKind ~= "" and now >= entry.windupEndsAt then
 				local finishedKind = entry.windupKind
 				entry.windupKind = ""
-				if entry.chargeOrb and entry.chargeOrb.Parent then
-					entry.chargeOrb:Destroy()
-				end
-				entry.chargeOrb = nil
+				clearAlienTelegraphParts(entry, false)
 
 				if targetPlayer and playerPos and not isPlayerDeadOrInSafeZone(targetPlayer) and not entry.returningToArenaHome then
 					local saucerDmg = computeAlienAttackDamage(entry.archetypeId, entry.waveNum, entry.isBoss)
@@ -12319,35 +13332,40 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 			elseif entry.attackState == "Idle" and entry.windupKind == "" and targetPlayer and playerPos and not entry.returningToArenaHome and now >= entry.nextAttackAt then
 				if entry.isBoss and entry.bossPhase >= 3 and now >= entry.nextMegaBeamAt then
+					local megaDur = 0.68
 					entry.nextMegaBeamAt = now + 8.6
 					entry.nextAttackAt = now + 5.2
 					setAlienAttackState(entry, "SpitWindup", now)
 					entry.windupKind = "ChestMegaBeam"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.65
+					entry.windupEndsAt = now + megaDur
 					entry.windupAimPos = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.25, entry.folder)
-					spawnSaucerUnderbellyChargeOrb(entry)
+					spawnSaucerUnderbellyChargeOrb(entry, megaDur, entry.windupAimPos, true)
 				elseif entry.saucerLaserToggle and Vector3.new(playerPos.X - nextX, 0, playerPos.Z - nextZ).Magnitude <= 86.0 then
+					local sweepDur = 0.58
 					entry.saucerLaserToggle = false
 					entry.nextAttackAt = now + (if entry.isBoss then 3.4 else 4.1)
 					setAlienAttackState(entry, "Windup", now)
 					entry.windupKind = "SaucerLaserSweep"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.45
+					entry.windupEndsAt = now + sweepDur
 					entry.windupAimPos = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.22, entry.folder)
-					spawnSaucerUnderbellyChargeOrb(entry)
+					spawnSaucerUnderbellyChargeOrb(entry, sweepDur, entry.windupAimPos, false)
 				else
+					local boltDur = 0.48
 					entry.saucerLaserToggle = true
 					entry.nextAttackAt = now + (if entry.isBoss then 2.4 else 3.1)
 					setAlienAttackState(entry, "SpitWindup", now)
 					entry.windupKind = "SaucerBolt"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.42
-					spawnSaucerUnderbellyChargeOrb(entry)
+					entry.windupEndsAt = now + boltDur
+					local aimPt = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.16, entry.folder)
+					entry.windupAimPos = aimPt
+					spawnSaucerUnderbellyChargeOrb(entry, boltDur, aimPt, false)
 				end
 			end
 
-		-- Branch C: 8-Legged BioSpider / Brood Queen -- Smooth Heading/Velocity Damping, Arena Leash & Committed Ballistic Pounce!
+		-- Branch C: 8-Legged BioSpider / Brood Queen -- Ground-Conforming Physics, Turn-Banking, 2-Stage Anti-Stuck & Pounce!
 		else
 			local curPos = entry.root.Position
 			if curPos.Y < -15 then
@@ -12356,9 +13374,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 				curPos = entry.root.Position
 			end
 
-			if now >= entry.nextGroundSampleAt then
+			-- Re-sample accurate ground elevation immediately whenever XY moves > 1.5 studs (2.25 studs^2)
+			local dxGround = curPos.X - entry.lastGroundSampleX
+			local dzGround = curPos.Z - entry.lastGroundSampleZ
+			local prevGy = entry.cachedGroundY
+			if (dxGround * dxGround + dzGround * dzGround) > 2.25 or now >= entry.nextGroundSampleAt then
 				entry.cachedGroundY = raycastGroundY(curPos.X, curPos.Z, entry.folder)
-				entry.nextGroundSampleAt = now + 0.10
+				entry.lastGroundSampleX = curPos.X
+				entry.lastGroundSampleZ = curPos.Z
+				entry.nextGroundSampleAt = now + 0.35
 			end
 			local gy = entry.cachedGroundY
 			local desiredY = gy + entry.hipCenterY
@@ -12368,8 +13392,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local vz = 0.0
 			local pitch = 0.0
 			local bankRoll = 0.0
+			local prevSpiderFace = entry.facingDir
 
-			-- Update live 0.45s crimson laser-sight targeting beam during SpiderLaserLock windup (locked aim vector!)
+			-- Step damped harmonic hit-recoil tilt spring on BioSpider carapace
+			entry.hitTiltPitchVel += (-50.0 * entry.hitTiltPitch - 8.8 * entry.hitTiltPitchVel) * dt
+			entry.hitTiltRollVel += (-50.0 * entry.hitTiltRoll - 8.8 * entry.hitTiltRollVel) * dt
+			entry.hitTiltPitch = math.clamp(entry.hitTiltPitch + entry.hitTiltPitchVel * dt, -math.rad(24), math.rad(24))
+			entry.hitTiltRoll = math.clamp(entry.hitTiltRoll + entry.hitTiltRollVel * dt, -math.rad(24), math.rad(24))
+
+			-- Update live 0.52s crimson laser-sight targeting beam during SpiderLaserLock windup (locked aim vector!)
 			if entry.windupKind == "SpiderLaserLock" then
 				local eyeOrigin = Vector3.new(curPos.X, curPos.Y + 0.35 * entry.scale, curPos.Z)
 					+ entry.facingDir * (1.65 * entry.scale)
@@ -12402,10 +13433,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				if now >= entry.windupEndsAt then
 					entry.windupKind = ""
 					entry.model:SetAttribute("PounceWindup", false)
-					if entry.laserSightBeam and entry.laserSightBeam.Parent then
-						entry.laserSightBeam:Destroy()
-					end
-					entry.laserSightBeam = nil
+					clearAlienTelegraphParts(entry, false)
 
 					if entry.lastStaggerAt >= entry.windupStartedAt or entry.returningToArenaHome then
 						setAlienAttackState(entry, "Idle", now)
@@ -12433,21 +13461,28 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 			if entry.knockAirY > 0 or entry.knockUpVel > 0.5 then
 				entry.pounceActive = false
+				entry.knockAirY = math.max(0, entry.knockAirY - dt)
 				entry.knockUpVel -= 52.0 * dt
-				local checkX = curPos.X + entry.knockVelocity.X * 0.14
-				local checkZ = curPos.Z + entry.knockVelocity.Z * 0.14
-				local safeX, safeZ = clampToSafeRoadXZ(curGround, checkX, checkZ, 3.8)
-				if math.abs(safeX - checkX) > 0.6 or math.abs(safeZ - checkZ) > 0.6 then
-					entry.knockVelocity *= -0.25
-				end
+				local _, _, safeAirKnock = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+					curGround,
+					entry.knockVelocity,
+					math.max(dt, 0.05),
+					3.8,
+					entry.waveNum
+				)
+				entry.knockVelocity = safeAirKnock
 				vx = entry.knockVelocity.X
 				vz = entry.knockVelocity.Z
 				vy = entry.knockUpVel
-				entry.knockVelocity *= math.exp(-2.6 * dt)
+				entry.knockVelocity *= math.exp(-2.8 * dt)
 				pitch = math.clamp(vy * 0.018, -math.rad(22), math.rad(24))
-				if curPos.Y <= desiredY + 0.20 and entry.knockUpVel <= 0 then
+				if curPos.Y <= desiredY + 0.18 and entry.knockUpVel <= 0 then
 					entry.knockAirY = 0
 					entry.knockUpVel = 0
+					if curPos.Y < desiredY then
+						entry.root.CFrame = CFrame.new(curPos.X, desiredY, curPos.Z) * entry.root.CFrame.Rotation
+						curPos = entry.root.Position
+					end
 					vy = math.clamp((desiredY - curPos.Y) * 10.0, -42.0, 42.0)
 				end
 			elseif entry.archetypeId == "BioSpider" and entry.pounceActive then
@@ -12483,10 +13518,69 @@ RunService.Heartbeat:Connect(function(dt: number)
 				end
 			else
 				local pursueVel = Vector3.zero
-				if entry.windupKind ~= "SpiderLaserLock" then
-					local toGoal = Vector3.new(goalX - curPos.X, 0, goalZ - curPos.Z)
-					local distGoal = toGoal.Magnitude
+				local toGoal = Vector3.new(goalX - curPos.X, 0, goalZ - curPos.Z)
+				local distGoal = toGoal.Magnitude
 
+				-- 2-Stage Anti-Stuck Recovery (> 2.2s wedged against wall/prop -> steer/reposition onto clear street lane!)
+				if distGoal > 3.2 and curSpeed > 1.2 and entry.windupKind == "" and entry.attackState == "Idle" then
+					local progressed = Vector3.new(curPos.X - entry.lastProgressPos.X, 0, curPos.Z - entry.lastProgressPos.Z).Magnitude
+					if progressed >= 1.25 then
+						entry.lastProgressPos = curPos
+						entry.stuckTimer = 0
+						entry.stuckCount = 0
+					else
+						entry.stuckTimer += dt
+						if entry.stuckTimer >= 2.2 then
+							entry.stuckTimer = 0
+							entry.stuckCount += 1
+							entry.flankSign = -entry.flankSign
+							table.clear(entry.pathWaypoints)
+							entry.pathWaypointIdx = 1
+							local lanePt = findNearestClearStreetLanePoint(
+								curGround,
+								Vector3.new(rawGoalX, gy, rawGoalZ),
+								entry.arenaHomePos,
+								entry.waveNum,
+								entry.scale
+							)
+							if entry.stuckCount >= 2 then
+								entry.stuckCount = 0
+								local tooCloseToPlr = false
+								for pIdx = 1, framePlayerCount do
+									local pSnap = framePlayerSnapshots[pIdx]
+									if pSnap.livePos and Vector3.new(pSnap.livePos.X - lanePt.X, 0, pSnap.livePos.Z - lanePt.Z).Magnitude < 12.5 then
+										tooCloseToPlr = true
+										break
+									end
+								end
+								if not tooCloseToPlr then
+									gy = lanePt.Y
+									entry.cachedGroundY = gy
+									entry.lastGroundSampleX = lanePt.X
+									entry.lastGroundSampleZ = lanePt.Z
+									desiredY = gy + entry.hipCenterY
+									curGround = lanePt
+									entry.root.AssemblyLinearVelocity = Vector3.zero
+									entry.root.CFrame = CFrame.new(lanePt.X, desiredY, lanePt.Z) * entry.root.CFrame.Rotation
+									curPos = entry.root.Position
+									spawnSaucerHitSparksFX(curPos, entry.glowColor)
+								end
+							else
+								table.insert(entry.pathWaypoints, lanePt)
+								goalX = lanePt.X
+								goalZ = lanePt.Z
+								toGoal = Vector3.new(goalX - curPos.X, 0, goalZ - curPos.Z)
+								distGoal = toGoal.Magnitude
+							end
+							entry.lastProgressPos = curPos
+						end
+					end
+				else
+					entry.stuckTimer = 0
+					entry.lastProgressPos = curPos
+				end
+
+				if entry.windupKind ~= "SpiderLaserLock" then
 					if entry.archetypeId == "BioSpider"
 						and entry.attackState == "Idle"
 						and not entry.returningToArenaHome
@@ -12497,12 +13591,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 						and distGoal >= 11.0
 						and distGoal <= 38.0
 					then
+						local lockDur = 0.52
 						entry.nextPounceAt = now + (if entry.isBoss then 2.6 else 3.5)
 						setAlienAttackState(entry, "Windup", now)
 						entry.model:SetAttribute("PounceWindup", true)
 						entry.windupKind = "SpiderLaserLock"
 						entry.windupStartedAt = now
-						entry.windupEndsAt = now + 0.45
+						entry.windupEndsAt = now + lockDur
 						entry.windupTargetUserId = targetPlayer.UserId
 						local predLock = computePredictedPlayerGroundTarget(targetPlayer, playerPos, 0.20, entry.folder)
 						local pxLock, pzLock, _ = pushOutOfSafeSheltersForWaveXZ(predLock.X, predLock.Z, 61.0, entry.waveNum)
@@ -12511,6 +13606,13 @@ RunService.Heartbeat:Connect(function(dt: number)
 						if toLock.Magnitude > 0.15 then
 							entry.facingDir = stepFacingDirectionSmooth(entry.facingDir, toLock.Unit, maxTurnRateRad, 0.08)
 						end
+						spawnGroundTargetDangerRingFX(
+							entry,
+							entry.windupAimPos,
+							Color3.fromRGB(255, 48, 76),
+							if entry.isBoss then 14.5 else 10.5,
+							lockDur
+						)
 					elseif distGoal > 1.1 and curSpeed > 0.2 then
 						local u = toGoal / distGoal
 						local weave = Vector3.new(-u.Z, 0, u.X) * (math.sin(t * 4.2 + entry.orbitPhase) * 0.22)
@@ -12520,8 +13622,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 						entry.facingDir = stepFacingDirectionSmooth(entry.facingDir, moveUnit, maxTurnRateRad, dt)
 					end
 				else
-					pitch = -math.rad(7)
+					pitch = math.rad(10.5)
 				end
+
+				local rawSpiderYawDelta = math.atan2(prevSpiderFace:Cross(entry.facingDir).Y, math.clamp(prevSpiderFace:Dot(entry.facingDir), -1, 1))
+				local instSpiderYawRate = if dt > 1e-4 then (rawSpiderYawDelta / dt) else 0.0
+				entry.smoothedYawRate += (instSpiderYawRate - entry.smoothedYawRate) * math.min(1, dt * 11.0)
 
 				entry.smoothedMoveVel = entry.smoothedMoveVel:Lerp(pursueVel, 1.0 - math.exp(-8.5 * dt))
 
@@ -12533,13 +13639,21 @@ RunService.Heartbeat:Connect(function(dt: number)
 					lungeVel = entry.lungeDir * lungeSpeed
 				end
 
-				local combinedHoriz = entry.smoothedMoveVel + boidsSep * 0.72 + lungeVel + entry.knockVelocity
 				if entry.knockVelocity.Magnitude > 0.25 then
-					entry.knockVelocity *= math.exp(-7.0 * dt)
+					local _, _, clampedKnock = clampKnockbackStepAgainstBuildingsAndSheltersXZ(
+						curGround,
+						entry.knockVelocity,
+						math.max(dt, 0.04),
+						3.8,
+						entry.waveNum
+					)
+					entry.knockVelocity = clampedKnock * math.exp(-7.0 * dt)
 					if entry.knockVelocity.Magnitude <= 0.25 then
 						entry.knockVelocity = Vector3.zero
 					end
 				end
+
+				local combinedHoriz = entry.smoothedMoveVel + boidsSep * 0.72 + lungeVel + entry.knockVelocity
 
 				local lookDt = 0.15
 				local candX = curPos.X + combinedHoriz.X * lookDt
@@ -12557,15 +13671,34 @@ RunService.Heartbeat:Connect(function(dt: number)
 					combinedHoriz = awayU * 19.0
 				end
 
-				if curPos.Y < desiredY - 0.04 then
+				local horizSpd = combinedHoriz.Magnitude
+				entry.scuttlePhase = (entry.scuttlePhase + horizSpd * dt * 1.65) % (math.pi * 200)
+				local spdRatio = math.clamp(horizSpd / math.max(8.0, entry.baseSpeed), 0, 1.2)
+				local strideBobY = math.sin(entry.scuttlePhase * 2.0) * 0.07 * spdRatio
+				local slopeDelta = math.clamp((gy - prevGy) * 0.65, -0.35, 0.35)
+				if entry.windupKind == "" then
+					local goalSlopePitch = -math.rad(4.2) * spdRatio
+						+ math.sin(entry.scuttlePhase * 2.0) * math.rad(2.2) * spdRatio
+						+ math.clamp(slopeDelta * 0.45, -math.rad(12), math.rad(12))
+					entry.aeroPitch += (goalSlopePitch - entry.aeroPitch) * math.min(1, dt * 10.0)
+					pitch = entry.aeroPitch
+				end
+
+				if curPos.Y < desiredY - 0.03 then
 					entry.root.CFrame = CFrame.new(curPos.X, desiredY, curPos.Z) * entry.root.CFrame.Rotation
 					curPos = entry.root.Position
 				end
 				vx = combinedHoriz.X
 				vz = combinedHoriz.Z
-				vy = math.clamp((desiredY - curPos.Y) * 10.0, -45.0, 45.0)
+				vy = math.clamp(((desiredY + strideBobY) - curPos.Y) * 11.0, -45.0, 45.0)
 				local rightVec = Vector3.new(-entry.facingDir.Z, 0, entry.facingDir.X)
-				bankRoll = math.clamp(-combinedHoriz:Dot(rightVec) * 0.014, -math.rad(14), math.rad(14))
+				local goalBank = math.clamp(
+					-combinedHoriz:Dot(rightVec) * 0.015 - entry.smoothedYawRate * math.max(0.25, spdRatio) * 0.095,
+					-math.rad(15),
+					math.rad(15)
+				)
+				entry.aeroRoll += (goalBank - entry.aeroRoll) * math.min(1, dt * 11.0)
+				bankRoll = entry.aeroRoll
 			end
 
 			if entry.archetypeId == "BioSpider" and entry.pounceAttrSynced ~= entry.pounceActive then
@@ -12581,7 +13714,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 			if entry.alignOrientation and entry.alignOrientation.Parent then
 				entry.alignOrientation.CFrame = CFrame.lookAt(Vector3.zero, entry.facingDir)
-					* CFrame.Angles(pitch, 0, bankRoll)
+					* CFrame.Angles(pitch + entry.hitTiltPitch, 0, bankRoll + entry.hitTiltRoll)
 			end
 
 			local nextX = curPos.X
@@ -12595,6 +13728,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if entry.windupKind == "MeleeSlash" and now >= entry.windupEndsAt then
 				entry.windupKind = ""
 				entry.lungeDirectionLocked = false
+				clearAlienTelegraphParts(entry, false)
 				if entry.lastStaggerAt >= entry.windupStartedAt or entry.returningToArenaHome then
 					setAlienAttackState(entry, "Idle", now)
 				else
@@ -12630,11 +13764,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 				local distPlr = flatToPlr.Magnitude
 				local reach = if entry.pounceActive then 10.5 elseif entry.isBoss then 15.0 else 9.8
 				if distPlr <= reach then
+					local spiderMeleeDur = if entry.isBoss then 0.56 else 0.46
 					entry.nextAttackAt = now + 2.15
 					setAlienAttackState(entry, "Windup", now)
 					entry.windupKind = "MeleeSlash"
 					entry.windupStartedAt = now
-					entry.windupEndsAt = now + 0.42
+					entry.windupEndsAt = now + spiderMeleeDur
 					entry.windupTargetUserId = targetPlayer.UserId
 					entry.committedLungeDir = if distPlr > 0.15 then (flatToPlr / distPlr) else entry.facingDir
 					entry.lungeDirectionLocked = false
@@ -12644,7 +13779,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 						entry.committedLungeDir,
 						entry.scale,
 						entry.glowColor,
-						false
+						false,
+						entry,
+						spiderMeleeDur,
+						reach
 					)
 				end
 			end
@@ -12666,52 +13804,52 @@ RunService.Heartbeat:Connect(function(dt: number)
 		if entry.slotRef then
 			entry.slotRef.guidePos = entry.livePos
 		end
-		for _, st in pairs(playerStates) do
-			if entry.isBoss and st.bossInstance == entry.model then
-				st.bossGuidePos = entry.livePos
-			elseif not entry.isBoss and st.step == 1 then
-				for _, slot in ipairs(st.step1Slots) do
-					if slot.instance == entry.model then
-						slot.guidePos = entry.livePos
+		if entry.isBoss or shouldTickBossShieldHud then
+			for _, st in pairs(playerStates) do
+				if entry.isBoss and st.bossInstance == entry.model then
+					st.bossGuidePos = entry.livePos
+				elseif not entry.isBoss and st.step == 1 then
+					for _, slot in ipairs(st.step1Slots) do
+						if slot.instance == entry.model then
+							slot.guidePos = entry.livePos
+						end
 					end
 				end
 			end
 		end
 
-		-- Vehicle Ram Detection (`carSmashTier * 45` on swarm minions; 3.0s cooldown + <= 6% maxHP cap + Seismic Repulsor on Bosses!)
-		if now >= entry.ramInvulnUntil then
-			for _, ramPlayer in ipairs(Players:GetPlayers()) do
-				if ramPlayer.Parent == Players and not entry.dead then
-					local ramVeh = findPlayerActiveVehicle(ramPlayer)
-					if ramVeh and ramVeh.Parent then
-						local carSmashTier, chassis = getPlayerCarRamStats(ramPlayer, ramVeh)
-						if chassis then
-							local cPos = chassis.Position
-							local hDist = Vector3.new(cPos.X - entry.livePos.X, 0, cPos.Z - entry.livePos.Z).Magnitude
-							local hitRadius = if entry.isBoss then 13.5 elseif entry.archetypeId == "GoliathBrute" then 10.5 else 9.2
-							local maxDY = if entry.isFlying then 4.6 elseif entry.isBoss then 11.5 else 7.2
-							local dy = math.abs(cPos.Y - entry.livePos.Y)
-							local carSpeed = math.max(chassis.AssemblyLinearVelocity.Magnitude, tonumber(ramPlayer:GetAttribute("VehicleSpeed")) or 0)
-							local triggersBossContact = entry.isBoss and (carSpeed >= 6.0 or hDist <= hitRadius * 0.88)
+		-- Vehicle Ram Detection (Zero-allocation per-frame snapshot; skipped in O(1) when 0 players are driving!)
+		if frameRammerCount > 0 and now >= entry.ramInvulnUntil then
+			for rIdx = 1, framePlayerCount do
+				local snap = framePlayerSnapshots[rIdx]
+				local chassis = snap.chassis
+				if chassis and not entry.dead then
+					local cPos = chassis.Position
+					local hDist = Vector3.new(cPos.X - entry.livePos.X, 0, cPos.Z - entry.livePos.Z).Magnitude
+					local hitRadius = if entry.isBoss then 13.5 elseif entry.archetypeId == "GoliathBrute" or entry.archetypeId == "CyberMech" then 10.5 else 9.2
+					local maxDY = if entry.isFlying then 4.6 elseif entry.isBoss then 11.5 else 7.2
+					local dy = math.abs(cPos.Y - entry.livePos.Y)
+					local carSpeed = snap.carSpeed
+					local carSmashTier = snap.carSmashTier
+					local triggersBossContact = entry.isBoss and (carSpeed >= 6.0 or hDist <= hitRadius * 0.88)
 
-							if hDist <= hitRadius and dy <= maxDY and (triggersBossContact or not entry.isBoss) then
-								local ramDamage = carSmashTier * 45
-								if entry.isBoss then
-									local tierScale = if carSmashTier >= entry.mission.RequiredTier
-										then 1.0
-										else math.max(0.25, carSmashTier / math.max(1, entry.mission.RequiredTier))
-									local speedScale = math.clamp(carSpeed / 58.0, 0.25, 1.0)
-									local maxBossRam = math.max(1, math.floor(entry.maxHP * 0.06 * tierScale * speedScale + 0.5))
-									ramDamage = math.clamp(math.min(carSmashTier * 55, maxBossRam), 1, math.max(1, math.floor(entry.maxHP * 0.06)))
-								elseif entry.waveNum == 1 then
-									-- Guarantee 1 car ram one-shots Wave 1 oncoming 55 HP invaders with physical launch!
-									ramDamage = math.max(entry.maxHP, ramDamage)
-								end
-								local knock = Vector3.new(entry.livePos.X - cPos.X, 0, entry.livePos.Z - cPos.Z)
-								applyDamageToAlien(entry, ramPlayer, ramDamage, 0, knock, true, chassis)
-								break
-							end
+					if hDist <= hitRadius and dy <= maxDY and (triggersBossContact or not entry.isBoss) then
+						local speedBonusMult = 1.0 + math.clamp((carSpeed - 32.0) / 85.0, 0.0, 0.55)
+						local ramDamage = math.floor(carSmashTier * 45 * speedBonusMult + 0.5)
+						if entry.isBoss then
+							local tierScale = if carSmashTier >= entry.mission.RequiredTier
+								then 1.0
+								else math.max(0.25, carSmashTier / math.max(1, entry.mission.RequiredTier))
+							local speedScale = math.clamp(carSpeed / 58.0, 0.25, 1.0)
+							local maxBossRam = math.max(1, math.floor(entry.maxHP * 0.06 * tierScale * speedScale + 0.5))
+							ramDamage = math.clamp(math.min(carSmashTier * 55, maxBossRam), 1, math.max(1, math.floor(entry.maxHP * 0.06)))
+						elseif entry.waveNum == 1 then
+							-- Guarantee 1 car ram one-shots Wave 1 oncoming 48..55 HP invaders with physical launch!
+							ramDamage = math.max(entry.maxHP, ramDamage)
 						end
+						local knock = Vector3.new(entry.livePos.X - cPos.X, 0, entry.livePos.Z - cPos.Z)
+						applyDamageToAlien(entry, snap.player, ramDamage, 0, knock, true, chassis)
+						break
 					end
 				end
 			end
@@ -12742,14 +13880,15 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 
 		if not removeBolt and not b.targetsBuilding then
-			for _, plr in ipairs(Players:GetPlayers()) do
-				if plr.Parent == Players and plr:GetAttribute("InsideAlienSpaceship") ~= true and not isPlayerDeadOrInSafeZone(plr) then
-					local pPos = getPlayerLivePosition(plr)
-					if pPos and (pPos - b.pos).Magnitude <= 5.8 then
-						if plr:GetAttribute("IsEvadeDodging") ~= true then
+			for pIdx = 1, framePlayerCount do
+				local snap = framePlayerSnapshots[pIdx]
+				if not snap.inSpaceship and not snap.isDeadOrSafe and snap.livePos ~= nil then
+					local pPos = snap.livePos
+					if (pPos - b.pos).Magnitude <= 5.8 then
+						if not snap.isEvadeDodging then
 							local flatShooterDelta = Vector3.new(b.originPos.X - pPos.X, 0, b.originPos.Z - pPos.Z)
 							local dirOrigin = if flatShooterDelta.Magnitude > 1.2 then b.originPos else b.pos
-							applyAlienAttackDamageToPlayer(plr, b.damage, dirOrigin, b.leavesAcidPuddle)
+							applyAlienAttackDamageToPlayer(snap.player, b.damage, dirOrigin, b.leavesAcidPuddle)
 							spawnBuildingAttackFlash(b.pos, b.color)
 							if b.leavesAcidPuddle then
 								spawnAlienAcidPuddleRing(Vector3.new(b.pos.X, b.groundY, b.pos.Z), b.color, b.damage)
@@ -12811,11 +13950,12 @@ RunService.Heartbeat:Connect(function(dt: number)
 			end
 		end
 
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Parent == Players
-				and not sw.hitUserIds[plr.UserId]
-				and plr:GetAttribute("InsideAlienSpaceship") ~= true
-				and plr:GetAttribute("IsEvadeDodging") ~= true
+		for pIdx = 1, framePlayerCount do
+			local snap = framePlayerSnapshots[pIdx]
+			local plr = snap.player
+			if not sw.hitUserIds[snap.userId]
+				and not snap.inSpaceship
+				and not snap.isEvadeDodging
 			then
 				local char = plr.Character
 				local hum = if char then char:FindFirstChildOfClass("Humanoid") else nil
@@ -12838,7 +13978,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						local adjustedY = cPos.Y - math.max(0, rideClear - 2.1)
 						local jumpedOver = (adjustedY > sw.origin.Y + 4.3)
 						if flatDist <= sw.maxRadius and math.abs(flatDist - ringR) <= 3.6 and not jumpedOver and adjustedY >= (sw.origin.Y - 2.0) then
-							sw.hitUserIds[plr.UserId] = true
+							sw.hitUserIds[snap.userId] = true
 							applyAlienAttackDamageToPlayer(plr, sw.damage, hitDirPos)
 						end
 					end
@@ -12850,7 +13990,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 						local flatDist = flatVec.Magnitude
 						local jumpedOver = (hPos.Y > sw.origin.Y + 4.3)
 						if flatDist <= sw.maxRadius and math.abs(flatDist - ringR) <= 3.6 and not jumpedOver and hPos.Y >= (sw.origin.Y - 2.0) then
-							sw.hitUserIds[plr.UserId] = true
+							sw.hitUserIds[snap.userId] = true
 							local awayDir = if flatDist > 0.25 then flatVec.Unit else Vector3.new(0, 0, 1)
 							hrp.AssemblyLinearVelocity += awayDir * 22.0 + Vector3.new(0, 11.0, 0)
 							applyAlienAttackDamageToPlayer(plr, sw.damage, hitDirPos)
@@ -12883,17 +14023,16 @@ RunService.Heartbeat:Connect(function(dt: number)
 			activeAcidPools[#activeAcidPools] = nil
 			continue
 		end
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Parent == Players and plr:GetAttribute("IsEvadeDodging") ~= true then
-				local readyAt = pool.nextTickByUser[plr.UserId] or 0
+		for pIdx = 1, framePlayerCount do
+			local snap = framePlayerSnapshots[pIdx]
+			if not snap.isEvadeDodging and not snap.isDeadOrSafe and snap.livePos ~= nil then
+				local readyAt = pool.nextTickByUser[snap.userId] or 0
 				if now >= readyAt then
-					local pPos = getPlayerLivePosition(plr)
-					if pPos and not isPlayerDeadOrInSafeZone(plr) then
-						local flatD = Vector3.new(pPos.X - pool.pos.X, 0, pPos.Z - pool.pos.Z).Magnitude
-						if flatD <= pool.radius and math.abs(pPos.Y - pool.pos.Y) <= 4.5 then
-							pool.nextTickByUser[plr.UserId] = now + 0.65
-							applyAlienAttackDamageToPlayer(plr, pool.damage, pool.pos, true)
-						end
+					local pPos = snap.livePos
+					local flatD = Vector3.new(pPos.X - pool.pos.X, 0, pPos.Z - pool.pos.Z).Magnitude
+					if flatD <= pool.radius and math.abs(pPos.Y - pool.pos.Y) <= 4.5 then
+						pool.nextTickByUser[snap.userId] = now + 0.65
+						applyAlienAttackDamageToPlayer(snap.player, pool.damage, pool.pos, true)
 					end
 				end
 			end
@@ -12944,17 +14083,16 @@ RunService.Heartbeat:Connect(function(dt: number)
 			ls.scorchDisc.CFrame = CFrame.new(groundPt.X, groundPt.Y + 0.12, groundPt.Z) * CFrame.Angles(0, 0, math.rad(90))
 		end
 
-		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr.Parent == Players and plr:GetAttribute("IsEvadeDodging") ~= true then
-				local readyAt = ls.nextHitAtByUser[plr.UserId] or 0
+		for pIdx = 1, framePlayerCount do
+			local snap = framePlayerSnapshots[pIdx]
+			if not snap.isEvadeDodging and not snap.isDeadOrSafe and snap.livePos ~= nil then
+				local readyAt = ls.nextHitAtByUser[snap.userId] or 0
 				if now >= readyAt then
-					local pPos = getPlayerLivePosition(plr)
-					if pPos and not isPlayerDeadOrInSafeZone(plr) then
-						local flatD = Vector3.new(pPos.X - groundPt.X, 0, pPos.Z - groundPt.Z).Magnitude
-						if flatD <= (ls.beamRadius + 1.8) and math.abs(pPos.Y - groundPt.Y) <= 6.5 then
-							ls.nextHitAtByUser[plr.UserId] = now + 0.36
-							applyAlienAttackDamageToPlayer(plr, ls.damagePerTick, muzzleWorld, false)
-						end
+					local pPos = snap.livePos
+					local flatD = Vector3.new(pPos.X - groundPt.X, 0, pPos.Z - groundPt.Z).Magnitude
+					if flatD <= (ls.beamRadius + 1.8) and math.abs(pPos.Y - groundPt.Y) <= 6.5 then
+						ls.nextHitAtByUser[snap.userId] = now + 0.36
+						applyAlienAttackDamageToPlayer(snap.player, ls.damagePerTick, muzzleWorld, false)
 					end
 				end
 			end
@@ -12983,27 +14121,22 @@ RunService.Heartbeat:Connect(function(dt: number)
 	end
 
 	-- 3E. Live Open-World Side Missions Vehicle Ram & Proximity Stepper + Wave 3+ Interactive Objectives & UFO Abductions
-	if handleSideMissionVehicleRamSweep then
-		handleSideMissionVehicleRamSweep(now)
-	end
-	if stepLiveSideMissionsHeartbeat then
-		stepLiveSideMissionsHeartbeat(dt, now)
-	end
-	if WaveAdventureHooks.stepInteractiveHeartbeat then
-		WaveAdventureHooks.stepInteractiveHeartbeat(dt, now)
-	end
-	if WaveAdventureHooks.stepUFOAbductionHeartbeat then
-		WaveAdventureHooks.stepUFOAbductionHeartbeat(dt, now)
-	end
-
-	-- 4. Continuous 0.15s Live GPS Target Refresh
-	gpsRefreshAccumulator += dt
-	if gpsRefreshAccumulator >= 0.15 then
-		gpsRefreshAccumulator = 0
-		if refreshLiveGPSForAllPlayers then
-			refreshLiveGPSForAllPlayers()
+	if framePlayerCount > 0 then
+		if handleSideMissionVehicleRamSweep then
+			handleSideMissionVehicleRamSweep(now)
+		end
+		if stepLiveSideMissionsHeartbeat then
+			stepLiveSideMissionsHeartbeat(dt, now)
+		end
+		if WaveAdventureHooks.stepInteractiveHeartbeat then
+			WaveAdventureHooks.stepInteractiveHeartbeat(dt, now)
+		end
+		if WaveAdventureHooks.stepUFOAbductionHeartbeat then
+			WaveAdventureHooks.stepUFOAbductionHeartbeat(dt, now)
 		end
 	end
+
+	inHeartbeatSnapshotValid = false
 end)
 
 ReportBossImpactRemote.OnServerEvent:Connect(function(player: Player)
@@ -13038,6 +14171,7 @@ ReportBossImpactRemote.OnServerEvent:Connect(function(player: Player)
 		end
 	end
 end)
+end)()
 
 --------------------------------------------------------------------------------
 -- 8. PER-PLAYER 3-STEP WAVE STATE & ATTRIBUTE PUBLISHER
@@ -15721,6 +16855,9 @@ handleSideMissionWeaponDamage = function(player: Player, targetInst: Instance, r
 end
 
 handleSideMissionVehicleRamSweep = function(_now: number)
+	if next(activeStorySites) == nil then
+		return
+	end
 	for _, plr in ipairs(Players:GetPlayers()) do
 		if plr.Parent == Players then
 			local rt = playerSideStory[plr.UserId]
@@ -15756,6 +16893,9 @@ handleSideMissionVehicleRamSweep = function(_now: number)
 end
 
 stepLiveSideMissionsHeartbeat = function(dt: number, now: number)
+	if next(activeStorySites) == nil then
+		return
+	end
 	for _, site in pairs(activeStorySites) do
 		-- Animate floating cores / pulsing pods & trapped citizens
 		for idx, node in ipairs(site.nodes) do
@@ -15844,8 +16984,8 @@ end)()
 --------------------------------------------------------------------------------
 -- 12. 0.15s SAFE SHELTER HEALING / WAVE BANKING & LIVE 3D GPS TARGET REFRESH
 --------------------------------------------------------------------------------
-	refreshLiveGPSForAllPlayers = function()
-	enforceWaveHighlightBudget()
+refreshLiveGPSForAllPlayers = function()
+	enforceWaveHighlightBudget(false)
 	for _, plr in ipairs(Players:GetPlayers()) do
 		local state = playerStates[plr.UserId]
 		if state and plr.Parent then
@@ -15857,7 +16997,11 @@ end
 task.spawn(function()
 	while true do
 		task.wait(0.15)
+		if next(playerStates) == nil then
+			continue
+		end
 		local now = os.clock()
+		enforceWaveHighlightBudget(false)
 
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local state = playerStates[plr.UserId]
@@ -15917,11 +17061,12 @@ task.spawn(function()
 								allowShelterBank = false
 							end
 						end
+						local fieldDropDelay = if state.missionNumber == 1 then 9.5 else 7.5
 						if allowShelterBank and isPlayerInsideAnySafeBayOrShelter(livePos, SAFE_BAY_PROXIMITY_RADIUS) then
 							completeMissionStep3AndAdvance(plr, state)
 							continue
-						elseif state.missionNumber >= 2 and (now - state.step3EnteredAt) >= 11.0 then
-							-- Seamless field supply drop if player stays out exploring/doing Side Stories after clearing Wave 2+!
+						elseif (now - state.step3EnteredAt) >= fieldDropDelay then
+							-- Seamless field supply drop if player stays out exploring/fighting so Wave 1 -> Wave 2 -> Wave 3+ never stalls!
 							completeMissionStep3AndAdvance(plr, state)
 							continue
 						end

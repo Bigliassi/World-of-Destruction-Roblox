@@ -1244,6 +1244,9 @@ type SquadMatchmakingBoothRuntime = {
 local activeShopBoothPads: { ShopBoothPadRecord } = {}
 local skyShopBoothPads: { ShopBoothPadRecord } = {}
 local skySpinningBoothItems: { SpinningBoothWeapon } = {}
+local skyHoloThreatSpinParts: { SpinningBoothPropPart } = {}
+local skyHoloThreatBaseCF: CFrame = CFrame.new(0, 325.85, 434.0)
+local skyFloorGuidePulseParts: { BasePart } = {}
 local activeSquadBooths: { SquadMatchmakingBoothRuntime } = {}
 local playerActiveShopPad: { [number]: string } = {}
 local fullBoothNotifyUntil: { [number]: number } = {}
@@ -3813,6 +3816,9 @@ local function buildCommandLobbyBase(): Model
 	lobbyModel:SetAttribute("CeilingY", SKY_LOBBY_CEILING_Y)
 	lobbyModel.Parent = Workspace
 
+	table.clear(skyHoloThreatSpinParts)
+	table.clear(skyFloorGuidePulseParts)
+
 	-- Disciplined High-Contrast Architectural Palette (ZERO rainbow neon lines!)
 	local slateFloorCol = Color3.fromRGB(46, 52, 62)
 	local darkSteelInlayCol = Color3.fromRGB(30, 35, 44)
@@ -3922,6 +3928,98 @@ local function buildCommandLobbyBase(): Model
 	spawnInnerSteel.Shape = Enum.PartType.Cylinder
 	spawnInnerSteel.Reflectance = 0.10
 
+	-- 1B) Color-Coded Concourse Floor Wayfinding Guide Strips (Flush CanCollide=false channels: Emerald -> Squad Pods, Amber -> Shop Booths)
+	local floorGuidesFolder = Instance.new("Folder")
+	floorGuidesFolder.Name = "ConcourseFloorWayfindingStrips"
+	floorGuidesFolder.Parent = lobbyModel
+
+	local function addFloorGuideRun(
+		tag: string,
+		centerX: number,
+		centerZ: number,
+		lenX: number,
+		lenZ: number,
+		glowColor: Color3
+	)
+		local tray = makeDecorPart(
+			floorGuidesFolder,
+			"FloorGuideSteelChannel_" .. tag,
+			Vector3.new(lenX + 0.34, 0.024, lenZ + 0.34),
+			CFrame.new(centerX, SKY_LOBBY_FLOOR_TOP_Y + 0.012, centerZ),
+			darkSteelInlayCol,
+			Enum.Material.Metal
+		)
+		tray.Reflectance = 0.10
+
+		local strip = makeDecorPart(
+			floorGuidesFolder,
+			"FloorGuideGlowStrip_" .. tag,
+			Vector3.new(lenX, 0.030, lenZ),
+			CFrame.new(centerX, SKY_LOBBY_FLOOR_TOP_Y + 0.017, centerZ),
+			glowColor,
+			Enum.Material.Neon
+		)
+		strip.Transparency = 0.24
+		table.insert(skyFloorGuidePulseParts, strip)
+	end
+
+	local function addFloorMicroChevron(tag: string, posX: number, posZ: number, yawDeg: number, glowColor: Color3)
+		local baseCF = CFrame.new(posX, SKY_LOBBY_FLOOR_TOP_Y + 0.022, posZ) * CFrame.Angles(0, math.rad(yawDeg), 0)
+		for _, sideSign in ipairs({ -1, 1 }) do
+			local wing = makeDecorPart(
+				floorGuidesFolder,
+				string.format("FloorGuideChevron_%s_%s", tag, if sideSign < 0 then "L" else "R"),
+				Vector3.new(0.86, 0.032, 0.18),
+				baseCF * CFrame.new(sideSign * 0.38, 0, 0) * CFrame.Angles(0, math.rad(-sideSign * 28), 0),
+				glowColor,
+				Enum.Material.Neon
+			)
+			wing.Transparency = 0.18
+			table.insert(skyFloorGuidePulseParts, wing)
+		end
+	end
+
+	-- Emerald Squad Deploy Guide Lanes from Spawn Medallion (Z=472.5) around Central Table (|X|=14.0) straight to Squad Pods 1..3!
+	addFloorGuideRun("SquadSpawnHeader", 0.0, 472.5, 28.4, 0.36, SQUAD_EMERALD)
+	for _, sideSign in ipairs({ -1, 1 }) do
+		local sTag = if sideSign < 0 then "W" else "E"
+		local laneX = sideSign * 14.0
+		addFloorGuideRun("SquadMainLane_" .. sTag, laneX, 434.0, 0.36, 77.0, SQUAD_EMERALD)
+		for cIdx, cz in ipairs({ 463.0, 446.0, 422.0, 405.0 }) do
+			addFloorMicroChevron(string.format("SquadLane_%s_%d", sTag, cIdx), laneX, cz, 0, SQUAD_EMERALD)
+		end
+	end
+	addFloorGuideRun("SquadNorthCrossHeader", 0.0, 395.5, 64.4, 0.36, SQUAD_EMERALD)
+	for podIdx, podX in ipairs({ -32.0, 0.0, 32.0 }) do
+		addFloorGuideRun("SquadPodSpur_" .. tostring(podIdx), podX, 392.4, 0.42, 6.2, SQUAD_EMERALD)
+		addFloorMicroChevron("SquadPodSpurChev_" .. tostring(podIdx), podX, 391.8, 0, SQUAD_EMERALD)
+	end
+
+	-- Warm-Amber Gear & Vehicle Shop Guide Lanes from Spawn Concourse (Z=470.5) out along |X|=35.5 to all 4 Shop Booth Rings!
+	for _, sideSign in ipairs({ -1, 1 }) do
+		local sTag = if sideSign < 0 then "West" else "East"
+		local outerX = sideSign * 35.5
+		addFloorGuideRun("ShopSpawnFeed_" .. sTag, sideSign * 24.75, 470.5, 21.5, 0.32, COL_FASCIA_AMBER)
+		addFloorGuideRun("ShopWingSpine_" .. sTag, outerX, 441.25, 0.34, 58.5, COL_FASCIA_AMBER)
+		for bIdx, shopZ in ipairs({ 454.0, 412.0 }) do
+			addFloorGuideRun(
+				string.format("ShopPadBranch_%s_%d", sTag, bIdx),
+				sideSign * 39.4,
+				shopZ,
+				7.8,
+				0.36,
+				COL_FASCIA_AMBER
+			)
+			addFloorMicroChevron(
+				string.format("ShopPadChev_%s_%d", sTag, bIdx),
+				sideSign * 41.2,
+				shopZ,
+				if sideSign < 0 then 90 else -90,
+				COL_FASCIA_AMBER
+			)
+		end
+	end
+
 	-- 2) Double-Height Ceiling (Y = 354.4, 34 studs overhead!) with Sculpted 3D Steel Roof Trusses & 4 Daylight Skylight Bays
 	local ceiling = makeAnchoredPart(
 		lobbyModel,
@@ -3934,7 +4032,7 @@ local function buildCommandLobbyBase(): Model
 	ceiling.Reflectance = 0.06
 	ceiling.CanCollide = true
 
-	-- 5 Sculpted 3D Structural Steel Roof Trusses spanning X in [-76, +76]
+	-- 5 Sculpted 3D Structural Steel Hangar Arch Ribs & Roof Trusses spanning X in [-76, +76]
 	for tIdx, tz in ipairs({ 372.0, 403.0, 434.0, 465.0, 496.0 }) do
 		local topChord = makeDecorPart(
 			lobbyModel,
@@ -3955,6 +4053,60 @@ local function buildCommandLobbyBase(): Model
 			Enum.Material.Metal
 		)
 		botChord.Reflectance = 0.12
+
+		-- Sculpted 3D Hangar Portal Arch Rib Haunches, Knee Braces & Brass Crown Keystone (22+ studs overhead!)
+		local crownKeystone = makeDecorPart(
+			lobbyModel,
+			"HangarArchCrownKeystone_" .. tostring(tIdx),
+			Vector3.new(6.8, 1.35, 2.15),
+			CFrame.new(0, SKY_LOBBY_CEILING_Y - 3.55, tz),
+			darkSteelInlayCol,
+			Enum.Material.Metal
+		)
+		crownKeystone.Reflectance = 0.16
+		makeDecorPart(
+			lobbyModel,
+			"HangarArchCrownBrassPlate_" .. tostring(tIdx),
+			Vector3.new(4.4, 0.22, 2.26),
+			CFrame.new(0, SKY_LOBBY_CEILING_Y - 4.18, tz),
+			warmBrassCol,
+			Enum.Material.Metal
+		).Reflectance = 0.26
+
+		for _, archSign in ipairs({ -1, 1 }) do
+			local aTag = if archSign < 0 then "L" else "R"
+			local upperArchRib = makeDecorPart(
+				lobbyModel,
+				string.format("HangarArchUpperRib_%d_%s", tIdx, aTag),
+				Vector3.new(20.5, 1.15, 1.75),
+				CFrame.new(archSign * 54.5, SKY_LOBBY_CEILING_Y - 4.65, tz)
+					* CFrame.Angles(0, 0, math.rad(-archSign * 11.5)),
+				roofGunmetalCol,
+				Enum.Material.Metal
+			)
+			upperArchRib.Reflectance = 0.12
+
+			local lowerKneeHaunch = makeDecorPart(
+				lobbyModel,
+				string.format("HangarArchKneeHaunch_%d_%s", tIdx, aTag),
+				Vector3.new(14.6, 1.35, 1.95),
+				CFrame.new(archSign * 69.2, SKY_LOBBY_CEILING_Y - 8.75, tz)
+					* CFrame.Angles(0, 0, math.rad(-archSign * 32.0)),
+				darkSteelInlayCol,
+				Enum.Material.Metal
+			)
+			lowerKneeHaunch.Reflectance = 0.14
+
+			makeDecorPart(
+				lobbyModel,
+				string.format("HangarArchBrassGusset_%d_%s", tIdx, aTag),
+				Vector3.new(2.4, 0.24, 2.05),
+				CFrame.new(archSign * 63.8, SKY_LOBBY_CEILING_Y - 6.45, tz)
+					* CFrame.Angles(0, 0, math.rad(-archSign * 21.0)),
+				warmBrassCol,
+				Enum.Material.Metal
+			).Reflectance = 0.24
+		end
 
 		for wx = -66, 66, 22 do
 			makeDecorPart(
@@ -3992,7 +4144,7 @@ local function buildCommandLobbyBase(): Model
 		)
 	end
 
-	-- 4 Recessed Daylight Architectural Skylight Bays + Balanced Warm-Neutral PointLights (Brightness = 1.15, Range = 54)
+	-- 4 Recessed Daylight Architectural Skylight Bays + Suspended 3D Ceiling Light Bays + Balanced Warm-Neutral PointLights
 	for bayIdx, bayZ in ipairs({ 387.5, 418.5, 449.5, 480.5 }) do
 		makeDecorPart(
 			lobbyModel,
@@ -4013,24 +4165,46 @@ local function buildCommandLobbyBase(): Model
 			)
 		end
 
-		for lxIdx, lx in ipairs({ -30.0, 30.0 }) do
-			local lightHost = makeDecorPart(
+		for lxIdx, lx in ipairs({ -30.0, 0.0, 30.0 }) do
+			local fixtureHousing = makeDecorPart(
 				lobbyModel,
-				string.format("SkylightLightHost_%d_%d", bayIdx, lxIdx),
-				Vector3.new(0.6, 0.2, 0.6),
-				CFrame.new(lx, SKY_LOBBY_CEILING_Y - 2.2, bayZ),
-				skylightDiffuserCol,
-				Enum.Material.SmoothPlastic
+				string.format("CeilingLightBayHousing_%d_%d", bayIdx, lxIdx),
+				Vector3.new(14.5, 0.48, 2.2),
+				CFrame.new(lx, SKY_LOBBY_CEILING_Y - 3.35, bayZ),
+				darkSteelInlayCol,
+				Enum.Material.Metal
 			)
-			lightHost.Transparency = 1
+			fixtureHousing.Reflectance = 0.14
 
-			local pl = Instance.new("PointLight")
-			pl.Name = "AtriumSkylightLight"
-			pl.Color = Color3.fromRGB(242, 245, 250)
-			pl.Brightness = 1.15
-			pl.Range = 54
-			pl.Shadows = false
-			pl.Parent = lightHost
+			local ledStrip = makeDecorPart(
+				lobbyModel,
+				string.format("CeilingLightBayEmitter_%d_%d", bayIdx, lxIdx),
+				Vector3.new(13.6, 0.12, 1.35),
+				CFrame.new(lx, SKY_LOBBY_CEILING_Y - 3.62, bayZ),
+				Color3.fromRGB(238, 244, 252),
+				Enum.Material.Neon
+			)
+			ledStrip.Transparency = 0.18
+
+			if lx ~= 0.0 then
+				local lightHost = makeDecorPart(
+					lobbyModel,
+					string.format("SkylightLightHost_%d_%d", bayIdx, lxIdx),
+					Vector3.new(0.6, 0.2, 0.6),
+					CFrame.new(lx, SKY_LOBBY_CEILING_Y - 2.2, bayZ),
+					skylightDiffuserCol,
+					Enum.Material.SmoothPlastic
+				)
+				lightHost.Transparency = 1
+
+				local pl = Instance.new("PointLight")
+				pl.Name = "AtriumSkylightLight"
+				pl.Color = Color3.fromRGB(242, 245, 250)
+				pl.Brightness = 1.15
+				pl.Range = 54
+				pl.Shadows = false
+				pl.Parent = lightHost
+			end
 		end
 	end
 
@@ -4072,6 +4246,50 @@ local function buildCommandLobbyBase(): Model
 				Enum.Material.Metal
 			)
 			cap.Reflectance = 0.24
+		end
+
+		-- Recessed Armored Sky-Observation Perimeter Window Bays in the open North/South wing alcoves (Z = 382.5 & Z = 485.5, clear of Shop Booths!)
+		for wBayIdx, wBayZ in ipairs({ 382.5, 485.5 }) do
+			local bayX = sideSign * 76.15
+			local skyGlass = makeDecorPart(
+				lobbyModel,
+				string.format("SideArmoredObservationGlass%s_%d", sideTag, wBayIdx),
+				Vector3.new(0.32, 18.5, 16.4),
+				CFrame.new(bayX, SKY_LOBBY_FLOOR_TOP_Y + 13.0, wBayZ),
+				Color3.fromRGB(148, 184, 214),
+				Enum.Material.Glass
+			)
+			skyGlass.Transparency = 0.42
+			skyGlass.Reflectance = 0.14
+
+			makeDecorPart(
+				lobbyModel,
+				string.format("SideObservationArmoredSill%s_%d", sideTag, wBayIdx),
+				Vector3.new(1.15, 0.72, 17.6),
+				CFrame.new(sideSign * 75.85, SKY_LOBBY_FLOOR_TOP_Y + 3.45, wBayZ),
+				roofGunmetalCol,
+				Enum.Material.Metal
+			).Reflectance = 0.12
+
+			makeDecorPart(
+				lobbyModel,
+				string.format("SideObservationArmoredHeader%s_%d", sideTag, wBayIdx),
+				Vector3.new(1.15, 0.85, 17.6),
+				CFrame.new(sideSign * 75.85, SKY_LOBBY_FLOOR_TOP_Y + 22.55, wBayZ),
+				roofGunmetalCol,
+				Enum.Material.Metal
+			).Reflectance = 0.12
+
+			for mSub = -1, 1 do
+				makeDecorPart(
+					lobbyModel,
+					string.format("SideObservationMullion%s_%d_%d", sideTag, wBayIdx, mSub + 2),
+					Vector3.new(0.88, 19.2, 0.52),
+					CFrame.new(sideSign * 75.92, SKY_LOBBY_FLOOR_TOP_Y + 13.0, wBayZ + mSub * 5.4),
+					darkSteelInlayCol,
+					Enum.Material.Metal
+				).Reflectance = 0.14
+			end
 		end
 	end
 
@@ -4155,7 +4373,7 @@ local function buildCommandLobbyBase(): Model
 		Enum.Material.Metal
 	)
 
-	-- Dark steel structural I-beam mullions every 22 studs framing the panoramic Leo City view
+	-- Dark steel structural I-beam mullions & chamfered armored blast-pillar buttresses every 22 studs framing the panoramic Leo City view
 	for mIdx, mx in ipairs({ -76.0, -66.0, -44.0, -22.0, 0.0, 22.0, 44.0, 66.0, 76.0 }) do
 		local web = makeDecorPart(
 			lobbyModel,
@@ -4177,6 +4395,34 @@ local function buildCommandLobbyBase(): Model
 			)
 			flange.Reflectance = 0.14
 		end
+
+		-- Chamfered armored observation pillar base buttress & upper blast gusset + brass horizon collar
+		makeDecorPart(
+			lobbyModel,
+			"NorthWindowArmoredButtress_" .. tostring(mIdx),
+			Vector3.new(1.38, 5.4, 1.42),
+			CFrame.new(mx, SKY_LOBBY_FLOOR_TOP_Y + 2.45, 367.55) * CFrame.Angles(math.rad(-12), 0, 0),
+			columnSteelCol,
+			Enum.Material.Metal
+		).Reflectance = 0.14
+
+		makeDecorPart(
+			lobbyModel,
+			"NorthWindowUpperGusset_" .. tostring(mIdx),
+			Vector3.new(1.24, 4.2, 1.32),
+			CFrame.new(mx, SKY_LOBBY_CEILING_Y - 2.65, 367.45) * CFrame.Angles(math.rad(14), 0, 0),
+			columnSteelCol,
+			Enum.Material.Metal
+		).Reflectance = 0.14
+
+		makeDecorPart(
+			lobbyModel,
+			"NorthWindowBrassTieCollar_" .. tostring(mIdx),
+			Vector3.new(1.22, 0.22, 1.88),
+			CFrame.new(mx, SKY_LOBBY_FLOOR_TOP_Y + 11.8, 366.92),
+			warmBrassCol,
+			Enum.Material.Metal
+		).Reflectance = 0.24
 	end
 
 	-- Low Brushed-Steel Observation Guardrail along the North Curtain Wall
@@ -4207,7 +4453,8 @@ local function buildCommandLobbyBase(): Model
 		)
 	end
 
-	-- 5) Central Tactical City Hologram Rotunda at (0, 320.4, 434.0) (14-stud table, waist height 3.1 studs, 36-stud open promenade)
+	-- 5) Central Low-Profile 3D Holographic Leo's City Tactical Projection Table at (0, 320.4, 434.0)
+	--    Low 2.45-stud waist-high table keeps spawn -> Squad Pod #2 sightline & 36-stud promenade 100% open!
 	local rotundaModel = Instance.new("Model")
 	rotundaModel.Name = "CentralTacticalRotunda"
 	rotundaModel.Parent = lobbyModel
@@ -4238,8 +4485,8 @@ local function buildCommandLobbyBase(): Model
 	local tableBaseStep = makeAnchoredPart(
 		rotundaModel,
 		"RotundaCommandTablePlinth",
-		Vector3.new(0.55, 15.2, 15.2),
-		CFrame.new(rotundaCenter + Vector3.new(0, 0.275, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Vector3.new(0.45, 14.6, 14.6),
+		CFrame.new(rotundaCenter + Vector3.new(0, 0.225, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		roofGunmetalCol,
 		Enum.Material.Metal
 	)
@@ -4249,8 +4496,8 @@ local function buildCommandLobbyBase(): Model
 	local commandTable = makeAnchoredPart(
 		rotundaModel,
 		"RotundaCommandTable",
-		Vector3.new(3.10, 14.0, 14.0),
-		CFrame.new(rotundaCenter + Vector3.new(0, 1.55, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Vector3.new(2.42, 13.4, 13.4),
+		CFrame.new(rotundaCenter + Vector3.new(0, 1.21, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		darkSteelInlayCol,
 		Enum.Material.Metal
 	)
@@ -4262,8 +4509,8 @@ local function buildCommandLobbyBase(): Model
 	local tableBrassBezel = makeDecorPart(
 		rotundaModel,
 		"RotundaTableBrassBezel",
-		Vector3.new(0.24, 14.32, 14.32),
-		CFrame.new(rotundaCenter + Vector3.new(0, 3.00, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Vector3.new(0.22, 13.76, 13.76),
+		CFrame.new(rotundaCenter + Vector3.new(0, 2.34, 0)) * CFrame.Angles(0, 0, math.rad(90)),
 		warmBrassCol,
 		Enum.Material.Metal
 	)
@@ -4273,45 +4520,109 @@ local function buildCommandLobbyBase(): Model
 	local tableMapPlate = makeDecorPart(
 		rotundaModel,
 		"RotundaTableMapSurface",
-		Vector3.new(0.10, 12.8, 12.8),
-		CFrame.new(rotundaCenter + Vector3.new(0, 3.12, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-		Color3.fromRGB(16, 20, 28),
+		Vector3.new(0.10, 12.4, 12.4),
+		CFrame.new(rotundaCenter + Vector3.new(0, 2.45, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color3.fromRGB(12, 18, 28),
 		Enum.Material.Slate
 	)
 	tableMapPlate.Shape = Enum.PartType.Cylinder
 
-	-- Miniature 3D Architectural Skyline Scale-Model of Leo City Towers in soft warm-amber & ice-white translucent glass
-	local mapTopY = SKY_LOBBY_FLOOR_TOP_Y + 3.17
-	local iceWhiteGlass = Color3.fromRGB(224, 236, 248)
-	local warmAmberGlass = Color3.fromRGB(236, 178, 72)
+	-- 8 Angled Holographic Projector Emitter Pods around the Table Rim
+	local holoCyan = Color3.fromRGB(78, 214, 255)
+	local holoThreatAmber = Color3.fromRGB(255, 138, 42)
+	local holoThreatCrimson = Color3.fromRGB(255, 72, 88)
+	for emIdx = 1, 8 do
+		local ang = (emIdx - 1) * (math.pi * 0.25)
+		local ex = math.cos(ang) * 6.35
+		local ez = 434.0 + math.sin(ang) * 6.35
+		local emitterCF = CFrame.lookAt(
+			Vector3.new(ex, SKY_LOBBY_FLOOR_TOP_Y + 2.50, ez),
+			Vector3.new(0, SKY_LOBBY_FLOOR_TOP_Y + 3.15, 434.0)
+		)
+		makeDecorPart(
+			rotundaModel,
+			"HoloEmitterHousing_" .. tostring(emIdx),
+			Vector3.new(0.68, 0.26, 0.86),
+			emitterCF,
+			roofGunmetalCol,
+			Enum.Material.Metal
+		).Reflectance = 0.18
+		makeDecorPart(
+			rotundaModel,
+			"HoloEmitterLens_" .. tostring(emIdx),
+			Vector3.new(0.38, 0.12, 0.18),
+			emitterCF * CFrame.new(0, 0.08, -0.36),
+			holoCyan,
+			Enum.Material.Neon
+		).Transparency = 0.16
+	end
 
-	makeDecorPart(rotundaModel, "MiniGrandAvenueNS", Vector3.new(0.65, 0.03, 11.2), CFrame.new(0, mapTopY + 0.015, 434.0), Color3.fromRGB(64, 76, 94), Enum.Material.SmoothPlastic)
-	makeDecorPart(rotundaModel, "MiniGrandAvenueEW", Vector3.new(11.2, 0.03, 0.65), CFrame.new(0, mapTopY + 0.015, 434.0), Color3.fromRGB(64, 76, 94), Enum.Material.SmoothPlastic)
+	-- Miniature Glowing 3D Holographic Skyline of Leo's City + 5 Safe Shelter Domes
+	local mapTopY = SKY_LOBBY_FLOOR_TOP_Y + 2.50
+	local iceWhiteGlass = Color3.fromRGB(162, 224, 255)
+	local warmAmberGlass = Color3.fromRGB(245, 184, 72)
+
+	local holoGridDisc = makeDecorPart(
+		rotundaModel,
+		"HoloCityBaseProjectionDisc",
+		Vector3.new(0.04, 11.4, 11.4),
+		CFrame.new(0, mapTopY + 0.02, 434.0) * CFrame.Angles(0, 0, math.rad(90)),
+		holoCyan,
+		Enum.Material.ForceField
+	)
+	holoGridDisc.Shape = Enum.PartType.Cylinder
+	holoGridDisc.Transparency = 0.52
+
+	makeDecorPart(rotundaModel, "MiniGrandAvenueNS", Vector3.new(0.55, 0.03, 10.8), CFrame.new(0, mapTopY + 0.025, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.45
+	makeDecorPart(rotundaModel, "MiniGrandAvenueEW", Vector3.new(10.8, 0.03, 0.55), CFrame.new(0, mapTopY + 0.025, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.45
+	for _, gridOff in ipairs({ -2.6, 2.6 }) do
+		makeDecorPart(rotundaModel, "MiniSubAveNS_" .. tostring(math.round(gridOff * 10)), Vector3.new(0.18, 0.025, 9.8), CFrame.new(gridOff, mapTopY + 0.022, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.58
+		makeDecorPart(rotundaModel, "MiniSubAveEW_" .. tostring(math.round(gridOff * 10)), Vector3.new(9.8, 0.025, 0.18), CFrame.new(0, mapTopY + 0.022, 434.0 + gridOff), holoCyan, Enum.Material.Neon).Transparency = 0.58
+	end
 
 	local miniShelterRing = makeDecorPart(
 		rotundaModel,
 		"MiniHQSafeShelterRing",
-		Vector3.new(0.05, 2.2, 2.2),
-		CFrame.new(0, mapTopY + 0.03, 434.6) * CFrame.Angles(0, 0, math.rad(90)),
-		warmAmberGlass,
-		Enum.Material.Glass
+		Vector3.new(0.05, 2.1, 2.1),
+		CFrame.new(0, mapTopY + 0.035, 434.5) * CFrame.Angles(0, 0, math.rad(90)),
+		SQUAD_EMERALD,
+		Enum.Material.Neon
 	)
 	miniShelterRing.Shape = Enum.PartType.Cylinder
-	miniShelterRing.Transparency = 0.32
+	miniShelterRing.Transparency = 0.28
+
+	for sIdx, sCoord in ipairs({
+		Vector3.new(0.0, 0.0, 0.5),
+		Vector3.new(-2.8, 0.0, 1.2),
+		Vector3.new(2.8, 0.0, -1.5),
+		Vector3.new(-1.9, 0.0, -2.7),
+		Vector3.new(0.0, 0.0, -1.2),
+	}) do
+		local miniDome = makeDecorPart(
+			rotundaModel,
+			"MiniSafeShelterDome_" .. tostring(sIdx),
+			Vector3.new(0.76, 0.56, 0.76),
+			CFrame.new(sCoord.X, mapTopY + 0.18, 434.0 + sCoord.Z),
+			SQUAD_EMERALD,
+			Enum.Material.ForceField
+		)
+		miniDome.Shape = Enum.PartType.Ball
+		miniDome.Transparency = 0.34
+	end
 
 	local MINI_SKYLINE_TOWERS = {
-		{ X = -1.8, Z = -1.8, W = 0.95, D = 0.95, H = 3.45, Col = warmAmberGlass },
-		{ X = 1.9, Z = -1.7, W = 1.05, D = 0.90, H = 2.95, Col = iceWhiteGlass },
-		{ X = -2.2, Z = 1.6, W = 0.88, D = 1.05, H = 2.35, Col = iceWhiteGlass },
-		{ X = 2.1, Z = 1.8, W = 1.10, D = 0.92, H = 2.65, Col = warmAmberGlass },
-		{ X = 0.0, Z = -2.9, W = 1.15, D = 1.15, H = 4.10, Col = warmAmberGlass },
-		{ X = -3.6, Z = -0.5, W = 0.82, D = 0.82, H = 1.95, Col = iceWhiteGlass },
-		{ X = 3.6, Z = -0.4, W = 0.85, D = 0.85, H = 2.15, Col = iceWhiteGlass },
-		{ X = -3.2, Z = -3.1, W = 0.78, D = 0.78, H = 1.70, Col = iceWhiteGlass },
-		{ X = 3.1, Z = -3.2, W = 0.84, D = 0.78, H = 2.25, Col = iceWhiteGlass },
-		{ X = -3.1, Z = 3.2, W = 0.86, D = 0.80, H = 1.65, Col = iceWhiteGlass },
-		{ X = 3.0, Z = 3.3, W = 0.80, D = 0.84, H = 1.85, Col = iceWhiteGlass },
-		{ X = 0.0, Z = 3.6, W = 1.25, D = 0.85, H = 1.45, Col = warmAmberGlass },
+		{ X = -1.6, Z = -1.6, W = 0.84, D = 0.84, H = 2.55, Col = warmAmberGlass },
+		{ X = 1.7, Z = -1.5, W = 0.92, D = 0.80, H = 2.25, Col = iceWhiteGlass },
+		{ X = -2.0, Z = 1.5, W = 0.78, D = 0.92, H = 1.85, Col = iceWhiteGlass },
+		{ X = 1.9, Z = 1.6, W = 0.96, D = 0.82, H = 2.05, Col = warmAmberGlass },
+		{ X = 0.0, Z = -2.6, W = 0.98, D = 0.98, H = 2.95, Col = warmAmberGlass },
+		{ X = -3.4, Z = -0.4, W = 0.74, D = 0.74, H = 1.55, Col = iceWhiteGlass },
+		{ X = 3.4, Z = -0.4, W = 0.76, D = 0.76, H = 1.70, Col = iceWhiteGlass },
+		{ X = -3.0, Z = -2.9, W = 0.70, D = 0.70, H = 1.35, Col = iceWhiteGlass },
+		{ X = 2.9, Z = -3.0, W = 0.74, D = 0.70, H = 1.80, Col = iceWhiteGlass },
+		{ X = -2.9, Z = 3.0, W = 0.76, D = 0.72, H = 1.30, Col = iceWhiteGlass },
+		{ X = 2.8, Z = 3.1, W = 0.72, D = 0.74, H = 1.45, Col = iceWhiteGlass },
+		{ X = 0.0, Z = 3.4, W = 1.10, D = 0.76, H = 1.20, Col = warmAmberGlass },
 	}
 	for tIdx, tw in ipairs(MINI_SKYLINE_TOWERS) do
 		local tower = makeDecorPart(
@@ -4320,15 +4631,88 @@ local function buildCommandLobbyBase(): Model
 			Vector3.new(tw.W, tw.H, tw.D),
 			CFrame.new(tw.X, mapTopY + tw.H * 0.5, 434.0 + tw.Z),
 			tw.Col,
-			Enum.Material.Glass
+			Enum.Material.ForceField
 		)
-		tower.Transparency = 0.36
+		tower.Transparency = 0.28
+	end
+
+	-- Hovering Holographic Saucer Threat Ring above the Miniature Leo's City Skyline!
+	skyHoloThreatBaseCF = CFrame.new(0, mapTopY + 3.05, 434.0)
+	local function addHoloThreatSpinPart(
+		name: string,
+		size: Vector3,
+		relCF: CFrame,
+		color: Color3,
+		material: Enum.Material,
+		shape: Enum.PartType?,
+		transparency: number
+	)
+		local p = makeDecorPart(rotundaModel, name, size, skyHoloThreatBaseCF * relCF, color, material)
+		if shape then
+			p.Shape = shape
+		end
+		p.Transparency = transparency
+		table.insert(skyHoloThreatSpinParts, {
+			Part = p,
+			RelOffset = relCF,
+		})
+	end
+
+	addHoloThreatSpinPart(
+		"HoloSaucerThreatOrbitRing",
+		Vector3.new(0.08, 7.6, 7.6),
+		CFrame.Angles(0, 0, math.rad(90)),
+		holoThreatAmber,
+		Enum.Material.Neon,
+		Enum.PartType.Cylinder,
+		0.32
+	)
+	addHoloThreatSpinPart(
+		"HoloMothershipDisc",
+		Vector3.new(0.32, 2.75, 2.75),
+		CFrame.new(0, 0.25, -0.45) * CFrame.Angles(0, 0, math.rad(90)),
+		holoThreatCrimson,
+		Enum.Material.ForceField,
+		Enum.PartType.Cylinder,
+		0.22
+	)
+	addHoloThreatSpinPart(
+		"HoloMothershipCommandDome",
+		Vector3.new(1.25, 0.72, 1.25),
+		CFrame.new(0, 0.52, -0.45),
+		holoThreatAmber,
+		Enum.Material.Neon,
+		Enum.PartType.Ball,
+		0.20
+	)
+	addHoloThreatSpinPart(
+		"HoloMothershipTractorBeam",
+		Vector3.new(2.25, 1.15, 1.15),
+		CFrame.new(0, -0.95, -0.45) * CFrame.Angles(0, 0, math.rad(90)),
+		holoThreatCrimson,
+		Enum.Material.ForceField,
+		Enum.PartType.Cylinder,
+		0.62
+	)
+	for scoutIdx = 1, 3 do
+		local sAng = (scoutIdx - 1) * ((math.pi * 2) / 3)
+		local sx = math.cos(sAng) * 3.65
+		local sz = math.sin(sAng) * 3.65
+		addHoloThreatSpinPart(
+			"HoloOrbitScoutSaucer_" .. tostring(scoutIdx),
+			Vector3.new(0.16, 0.92, 0.92),
+			CFrame.new(sx, 0.05, sz) * CFrame.Angles(0, 0, math.rad(90)),
+			holoThreatAmber,
+			Enum.Material.Neon,
+			Enum.PartType.Cylinder,
+			0.18
+		)
 	end
 
 	local rotundaLight = Instance.new("PointLight")
 	rotundaLight.Name = "RotundaHologramWarmLight"
-	rotundaLight.Color = Color3.fromRGB(246, 208, 138)
-	rotundaLight.Brightness = 0.85
+	rotundaLight.Color = Color3.fromRGB(168, 224, 255)
+	rotundaLight.Brightness = 0.95
 	rotundaLight.Range = 18
 	rotundaLight.Shadows = false
 	rotundaLight.Parent = tableMapPlate
@@ -5411,87 +5795,156 @@ end
 
 local rollerSpinAngle = 0
 local boothWeaponClock = 0
+local skyLobbyAnimClock = 0
+local skyLobbyAnimAccum = 0
+local cityDecorAnimAccum = 0
 local citizenWaveAccum = 0
+local DECOR_ANIM_INTERVAL = 0.05 -- Smooth ~20 Hz replication cap when occupied; 0 Hz sleep when unoccupied!
+
 RunService.Heartbeat:Connect(function(dt: number)
-	rollerSpinAngle = (rollerSpinAngle + dt * 3.4) % (math.pi * 2)
-	boothWeaponClock += dt
-	citizenWaveAccum += dt
-	local rL = rollerLeftPart
-	local rR = rollerRightPart
-	if rL and rL.Parent then
-		rL.CFrame = rollerLeftBaseCF * CFrame.Angles(rollerSpinAngle, 0, 0)
+	local anyInLobby = false
+	local anyInCity = false
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr:GetAttribute("InCommandLobby") == true then
+			anyInLobby = true
+		else
+			anyInCity = true
+		end
+		if anyInLobby and anyInCity then
+			break
+		end
 	end
-	if rR and rR.Parent then
-		rR.CFrame = rollerRightBaseCF * CFrame.Angles(-rollerSpinAngle, 0, 0)
-	end
-	for _, entry in ipairs(spinningBoothWeapons) do
-		local bob = math.sin(boothWeaponClock * 2.0 + entry.PhaseOffset) * 0.14
-		local spin = boothWeaponClock * 1.15 + entry.PhaseOffset
-		local pivotCF = entry.BaseCF * CFrame.new(0, bob, 0) * CFrame.Angles(0, spin, entry.TiltZRad)
-		for _, sub in ipairs(entry.Parts) do
-			if sub.Part and sub.Part.Parent then
-				sub.Part.CFrame = pivotCF * sub.RelOffset
+
+	-- A) Sky Command Lobby Decorative Props: Sleep completely (0 replication updates!) when 0 players are in lobby!
+	if anyInLobby then
+		skyLobbyAnimAccum += dt
+		if skyLobbyAnimAccum >= DECOR_ANIM_INTERVAL then
+			local stepDt = math.min(skyLobbyAnimAccum, 0.15)
+			skyLobbyAnimAccum = 0
+			skyLobbyAnimClock += stepDt
+
+			for _, entry in ipairs(skySpinningBoothItems) do
+				local bob = math.sin(skyLobbyAnimClock * 2.0 + entry.PhaseOffset) * 0.14
+				local spin = skyLobbyAnimClock * 1.15 + entry.PhaseOffset
+				local pivotCF = entry.BaseCF * CFrame.new(0, bob, 0) * CFrame.Angles(0, spin, entry.TiltZRad)
+				for _, sub in ipairs(entry.Parts) do
+					if sub.Part and sub.Part.Parent then
+						sub.Part.CFrame = pivotCF * sub.RelOffset
+					end
+				end
 			end
-		end
-	end
-	for _, entry in ipairs(skySpinningBoothItems) do
-		local bob = math.sin(boothWeaponClock * 2.0 + entry.PhaseOffset) * 0.14
-		local spin = boothWeaponClock * 1.15 + entry.PhaseOffset
-		local pivotCF = entry.BaseCF * CFrame.new(0, bob, 0) * CFrame.Angles(0, spin, entry.TiltZRad)
-		for _, sub in ipairs(entry.Parts) do
-			if sub.Part and sub.Part.Parent then
-				sub.Part.CFrame = pivotCF * sub.RelOffset
+
+			if #skyHoloThreatSpinParts > 0 then
+				local holoBob = math.sin(skyLobbyAnimClock * 1.8) * 0.08
+				local holoYaw = skyLobbyAnimClock * 0.72
+				local holoPivot = skyHoloThreatBaseCF * CFrame.new(0, holoBob, 0) * CFrame.Angles(0, holoYaw, 0)
+				for _, sub in ipairs(skyHoloThreatSpinParts) do
+					if sub.Part and sub.Part.Parent then
+						sub.Part.CFrame = holoPivot * sub.RelOffset
+					end
+				end
 			end
-		end
-	end
-	for _, fl in ipairs(flickeringCrashLights) do
-		if fl.Light and fl.Light.Parent then
-			local waveA = math.sin(boothWeaponClock * 7.4 + fl.PhaseOffset) * 0.42
-			local waveB = math.sin(boothWeaponClock * 17.3 + fl.PhaseOffset * 2.1) * 0.24
-			fl.Light.Brightness = math.max(0.75, fl.BaseBrightness + waveA + waveB)
-		end
-	end
-	local ringPulseAlpha = 0.26 + (math.sin(boothWeaponClock * 2.6) * 0.5 + 0.5) * 0.12
-	for _, shopPad in ipairs(activeShopBoothPads) do
-		if shopPad.NeonRing and shopPad.NeonRing.Parent then
-			shopPad.NeonRing.Transparency = ringPulseAlpha
-		end
-	end
-	for _, sqBooth in ipairs(activeSquadBooths) do
-		local isOcc = (#sqBooth.Occupants > 0) and (sqBooth.State ~= "Idle")
-		local sqAlpha = if isOcc
-			then (0.12 + (math.sin(boothWeaponClock * 5.0) * 0.5 + 0.5) * 0.14)
-			else 0.34
-		for _, strip in ipairs(sqBooth.PerimeterStrips) do
-			if strip and strip.Parent then
-				strip.Transparency = sqAlpha
+
+			local skyRingPulseAlpha = 0.24 + (math.sin(skyLobbyAnimClock * 2.6) * 0.5 + 0.5) * 0.12
+			for _, shopPad in ipairs(skyShopBoothPads) do
+				if shopPad.NeonRing and shopPad.NeonRing.Parent then
+					shopPad.NeonRing.Transparency = skyRingPulseAlpha
+				end
 			end
-		end
-		-- Stepped inward chase pulse across the 3 approach floor chevrons (8.4 -> 6.9 -> 5.4)
-		local chasePhase = (boothWeaponClock * (if isOcc then 4.8 else 2.8)) % 3.0
-		for stepIdx, chevParts in ipairs(sqBooth.ApproachChevrons) do
-			local dist = math.abs(chasePhase - (stepIdx - 0.5))
-			if dist > 1.5 then
-				dist = 3.0 - dist
+
+			local guidePulseAlpha = 0.18 + (math.sin(skyLobbyAnimClock * 2.2) * 0.5 + 0.5) * 0.12
+			for _, gPart in ipairs(skyFloorGuidePulseParts) do
+				if gPart and gPart.Parent then
+					gPart.Transparency = guidePulseAlpha
+				end
 			end
-			local waveGlow = math.clamp(1.0 - dist, 0.0, 1.0)
-			local chevTrans = if isOcc
-				then (0.04 + (1.0 - waveGlow) * 0.14)
-				else (0.10 + (1.0 - waveGlow) * 0.32)
-			for _, cp in ipairs(chevParts) do
-				if cp and cp.Parent then
-					cp.Transparency = chevTrans
+
+			for _, sqBooth in ipairs(activeSquadBooths) do
+				local isOcc = (#sqBooth.Occupants > 0) and (sqBooth.State ~= "Idle")
+				local sqAlpha = if isOcc
+					then (0.12 + (math.sin(skyLobbyAnimClock * 5.0) * 0.5 + 0.5) * 0.14)
+					else 0.34
+				for _, strip in ipairs(sqBooth.PerimeterStrips) do
+					if strip and strip.Parent then
+						strip.Transparency = sqAlpha
+					end
+				end
+				-- Stepped inward chase pulse across the 3 approach floor chevrons (8.4 -> 6.9 -> 5.4)
+				local chasePhase = (skyLobbyAnimClock * (if isOcc then 4.8 else 2.8)) % 3.0
+				for stepIdx, chevParts in ipairs(sqBooth.ApproachChevrons) do
+					local dist = math.abs(chasePhase - (stepIdx - 0.5))
+					if dist > 1.5 then
+						dist = 3.0 - dist
+					end
+					local waveGlow = math.clamp(1.0 - dist, 0.0, 1.0)
+					local chevTrans = if isOcc
+						then (0.04 + (1.0 - waveGlow) * 0.14)
+						else (0.10 + (1.0 - waveGlow) * 0.32)
+					for _, cp in ipairs(chevParts) do
+						if cp and cp.Parent then
+							cp.Transparency = chevTrans
+						end
+					end
 				end
 			end
 		end
+	else
+		skyLobbyAnimAccum = DECOR_ANIM_INTERVAL
 	end
-	if citizenWaveAccum >= 0.055 then
-		citizenWaveAccum = 0
-		local isCheering = (os.clock() < shelterCheerBoostUntil)
-			or (Workspace:GetAttribute("Wave10VictoryCleared") == true)
-		for _, cEntry in ipairs(cheeringShelterCitizens) do
-			poseShelterSurvivorCitizen(cEntry, boothWeaponClock, isCheering)
+
+	-- B) Ground Leo's City Decorative Props (Shredder Rollers, Ground HQ Booths, Crater Lights & Shelter Citizens):
+	--    Sleep when 0 players are deployed in the city; step at ~20 Hz when occupied!
+	if anyInCity then
+		cityDecorAnimAccum += dt
+		citizenWaveAccum += dt
+		if cityDecorAnimAccum >= DECOR_ANIM_INTERVAL then
+			local cityStepDt = math.min(cityDecorAnimAccum, 0.15)
+			cityDecorAnimAccum = 0
+			boothWeaponClock += cityStepDt
+			rollerSpinAngle = (rollerSpinAngle + cityStepDt * 3.4) % (math.pi * 2)
+
+			local rL = rollerLeftPart
+			local rR = rollerRightPart
+			if rL and rL.Parent then
+				rL.CFrame = rollerLeftBaseCF * CFrame.Angles(rollerSpinAngle, 0, 0)
+			end
+			if rR and rR.Parent then
+				rR.CFrame = rollerRightBaseCF * CFrame.Angles(-rollerSpinAngle, 0, 0)
+			end
+			for _, entry in ipairs(spinningBoothWeapons) do
+				local bob = math.sin(boothWeaponClock * 2.0 + entry.PhaseOffset) * 0.14
+				local spin = boothWeaponClock * 1.15 + entry.PhaseOffset
+				local pivotCF = entry.BaseCF * CFrame.new(0, bob, 0) * CFrame.Angles(0, spin, entry.TiltZRad)
+				for _, sub in ipairs(entry.Parts) do
+					if sub.Part and sub.Part.Parent then
+						sub.Part.CFrame = pivotCF * sub.RelOffset
+					end
+				end
+			end
+			for _, fl in ipairs(flickeringCrashLights) do
+				if fl.Light and fl.Light.Parent then
+					local waveA = math.sin(boothWeaponClock * 7.4 + fl.PhaseOffset) * 0.42
+					local waveB = math.sin(boothWeaponClock * 17.3 + fl.PhaseOffset * 2.1) * 0.24
+					fl.Light.Brightness = math.max(0.75, fl.BaseBrightness + waveA + waveB)
+				end
+			end
+			local ringPulseAlpha = 0.26 + (math.sin(boothWeaponClock * 2.6) * 0.5 + 0.5) * 0.12
+			for _, shopPad in ipairs(activeShopBoothPads) do
+				if shopPad.GroundY < 200.0 and shopPad.NeonRing and shopPad.NeonRing.Parent then
+					shopPad.NeonRing.Transparency = ringPulseAlpha
+				end
+			end
 		end
+		if citizenWaveAccum >= 0.06 then
+			citizenWaveAccum = 0
+			local isCheering = (os.clock() < shelterCheerBoostUntil)
+				or (Workspace:GetAttribute("Wave10VictoryCleared") == true)
+			for _, cEntry in ipairs(cheeringShelterCitizens) do
+				poseShelterSurvivorCitizen(cEntry, boothWeaponClock, isCheering)
+			end
+		end
+	else
+		cityDecorAnimAccum = DECOR_ANIM_INTERVAL
 	end
 end)
 

@@ -203,6 +203,63 @@ local weaponVfxFolder: Folder = (function()
 	return created
 end)()
 
+-- Rolling Frame-Time / FPS Budget Guard + O(1) Event-Driven Folder Child Counters
+-- (Eliminates repeated :GetChildren() table allocations and scales secondary sparks/shards on tablets!)
+local frameBudget = {
+	emaDt = 1 / 60,
+	cosmeticScale = 1.0,
+	debrisCount = #debrisFolder:GetChildren(),
+	weaponVfxCount = #weaponVfxFolder:GetChildren(),
+}
+
+debrisFolder.ChildAdded:Connect(function()
+	frameBudget.debrisCount += 1
+end)
+debrisFolder.ChildRemoved:Connect(function()
+	frameBudget.debrisCount = math.max(0, frameBudget.debrisCount - 1)
+end)
+weaponVfxFolder.ChildAdded:Connect(function()
+	frameBudget.weaponVfxCount += 1
+end)
+weaponVfxFolder.ChildRemoved:Connect(function()
+	frameBudget.weaponVfxCount = math.max(0, frameBudget.weaponVfxCount - 1)
+end)
+
+local function updateCosmeticFrameBudget(rawDt: number)
+	local sampleDt = math.clamp(rawDt, 1 / 240, 0.12)
+	-- Fast attack on frame spikes (> 26 ms), smooth recovery when framerate stabilizes
+	local alpha = if sampleDt > frameBudget.emaDt then 0.24 else 0.08
+	frameBudget.emaDt += (sampleDt - frameBudget.emaDt) * alpha
+
+	local tier = tostring(localPlayer:GetAttribute("ActiveGraphicsTier") or "High")
+	local tierMult = if tier == "Low" then 0.45 elseif tier == "Medium" then 0.78 else 1.0
+
+	-- 16.7ms (60 FPS) -> 1.0; 24ms (~41 FPS) -> 0.70; 33ms (30 FPS) -> 0.35; >= 42ms -> 0.18
+	local perfScale = 1.0
+	if frameBudget.emaDt > 0.019 then
+		perfScale = math.clamp(1.0 - ((frameBudget.emaDt - 0.019) / 0.025) * 0.82, 0.18, 1.0)
+	end
+	if sampleDt > 0.036 then
+		perfScale = math.min(perfScale, 0.25)
+	end
+	frameBudget.cosmeticScale = math.clamp(perfScale * tierMult, 0.15, 1.0)
+end
+
+local function getActiveDebrisCap(): number
+	return math.floor(14 + 34 * frameBudget.cosmeticScale)
+end
+
+local function getActiveWeaponVfxCap(): number
+	return math.floor(52 + 98 * frameBudget.cosmeticScale)
+end
+
+local function scaleCosmeticCount(baseCount: number, minKeep: number): number
+	if frameBudget.cosmeticScale >= 0.92 then
+		return baseCount
+	end
+	return math.max(minKeep, math.floor(baseCount * frameBudget.cosmeticScale + 0.5))
+end
+
 --------------------------------------------------------------------------------
 -- 5-Tier Destruction Power System (Shared GameConfig.ComputeSmashPowerTier)
 --------------------------------------------------------------------------------
@@ -622,22 +679,28 @@ end
 local function spawnDirectionalDebrisBurst(
 	worldPos: Vector3,
 	launchDir: Vector3,
+	lateralVec: Vector3,
 	speed: number,
 	baseColor: Color3,
 	baseMaterial: Enum.Material,
 	count: number
 )
-	if #debrisFolder:GetChildren() > 42 then
+	local debrisCap = getActiveDebrisCap()
+	if frameBudget.debrisCount >= debrisCap then
 		return
 	end
-	local burstSpeed = math.clamp(speed * 1.15, 28, 82)
-	for i = 1, count do
+	local scaledCount = math.min(scaleCosmeticCount(count, if frameBudget.cosmeticScale < 0.30 then 0 else 1), debrisCap - frameBudget.debrisCount)
+	if scaledCount <= 0 then
+		return
+	end
+	local burstSpeed = math.clamp(speed * 1.12, 26, 80)
+	for i = 1, scaledCount do
 		local shard = Instance.new("Part")
 		shard.Name = "SmashShard"
-		shard.Size = Vector3.new(0.45 + math.random() * 0.55, 0.25 + math.random() * 0.35, 0.55 + math.random() * 0.75)
+		shard.Size = Vector3.new(0.42 + math.random() * 0.52, 0.22 + math.random() * 0.34, 0.52 + math.random() * 0.72)
 		shard.Color = baseColor
 		shard.Material = baseMaterial
-		shard.Position = worldPos + Vector3.new((math.random() - 0.5) * 1.6, 0.6 + math.random() * 1.2, (math.random() - 0.5) * 1.6)
+		shard.Position = worldPos + Vector3.new((math.random() - 0.5) * 1.5, 0.45 + math.random() * 1.0, (math.random() - 0.5) * 1.5)
 		shard.CanCollide = false
 		shard.CanQuery = false
 		shard.CanTouch = false
@@ -645,20 +708,21 @@ local function spawnDirectionalDebrisBurst(
 		shard.Anchored = false
 		shard.Parent = debrisFolder
 
-		local spread = Vector3.new((math.random() - 0.5) * 22, 12 + math.random() * 16, (math.random() - 0.5) * 22)
-		shard.AssemblyLinearVelocity = launchDir * burstSpeed + spread
+		local spread = Vector3.new((math.random() - 0.5) * 16, 6 + math.random() * 11, (math.random() - 0.5) * 16)
+		shard.AssemblyLinearVelocity = launchDir * burstSpeed + lateralVec * (0.45 + math.random() * 0.5) + spread
 		shard.AssemblyAngularVelocity = Vector3.new(
-			(math.random() - 0.5) * 28,
-			(math.random() - 0.5) * 28,
-			(math.random() - 0.5) * 28
+			(math.random() - 0.5) * 30,
+			(math.random() - 0.5) * 30,
+			(math.random() - 0.5) * 30
 		)
-		Debris:AddItem(shard, 0.75 + (i % 3) * 0.15)
+		Debris:AddItem(shard, 0.68 + (i % 3) * 0.14)
 	end
 end
 
 local function spawnClientImpactSparks(worldPos: Vector3, isWood: boolean, playMetallicClink: boolean?)
 	local now = os.clock()
-	if not playMetallicClink and (now - lastImpactSparkAt < 0.05) then
+	local minGap = if frameBudget.cosmeticScale < 0.55 then 0.10 else 0.05
+	if not playMetallicClink and (now - lastImpactSparkAt < minGap or frameBudget.debrisCount > getActiveDebrisCap() + 12) then
 		return
 	end
 	lastImpactSparkAt = now
@@ -691,7 +755,7 @@ local function spawnClientImpactSparks(worldPos: Vector3, isWood: boolean, playM
 	pe.Acceleration = Vector3.new(0, -48, 0)
 	pe.Rate = 0
 	pe.Parent = host
-	pe:Emit(if playMetallicClink then 30 else 22)
+	pe:Emit(scaleCosmeticCount(if playMetallicClink then 28 else 20, 6))
 
 	if playMetallicClink then
 		local sfxScale = tonumber(localPlayer:GetAttribute("SFXVolume")) or 1.0
@@ -742,8 +806,51 @@ end
 --------------------------------------------------------------------------------
 -- Zero-Resistance Client Bumper Smash Sweep (Frame-0 Predicted FX + Single Remote)
 --------------------------------------------------------------------------------
+-- Compute realistic bumper-relative directional launch vector, lateral deflection & off-center angular spin torque
+local function computeBumperSmashKinematics(
+	chassis: BasePart,
+	impactCenter: Vector3,
+	travelDir: Vector3,
+	carVelocity: Vector3,
+	effectiveSpeed: number
+): (Vector3, Vector3, number, Vector3)
+	local fwd = if travelDir.Magnitude > 0.05 then travelDir.Unit else Vector3.new(0, 0, -1)
+	local rawRight = Vector3.new(chassis.CFrame.RightVector.X, 0, chassis.CFrame.RightVector.Z)
+	local rightAxis = if rawRight.Magnitude > 0.01 then rawRight.Unit else fwd:Cross(Vector3.yAxis).Unit
+
+	local localHit = chassis.CFrame:PointToObjectSpace(impactCenter)
+	local halfBumperW = math.max(1.6, chassis.Size.X * 0.5)
+	local normLat = math.clamp(localHit.X / halfBumperW, -1.35, 1.35)
+	-- Deterministic slight off-bow bias when struck dead-center so props clear the hood cleanly
+	local signedLat = if math.abs(normLat) >= 0.08
+		then normLat
+		else ((if ((math.floor(impactCenter.X * 7 + impactCenter.Z * 11) % 2) == 0) then 1 else -1) * 0.14)
+
+	local flatCarVel = Vector3.new(carVelocity.X, 0, carVelocity.Z)
+	local carrierSpeed = math.max(30, effectiveSpeed * 1.18, flatCarVel.Magnitude * 1.08)
+	local forwardVec = if flatCarVel.Magnitude > 8.0 and flatCarVel:Dot(fwd) > 0
+		then (flatCarVel.Unit * 0.62 + fwd * 0.38).Unit * carrierSpeed
+		else (fwd * carrierSpeed)
+
+	-- Lateral deflection pushes struck props outward away from the bumper centerline
+	local lateralMag = carrierSpeed * (0.18 + 0.36 * math.abs(signedLat))
+	local lateralVec = rightAxis * ((if signedLat >= 0 then 1 else -1) * lateralMag)
+
+	-- Forward tumble axis: Cross(yAxis, travelDir) pitches top of prop forward along travel vector!
+	local tumbleAxisRaw = Vector3.yAxis:Cross(fwd)
+	local tumbleAxis = if tumbleAxisRaw.Magnitude > 0.01 then tumbleAxisRaw.Unit else rightAxis
+
+	return forwardVec, lateralVec, signedLat, tumbleAxis
+end
+
 -- Frame-0 smash-through for untagged small street/sidewalk scene props (`Scene_*`) so cars never brick-wall!
-local function smashUntaggedSceneClutterLocally(propInst: Instance, carForward: Vector3, speed: number)
+local function smashUntaggedSceneClutterLocally(
+	propInst: Instance,
+	chassis: BasePart,
+	carForward: Vector3,
+	speed: number,
+	carVelocity: Vector3
+)
 	local now = os.clock()
 	if locallySmashedProps[propInst] and (now - locallySmashedProps[propInst]) < SMASH_CACHE_TTL then
 		return
@@ -789,9 +896,11 @@ local function smashUntaggedSceneClutterLocally(propInst: Instance, carForward: 
 	local samplePart = hiddenParts[1]
 	if samplePart then
 		local pos = samplePart.Position
+		local fwdVec, latVec, _, _ = computeBumperSmashKinematics(chassis, pos, launchDir, carVelocity, speed)
+		local combinedDir = if (fwdVec + latVec).Magnitude > 0.05 then (fwdVec + latVec).Unit else launchDir
 		local matFamily = detectMaterialFamily(propInst, samplePart)
 		spawnClientImpactSparks(pos, matFamily == "wood", false)
-		spawnDirectionalDebrisBurst(pos, launchDir, speed, samplePart.Color, samplePart.Material, 4)
+		spawnDirectionalDebrisBurst(pos, combinedDir, latVec, speed, samplePart.Color, samplePart.Material, 4)
 		predictedImpactBE:Fire({
 			Kind = "Smash",
 			Position = pos,
@@ -814,8 +923,44 @@ local function smashUntaggedSceneClutterLocally(propInst: Instance, carForward: 
 	end
 end
 
+local function classifyPropPhysicsKind(propInst: Instance, spanY: number): string
+	local key = string.lower(tostring(propInst:GetAttribute("PropType") or propInst:GetAttribute("DestructibleType") or propInst.Name))
+	if
+		string.find(key, "tree", 1, true) ~= nil
+		or string.find(key, "spruce", 1, true) ~= nil
+		or string.find(key, "birch", 1, true) ~= nil
+		or string.find(key, "streetlight", 1, true) ~= nil
+		or string.find(key, "lamp", 1, true) ~= nil
+		or string.find(key, "trafficlight", 1, true) ~= nil
+		or string.find(key, "sign", 1, true) ~= nil
+		or string.find(key, "billboard", 1, true) ~= nil
+		or spanY >= 7.5
+	then
+		return "tall_pole_or_tree"
+	elseif
+		string.find(key, "fence", 1, true) ~= nil
+		or string.find(key, "barrier", 1, true) ~= nil
+		or string.find(key, "roadblock", 1, true) ~= nil
+		or string.find(key, "gate", 1, true) ~= nil
+		or string.find(key, "bench", 1, true) ~= nil
+	then
+		return "fence_or_barrier"
+	elseif
+		string.find(key, "bollard", 1, true) ~= nil
+		or string.find(key, "cone", 1, true) ~= nil
+		or string.find(key, "hydrant", 1, true) ~= nil
+		or string.find(key, "mailbox", 1, true) ~= nil
+		or string.find(key, "trash", 1, true) ~= nil
+		or string.find(key, "bin", 1, true) ~= nil
+	then
+		return "bollard_or_post"
+	end
+	return "general_prop"
+end
+
 local function smashPropLocallyAndNotifyServer(
 	propInst: Instance,
+	chassis: BasePart,
 	carForward: Vector3,
 	speed: number,
 	carVelocity: Vector3,
@@ -830,24 +975,54 @@ local function smashPropLocallyAndNotifyServer(
 
 	-- IMMEDIATELY on Frame 0 disable CanCollide across EVERY BasePart BEFORE the C++ physics solver can brick-wall the car!
 	local allPropParts: { BasePart } = {}
+	local sumPos = Vector3.zero
+	local minY = math.huge
+	local maxY = -math.huge
+
+	local function collectAndReleasePart(p: BasePart)
+		p.CanCollide = false
+		p.CanTouch = false
+		p.Anchored = false
+		table.insert(allPropParts, p)
+		local pos = p.Position
+		sumPos += pos
+		local halfH = p.Size.Y * 0.5
+		if pos.Y - halfH < minY then
+			minY = pos.Y - halfH
+		end
+		if pos.Y + halfH > maxY then
+			maxY = pos.Y + halfH
+		end
+	end
+
+	local isVehicle = isVehicleTarget(propInst)
+	local propJoints: { Instance } = {}
+
 	if propInst:IsA("BasePart") then
-		propInst.CanCollide = false
-		propInst.CanTouch = false
-		propInst.Anchored = false
-		table.insert(allPropParts, propInst)
+		collectAndReleasePart(propInst)
 	elseif propInst:IsA("Model") then
 		for _, desc in ipairs(propInst:GetDescendants()) do
 			if desc:IsA("BasePart") then
-				desc.CanCollide = false
-				desc.CanTouch = false
-				desc.Anchored = false
-				table.insert(allPropParts, desc)
+				collectAndReleasePart(desc)
+			elseif not isVehicle and (desc:IsA("WeldConstraint") or desc:IsA("Weld") or desc:IsA("Snap") or desc:IsA("ManualWeld")) then
+				table.insert(propJoints, desc)
 			end
 		end
 	end
 
+	local partCount = #allPropParts
+	local propCenter = if partCount > 0 then (sumPos / partCount) else chassis.Position
+	local spanY = if maxY > minY then (maxY - minY) else 2.0
 	local launchDir = if carForward.Magnitude > 0.05 then carForward.Unit else Vector3.new(0, 0, -1)
-	local isVehicle = isVehicleTarget(propInst)
+	local fwdVec, latVec, signedLat, tumbleAxis = computeBumperSmashKinematics(
+		chassis,
+		propCenter,
+		launchDir,
+		carVelocity,
+		speed
+	)
+	local combinedHoriz = fwdVec + latVec
+	local combinedDir = if combinedHoriz.Magnitude > 0.05 then combinedHoriz.Unit else launchDir
 
 	if isVehicle then
 		local targetChassis: BasePart? = if propInst:IsA("Model")
@@ -855,20 +1030,32 @@ local function smashPropLocallyAndNotifyServer(
 			elseif propInst:IsA("BasePart") then propInst
 			else nil
 
-		local launchSpeed = math.max(58, speed * 1.25)
-		local launchVel = launchDir * launchSpeed + Vector3.new(0, 34, 0)
-		local spinVel = Vector3.new(
-			(math.random() - 0.5) * 18,
-			(math.random() - 0.5) * 14,
-			(math.random() - 0.5) * 18
+		local impactPos = if targetChassis then targetChassis.Position else propCenter
+		local vFwd, vLat, vSignedLat, vTumbleAxis = computeBumperSmashKinematics(
+			chassis,
+			impactPos,
+			launchDir,
+			carVelocity,
+			speed
 		)
+		-- Realistic directional vehicle shunt: strong forward/lateral momentum transfer + low bumper wedge lift (not flat +34 pop!)
+		local wedgeLift = math.clamp(9.5 + speed * 0.19, 10.0, 23.0)
+		local launchVel = vFwd * 1.12 + vLat * 1.32 + Vector3.new(0, wedgeLift, 0)
 
-		local impactPos = if targetChassis then targetChassis.Position else Vector3.zero
+		-- Off-center impact torque: struck corner spins violently away (yaw) while rolling away from bumper impact side
+		local speedFactor = math.clamp(speed / 55.0, 0.55, 1.55)
+		local yawTorque = -vSignedLat * (12.5 * speedFactor)
+		local rollTorque = vSignedLat * (10.5 * speedFactor)
+		local pitchTorque = 5.5 * speedFactor
+		local spinVel = vTumbleAxis * pitchTorque
+			+ Vector3.new(0, yawTorque, 0)
+			+ launchDir * (-rollTorque)
+
 		if targetChassis then
 			targetChassis.AssemblyLinearVelocity = launchVel
 			targetChassis.AssemblyAngularVelocity = spinVel
 			spawnClientImpactSparks(impactPos, false, false)
-			spawnDirectionalDebrisBurst(impactPos, launchDir, speed, targetChassis.Color, Enum.Material.Metal, 4)
+			spawnDirectionalDebrisBurst(impactPos, combinedDir, vLat, speed, targetChassis.Color, Enum.Material.Metal, 4)
 		end
 
 		predictedImpactBE:Fire({
@@ -887,45 +1074,69 @@ local function smashPropLocallyAndNotifyServer(
 		return
 	end
 
-	if propInst:IsA("Model") then
-		for _, desc in ipairs(propInst:GetDescendants()) do
-			if desc:IsA("WeldConstraint") then
-				desc.Enabled = false
-				desc:Destroy()
-			elseif desc:IsA("Weld") or desc:IsA("Snap") or desc:IsA("ManualWeld") then
-				desc:Destroy()
-			end
+	for i = 1, #propJoints do
+		local j = propJoints[i]
+		if j:IsA("WeldConstraint") then
+			j.Enabled = false
 		end
+		j:Destroy()
 	end
 
-	local baseLaunchSpeed = math.max(40, speed * 1.38)
-	local baseLaunchVel = launchDir * baseLaunchSpeed + Vector3.new(0, 22, 0)
+	local propKind = classifyPropPhysicsKind(propInst, spanY)
+	local speedNorm = math.clamp(speed / 52.0, 0.50, 1.65)
+	local upLift = if propKind == "tall_pole_or_tree"
+		then math.clamp(5.5 + speed * 0.11, 5.5, 13.5)
+		elseif propKind == "bollard_or_post"
+		then math.clamp(7.0 + speed * 0.15, 7.0, 16.5)
+		else math.clamp(8.0 + speed * 0.16, 8.0, 18.0)
+
+	local baseLaunchVel = fwdVec * 1.15 + latVec * 1.22 + Vector3.new(0, upLift, 0)
 	local firstPart: BasePart? = allPropParts[1]
 	local firstPos: Vector3? = if firstPart then firstPart.Position else nil
 	local matFamily = detectMaterialFamily(propInst, firstPart)
 	local isWood = (matFamily == "wood")
 
+	-- Coherent directional angular torque: forward end-over-end tumble + off-center yaw spin + lateral bank roll
+	local baseTumbleOmega = (if propKind == "bollard_or_post" then 18.5 elseif propKind == "tall_pole_or_tree" then 12.5 else 15.0) * speedNorm
+	local baseYawOmega = -signedLat * 14.5 * speedNorm
+	local baseRollOmega = -signedLat * 9.5 * speedNorm
+	local coherentAngVel = tumbleAxis * baseTumbleOmega
+		+ Vector3.new(0, baseYawOmega, 0)
+		+ launchDir * baseRollOmega
+
 	for idx, p in ipairs(allPropParts) do
-		local spread = Vector3.new(
-			(math.random() - 0.5) * 20,
-			math.random() * 9,
-			(math.random() - 0.5) * 20
+		local relFromCenter = p.Position - propCenter
+		local heightFrac = if spanY > 0.5 then math.clamp((p.Position.Y - minY) / spanY, 0.0, 1.0) else 0.5
+
+		-- Radial scatter pushes broken sub-pieces outward from prop centroid rather than upward into a uniform column
+		local flatRadial = Vector3.new(relFromCenter.X, 0, relFromCenter.Z)
+		local radialOut = if flatRadial.Magnitude > 0.12 then (flatRadial.Unit * (6.5 + math.random() * 7.5)) else Vector3.zero
+
+		-- Tall trees / lampposts tip top-over-base along the bumper impact direction; bollards/fences whip forward-and-sideways
+		local tipWhip = if propKind == "tall_pole_or_tree"
+			then (combinedDir * ((heightFrac - 0.25) * 22.0 * speedNorm))
+			else (combinedDir * ((0.5 - math.abs(heightFrac - 0.5)) * 6.0))
+
+		local jitter = Vector3.new(
+			(math.random() - 0.5) * 9.5,
+			(math.random() - 0.25) * 5.0,
+			(math.random() - 0.5) * 9.5
 		)
-		local scale = math.clamp(1.08 - (idx - 1) * 0.05, 0.82, 1.14)
-		p.AssemblyLinearVelocity = baseLaunchVel * scale + spread
-		p.AssemblyAngularVelocity = Vector3.new(
-			(math.random() - 0.5) * 26,
-			(math.random() - 0.5) * 26,
-			(math.random() - 0.5) * 26
+		local scale = math.clamp(1.06 - (idx - 1) * 0.035, 0.84, 1.10)
+		p.AssemblyLinearVelocity = baseLaunchVel * scale + radialOut + tipWhip + jitter
+		p.AssemblyAngularVelocity = coherentAngVel + Vector3.new(
+			(math.random() - 0.5) * 11.0,
+			(math.random() - 0.5) * 11.0,
+			(math.random() - 0.5) * 11.0
 		)
 	end
 
 	if firstPos and firstPart then
 		spawnClientImpactSparks(firstPos, isWood, false)
-		spawnDirectionalDebrisBurst(firstPos, launchDir, speed, firstPart.Color, firstPart.Material, 5)
+		spawnDirectionalDebrisBurst(propCenter, combinedDir, latVec, speed, firstPart.Color, firstPart.Material, 5)
 		predictedImpactBE:Fire({
 			Kind = "Smash",
-			Position = firstPos,
+			Position = propCenter,
 			MaterialFamily = matFamily,
 			RequiredTier = requiredTier,
 			PredictedCoins = 2,
@@ -933,7 +1144,7 @@ local function smashPropLocallyAndNotifyServer(
 		})
 	end
 
-	local outboundVel = if carVelocity.Magnitude >= 30 then carVelocity else baseLaunchVel
+	local outboundVel = baseLaunchVel
 	local smashRemote = getRemoteEvent("SmashProp")
 	if smashRemote then
 		smashRemote:FireServer(propInst, outboundVel)
@@ -1039,12 +1250,12 @@ local function performBumperSmashSweep(model: Model, chassis: BasePart, throttle
 		if propInst and propInst:GetAttribute("Destroyed") ~= true then
 			if isUntaggedSceneClutter then
 				smashedAny = true
-				smashUntaggedSceneClutterLocally(propInst, travelDir, effectiveSpeed)
+				smashUntaggedSceneClutterLocally(propInst, chassis, travelDir, effectiveSpeed, vel)
 			else
 				local requiredTier = getPropRequiredTier(propInst)
 				if playerSmashTier >= requiredTier then
 					smashedAny = true
-					smashPropLocallyAndNotifyServer(propInst, travelDir, effectiveSpeed, vel, requiredTier)
+					smashPropLocallyAndNotifyServer(propInst, chassis, travelDir, effectiveSpeed, vel, requiredTier)
 				else
 					showTierResistanceBadge(propInst, requiredTier, part.Position)
 				end
@@ -1304,11 +1515,22 @@ end
 CollectionService:GetInstanceAddedSignal("AlienMonster"):Connect(addCachedAlienTarget)
 CollectionService:GetInstanceRemovedSignal("AlienMonster"):Connect(removeCachedAlienTarget)
 
--- Cached DefenderRoofTurret smoothing state per vehicle model
+-- Event-driven Cached DefenderRoofTurret + Character EquippedDefenderWeapon + Mothership Target Cache
+-- (Eliminates ALL per-frame :GetDescendants() and recursive FindFirstChild(..., true) scans!)
 type TurretWeldEntry = {
 	weld: JointInstance,
 	part: BasePart,
 	origC0: CFrame,
+}
+
+local MUZZLE_NODE_NAMES = { "MuzzleAttachment", "TurretMuzzle", "MuzzlePoint", "Muzzle", "BarrelTip", "FirePoint" }
+local MUZZLE_NAME_PRIORITY: { [string]: number } = {
+	MuzzleAttachment = 1,
+	TurretMuzzle = 2,
+	MuzzlePoint = 3,
+	Muzzle = 4,
+	BarrelTip = 5,
+	FirePoint = 6,
 }
 
 local cachedTurretInstance: Instance? = nil
@@ -1318,6 +1540,112 @@ local cachedTurretOrigLocalCF = CFrame.new(0, 3.0, 0)
 local cachedTurretWelds: { TurretWeldEntry } = {}
 local currentTurretYaw = 0
 local currentTurretPitch = 0
+
+local rigCache = {
+	-- Character EquippedDefenderWeapon / Tool cache
+	boundChar = nil :: Model?,
+	charConns = {} :: { RBXScriptConnection },
+	weaponDescConns = {} :: { RBXScriptConnection },
+	charWeaponParts = {} :: { BasePart },
+	charWeaponMuzzle = nil :: Instance?,
+	charWeaponPrimaryContainer = nil :: Instance?,
+	charWeaponDirty = true,
+	charVisDirty = true,
+	lastVisModifier = -1,
+
+	-- Vehicle DefenderRoofTurret lookup & recoil cache
+	boundVehicle = nil :: Model?,
+	vehicleConns = {} :: { RBXScriptConnection },
+	resolvedTurret = nil :: Instance?,
+	turretLookupDirty = true,
+	turretMuzzle = nil :: Instance?,
+	turretRecoilBack = 0.0,
+	turretRecoilPitch = 0.0,
+
+	-- Weak-keyed Alien Weakpoint Part cache & Event-driven Mothership target cache
+	alienWeakpointByModel = (setmetatable({}, { __mode = "k" }) :: any) :: { [Model]: BasePart | boolean },
+	mothershipTargets = {} :: { Instance },
+	mothershipTargetIdx = {} :: { [Instance]: number },
+	mothershipScanned = false,
+}
+
+local function disconnectConnArray(arr: { RBXScriptConnection })
+	for i = #arr, 1, -1 do
+		arr[i]:Disconnect()
+		arr[i] = nil :: any
+	end
+end
+
+local function registerMothershipTarget(inst: Instance)
+	if rigCache.mothershipTargetIdx[inst] ~= nil then
+		return
+	end
+	local nm = inst.Name
+	local isCore = inst:IsA("BasePart")
+		and (string.sub(nm, 1, 14) == "CellPowerCore_" or inst:GetAttribute("SpaceshipCellSlot") ~= nil)
+	local isDrone = inst:IsA("Model") and string.sub(nm, 1, 21) == "SpaceshipSentryDrone_"
+	if isCore or isDrone then
+		table.insert(rigCache.mothershipTargets, inst)
+		rigCache.mothershipTargetIdx[inst] = #rigCache.mothershipTargets
+	end
+end
+
+local function unregisterMothershipTarget(inst: Instance)
+	local idx = rigCache.mothershipTargetIdx[inst]
+	if not idx then
+		return
+	end
+	local lastIdx = #rigCache.mothershipTargets
+	if idx ~= lastIdx then
+		local tail = rigCache.mothershipTargets[lastIdx]
+		rigCache.mothershipTargets[idx] = tail
+		rigCache.mothershipTargetIdx[tail] = idx
+	end
+	rigCache.mothershipTargets[lastIdx] = nil
+	rigCache.mothershipTargetIdx[inst] = nil
+end
+
+Workspace.DescendantAdded:Connect(function(desc: Instance)
+	local nm = desc.Name
+	if string.sub(nm, 1, 14) == "CellPowerCore_" or string.sub(nm, 1, 21) == "SpaceshipSentryDrone_" then
+		registerMothershipTarget(desc)
+	end
+end)
+Workspace.DescendantRemoving:Connect(function(desc: Instance)
+	if rigCache.mothershipTargetIdx[desc] ~= nil then
+		unregisterMothershipTarget(desc)
+	end
+end)
+
+local function ensureMothershipTargetsSeeded()
+	if rigCache.mothershipScanned then
+		return
+	end
+	rigCache.mothershipScanned = true
+	for _, rootChild in ipairs(Workspace:GetChildren()) do
+		local rName = rootChild.Name
+		if
+			string.find(rName, "Spaceship", 1, true) ~= nil
+			or string.find(rName, "Mothership", 1, true) ~= nil
+			or string.find(rName, "UFO", 1, true) ~= nil
+			or string.find(rName, "Abduction", 1, true) ~= nil
+			or rootChild:GetAttribute("IsUFOBeamFX") == true
+		then
+			for _, desc in ipairs(rootChild:GetDescendants()) do
+				registerMothershipTarget(desc)
+			end
+		end
+	end
+end
+if localPlayer:GetAttribute("InsideAlienSpaceship") == true then
+	ensureMothershipTargetsSeeded()
+end
+localPlayer:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(function()
+	if localPlayer:GetAttribute("InsideAlienSpaceship") == true then
+		rigCache.mothershipScanned = false
+		ensureMothershipTargetsSeeded()
+	end
+end)
 
 local weaponRayParams = RaycastParams.new()
 weaponRayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -1338,9 +1666,20 @@ local EXTRA_EXCLUDED_WORKSPACE_FOLDERS: { [string]: boolean } = {
 local function clearCachedTurretRig()
 	cachedTurretInstance = nil
 	cachedTurretChassis = nil
+	rigCache.turretMuzzle = nil
+	rigCache.turretRecoilBack = 0.0
+	rigCache.turretRecoilPitch = 0.0
 	table.clear(cachedTurretWelds)
 	currentTurretYaw = 0
 	currentTurretPitch = 0
+end
+
+local function clearBoundVehicleTurretWatcher()
+	disconnectConnArray(rigCache.vehicleConns)
+	rigCache.boundVehicle = nil
+	rigCache.resolvedTurret = nil
+	rigCache.turretLookupDirty = true
+	clearCachedTurretRig()
 end
 
 local function resetOverlapFilter()
@@ -2972,7 +3311,6 @@ local function isGamepadAdsPressed(): boolean
 	return false
 end
 
-local lobbyHiddenCharacterWeaponParts: { [BasePart]: boolean } = setmetatable({}, { __mode = "k" }) :: any
 local wasHidingCharacterWeaponInLobby = false
 
 local function isCharacterEquippedWeaponContainer(child: Instance): boolean
@@ -2984,35 +3322,130 @@ local function isCharacterEquippedWeaponContainer(child: Instance): boolean
 		or child:IsA("Tool")
 end
 
-local function restoreLobbyHiddenCharacterWeapons(restoreTransparencyMod: number)
-	wasHidingCharacterWeaponInLobby = false
-	for part, _ in pairs(lobbyHiddenCharacterWeaponParts) do
-		if part and part.Parent then
-			part.LocalTransparencyModifier = restoreTransparencyMod
+local function clearBoundCharacterWeaponCache()
+	disconnectConnArray(rigCache.charConns)
+	disconnectConnArray(rigCache.weaponDescConns)
+	rigCache.boundChar = nil
+	table.clear(rigCache.charWeaponParts)
+	rigCache.charWeaponMuzzle = nil
+	rigCache.charWeaponPrimaryContainer = nil
+	rigCache.charWeaponDirty = true
+	rigCache.charVisDirty = true
+	rigCache.lastVisModifier = -1
+end
+
+local function rebuildCharacterWeaponCache(char: Model)
+	disconnectConnArray(rigCache.weaponDescConns)
+	table.clear(rigCache.charWeaponParts)
+	rigCache.charWeaponMuzzle = nil
+	rigCache.charWeaponPrimaryContainer = nil
+	rigCache.charWeaponDirty = false
+	rigCache.charVisDirty = true
+
+	local bestMuzzlePrio = 999
+	local function inspectWeaponNode(node: Instance)
+		if node:IsA("BasePart") then
+			table.insert(rigCache.charWeaponParts, node)
+		end
+		local prio = MUZZLE_NAME_PRIORITY[node.Name]
+		if prio and prio < bestMuzzlePrio and (node:IsA("Attachment") or node:IsA("BasePart")) then
+			bestMuzzlePrio = prio
+			rigCache.charWeaponMuzzle = node
 		end
 	end
-	table.clear(lobbyHiddenCharacterWeaponParts)
+
+	for _, child in ipairs(char:GetChildren()) do
+		if isCharacterEquippedWeaponContainer(child) then
+			if rigCache.charWeaponPrimaryContainer == nil or child.Name == "EquippedDefenderWeapon" then
+				rigCache.charWeaponPrimaryContainer = child
+			end
+			inspectWeaponNode(child)
+			for _, desc in ipairs(child:GetDescendants()) do
+				inspectWeaponNode(desc)
+			end
+			table.insert(
+				rigCache.weaponDescConns,
+				child.DescendantAdded:Connect(function(desc: Instance)
+					if desc:IsA("BasePart") or MUZZLE_NAME_PRIORITY[desc.Name] ~= nil then
+						rigCache.charWeaponDirty = true
+						rigCache.charVisDirty = true
+					end
+				end)
+			)
+			table.insert(
+				rigCache.weaponDescConns,
+				child.DescendantRemoving:Connect(function(desc: Instance)
+					if desc:IsA("BasePart") or desc == rigCache.charWeaponMuzzle then
+						rigCache.charWeaponDirty = true
+						rigCache.charVisDirty = true
+					end
+				end)
+			)
+		end
+	end
+end
+
+local function ensureCharacterWeaponPartsCached(char: Model?): { BasePart }
+	if not char or not char.Parent then
+		if rigCache.boundChar ~= nil then
+			clearBoundCharacterWeaponCache()
+		end
+		return rigCache.charWeaponParts
+	end
+	if rigCache.boundChar ~= char then
+		clearBoundCharacterWeaponCache()
+		rigCache.boundChar = char
+		rigCache.charWeaponDirty = true
+		table.insert(
+			rigCache.charConns,
+			char.ChildAdded:Connect(function(child: Instance)
+				if isCharacterEquippedWeaponContainer(child) then
+					rigCache.charWeaponDirty = true
+					rigCache.charVisDirty = true
+				end
+			end)
+		)
+		table.insert(
+			rigCache.charConns,
+			char.ChildRemoved:Connect(function(child: Instance)
+				if isCharacterEquippedWeaponContainer(child) or child == rigCache.charWeaponPrimaryContainer then
+					rigCache.charWeaponDirty = true
+					rigCache.charVisDirty = true
+				end
+			end)
+		)
+	end
+	if rigCache.charWeaponDirty then
+		rebuildCharacterWeaponCache(char)
+	end
+	return rigCache.charWeaponParts
+end
+
+local function applyCachedCharacterWeaponTransparency(char: Model?, targetMod: number, forceWrite: boolean)
+	local parts = ensureCharacterWeaponPartsCached(char)
+	if not forceWrite and not rigCache.charVisDirty and rigCache.lastVisModifier == targetMod then
+		return
+	end
+	rigCache.charVisDirty = false
+	rigCache.lastVisModifier = targetMod
+	for i = 1, #parts do
+		local p = parts[i]
+		if p.Parent and math.abs(p.LocalTransparencyModifier - targetMod) > 0.01 then
+			p.LocalTransparencyModifier = targetMod
+		end
+	end
+end
+
+local function restoreLobbyHiddenCharacterWeapons(restoreTransparencyMod: number)
+	wasHidingCharacterWeaponInLobby = false
+	rigCache.charVisDirty = true
+	applyCachedCharacterWeaponTransparency(localPlayer.Character, restoreTransparencyMod, true)
 end
 
 local function syncLobbyCharacterWeaponVisibility(char: Model?, inLobby: boolean)
 	if inLobby then
 		wasHidingCharacterWeaponInLobby = true
-		if char then
-			for _, child in ipairs(char:GetChildren()) do
-				if isCharacterEquippedWeaponContainer(child) then
-					if child:IsA("BasePart") then
-						child.LocalTransparencyModifier = 1
-						lobbyHiddenCharacterWeaponParts[child] = true
-					end
-					for _, desc in ipairs(child:GetDescendants()) do
-						if desc:IsA("BasePart") then
-							desc.LocalTransparencyModifier = 1
-							lobbyHiddenCharacterWeaponParts[desc] = true
-						end
-					end
-				end
-			end
-		end
+		applyCachedCharacterWeaponTransparency(char, 1, false)
 	elseif wasHidingCharacterWeaponInLobby then
 		local onFootMode = tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson")
 		local effFps = localPlayer:GetAttribute("EffectiveFirstPersonActive")
@@ -3050,12 +3483,14 @@ localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 end)
 
 localPlayer:GetAttributeChangedSignal("EffectiveFirstPersonActive"):Connect(function()
+	rigCache.charVisDirty = true
 	if localPlayer:GetAttribute("EffectiveFirstPersonActive") == false then
 		hideFpsViewmodelImmediately()
 	end
 end)
 
 localPlayer:GetAttributeChangedSignal("OnFootCameraMode"):Connect(function()
+	rigCache.charVisDirty = true
 	if tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson") == "ThirdPerson" then
 		hideFpsViewmodelImmediately()
 	end
@@ -3379,7 +3814,7 @@ local function makeNeonCylinder(name: string, pA: Vector3, pB: Vector3, thicknes
 end
 
 local function spawnMuzzleFlash(muzzlePos: Vector3, boltColor: Color3)
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() then
 		return
 	end
 	local flash = Instance.new("Part")
@@ -3412,7 +3847,7 @@ local function spawnMuzzleFlash(muzzlePos: Vector3, boltColor: Color3)
 end
 
 local function spawnImpactPointSpark(hitPos: Vector3, boltColor: Color3, lightRange: number, duration: number)
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() then
 		return
 	end
 	local spark = Instance.new("Part")
@@ -3445,7 +3880,7 @@ local function spawnImpactPointSpark(hitPos: Vector3, boltColor: Color3, lightRa
 end
 
 local function spawnExpandingShockRing(hitPos: Vector3, aimDir: Vector3, boltColor: Color3, endDiameter: number, duration: number)
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() then
 		return
 	end
 	local normalDir = if aimDir.Magnitude > 0.01 then aimDir.Unit else Vector3.new(0, 1, 0)
@@ -3471,6 +3906,114 @@ local function spawnExpandingShockRing(hitPos: Vector3, aimDir: Vector3, boltCol
 	Debris:AddItem(ring, duration + 0.04)
 end
 
+-- Crisp 3D surface-normal impact sparks & material-matched dust/snow/wood/asphalt puff on world/prop impacts
+local function spawnSurfaceNormalImpactSparksAndDust(
+	hitPos: Vector3,
+	rawNormal: Vector3,
+	rawShotDir: Vector3,
+	hitPart: BasePart?,
+	cfg: WeaponConfigData
+)
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() then
+		return
+	end
+	local shotDir = if rawShotDir.Magnitude > 0.005 then rawShotDir.Unit else Vector3.new(0, 0, -1)
+	local hitNormal = if rawNormal.Magnitude > 0.005 then rawNormal.Unit else -shotDir
+	if hitNormal:Dot(shotDir) > 0.05 then
+		hitNormal = -hitNormal
+	end
+	local reflectRaw = shotDir - 2 * shotDir:Dot(hitNormal) * hitNormal
+	local reflectDir = if reflectRaw.Magnitude > 0.005 then reflectRaw.Unit else hitNormal
+	local outVec = (hitNormal * 0.62 + reflectDir * 0.38)
+	local outDir = if outVec.Magnitude > 0.01 then outVec.Unit else hitNormal
+
+	local host = Instance.new("Part")
+	host.Name = "WeaponSurfaceImpactHost"
+	host.Size = Vector3.new(0.2, 0.2, 0.2)
+	host.Transparency = 1
+	host.Anchored = true
+	host.CanCollide = false
+	host.CanQuery = false
+	host.CanTouch = false
+	host.CastShadow = false
+	host.CFrame = CFrame.lookAt(hitPos + hitNormal * 0.06, hitPos + hitNormal * 0.06 + outDir)
+	host.Parent = weaponVfxFolder
+
+	local sparkPE = Instance.new("ParticleEmitter")
+	sparkPE.Name = "SurfaceNormalSparks"
+	sparkPE.EmissionDirection = Enum.NormalId.Front
+	sparkPE.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 245)),
+		ColorSequenceKeypoint.new(0.4, cfg.BoltColor:Lerp(Color3.fromRGB(255, 224, 130), 0.45)),
+		ColorSequenceKeypoint.new(1, cfg.BoltColor),
+	})
+	sparkPE.LightEmission = 1.0
+	sparkPE.LightInfluence = 0
+	sparkPE.Size = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.30),
+		NumberSequenceKeypoint.new(0.55, 0.16),
+		NumberSequenceKeypoint.new(1, 0.0),
+	})
+	sparkPE.Squash = NumberSequence.new(0.85)
+	sparkPE.Lifetime = NumberRange.new(0.14, 0.30)
+	sparkPE.Speed = NumberRange.new(20, 42)
+	sparkPE.SpreadAngle = Vector2.new(38, 38)
+	sparkPE.Acceleration = Vector3.new(0, -64, 0)
+	sparkPE.Rate = 0
+	sparkPE.Parent = host
+	sparkPE:Emit(scaleCosmeticCount(12, 4))
+
+	if frameBudget.cosmeticScale >= 0.40 then
+		local mat = if hitPart then hitPart.Material else Enum.Material.Concrete
+		local dustColorA = Color3.fromRGB(168, 174, 184)
+		local dustColorB = Color3.fromRGB(108, 114, 124)
+		if mat == Enum.Material.Snow or mat == Enum.Material.Ice or mat == Enum.Material.Glacier then
+			dustColorA = Color3.fromRGB(224, 232, 242)
+			dustColorB = Color3.fromRGB(184, 196, 212)
+		elseif mat == Enum.Material.Wood or mat == Enum.Material.WoodPlanks then
+			dustColorA = Color3.fromRGB(198, 152, 96)
+			dustColorB = Color3.fromRGB(134, 96, 54)
+		elseif mat == Enum.Material.Grass or mat == Enum.Material.LeafyGrass or mat == Enum.Material.Ground then
+			dustColorA = Color3.fromRGB(136, 146, 118)
+			dustColorB = Color3.fromRGB(88, 94, 76)
+		elseif mat == Enum.Material.Asphalt then
+			dustColorA = Color3.fromRGB(124, 130, 140)
+			dustColorB = Color3.fromRGB(76, 82, 92)
+		end
+
+		if mat ~= Enum.Material.Metal and mat ~= Enum.Material.DiamondPlate and mat ~= Enum.Material.Neon then
+			local dustPE = Instance.new("ParticleEmitter")
+			dustPE.Name = "SurfaceImpactDustBurst"
+			dustPE.EmissionDirection = Enum.NormalId.Front
+			dustPE.Color = ColorSequence.new(dustColorA, dustColorB)
+			dustPE.LightEmission = 0.06
+			dustPE.LightInfluence = 0.85
+			dustPE.Transparency = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.42),
+				NumberSequenceKeypoint.new(0.55, 0.68),
+				NumberSequenceKeypoint.new(1, 1.0),
+			})
+			dustPE.Size = NumberSequence.new({
+				NumberSequenceKeypoint.new(0, 0.45),
+				NumberSequenceKeypoint.new(1, 1.85),
+			})
+			dustPE.Lifetime = NumberRange.new(0.22, 0.42)
+			dustPE.Speed = NumberRange.new(6, 15)
+			dustPE.SpreadAngle = Vector2.new(54, 54)
+			dustPE.Drag = 2.2
+			dustPE.Acceleration = Vector3.new(0, 2.5, 0)
+			dustPE.Rate = 0
+			dustPE.Parent = host
+			dustPE:Emit(scaleCosmeticCount(7, 2))
+		end
+
+		-- Surface-normal impact flash disc flush against hit normal
+		spawnExpandingShockRing(hitPos + hitNormal * 0.05, hitNormal, cfg.BoltColor, 2.6, 0.12)
+	end
+
+	Debris:AddItem(host, 0.48)
+end
+
 local function spawnSinglePlasmaBolt(
 	startPos: Vector3,
 	hitPos: Vector3,
@@ -3481,19 +4024,21 @@ local function spawnSinglePlasmaBolt(
 	local delta = hitPos - startPos
 	local dist = delta.Magnitude
 	local dir = if dist > 0.05 then delta.Unit else Vector3.new(0, 0, -1)
-	local boltLen = math.clamp(dist * 0.36, 3.2, 10.5)
+	local boltLen = math.clamp(dist * 0.38, 3.6, 11.5)
 
 	local startMid = startPos + dir * math.min(boltLen * 0.5, dist * 0.5)
 	local endMid = hitPos - dir * math.min(boltLen * 0.5, dist * 0.5)
+	local startCF = CFrame.lookAt(startMid, startMid + dir) * CFrame.Angles(0, math.rad(90), 0)
+	local endCF = CFrame.lookAt(endMid, endMid + dir) * CFrame.Angles(0, math.rad(90), 0)
 
 	local bolt = Instance.new("Part")
 	bolt.Name = "PlasmaBolt"
 	bolt.Shape = Enum.PartType.Cylinder
 	bolt.Material = Enum.Material.Neon
 	bolt.Color = boltColor
-	bolt.Transparency = 0.04
+	bolt.Transparency = 0.08
 	bolt.Size = Vector3.new(boltLen, thickness, thickness)
-	bolt.CFrame = CFrame.lookAt(startMid, startMid + dir) * CFrame.Angles(0, math.rad(90), 0)
+	bolt.CFrame = startCF
 	bolt.Anchored = true
 	bolt.CanCollide = false
 	bolt.CanQuery = false
@@ -3501,24 +4046,45 @@ local function spawnSinglePlasmaBolt(
 	bolt.CastShadow = false
 	bolt.Parent = weaponVfxFolder
 
-	local endCF = CFrame.lookAt(endMid, endMid + dir) * CFrame.Angles(0, math.rad(90), 0)
-	TweenService:Create(bolt, TweenInfo.new(0.09, Enum.EasingStyle.Linear), {
+	TweenService:Create(bolt, TweenInfo.new(0.085, Enum.EasingStyle.Linear), {
 		CFrame = endCF,
 	}):Play()
-	Debris:AddItem(bolt, 0.105)
+	Debris:AddItem(bolt, 0.10)
 
-	-- Faint tracer wake + surface PointLight spark at arrival when hitting world geometry
-	if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN then
-		local wake = makeNeonCylinder("BoltTracerWake", startPos, hitPos, thickness * 0.36, boltColor, 0.45)
-		TweenService:Create(wake, TweenInfo.new(0.09, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(wake.Size.X, 0.04, 0.04),
+	-- Crisp white-hot 3D tracer filament core + full-span tracer beam wake (scaled cleanly by frame budget)
+	local vfxCap = getActiveWeaponVfxCap()
+	if frameBudget.cosmeticScale >= 0.50 and frameBudget.weaponVfxCount < vfxCap - 4 then
+		local coreFilament = Instance.new("Part")
+		coreFilament.Name = "PlasmaBoltHotCore"
+		coreFilament.Shape = Enum.PartType.Cylinder
+		coreFilament.Material = Enum.Material.Neon
+		coreFilament.Color = boltColor:Lerp(Color3.fromRGB(250, 254, 255), 0.72)
+		coreFilament.Transparency = 0.0
+		coreFilament.Size = Vector3.new(boltLen * 0.88, thickness * 0.44, thickness * 0.44)
+		coreFilament.CFrame = startCF
+		coreFilament.Anchored = true
+		coreFilament.CanCollide = false
+		coreFilament.CanQuery = false
+		coreFilament.CanTouch = false
+		coreFilament.CastShadow = false
+		coreFilament.Parent = weaponVfxFolder
+		TweenService:Create(coreFilament, TweenInfo.new(0.085, Enum.EasingStyle.Linear), {
+			CFrame = endCF,
+		}):Play()
+		Debris:AddItem(coreFilament, 0.10)
+	end
+
+	if frameBudget.weaponVfxCount < vfxCap then
+		local wake = makeNeonCylinder("BoltTracerWake", startPos, hitPos, thickness * 0.42, boltColor:Lerp(Color3.fromRGB(235, 248, 255), 0.25), 0.34)
+		TweenService:Create(wake, TweenInfo.new(0.095, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(wake.Size.X, 0.03, 0.03),
 			Transparency = 1,
 		}):Play()
-		Debris:AddItem(wake, 0.105)
+		Debris:AddItem(wake, 0.11)
 	end
 
 	if not skipGenericHitSpark then
-		task.delay(0.075, function()
+		task.delay(0.072, function()
 			spawnImpactPointSpark(hitPos, boltColor, 11, 0.12)
 		end)
 	end
@@ -3660,7 +4226,7 @@ local function spawnChainLightningVFX(
 	local electricColor = cfg.BoltColor
 	local brightArcColor = electricColor:Lerp(Color3.fromRGB(235, 215, 255), 0.42)
 	spawnJaggedLightningArc(startPos, hitPos, electricColor, 0.36)
-	if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount < getActiveWeaponVfxCap() then
 		spawnJaggedLightningArc(startPos, hitPos, brightArcColor, 0.16)
 	end
 	if not skipGenericHitSpark then
@@ -3669,7 +4235,7 @@ local function spawnChainLightningVFX(
 
 	-- Visual chain arcs jumping from hitPos to nearby alive AlienMonster targets
 	local maxChains = math.clamp(cfg.ChainCount, 1, 3)
-	if maxChains > 0 and #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN - 12 then
+	if maxChains > 0 and frameBudget.weaponVfxCount < getActiveWeaponVfxCap() - 12 then
 		local chained = 0
 		for _, alienInst in ipairs(cachedAlienTargets) do
 			if chained >= maxChains then
@@ -3784,7 +4350,7 @@ local function spawnPlasmaDiscThrowerVFX(
 	}):Play()
 	Debris:AddItem(disc, flightDur + 0.04)
 
-	if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount < getActiveWeaponVfxCap() then
 		local ribbon = Instance.new("Part")
 		ribbon.Name = "PlasmaDiscRibbonWake"
 		ribbon.Material = Enum.Material.Neon
@@ -3856,7 +4422,7 @@ local function spawnOrbitalStrikeBeamVFX(
 	spawnExpandingShockRing(hitPos + Vector3.new(0, 0.15, 0), Vector3.yAxis, cfg.BoltColor, 26.0, 0.34)
 	spawnExpandingShockRing(hitPos + Vector3.new(0, 0.25, 0), Vector3.yAxis, Color3.fromRGB(235, 252, 255), 16.0, 0.26)
 
-	if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount < getActiveWeaponVfxCap() then
 		local skyTop = hitPos + Vector3.new(0, 155, 0)
 		local outerPillar = makeNeonCylinder("OrbitalSkyPillarOuter", skyTop, hitPos, 5.4, cfg.BoltColor, 0.16)
 		local innerPillar = makeNeonCylinder("OrbitalSkyPillarCore", skyTop, hitPos, 2.2, Color3.fromRGB(240, 254, 255), 0.02)
@@ -3887,7 +4453,7 @@ local function spawnClusterMortarSalvoVFX(
 		local ang = (bIdx - 1) * (math.pi * 0.5) + 0.38
 		local subOffset = Vector3.new(math.cos(ang) * 7.2, 0.4, math.sin(ang) * 7.2)
 		local subPos = hitPos + subOffset
-		if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN then
+		if frameBudget.weaponVfxCount < getActiveWeaponVfxCap() then
 			local bomblet = Instance.new("Part")
 			bomblet.Name = "ClusterSubBomblet"
 			bomblet.Shape = Enum.PartType.Ball
@@ -3983,7 +4549,7 @@ local function spawnTacticalHitFeedbackTag(
 	strokeColor: Color3,
 	isCritCallout: boolean
 )
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN + 28 then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() + 28 then
 		return
 	end
 	local now = os.clock()
@@ -4077,7 +4643,7 @@ local function spawnFloatingDamageNumber(hitPos: Vector3, damageAmount: number, 
 	if rounded <= 0 then
 		return
 	end
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN + 30 then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() + 30 then
 		return
 	end
 
@@ -4335,6 +4901,30 @@ local function isPartWeakpointHit(hitPart: BasePart?): boolean
 	return string.find(nm, "ReactorCore", 1, true) ~= nil or string.find(nm, "Weakpoint", 1, true) ~= nil
 end
 
+local function resolveCachedAlienWeakpoint(alienModel: Model): BasePart?
+	local cached = rigCache.alienWeakpointByModel[alienModel]
+	if typeof(cached) == "Instance" then
+		local bp = cached :: BasePart
+		if bp.Parent and bp:IsDescendantOf(alienModel) then
+			return bp
+		end
+	elseif cached == false then
+		return nil
+	end
+	local reactorInst = alienModel:FindFirstChild("AlienChestReactorCore", true)
+	if reactorInst and reactorInst:IsA("BasePart") then
+		rigCache.alienWeakpointByModel[alienModel] = reactorInst
+		return reactorInst
+	end
+	local headInst = (alienModel:FindFirstChild("Head") or alienModel:FindFirstChild("AlienFallbackCrestHead")) :: BasePart?
+	if headInst and headInst:IsA("BasePart") then
+		rigCache.alienWeakpointByModel[alienModel] = headInst
+		return headInst
+	end
+	rigCache.alienWeakpointByModel[alienModel] = false
+	return nil
+end
+
 local function checkWeakpointCritOnAlien(
 	alienModel: Model,
 	rayOrigin: Vector3,
@@ -4349,16 +4939,16 @@ local function checkWeakpointCritOnAlien(
 	end
 	local unitRay = rayDir.Unit
 
-	local reactorInst = alienModel:FindFirstChild("AlienChestReactorCore", true)
-	if reactorInst and reactorInst:IsA("BasePart") then
-		local toReactor = reactorInst.Position - rayOrigin
-		if toReactor.Magnitude > 0.1 and unitRay:Dot(toReactor.Unit) >= WEAKPOINT_CRIT_COS then
+	local wpPart = resolveCachedAlienWeakpoint(alienModel)
+	if wpPart then
+		local toWp = wpPart.Position - rayOrigin
+		if toWp.Magnitude > 0.1 and unitRay:Dot(toWp.Unit) >= WEAKPOINT_CRIT_COS then
 			return true
 		end
 	end
 
 	local headInst = (alienModel:FindFirstChild("Head") or alienModel:FindFirstChild("AlienFallbackCrestHead")) :: BasePart?
-	if headInst and headInst:IsA("BasePart") then
+	if headInst and headInst ~= wpPart and headInst:IsA("BasePart") then
 		local toHead = headInst.Position - rayOrigin
 		if toHead.Magnitude > 0.1 and unitRay:Dot(toHead.Unit) >= WEAKPOINT_CRIT_COS then
 			return true
@@ -4385,7 +4975,7 @@ local function spawnDirectionalAlienHitPhysicsFX(
 	isVehicleRam: boolean,
 	hitPart: BasePart?
 )
-	if #weaponVfxFolder:GetChildren() > MAX_WEAPON_VFX_CHILDREN then
+	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() then
 		return
 	end
 
@@ -4436,7 +5026,7 @@ local function spawnDirectionalAlienHitPhysicsFX(
 		sparkPE.Acceleration = Vector3.new(0, -68, 0)
 		sparkPE.Rate = 0
 		sparkPE.Parent = host
-		sparkPE:Emit(if heavyHit then 24 else 16)
+		sparkPE:Emit(scaleCosmeticCount(if heavyHit then 24 else 16, 6))
 
 		local pl = Instance.new("PointLight")
 		pl.Color = Color3.fromRGB(130, 245, 255)
@@ -4452,7 +5042,7 @@ local function spawnDirectionalAlienHitPhysicsFX(
 		local refAxis = if math.abs(hitNormal.Y) > 0.90 then Vector3.xAxis else Vector3.yAxis
 		local tangentA = hitNormal:Cross(refAxis).Unit
 		local tangentB = hitNormal:Cross(tangentA).Unit
-		if #weaponVfxFolder:GetChildren() < MAX_WEAPON_VFX_CHILDREN - 6 then
+		if frameBudget.cosmeticScale >= 0.40 and frameBudget.weaponVfxCount < getActiveWeaponVfxCap() - 6 then
 			local streakEnd = hitPos + reflectDir * (3.6 + math.random() * 2.2) + tangentA * ((math.random() - 0.5) * 1.1)
 			local streak = makeNeonCylinder("UFORicochetStreak", hitPos, streakEnd, 0.14, Color3.fromRGB(255, 244, 185), 0.06)
 			TweenService:Create(streak, TweenInfo.new(0.11, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -4546,7 +5136,7 @@ local function spawnDirectionalAlienHitPhysicsFX(
 		ichorPE.Acceleration = Vector3.new(0, -68, 0)
 		ichorPE.Rate = 0
 		ichorPE.Parent = host
-		ichorPE:Emit(if heavyHit then 20 else 14)
+		ichorPE:Emit(scaleCosmeticCount(if heavyHit then 20 else 14, 5))
 
 		local bioFlash = Instance.new("PointLight")
 		bioFlash.Color = ichorBright
@@ -4559,14 +5149,15 @@ local function spawnDirectionalAlienHitPhysicsFX(
 		}):Play()
 
 		local now = os.clock()
-		local debrisCount = #debrisFolder:GetChildren()
+		local debrisCount = frameBudget.debrisCount
+		local debrisCap = getActiveDebrisCap()
 		local isArmoredTarget = isVoid
 			or alienModel:GetAttribute("IsArmored") == true
 			or (tonumber(alienModel:GetAttribute("ArmorRating")) or 0) > 0
 
-		if debrisCount < 58 and (debrisCount < 30 or isVehicleRam or isWeakpointCrit or isArmoredTarget or (now - lastChitinChipSpawnAt) >= 0.055) then
+		if debrisCount < debrisCap + 10 and (debrisCount < debrisCap * 0.65 or isVehicleRam or isWeakpointCrit or isArmoredTarget or (now - lastChitinChipSpawnAt) >= 0.055) then
 			lastChitinChipSpawnAt = now
-			local chipCount = if (isWeakpointCrit or isArmoredTarget or heavyHit) then 4 else 2
+			local chipCount = scaleCosmeticCount(if (isWeakpointCrit or isArmoredTarget or heavyHit) then 4 else 2, 1)
 			for chipIdx = 1, chipCount do
 				local chip = Instance.new("Part")
 				local isEnergizedSparkShard = (isWeakpointCrit or isArmoredTarget) and (chipIdx % 2 == 0)
@@ -4655,8 +5246,8 @@ local function spawnDirectionalAlienHitPhysicsFX(
 		spawnExpandingShockRing(hitPos + hitNormal * 0.12, hitNormal, Color3.fromRGB(75, 248, 255), 6.8, 0.19)
 		spawnExpandingShockRing(hitPos + hitNormal * 0.16, hitNormal, Color3.fromRGB(255, 222, 65), 4.5, 0.15)
 
-		if isSaucer and #debrisFolder:GetChildren() < 58 then
-			for _sIdx = 1, 3 do
+		if isSaucer and frameBudget.debrisCount < getActiveDebrisCap() + 10 then
+			for _sIdx = 1, scaleCosmeticCount(3, 1) do
 				local critShard = Instance.new("Part")
 				critShard.Name = "SaucerWeakpointSparkShard"
 				critShard.Size = Vector3.new(0.10, 0.08, 0.44)
@@ -4882,8 +5473,36 @@ task.spawn(function()
 	end)
 end)
 
+local function resolveLiveMothershipTarget(hitOrTagged: Instance): (Instance?, BasePart?, Vector3?)
+	local cur: Instance? = hitOrTagged
+	while cur and cur ~= Workspace do
+		local nm = cur.Name
+		if cur:IsA("BasePart") and (string.sub(nm, 1, 14) == "CellPowerCore_" or cur:GetAttribute("SpaceshipCellSlot") ~= nil) then
+			if cur.Parent and cur.Transparency < 0.88 then
+				return cur, cur, cur.Position
+			end
+			return nil, nil, nil
+		elseif cur:IsA("Model") and string.sub(nm, 1, 21) == "SpaceshipSentryDrone_" then
+			local root = cur.PrimaryPart or (cur:FindFirstChild("Vex_SecurityDrone") :: BasePart?) or cur:FindFirstChildWhichIsA("BasePart")
+			if root and root.Parent and root.Transparency < 0.88 then
+				local eye = cur:FindFirstChild("DroneOpticEye") :: BasePart?
+				local aimPart = if eye and eye.Transparency < 0.88 then eye else root
+				return cur, aimPart, aimPart.Position
+			end
+			return nil, nil, nil
+		end
+		cur = cur.Parent
+	end
+	return nil, nil, nil
+end
+
 local function shouldPierceWeaponRayObstacle(hitPart: BasePart): boolean
 	if hitPart == Workspace.Terrain then
+		return false
+	end
+	-- NEVER pierce Mothership CellPowerCore or SpaceshipSentryDrone targets (they have CanCollide = false, CanQuery = true!)
+	local msTarget, _, _ = resolveLiveMothershipTarget(hitPart)
+	if msTarget ~= nil then
 		return false
 	end
 	-- Pierce Safe Shelter ForceField domes, non-collidable sensors/triggers, and translucent shields!
@@ -4907,7 +5526,7 @@ local function shouldPierceWeaponRayObstacle(hitPart: BasePart): boolean
 	return false
 end
 
-local function castPiercingWeaponRay(origin: Vector3, direction: Vector3, maxDist: number): (Vector3?, Model?)
+local function castPiercingWeaponRay(origin: Vector3, direction: Vector3, maxDist: number): (Vector3?, Instance?)
 	if direction.Magnitude < 0.001 or maxDist <= 0.5 then
 		return nil, nil
 	end
@@ -4926,7 +5545,11 @@ local function castPiercingWeaponRay(origin: Vector3, direction: Vector3, maxDis
 		local alienHit = findAncestorAlienModel(hit.Instance)
 		if alienHit then
 			local _, center = resolveAliveAlienModelAndCenter(alienHit)
-			return (if center then center.Position else hit.Position), alienHit
+			return (if hit.Instance:IsA("BasePart") and hit.Instance.Transparency < 0.90 then hit.Position elseif center then center.Position else hit.Position), alienHit
+		end
+		local msTarget, _, msPos = resolveLiveMothershipTarget(hit.Instance)
+		if msTarget and msPos then
+			return hit.Position, msTarget
 		end
 		if hit.Instance:IsA("BasePart") and shouldPierceWeaponRayObstacle(hit.Instance) then
 			local step = math.max(0.22, hit.Distance + 0.22)
@@ -4986,68 +5609,62 @@ local function hasClearShotToAlien(fromOrigin: Vector3, alienModel: Model, alien
 	return true
 end
 
-local function findMuzzleInContainer(container: Instance): Vector3?
-	for _, muzzleName in ipairs({ "MuzzleAttachment", "TurretMuzzle", "MuzzlePoint", "Muzzle", "BarrelTip", "FirePoint" }) do
-		local found = container:FindFirstChild(muzzleName, true)
-		if found then
-			if found:IsA("Attachment") then
-				return found.WorldPosition
-			elseif found:IsA("BasePart") then
-				return found.Position
-			end
+local function resolveMuzzleWorldPos(muzzleInst: Instance?, fallbackContainer: Instance?): Vector3?
+	if muzzleInst and muzzleInst.Parent then
+		if muzzleInst:IsA("Attachment") then
+			return muzzleInst.WorldPosition
+		elseif muzzleInst:IsA("BasePart") then
+			return muzzleInst.Position
 		end
 	end
-	if container:IsA("BasePart") then
-		local halfLen = math.max(container.Size.X, container.Size.Z) * 0.5
-		return (container.CFrame * CFrame.new(0, 0.1, -halfLen)).Position
-	elseif container:IsA("Model") then
-		local cf, sz = container:GetBoundingBox()
-		return (cf * CFrame.new(0, 0.15, -(sz.Z * 0.5 + 0.25))).Position
+	if fallbackContainer and fallbackContainer.Parent then
+		if fallbackContainer:IsA("BasePart") then
+			local halfLen = math.max(fallbackContainer.Size.X, fallbackContainer.Size.Z) * 0.5
+			return (fallbackContainer.CFrame * CFrame.new(0, 0.1, -halfLen)).Position
+		elseif fallbackContainer:IsA("Model") then
+			local cf, sz = fallbackContainer:GetBoundingBox()
+			return (cf * CFrame.new(0, 0.15, -(sz.Z * 0.5 + 0.25))).Position
+		end
 	end
 	return nil
 end
 
-local function computeMuzzleOrigin(char: Model, hrp: BasePart, vehicleModel: Model?, chassis: BasePart?, aimDirFallback: Vector3): Vector3
-	if vehicleModel and chassis then
-		local turret = vehicleModel:FindFirstChild("DefenderRoofTurret", true)
-		if turret then
-			local turretMuzzle = findMuzzleInContainer(turret)
-			if turretMuzzle then
-				return turretMuzzle
-			end
-		end
-		return (chassis.CFrame * CFrame.new(0, chassis.Size.Y * 0.5 + 2.5, -0.9)).Position
+-- Event-driven DefenderRoofTurret lookup per vehicleModel (0 per-frame FindFirstChild(..., true) tree scans!)
+local function resolveCachedVehicleTurret(vehicleModel: Model): Instance?
+	if rigCache.boundVehicle ~= vehicleModel then
+		clearBoundVehicleTurretWatcher()
+		rigCache.boundVehicle = vehicleModel
+		rigCache.turretLookupDirty = true
+		table.insert(
+			rigCache.vehicleConns,
+			vehicleModel.DescendantAdded:Connect(function(desc: Instance)
+				if desc.Name == "DefenderRoofTurret" or (rigCache.resolvedTurret and desc:IsDescendantOf(rigCache.resolvedTurret)) then
+					rigCache.turretLookupDirty = true
+					clearCachedTurretRig()
+				end
+			end)
+		)
+		table.insert(
+			rigCache.vehicleConns,
+			vehicleModel.DescendantRemoving:Connect(function(desc: Instance)
+				if desc == rigCache.resolvedTurret or desc.Name == "DefenderRoofTurret" then
+					rigCache.turretLookupDirty = true
+					rigCache.resolvedTurret = nil
+					clearCachedTurretRig()
+				end
+			end)
+		)
 	end
-
-	-- On foot in First-Person mode: spawn tracer directly from 3D FPS viewmodel's exact barrel muzzle tip!
-	if fpsMuzzleWorldPos ~= nil and fpsViewmodelModel ~= nil and fpsViewmodelModel.Parent ~= nil then
-		return fpsMuzzleWorldPos
+	if rigCache.turretLookupDirty then
+		rigCache.turretLookupDirty = false
+		rigCache.resolvedTurret = vehicleModel:FindFirstChild("DefenderRoofTurret", true)
 	end
-
-	-- On foot 3rd-person: check equipped weapon 3D attachment/model first, then RightHand, then right-shoulder offset
-	for _, child in ipairs(char:GetChildren()) do
-		if
-			child:IsA("Tool")
-			or child.Name == "EquippedDefenderWeapon"
-			or child.Name == "EquippedWeaponModel"
-			or child.Name == "WeaponModel"
-			or string.sub(child.Name, 1, 7) == "Weapon_"
-			or child:GetAttribute("IsWeaponModel") == true
-		then
-			local weaponMuzzle = findMuzzleInContainer(child)
-			if weaponMuzzle then
-				return weaponMuzzle
-			end
-		end
+	local t = rigCache.resolvedTurret
+	if t and not t:IsDescendantOf(vehicleModel) then
+		rigCache.resolvedTurret = nil
+		return nil
 	end
-
-	local rightHand = (char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")) :: BasePart?
-	if rightHand then
-		local fwd = if aimDirFallback.Magnitude > 0.05 then aimDirFallback.Unit else hrp.CFrame.LookVector
-		return rightHand.Position + Vector3.new(0, 0.22, 0) + fwd * 1.15
-	end
-
-	return (hrp.CFrame * CFrame.new(1.15, 1.1, -1.55)).Position
+	return rigCache.resolvedTurret
 end
 
 local function ensureTurretRigCached(turret: Instance, vehicleModel: Model, chassis: BasePart)
@@ -5072,14 +5689,21 @@ local function ensureTurretRigCached(turret: Instance, vehicleModel: Model, chas
 	cachedTurretChassis = chassis
 
 	local turretParts: { BasePart } = {}
-	if turret:IsA("BasePart") then
-		table.insert(turretParts, turret)
-	else
-		for _, desc in ipairs(turret:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				table.insert(turretParts, desc)
-			end
+	local bestMuzzlePrio = 999
+	local function inspectTurretNode(node: Instance)
+		if node:IsA("BasePart") then
+			table.insert(turretParts, node)
 		end
+		local prio = MUZZLE_NAME_PRIORITY[node.Name]
+		if prio and prio < bestMuzzlePrio and (node:IsA("Attachment") or node:IsA("BasePart")) then
+			bestMuzzlePrio = prio
+			rigCache.turretMuzzle = node
+		end
+	end
+
+	inspectTurretNode(turret)
+	for _, desc in ipairs(turret:GetDescendants()) do
+		inspectTurretNode(desc)
 	end
 
 	for _, p in ipairs(turretParts) do
@@ -5130,8 +5754,42 @@ local function ensureTurretRigCached(turret: Instance, vehicleModel: Model, chas
 	end
 end
 
+local function computeMuzzleOrigin(char: Model, hrp: BasePart, vehicleModel: Model?, chassis: BasePart?, aimDirFallback: Vector3): Vector3
+	if vehicleModel and chassis then
+		local turret = resolveCachedVehicleTurret(vehicleModel)
+		if turret then
+			ensureTurretRigCached(turret, vehicleModel, chassis)
+			local turretMuzzle = resolveMuzzleWorldPos(rigCache.turretMuzzle, turret)
+			if turretMuzzle then
+				return turretMuzzle
+			end
+		end
+		return (chassis.CFrame * CFrame.new(0, chassis.Size.Y * 0.5 + 2.5, -0.9)).Position
+	end
+
+	-- On foot in First-Person mode: spawn tracer directly from 3D FPS viewmodel's exact barrel muzzle tip!
+	if fpsMuzzleWorldPos ~= nil and fpsViewmodelModel ~= nil and fpsViewmodelModel.Parent ~= nil then
+		return fpsMuzzleWorldPos
+	end
+
+	-- On foot 3rd-person: O(1) read from event-cached EquippedDefenderWeapon muzzle (zero per-shot recursive search!)
+	ensureCharacterWeaponPartsCached(char)
+	local cachedMuzzlePos = resolveMuzzleWorldPos(rigCache.charWeaponMuzzle, rigCache.charWeaponPrimaryContainer)
+	if cachedMuzzlePos then
+		return cachedMuzzlePos
+	end
+
+	local rightHand = (char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")) :: BasePart?
+	if rightHand then
+		local fwd = if aimDirFallback.Magnitude > 0.05 then aimDirFallback.Unit else hrp.CFrame.LookVector
+		return rightHand.Position + Vector3.new(0, 0.22, 0) + fwd * 1.15
+	end
+
+	return (hrp.CFrame * CFrame.new(1.15, 1.1, -1.55)).Position
+end
+
 local function updateDefenderRoofTurretAim(vehicleModel: Model, chassis: BasePart, targetWorldPos: Vector3?, dt: number)
-	local turret = vehicleModel:FindFirstChild("DefenderRoofTurret", true)
+	local turret = resolveCachedVehicleTurret(vehicleModel)
 	if not turret then
 		clearCachedTurretRig()
 		return
@@ -5153,16 +5811,30 @@ local function updateDefenderRoofTurretAim(vehicleModel: Model, chassis: BasePar
 		end
 	end
 
+	-- Decay snappy tactile roof-turret recoil kickback & barrel pitch kick
+	if rigCache.turretRecoilBack > 0.001 or rigCache.turretRecoilPitch > 0.0005 then
+		local decay = math.exp(-22.0 * dt)
+		rigCache.turretRecoilBack *= decay
+		rigCache.turretRecoilPitch *= decay
+		if rigCache.turretRecoilBack < 0.001 then
+			rigCache.turretRecoilBack = 0.0
+		end
+		if rigCache.turretRecoilPitch < 0.0005 then
+			rigCache.turretRecoilPitch = 0.0
+		end
+	end
+
 	-- Shortest-angle wrap for smooth 360-degree roof turret slewing
 	local yawDiff = (desiredYaw - currentTurretYaw + math.pi) % (math.pi * 2) - math.pi
-	local lerpAlpha = math.min(1, dt * 15)
+	local lerpAlpha = math.min(1, dt * 16.5)
 	currentTurretYaw = currentTurretYaw + yawDiff * lerpAlpha
 	currentTurretPitch += (desiredPitch - currentTurretPitch) * lerpAlpha
 
 	local pivotCF = CFrame.new(cachedTurretPivotLocal)
 	local rotTransform = pivotCF
 		* CFrame.Angles(0, currentTurretYaw, 0)
-		* CFrame.Angles(currentTurretPitch, 0, 0)
+		* CFrame.Angles(currentTurretPitch + rigCache.turretRecoilPitch, 0, 0)
+		* CFrame.new(0, 0, rigCache.turretRecoilBack)
 		* pivotCF:Inverse()
 
 	if #cachedTurretWelds > 0 then
@@ -5184,7 +5856,7 @@ local function computeAimAndSmartTargetLock(
 	shooterPos: Vector3,
 	vehicleModel: Model?,
 	chassis: BasePart?
-): (Vector3, Model?, Vector3)
+): (Vector3, Instance?, Vector3)
 	local cam = Workspace.CurrentCamera
 	if not cam then
 		setWeaponTargetLocked(false)
@@ -5193,13 +5865,18 @@ local function computeAimAndSmartTargetLock(
 	end
 
 	local isSeatedInCar = (vehicleModel ~= nil and chassis ~= nil)
-	local platform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC")
+	local rawPlatform = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "")
+	local isTouchDevice = (rawPlatform == "Touch")
+		or (rawPlatform == "" and UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled)
+	local isGamepadDevice = (rawPlatform == "Console" or rawPlatform == "Gamepad")
+		or (not isTouchDevice and UserInputService.GamepadEnabled and UserInputService.PreferredInput == Enum.PreferredInput.Gamepad)
+	local isKidAssistInput = isTouchDevice or isGamepadDevice
+	local platform = if isTouchDevice then "Touch" elseif isGamepadDevice then "Console" else (if rawPlatform ~= "" then rawPlatform else "PC")
 	local vp = cam.ViewportSize
 	local mouseCenterLocked = (UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter)
 
 	-- True First-Person / Center-Locked Over-the-Shoulder Shooter / Gamepad / Mobile:
 	-- Fire from the true camera center ray (`cam.CFrame.Position`, `cam.CFrame.LookVector`)!
-	-- Only use cursor position ray when driving on PC with free cursor or holding Alt free-cursor.
 	local useCenterCameraRay = (not isSeatedInCar) and (mouseCenterLocked or platform ~= "PC")
 	local rayOrigin: Vector3
 	local rayDirection: Vector3
@@ -5218,27 +5895,35 @@ local function computeAimAndSmartTargetLock(
 	end
 
 	ensureStaticWeaponRayFilter(vehicleModel)
-	local rayHitPos, directHitAlien = castPiercingWeaponRay(
+	local rayHitPos, directHitTarget = castPiercingWeaponRay(
 		rayOrigin,
 		rayDirection,
 		weaponCfg.Range + 55
 	)
 
-	-- Direct center-crosshair ray hit on an alive AlienMonster within weaponCfg.Range
-	-- Preserve exact rayHitPos so weakpoint headshots & chest reactor crits land with pinpoint FPS precision!
-	if directHitAlien then
-		local _, centerPart = resolveAliveAlienModelAndCenter(directHitAlien)
-		if centerPart and (centerPart.Position - shooterPos).Magnitude <= weaponCfg.Range + 6 then
-			setWeaponTargetLocked(true)
-			return (rayHitPos or centerPart.Position), directHitAlien, rayDirection
+	-- Direct center-crosshair ray hit on an alive AlienMonster OR Mothership CellPowerCore / SpaceshipSentryDrone!
+	if directHitTarget then
+		if directHitTarget:IsA("Model") and (CollectionService:HasTag(directHitTarget, "AlienMonster") or directHitTarget:GetAttribute("IsAlienMonster") == true) then
+			local _, centerPart = resolveAliveAlienModelAndCenter(directHitTarget)
+			if centerPart and (centerPart.Position - shooterPos).Magnitude <= weaponCfg.Range + 6 then
+				setWeaponTargetLocked(true)
+				return (rayHitPos or centerPart.Position), directHitTarget, rayDirection
+			end
+		else
+			local msTarget, _, msPos = resolveLiveMothershipTarget(directHitTarget)
+			if msTarget and msPos and (msPos - shooterPos).Magnitude <= weaponCfg.Range + 10 then
+				setWeaponTargetLocked(true)
+				return (rayHitPos or msPos), msTarget, rayDirection
+			end
 		end
 	end
 
-	-- Device-Adaptive Aim Magnetism: Pinpoint 5.0 deg on PC mouse, comfortable 8.5 deg on Console thumbstick, 10.5 deg on Tablet/Touch!
+	-- Device-Adaptive Magnetized Soft Aim-Assist Cone for Ages 4-10 (Touch / Gamepad / Roof Turret):
+	-- Pinpoint 5.0 deg on PC mouse, forgiving 9.8 deg on Console/Gamepad, 12.0 deg on Touch/Tablet, 18.0 deg driving!
 	local isAds = (not isSeatedInCar) and (localPlayer:GetAttribute("IsAimingDownSights") == true)
-	local baseFpsCone = if platform == "Touch"
-		then (if isAds then 7.5 else 10.5)
-		elseif platform == "Console" then (if isAds then 6.2 else 8.5)
+	local baseFpsCone = if isTouchDevice
+		then (if isAds then 8.5 else 12.0)
+		elseif isGamepadDevice then (if isAds then 7.0 else 9.8)
 		else (if isAds then 3.8 else AIM_CONE_ON_FOOT_FPS_DEG)
 	local coneLimitDeg = if isSeatedInCar
 		then AIM_CONE_DRIVING_DEG
@@ -5251,10 +5936,11 @@ local function computeAimAndSmartTargetLock(
 		carForwardDir = if flat.Magnitude > 0.01 then flat.Unit else Vector3.new(0, 0, -1)
 	end
 
-	local bestAlien: Model? = nil
-	local bestAlienPos: Vector3? = nil
+	local bestTarget: Instance? = nil
+	local bestTargetPos: Vector3? = nil
 	local bestScore = math.huge
 
+	-- 1) Scan active AlienMonsters (with fast-mover cone forgiveness & soft weakpoint magnetism on Touch/Gamepad!)
 	for idx = #cachedAlienTargets, 1, -1 do
 		local tagged = cachedAlienTargets[idx]
 		if not tagged.Parent then
@@ -5266,13 +5952,32 @@ local function computeAimAndSmartTargetLock(
 			local alienPos = centerPart.Position
 			local dist = (alienPos - shooterPos).Magnitude
 			if dist <= weaponCfg.Range and dist > 0.2 then
-				local toAlienFromCam = (alienPos - rayOrigin).Unit
+				-- Fast-moving aliens / ScoutSaucers get up to +2.4 deg extra soft magnetism on Touch/Gamepad
+				local alienSpeed = centerPart.AssemblyLinearVelocity.Magnitude
+				local moverBonusDeg = if (isKidAssistInput or isSeatedInCar)
+					then math.clamp((alienSpeed - 12.0) * 0.10, 0.0, 2.4)
+					else 0.0
+
+				local candidatePos = alienPos
+				-- Soft weakpoint magnetism for ages 4-10 when aiming near chest reactor / head weakpoint
+				local wpPart = resolveCachedAlienWeakpoint(alienModel)
+				if wpPart and (isKidAssistInput or isSeatedInCar) then
+					local toWp = (wpPart.Position - rayOrigin)
+					if toWp.Magnitude > 0.2 then
+						local wpAngle = math.deg(math.acos(math.clamp(rayDirection:Dot(toWp.Unit), -1, 1)))
+						if wpAngle <= math.min(coneLimitDeg, 6.2) then
+							candidatePos = alienPos:Lerp(wpPart.Position, 0.78)
+						end
+					end
+				end
+
+				local toAlienFromCam = (candidatePos - rayOrigin).Unit
 				local dotCam = math.clamp(rayDirection:Dot(toAlienFromCam), -1, 1)
 				local bestAngleDeg = math.deg(math.acos(dotCam))
 
 				-- When driving a car, also check 18-degree cone ahead of car heading & screen-center camera!
 				if isSeatedInCar and carForwardDir then
-					local toAlienFromCar = (alienPos - shooterPos).Unit
+					local toAlienFromCar = (candidatePos - shooterPos).Unit
 					local carAimRef = Vector3.new(carForwardDir.X, toAlienFromCar.Y, carForwardDir.Z)
 					if carAimRef.Magnitude > 0.01 then
 						local dotCar = math.clamp(carAimRef.Unit:Dot(toAlienFromCar), -1, 1)
@@ -5283,22 +5988,51 @@ local function computeAimAndSmartTargetLock(
 					end
 				end
 
-				if bestAngleDeg <= coneLimitDeg then
-					local score = bestAngleDeg + (dist / weaponCfg.Range) * 4.5
+				if bestAngleDeg <= (coneLimitDeg + moverBonusDeg) then
+					local score = bestAngleDeg + (dist / weaponCfg.Range) * 4.2
 					local clearOrigin = if isSeatedInCar then shooterPos else rayOrigin
-					if score < bestScore and hasClearShotToAlien(clearOrigin, alienModel, alienPos) then
+					if score < bestScore and hasClearShotToAlien(clearOrigin, alienModel, candidatePos) then
 						bestScore = score
-						bestAlien = alienModel
-						bestAlienPos = alienPos
+						bestTarget = alienModel
+						bestTargetPos = candidatePos
 					end
 				end
 			end
 		end
 	end
 
-	if bestAlien and bestAlienPos then
+	-- 2) Scan Mothership CellPowerCore_<slot> & SpaceshipSentryDrone_1..2 targets!
+	if localPlayer:GetAttribute("InsideAlienSpaceship") == true or #rigCache.mothershipTargets > 0 then
+		ensureMothershipTargetsSeeded()
+		local msConeDeg = coneLimitDeg + (if isKidAssistInput then 3.5 else 1.5)
+		for idx = #rigCache.mothershipTargets, 1, -1 do
+			local rawMs = rigCache.mothershipTargets[idx]
+			if not rawMs.Parent then
+				unregisterMothershipTarget(rawMs)
+				continue
+			end
+			local msInst, _, msPos = resolveLiveMothershipTarget(rawMs)
+			if msInst and msPos then
+				local dist = (msPos - shooterPos).Magnitude
+				if dist <= weaponCfg.Range and dist > 0.2 then
+					local toMs = (msPos - rayOrigin).Unit
+					local angDeg = math.deg(math.acos(math.clamp(rayDirection:Dot(toMs), -1, 1)))
+					if angDeg <= msConeDeg then
+						local score = angDeg + (dist / weaponCfg.Range) * 3.2
+						if score < bestScore then
+							bestScore = score
+							bestTarget = msInst
+							bestTargetPos = msPos
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if bestTarget and bestTargetPos then
 		setWeaponTargetLocked(true)
-		return bestAlienPos, bestAlien, rayDirection
+		return bestTargetPos, bestTarget, rayDirection
 	end
 
 	setWeaponTargetLocked(false)
@@ -5311,7 +6045,8 @@ local function computeAimAndSmartTargetLock(
 end
 
 local function clearTransientWeaponClientRefs()
-	clearCachedTurretRig()
+	clearBoundVehicleTurretWatcher()
+	clearBoundCharacterWeaponCache()
 	restoreAutoRotateIfNeeded()
 	cachedLockedAlienModel = nil
 	cachedRawAimPoint = nil
@@ -5348,6 +6083,9 @@ localPlayer:GetAttributeChangedSignal("EquippedWeapon"):Connect(function()
 			triggerViewmodelEquipSpring()
 		end
 	end
+	rigCache.charWeaponDirty = true
+	rigCache.charVisDirty = true
+	rigCache.turretLookupDirty = true
 	clearCachedTurretRig()
 	lastAimRaycastAt = -10
 end)
@@ -5357,6 +6095,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if dt <= 0 or dt > 0.2 then
 		return
 	end
+	updateCosmeticFrameBudget(dt)
 
 	if mouseFireHeld and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
 		mouseFireHeld = false
@@ -5459,24 +6198,31 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if shouldRunAimRaycast then
 		lastAimRaycastAt = now
 		lastAimWeaponId = equippedId
-		local rawPt, lockedAlien, pRayDir = computeAimAndSmartTargetLock(
+		local rawPt, lockedTarget, pRayDir = computeAimAndSmartTargetLock(
 			weaponCfg,
 			shooterCenter,
 			vehicleModel,
 			chassis
 		)
 		cachedRawAimPoint = rawPt
-		cachedLockedAlienModel = lockedAlien
+		cachedLockedAlienModel = lockedTarget :: any
 		cachedPrimaryRayDir = pRayDir
 	elseif cachedLockedAlienModel then
-		-- Between 15 Hz idle ticks, cheaply track locked alien's live centerPart position with zero raycasts
-		local aliveModel, centerPart = resolveAliveAlienModelAndCenter(cachedLockedAlienModel)
+		-- Between 15 Hz idle ticks, cheaply track locked alien or Mothership core/drone live position with zero raycasts
+		local lockedInst: Instance = cachedLockedAlienModel :: any
+		local aliveModel, centerPart = resolveAliveAlienModelAndCenter(lockedInst)
 		if aliveModel and centerPart and (centerPart.Position - shooterCenter).Magnitude <= weaponCfg.Range then
 			cachedRawAimPoint = centerPart.Position
 			setWeaponTargetLocked(true)
 		else
-			cachedLockedAlienModel = nil
-			setWeaponTargetLocked(false)
+			local msInst, _, msPos = resolveLiveMothershipTarget(lockedInst)
+			if msInst and msPos and (msPos - shooterCenter).Magnitude <= weaponCfg.Range then
+				cachedRawAimPoint = msPos
+				setWeaponTargetLocked(true)
+			else
+				cachedLockedAlienModel = nil
+				setWeaponTargetLocked(false)
+			end
 		end
 	end
 
@@ -5488,13 +6234,16 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	local aimPoint = smoothedAimPoint :: Vector3
-	local lockedAlienModel = cachedLockedAlienModel
+	local lockedTargetInst: Instance? = cachedLockedAlienModel :: any
+	local lockedAlienModel: Model? = if lockedTargetInst and lockedTargetInst:IsA("Model") and (CollectionService:HasTag(lockedTargetInst, "AlienMonster") or lockedTargetInst:GetAttribute("IsAlienMonster") == true)
+		then lockedTargetInst
+		else nil
 	local rayDir = cachedPrimaryRayDir
 
 	-- Smoothly pivot car's DefenderRoofTurret toward locked AlienMonster (or aimPoint while firing).
 	-- On-foot character yaw alignment is owned cleanly by CameraAndFXController (FirstPerson & ThirdPerson OTS).
 	if isSeatedInCar and vehicleModel and chassis then
-		local turretTarget: Vector3? = if lockedAlienModel
+		local turretTarget: Vector3? = if lockedTargetInst
 			then aimPoint
 			elseif (now - lastActiveFiringAt) < 0.28 then aimPoint
 			else nil
@@ -5509,15 +6258,19 @@ RunService.RenderStepped:Connect(function(dt: number)
 		pendingSingleShot = false
 		localPlayer:SetAttribute("LastWeaponFiredClock", now)
 
-		-- Trigger 3D FPS viewmodel recoil kickback spring + 3rd-person arm recoil + 0.045s barrel muzzle flash cone & PointLight!
+		-- Trigger 3D FPS viewmodel recoil kickback spring + 3rd-person arm recoil + roof-turret barrel recoil!
 		if not isSeatedInCar then
 			pulseViewmodelRecoilAndMuzzleFlash(weaponCfg)
 			;(shared :: any).WODTpsRecoilKickAt = now
+		else
+			local heavyTurret = isHeavyWeaponCaliber(weaponCfg)
+			rigCache.turretRecoilBack = math.clamp(rigCache.turretRecoilBack + (if heavyTurret then 0.30 else 0.18), 0, 0.36)
+			rigCache.turretRecoilPitch = math.clamp(rigCache.turretRecoilPitch + math.rad(if heavyTurret then 3.2 else 1.8), 0, math.rad(5.0))
 		end
 
 		local muzzleOrigin = computeMuzzleOrigin(char, hrp, vehicleModel, chassis, rayDir)
 		local finalAimPoint = rawAimPoint
-		if not lockedAlienModel then
+		if not lockedTargetInst then
 			local delta = finalAimPoint - muzzleOrigin
 			if delta.Magnitude > weaponCfg.Range then
 				finalAimPoint = muzzleOrigin + delta.Unit * weaponCfg.Range
@@ -5537,9 +6290,11 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local traceDir = if traceSpan.Magnitude > 0.005 then traceSpan.Unit else shotDir
 
 		local hitAlienModel: Model? = lockedAlienModel
+		local hitMothershipTarget: Instance? = if lockedTargetInst and lockedAlienModel == nil then lockedTargetInst else nil
 		local hitSurfacePos = finalAimPoint
 		local hitSurfaceNormal = -shotDir
 		local hitSurfacePart: BasePart? = nil
+		local didHitSolidWorldSurface = false
 
 		do
 			local curOrig = traceOrigin
@@ -5573,11 +6328,28 @@ RunService.RenderStepped:Connect(function(dt: number)
 						break
 					end
 				end
+				local msHit, msPart, _ = resolveLiveMothershipTarget(hit.Instance)
+				if msHit then
+					hitMothershipTarget = msHit
+					hitSurfacePos = hit.Position
+					hitSurfaceNormal = hit.Normal
+					hitSurfacePart = msPart
+					break
+				end
 				if hit.Instance:IsA("BasePart") and shouldPierceWeaponRayObstacle(hit.Instance) then
 					local step = math.max(0.22, hit.Distance + 0.22)
 					curOrig = curOrig + traceDir * step
 					remDist -= step
 				else
+					-- Record exact world wall/street/prop hit point & surface normal for directional impact sparks/dust!
+					if hitAlienModel == nil and hitMothershipTarget == nil then
+						hitSurfacePos = hit.Position
+						hitSurfaceNormal = hit.Normal
+						if hit.Instance:IsA("BasePart") then
+							hitSurfacePart = hit.Instance
+						end
+						didHitSolidWorldSurface = true
+					end
 					break
 				end
 			end
@@ -5647,10 +6419,20 @@ RunService.RenderStepped:Connect(function(dt: number)
 				Damage = estDmg,
 				Label = if isWeakpointCrit then critLabelText elseif isArmoredRicochet then "ARMOR" else "",
 			})
+		elseif hitMothershipTarget then
+			local isCellCore = hitMothershipTarget:IsA("BasePart")
+			hitmarkerBE:Fire({
+				IsCrit = isCellCore,
+				IsArmor = false,
+				IsKill = isCellCore,
+				Damage = if isCellCore then 120 else 65,
+				Label = if isCellCore then "CORE!" else "",
+			})
 		end
 
-		-- 2) Frame-0 local muzzle flash + 3D sci-fi laser/plasma/cryo/lightning VFX + Directional Bio-Ichor / Hull-Spark Physics VFX
-		renderWeaponShotVFX(weaponCfg, muzzleOrigin, hitSurfacePos, true, hitAlienModel ~= nil)
+		-- 2) Frame-0 local muzzle flash + 3D tracer/plasma/cryo/lightning VFX + Directional Alien or Surface Normal Sparks/Dust
+		local hasCustomImpactFX = (hitAlienModel ~= nil) or (hitMothershipTarget ~= nil) or didHitSolidWorldSurface
+		renderWeaponShotVFX(weaponCfg, muzzleOrigin, hitSurfacePos, true, hasCustomImpactFX)
 		if hitAlienModel then
 			spawnDirectionalAlienHitPhysicsFX(
 				hitAlienModel,
@@ -5662,6 +6444,14 @@ RunService.RenderStepped:Connect(function(dt: number)
 				false,
 				hitSurfacePart
 			)
+		elseif hitMothershipTarget or didHitSolidWorldSurface then
+			spawnSurfaceNormalImpactSparksAndDust(
+				hitSurfacePos,
+				hitSurfaceNormal,
+				shotDir,
+				hitSurfacePart,
+				weaponCfg
+			)
 		end
 
 		-- 3) Frame-0 Directional Spring-Damper Gunfire Recoil Kick & Hull/Weakpoint Foley Hook
@@ -5671,61 +6461,107 @@ RunService.RenderStepped:Connect(function(dt: number)
 			Style = weaponCfg.Style,
 			ShotDir = shotDir,
 			Position = hitSurfacePos,
-			HitAlien = (hitAlienModel ~= nil),
+			HitAlien = (hitAlienModel ~= nil or hitMothershipTarget ~= nil),
 			IsScoutSaucer = hitScoutSaucer,
 			IsWeakpointCrit = isWeakpointCrit,
 		})
 
 		local fireRemote = getRemoteEvent("FirePlayerWeapon")
 		if fireRemote then
-			fireRemote:FireServer(equippedId, muzzleOrigin, finalAimPoint, lockedAlienModel or hitAlienModel)
+			fireRemote:FireServer(equippedId, muzzleOrigin, hitSurfacePos, lockedTargetInst or hitAlienModel or hitMothershipTarget)
 		end
 	end
 end)
 
 --------------------------------------------------------------------------------
--- Pre-Physics Stepped & Post-Physics Heartbeat Loops (Zero-Resistance Frame-0 Smash + 3rd-Person Gun Aim Pose!)
+-- Pre-Physics Stepped & Post-Physics Heartbeat Loops (Zero-Resistance Frame-0 Smash + Smooth 3rd-Person Gun Aim Pose!)
 --------------------------------------------------------------------------------
-local tpsSmoothRelYaw = 0.0
-local tpsSmoothRelPitch = 0.0
-local tpsRecoilPitch = 0.0
-local tpsLastRecoilStamp = -10.0
+local tpsPose = {
+	smoothRelYaw = 0.0,
+	smoothRelPitch = 0.0,
+	recoilPitch = 0.0,
+	lastRecoilStamp = -10.0,
+	poseWeight = 0.0,
+	sidearmWeight = 1.0,
+	akimboWeight = 0.0,
+	lastWeaponId = "",
+	swapDipTimer = 0.0,
+}
 
 local function updateThirdPersonCharacterWeaponAimPose(dt: number)
-	if isInCommandLobby() or isUiBlockingWeaponFire() then
-		return
-	end
-	local onFootMode = tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson")
-	local effFps = localPlayer:GetAttribute("EffectiveFirstPersonActive")
-	if onFootMode ~= "ThirdPerson" and effFps ~= false then
-		return
-	end
 	local char = localPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?
 	if not char or not hum or not hrp or hum.Health <= 0 or hum.Sit or hum.SeatPart ~= nil then
+		tpsPose.poseWeight = 0.0
 		return
 	end
 
-	-- Ensure 3rd-person EquippedDefenderWeapon parts are 100% visible (never stuck hidden from Lobby/FPS transition)
-	local handWeapon = char:FindFirstChild("EquippedDefenderWeapon")
-	if handWeapon then
-		for _, desc in ipairs(handWeapon:GetDescendants()) do
-			if desc:IsA("BasePart") and desc.LocalTransparencyModifier > 0.01 then
-				desc.LocalTransparencyModifier = 0
-			end
-		end
+	local inLobby = isInCommandLobby()
+	local uiBlocked = isUiBlockingWeaponFire()
+	local onFootMode = tostring(localPlayer:GetAttribute("OnFootCameraMode") or "FirstPerson")
+	local effFps = localPlayer:GetAttribute("EffectiveFirstPersonActive")
+	local inThirdPersonMode = (not inLobby) and (onFootMode == "ThirdPerson" or effFps == false)
+
+	-- Ensure 3rd-person EquippedDefenderWeapon parts are 100% visible using event-cached BasePart array (0 GetDescendants!)
+	if inThirdPersonMode then
+		applyCachedCharacterWeaponTransparency(char, 0, false)
 	end
+
+	local now = os.clock()
+	local isAdsNow = (localPlayer:GetAttribute("IsAimingDownSights") == true)
+	local recentlyFiring = ((now - lastActiveFiringAt) < 0.42)
+	local vel = hrp.AssemblyLinearVelocity
+	local horizSpeed = Vector3.new(vel.X, 0, vel.Z).Magnitude
+	local isSprinting = (not isAdsNow)
+		and (not recentlyFiring)
+		and (
+			localPlayer:GetAttribute("IsOnFootSprinting") == true
+			or (localPlayer:GetAttribute("IsSprinting") == true and horizSpeed > 18.0)
+		)
+
+	-- Smoothly blend upper-body aim pose weight in/out so sprinting, weapon switching, or modal opening NEVER snaps the spine!
+	local targetPoseWeight = if (not inThirdPersonMode or uiBlocked)
+		then 0.0
+		elseif (isAdsNow or recentlyFiring) then 1.0
+		elseif isSprinting then 0.24
+		else 0.88
+
+	local blendRate = if targetPoseWeight > tpsPose.poseWeight then 16.5 else 10.5
+	tpsPose.poseWeight += (targetPoseWeight - tpsPose.poseWeight) * (1.0 - math.exp(-blendRate * dt))
+	if tpsPose.poseWeight < 0.002 then
+		tpsPose.poseWeight = 0.0
+		return
+	end
+
+	local equippedId = getEquippedWeaponId()
+	if tpsPose.lastWeaponId ~= "" and tpsPose.lastWeaponId ~= equippedId then
+		tpsPose.swapDipTimer = 0.20
+	end
+	tpsPose.lastWeaponId = equippedId
+
+	local swapDipAngle = 0.0
+	if tpsPose.swapDipTimer > 0 then
+		tpsPose.swapDipTimer = math.max(0.0, tpsPose.swapDipTimer - dt)
+		local u = tpsPose.swapDipTimer / 0.20
+		swapDipAngle = math.sin(u * math.pi) * math.rad(-18.0)
+	end
+
+	local wantAkimbo = if equippedId == "DualShockPistols" then 1.0 else 0.0
+	local wantSidearm = if (VM_SIDEARM_FAMILY[equippedId] == true and equippedId ~= "DualShockPistols") then 1.0 else 0.0
+	local gripEase = 1.0 - math.exp(-14.0 * dt)
+	tpsPose.akimboWeight += (wantAkimbo - tpsPose.akimboWeight) * gripEase
+	tpsPose.sidearmWeight += (wantSidearm - tpsPose.sidearmWeight) * gripEase
 
 	-- Decay & pulse snappy 3rd-person gunfire arm recoil
 	local shotStamp = tonumber((shared :: any).WODTpsRecoilKickAt) or -10.0
-	if shotStamp > tpsLastRecoilStamp then
-		tpsLastRecoilStamp = shotStamp
-		tpsRecoilPitch = math.min(math.rad(11.0), tpsRecoilPitch + math.rad(6.8))
+	if shotStamp > tpsPose.lastRecoilStamp then
+		tpsPose.lastRecoilStamp = shotStamp
+		tpsPose.recoilPitch = math.min(math.rad(11.0), tpsPose.recoilPitch + math.rad(6.8))
 	end
-	tpsRecoilPitch *= math.exp(-20.0 * dt)
-	if tpsRecoilPitch < 0.0005 then
-		tpsRecoilPitch = 0.0
+	tpsPose.recoilPitch *= math.exp(-20.0 * dt)
+	if tpsPose.recoilPitch < 0.0005 then
+		tpsPose.recoilPitch = 0.0
 	end
 
 	-- Compute exact 3D convergence direction from character's right shoulder to the live crosshair aimPoint!
@@ -5748,13 +6584,14 @@ local function updateThirdPersonCharacterWeaponAimPose(dt: number)
 	local horizLen = math.sqrt(localAim.X * localAim.X + fwdComp * fwdComp)
 	local desiredRelPitch = math.clamp(math.atan2(localAim.Y, math.max(0.1, horizLen)), math.rad(-64), math.rad(72))
 
-	local smoothAlpha = 1.0 - math.exp(-26.0 * dt)
-	tpsSmoothRelYaw += (desiredRelYaw - tpsSmoothRelYaw) * smoothAlpha
-	tpsSmoothRelPitch += (desiredRelPitch - tpsSmoothRelPitch) * smoothAlpha
+	local smoothAlpha = 1.0 - math.exp(-22.0 * dt)
+	tpsPose.smoothRelYaw += (desiredRelYaw - tpsPose.smoothRelYaw) * smoothAlpha
+	tpsPose.smoothRelPitch += (desiredRelPitch - tpsPose.smoothRelPitch) * smoothAlpha
 
-	local aimYawWorld = hrpYaw + tpsSmoothRelYaw
-	local aimPitchWorld = math.clamp(tpsSmoothRelPitch + tpsRecoilPitch, math.rad(-68), math.rad(76))
+	local aimYawWorld = hrpYaw + tpsPose.smoothRelYaw
+	local aimPitchWorld = math.clamp(tpsPose.smoothRelPitch + tpsPose.recoilPitch + swapDipAngle, math.rad(-68), math.rad(76))
 	local aimWorldRot = CFrame.Angles(0, aimYawWorld, 0) * CFrame.Angles(aimPitchWorld, 0, 0)
+	local w = tpsPose.poseWeight
 
 	local lowerTorso = char:FindFirstChild("LowerTorso") :: BasePart?
 	local upperTorso = char:FindFirstChild("UpperTorso") :: BasePart?
@@ -5771,31 +6608,30 @@ local function updateThirdPersonCharacterWeaponAimPose(dt: number)
 			return nil
 		end
 
-		local function solveJointTransformForWorldRot(part0CF: CFrame, jointInst: Instance, desiredWorldRot: CFrame): CFrame
-			local c0: CFrame
-			local c1: CFrame
-			local keepPos: Vector3
+		local function solveBlendedJointTransform(part0CF: CFrame, jointInst: Instance, desiredWorldRot: CFrame, weight: number): CFrame
 			if jointInst:IsA("Motor6D") then
-				c0 = jointInst.C0
-				c1 = jointInst.C1
-				keepPos = jointInst.Transform.Position
+				local c0 = jointInst.C0
+				local c1 = jointInst.C1
+				local origTransform = jointInst.Transform
 				local baseRot = (part0CF * c0).Rotation
-				local newTransform = CFrame.new(keepPos) * baseRot:Inverse() * desiredWorldRot * c1.Rotation
-				jointInst.Transform = newTransform
-				return part0CF * c0 * newTransform * c1:Inverse()
+				local targetTransform = CFrame.new(origTransform.Position) * baseRot:Inverse() * desiredWorldRot * c1.Rotation
+				local blended = if weight >= 0.998 then targetTransform else origTransform:Lerp(targetTransform, weight)
+				jointInst.Transform = blended
+				return part0CF * c0 * blended * c1:Inverse()
 			elseif jointInst:IsA("AnimationConstraint") then
 				local a0 = jointInst.Attachment0
 				local a1 = jointInst.Attachment1
 				if not a0 or not a1 then
 					return part0CF
 				end
-				c0 = a0.CFrame
-				c1 = a1.CFrame
-				keepPos = jointInst.Transform.Position
+				local c0 = a0.CFrame
+				local c1 = a1.CFrame
+				local origTransform = jointInst.Transform
 				local baseRot = (part0CF * c0).Rotation
-				local newTransform = CFrame.new(keepPos) * baseRot:Inverse() * desiredWorldRot * c1.Rotation
-				jointInst.Transform = newTransform
-				return part0CF * c0 * newTransform * c1:Inverse()
+				local targetTransform = CFrame.new(origTransform.Position) * baseRot:Inverse() * desiredWorldRot * c1.Rotation
+				local blended = if weight >= 0.998 then targetTransform else origTransform:Lerp(targetTransform, weight)
+				jointInst.Transform = blended
+				return part0CF * c0 * blended * c1:Inverse()
 			end
 			return part0CF
 		end
@@ -5804,44 +6640,41 @@ local function updateThirdPersonCharacterWeaponAimPose(dt: number)
 		local utCF = upperTorso.CFrame
 		local waist = findRigJoint(upperTorso, "Waist")
 		if waist then
-			local desiredTorsoRot = CFrame.Angles(0, hrpYaw + tpsSmoothRelYaw * 0.35, 0)
-				* CFrame.Angles(tpsSmoothRelPitch * 0.20, 0, 0)
-			utCF = solveJointTransformForWorldRot(ltCF, waist, desiredTorsoRot)
+			local desiredTorsoRot = CFrame.Angles(0, hrpYaw + tpsPose.smoothRelYaw * 0.35, 0)
+				* CFrame.Angles(tpsPose.smoothRelPitch * 0.20, 0, 0)
+			utCF = solveBlendedJointTransform(ltCF, waist, desiredTorsoRot, w)
 		end
 
 		local head = char:FindFirstChild("Head") :: BasePart?
 		local neck = if head then findRigJoint(head, "Neck") else nil
 		if neck then
-			local desiredHeadRot = CFrame.Angles(0, hrpYaw + tpsSmoothRelYaw * 0.85, 0)
-				* CFrame.Angles(tpsSmoothRelPitch * 0.72, 0, 0)
-			solveJointTransformForWorldRot(utCF, neck, desiredHeadRot)
+			local desiredHeadRot = CFrame.Angles(0, hrpYaw + tpsPose.smoothRelYaw * 0.85, 0)
+				* CFrame.Angles(tpsPose.smoothRelPitch * 0.72, 0, 0)
+			solveBlendedJointTransform(utCF, neck, desiredHeadRot, math.min(1.0, w * 1.08))
 		end
 
-		local isAdsNow = (localPlayer:GetAttribute("IsAimingDownSights") == true)
-		local equippedId = getEquippedWeaponId()
-		local isSidearm = (VM_SIDEARM_FAMILY[equippedId] == true)
-		local isAkimbo = (equippedId == "DualShockPistols")
-
-		-- Right Arm: extend forward from shoulder toward aimWorldRot, aligning wrist so EquippedDefenderWeapon (-Z) points dead-on at target!
+		-- Right Arm: extend smoothly from shoulder toward aimWorldRot (relaxes gracefully during sprint carry)
 		local rShoulder = findRigJoint(rightUpperArm, "RightShoulder")
 		local rElbow = findRigJoint(rightLowerArm, "RightElbow")
 		local rWrist = findRigJoint(rightHand, "RightWrist")
 		if rShoulder and rElbow and rWrist then
 			local upperPitchDeg = if isAdsNow then 88 else 85
-			local ruaCF = solveJointTransformForWorldRot(
+			local ruaCF = solveBlendedJointTransform(
 				utCF,
 				rShoulder,
-				aimWorldRot * CFrame.Angles(0, math.rad(if isAdsNow then 3 else 1), 0) * CFrame.Angles(math.rad(upperPitchDeg), 0, math.rad(-3))
+				aimWorldRot * CFrame.Angles(0, math.rad(if isAdsNow then 3 else 1), 0) * CFrame.Angles(math.rad(upperPitchDeg), 0, math.rad(-3)),
+				w
 			)
-			local rlaCF = solveJointTransformForWorldRot(
+			local rlaCF = solveBlendedJointTransform(
 				ruaCF,
 				rElbow,
-				aimWorldRot * CFrame.Angles(0, math.rad(if isAdsNow then 5 else 2), 0) * CFrame.Angles(math.rad(94), 0, math.rad(-2))
+				aimWorldRot * CFrame.Angles(0, math.rad(if isAdsNow then 5 else 2), 0) * CFrame.Angles(math.rad(94), 0, math.rad(-2)),
+				w
 			)
-			solveJointTransformForWorldRot(rlaCF, rWrist, aimWorldRot)
+			solveBlendedJointTransform(rlaCF, rWrist, aimWorldRot, w)
 		end
 
-		-- Left Arm: sleek low tactical guard for single pistol, twin raised arm for Akimbo, or across-chest foregrip support for 2H rifles/cannons!
+		-- Left Arm: smoothly interpolate across single-pistol low guard <-> Akimbo dual raise <-> 2H rifle foregrip!
 		local leftUpperArm = char:FindFirstChild("LeftUpperArm") :: BasePart?
 		local leftLowerArm = char:FindFirstChild("LeftLowerArm") :: BasePart?
 		local leftHand = char:FindFirstChild("LeftHand") :: BasePart?
@@ -5849,66 +6682,46 @@ local function updateThirdPersonCharacterWeaponAimPose(dt: number)
 		local lElbow = if leftLowerArm then findRigJoint(leftLowerArm, "LeftElbow") else nil
 		local lWrist = if leftHand then findRigJoint(leftHand, "LeftWrist") else nil
 		if lShoulder and lElbow then
-			if isAkimbo then
-				local luaCF = solveJointTransformForWorldRot(
-					utCF,
-					lShoulder,
-					aimWorldRot * CFrame.Angles(0, math.rad(-2), 0) * CFrame.Angles(math.rad(86), 0, math.rad(3))
-				)
-				local llaCF = solveJointTransformForWorldRot(
-					luaCF,
-					lElbow,
-					aimWorldRot * CFrame.Angles(0, math.rad(-2), 0) * CFrame.Angles(math.rad(94), 0, math.rad(2))
-				)
-				if lWrist then
-					solveJointTransformForWorldRot(llaCF, lWrist, aimWorldRot)
-				end
-			elseif isSidearm then
-				-- Crisp low tactical support guard so right-arm pistol silhouette over the shoulder is unobstructed!
-				local luaCF = solveJointTransformForWorldRot(
-					utCF,
-					lShoulder,
-					aimWorldRot * CFrame.Angles(0, math.rad(-16), 0) * CFrame.Angles(math.rad(26), 0, math.rad(-6))
-				)
-				solveJointTransformForWorldRot(
-					luaCF,
-					lElbow,
-					aimWorldRot * CFrame.Angles(0, math.rad(-24), 0) * CFrame.Angles(math.rad(56), 0, 0)
-				)
-			else
-				-- Two-handed rifle / shotgun / cannon / launcher across-chest foregrip hold (Y-yaw first, then X-pitch so elbow tucks cleanly under!)
-				local luaCF = solveJointTransformForWorldRot(
-					utCF,
-					lShoulder,
-					aimWorldRot * CFrame.Angles(0, math.rad(-34), 0) * CFrame.Angles(math.rad(78), 0, math.rad(8))
-				)
-				local llaCF = solveJointTransformForWorldRot(
-					luaCF,
-					lElbow,
-					aimWorldRot * CFrame.Angles(0, math.rad(-22), 0) * CFrame.Angles(math.rad(94), 0, math.rad(6))
-				)
-				if lWrist then
-					solveJointTransformForWorldRot(llaCF, lWrist, aimWorldRot * CFrame.Angles(0, math.rad(-16), math.rad(14)))
-				end
+			local wAkimbo = tpsPose.akimboWeight
+			local wSidearm = tpsPose.sidearmWeight
+
+			local rifleShoulderRot = aimWorldRot * CFrame.Angles(0, math.rad(-34), 0) * CFrame.Angles(math.rad(78), 0, math.rad(8))
+			local sidearmShoulderRot = aimWorldRot * CFrame.Angles(0, math.rad(-16), 0) * CFrame.Angles(math.rad(26), 0, math.rad(-6))
+			local akimboShoulderRot = aimWorldRot * CFrame.Angles(0, math.rad(-2), 0) * CFrame.Angles(math.rad(86), 0, math.rad(3))
+			local targetLShoulder = rifleShoulderRot:Lerp(sidearmShoulderRot, wSidearm):Lerp(akimboShoulderRot, wAkimbo)
+
+			local rifleElbowRot = aimWorldRot * CFrame.Angles(0, math.rad(-22), 0) * CFrame.Angles(math.rad(94), 0, math.rad(6))
+			local sidearmElbowRot = aimWorldRot * CFrame.Angles(0, math.rad(-24), 0) * CFrame.Angles(math.rad(56), 0, 0)
+			local akimboElbowRot = aimWorldRot * CFrame.Angles(0, math.rad(-2), 0) * CFrame.Angles(math.rad(94), 0, math.rad(2))
+			local targetLElbow = rifleElbowRot:Lerp(sidearmElbowRot, wSidearm):Lerp(akimboElbowRot, wAkimbo)
+
+			local leftArmWeight = w * (1.0 - 0.35 * wSidearm)
+			local luaCF = solveBlendedJointTransform(utCF, lShoulder, targetLShoulder, leftArmWeight)
+			local llaCF = solveBlendedJointTransform(luaCF, lElbow, targetLElbow, leftArmWeight)
+			if lWrist then
+				local targetLWrist = (aimWorldRot * CFrame.Angles(0, math.rad(-16), math.rad(14))):Lerp(aimWorldRot, wAkimbo)
+				solveBlendedJointTransform(llaCF, lWrist, targetLWrist, leftArmWeight * (1.0 - wSidearm))
 			end
 		end
 		return
 	end
 
-	-- R6 Fallback ("Torso" + "Right Shoulder" + "Left Shoulder")
+	-- R6 Fallback ("Torso" + "Right Shoulder" + "Left Shoulder") with smooth poseWeight blend
 	local r6Torso = char:FindFirstChild("Torso") :: BasePart?
 	if r6Torso then
 		local r6RS = r6Torso:FindFirstChild("Right Shoulder") :: Motor6D?
 		if r6RS and r6RS:IsA("Motor6D") then
 			local baseRot = (r6Torso.CFrame * r6RS.C0).Rotation
 			local desiredArm = aimWorldRot * CFrame.Angles(math.rad(90), 0, 0)
-			r6RS.Transform = CFrame.new(r6RS.Transform.Position) * baseRot:Inverse() * desiredArm * r6RS.C1.Rotation
+			local targetT = CFrame.new(r6RS.Transform.Position) * baseRot:Inverse() * desiredArm * r6RS.C1.Rotation
+			r6RS.Transform = r6RS.Transform:Lerp(targetT, w)
 		end
 		local r6LS = r6Torso:FindFirstChild("Left Shoulder") :: Motor6D?
 		if r6LS and r6LS:IsA("Motor6D") then
 			local baseRot = (r6Torso.CFrame * r6LS.C0).Rotation
 			local desiredArm = aimWorldRot * CFrame.Angles(math.rad(82), math.rad(-28), math.rad(12))
-			r6LS.Transform = CFrame.new(r6LS.Transform.Position) * baseRot:Inverse() * desiredArm * r6LS.C1.Rotation
+			local targetT = CFrame.new(r6LS.Transform.Position) * baseRot:Inverse() * desiredArm * r6LS.C1.Rotation
+			r6LS.Transform = r6LS.Transform:Lerp(targetT, w * (1.0 - tpsPose.sidearmWeight * 0.6))
 		end
 	end
 end

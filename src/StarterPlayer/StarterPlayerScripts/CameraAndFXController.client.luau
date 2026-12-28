@@ -1871,17 +1871,174 @@ player:GetAttributeChangedSignal("WODCabinCam"):Connect(function()
 	end
 end)
 
-local function applyShooterLookDelta(deltaX: number, deltaY: number)
+-- Event-driven AlienMonster target cache for zero-allocation Gamepad/Touch rotational aiming magnetism
+local trackedAlienCenterParts: { [Model]: BasePart } = setmetatable({}, { __mode = "k" }) :: any
+local trackedAlienCleanupConns: { [Model]: RBXScriptConnection } = setmetatable({}, { __mode = "k" }) :: any
+
+local function resolveAlienAimPart(alienModel: Model): BasePart?
+	local torso = alienModel:FindFirstChild("UpperTorso")
+		or alienModel:FindFirstChild("Torso")
+		or alienModel:FindFirstChild("HumanoidRootPart")
+		or alienModel.PrimaryPart
+	if torso and torso:IsA("BasePart") then
+		return torso
+	end
+	return alienModel:FindFirstChildWhichIsA("BasePart", true)
+end
+
+local function registerAlienMagnetTarget(inst: Instance)
+	if not inst:IsA("Model") or trackedAlienCenterParts[inst] ~= nil then
+		return
+	end
+	local aimPart = resolveAlienAimPart(inst)
+	if aimPart then
+		trackedAlienCenterParts[inst] = aimPart
+	else
+		task.defer(function()
+			if inst.Parent then
+				local deferredPart = resolveAlienAimPart(inst)
+				if deferredPart then
+					trackedAlienCenterParts[inst] = deferredPart
+				end
+			end
+		end)
+	end
+	if not trackedAlienCleanupConns[inst] then
+		trackedAlienCleanupConns[inst] = inst.AncestryChanged:Connect(function(_, parent: Instance?)
+			if parent == nil then
+				trackedAlienCenterParts[inst] = nil
+				local c = trackedAlienCleanupConns[inst]
+				if c then
+					c:Disconnect()
+					trackedAlienCleanupConns[inst] = nil
+				end
+			end
+		end)
+	end
+end
+
+local function unregisterAlienMagnetTarget(inst: Instance)
+	if inst:IsA("Model") then
+		trackedAlienCenterParts[inst] = nil
+		local c = trackedAlienCleanupConns[inst]
+		if c then
+			c:Disconnect()
+			trackedAlienCleanupConns[inst] = nil
+		end
+	end
+end
+
+for _, alienInst in ipairs(CollectionService:GetTagged("AlienMonster")) do
+	registerAlienMagnetTarget(alienInst)
+end
+CollectionService:GetInstanceAddedSignal("AlienMonster"):Connect(registerAlienMagnetTarget)
+CollectionService:GetInstanceRemovedSignal("AlienMonster"):Connect(unregisterAlienMagnetTarget)
+
+local function applyRadialCubicAimStick(rawX: number, rawY: number): (number, number, number)
+	local innerDz = 0.11
+	local outerDz = 0.96
+	local mag = math.sqrt(rawX * rawX + rawY * rawY)
+	if mag <= innerDz or mag < 0.0001 then
+		return 0.0, 0.0, 0.0
+	end
+	local norm = math.clamp((mag - innerDz) / (outerDz - innerDz), 0.0, 1.0)
+	local curved = 0.65 * (norm * norm * norm) + 0.35 * norm
+	local invMag = 1.0 / mag
+	return (rawX * invMag) * curved, (rawY * invMag) * curved, norm
+end
+
+-- Computes smooth reticle friction (sensitivity slowdown 0.56..1.0) and gentle strafe/stick rotational
+-- magnetism pull toward live AlienMonsters on Gamepad & Touch (never touches PC mouse precision!).
+local function evaluateAimMagnetismAssist(
+	eyeOrigin: Vector3,
+	shooterRot: CFrame,
+	isAds: boolean
+): (number, number, number)
+	local lookVec = shooterRot.LookVector
+	local rightVec = shooterRot.RightVector
+	local upVec = shooterRot.UpVector
+
+	local bestWeight = 0.0
+	local bestRightDot = 0.0
+	local bestUpDot = 0.0
+
+	for alienModel, centerPart in pairs(trackedAlienCenterParts) do
+		if not alienModel.Parent or not centerPart.Parent then
+			trackedAlienCenterParts[alienModel] = nil
+		elseif alienModel:GetAttribute("Destroyed") ~= true then
+			local hp = tonumber(alienModel:GetAttribute("AlienHP") or alienModel:GetAttribute("HP"))
+			if hp == nil or hp > 0 then
+				local toTarget = centerPart.Position - eyeOrigin
+				local distSq = toTarget.X * toTarget.X + toTarget.Y * toTarget.Y + toTarget.Z * toTarget.Z
+				if distSq >= 2.25 and distSq <= (165.0 * 165.0) then
+					local dist = math.sqrt(distSq)
+					local dir = toTarget / dist
+					local fwdDot = lookVec:Dot(dir)
+					if fwdDot > 0.988 then
+						local angleRad = math.acos(math.clamp(fwdDot, -1.0, 1.0))
+						local coneRad = math.clamp(math.atan2(3.5, dist) + math.rad(2.2), math.rad(2.8), math.rad(7.4))
+						if angleRad <= coneRad then
+							local normErr = angleRad / coneRad
+							local w = 1.0 - (normErr * normErr)
+							if w > bestWeight then
+								bestWeight = w
+								bestRightDot = rightVec:Dot(dir)
+								bestUpDot = upVec:Dot(dir)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if player:GetAttribute("WeaponTargetLocked") == true and bestWeight < 0.65 then
+		bestWeight = math.max(bestWeight, 0.55)
+	end
+
+	if bestWeight <= 0.001 then
+		return 1.0, 0.0, 0.0
+	end
+
+	local maxSlowdown = if isAds then 0.44 else 0.36
+	local frictionScale = 1.0 - bestWeight * maxSlowdown
+	local pullGain = (if isAds then 0.82 else 0.64) * bestWeight
+	-- Negative rightDot decreases shooterYaw (turns camera right toward +RightVector); positive upDot increases shooterPitch
+	local pullYawRate = -bestRightDot * pullGain
+	local pullPitchRate = bestUpDot * (pullGain * 0.65)
+	return frictionScale, pullYawRate, pullPitchRate
+end
+
+local function applyShooterLookDelta(deltaX: number, deltaY: number, isTouchDrag: boolean?)
 	local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
 	local isAds = (player:GetAttribute("IsAimingDownSights") == true)
 	local adsScale = if isAds then 0.72 else 1.0
+	local frictionScale = 1.0
+	if isTouchDrag == true and player:GetAttribute("InCommandLobby") ~= true then
+		local char = player.Character
+		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+		if hrp then
+			local curRot = CFrame.Angles(0, shooterYaw, 0) * CFrame.Angles(shooterPitch, 0, 0)
+			local fScale, pullYaw, pullPitch = evaluateAimMagnetismAssist(
+				hrp.Position + Vector3.new(0, 1.65, 0),
+				curRot,
+				isAds
+			)
+			frictionScale = fScale
+			local dragMag = math.clamp((math.abs(deltaX) + math.abs(deltaY)) / 14.0, 0.0, 1.0)
+			if dragMag > 0.04 then
+				shooterYaw += pullYaw * 0.016 * dragMag
+				shooterPitch += pullPitch * 0.014 * dragMag
+			end
+		end
+	end
 	local maxUpPitch = if player:GetAttribute("BeingAbductedByUFO") == true then math.rad(87) else math.rad(82)
-	shooterYaw -= deltaX * 0.0042 * sens * adsScale
+	shooterYaw -= deltaX * 0.0042 * sens * adsScale * frictionScale
 	if shooterYaw > math.pi or shooterYaw < -math.pi then
 		shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
 	end
 	shooterPitch = math.clamp(
-		shooterPitch - deltaY * 0.0036 * sens * adsScale,
+		shooterPitch - deltaY * 0.0036 * sens * adsScale * frictionScale,
 		math.rad(-82),
 		maxUpPitch
 	)
@@ -1893,11 +2050,11 @@ end
 -- Allow dragging on the Touch FIRE button to aim smoothly while shooting in both 1st and 3rd person!
 ;(shared :: any).WODApplyTouchFireLookDelta = function(dx: number, dy: number)
 	if not isCurrentlySeatedInVehicle() and not isUiModalOpen() then
-		applyShooterLookDelta(dx * 1.25, dy * 1.15)
+		applyShooterLookDelta(dx * 1.25, dy * 1.15, true)
 	end
 end
 
-local MIN_ONFOOT_ZOOM = 0.48
+local MIN_ONFOOT_ZOOM = 0.52
 local MAX_ONFOOT_ZOOM = 2.65
 local MIN_VEHICLE_ZOOM = 0.56
 local MAX_VEHICLE_ZOOM = 2.20
@@ -1938,6 +2095,8 @@ player:GetAttributeChangedSignal("WODSetThirdPersonZoom"):Connect(function()
 	end
 end)
 
+local TOUCH_CLUSTER_NAMES = { "TouchDriveCluster", "TouchShootCluster" }
+
 local function isTouchInControlOrJoystickZone(screenPos: Vector2): boolean
 	local cam = Workspace.CurrentCamera
 	local vp = if cam and cam.ViewportSize.X > 0 then cam.ViewportSize else Vector2.new(1024, 768)
@@ -1946,9 +2105,11 @@ local function isTouchInControlOrJoystickZone(screenPos: Vector2): boolean
 		return true
 	end
 	local inset = GuiService:GetGuiInset()
-	for _, qPt in ipairs({ screenPos, Vector2.new(screenPos.X, math.max(0, screenPos.Y - inset.Y)) }) do
+	for qIdx = 1, 2 do
+		local qX = screenPos.X
+		local qY = if qIdx == 1 then screenPos.Y else math.max(0, screenPos.Y - inset.Y)
 		local okHits, hits = pcall(function()
-			return playerGui:GetGuiObjectsAtPosition(qPt.X, qPt.Y)
+			return playerGui:GetGuiObjectsAtPosition(qX, qY)
 		end)
 		if okHits and hits then
 			for _, obj in ipairs(hits) do
@@ -1962,7 +2123,7 @@ local function isTouchInControlOrJoystickZone(screenPos: Vector2): boolean
 	if ctrlGui and ctrlGui:IsA("ScreenGui") and ctrlGui.Enabled then
 		local testX = screenPos.X
 		local testY = screenPos.Y
-		for _, clusterName in ipairs({ "TouchDriveCluster", "TouchShootCluster" }) do
+		for _, clusterName in ipairs(TOUCH_CLUSTER_NAMES) do
 			local cluster = ctrlGui:FindFirstChild(clusterName)
 			if cluster and cluster:IsA("GuiObject") and cluster.Visible then
 				for _, child in ipairs(cluster:GetChildren()) do
@@ -2110,7 +2271,7 @@ UserInputService.InputChanged:Connect(function(input: InputObject)
 			and not isCurrentlySeatedInVehicle()
 			and not isUiModalOpen()
 		then
-			applyShooterLookDelta(input.Delta.X * 1.35, input.Delta.Y * 1.25)
+			applyShooterLookDelta(input.Delta.X * 1.35, input.Delta.Y * 1.25, true)
 		end
 	end
 end)
@@ -2125,6 +2286,9 @@ local smoothVehicleFocusPos = Vector3.zero
 local smoothVehicleLookVec = Vector3.new(0, 0, -1)
 local smoothVehicleCamYaw = 0.0
 local smoothVehicleCamPitch = 0.0
+local filteredVehiclePitch = 0.0
+local smoothVehicleWallDist = 20.0
+local hasSmoothVehicleWallDist = false
 local smoothOtsCamPos = Vector3.new(0, 8, 12)
 local smoothOtsDist = 6.6
 local hasSmoothCam = false
@@ -2132,6 +2296,20 @@ local hasSmoothVehicleFocus = false
 local hasSmoothOtsCam = false
 local scriptOwnsCameraType = false
 local shooterAutoRotateHum: Humanoid? = nil
+local gamepadOuterTurnBoost = 0.0
+
+-- Seamless 0.22s Exponential Vehicle <-> On-Foot & FPS <-> TPS Camera Transition State
+local VEHICLE_TRANSITION_DURATION = 0.22
+local MODE_TRANSITION_DURATION = 0.18
+local prevCamTransitionContext = ""
+local lastBaseCamCF: CFrame? = nil
+local camTransitionActive = false
+local camTransitionStartAt = -10.0
+local camTransitionDuration = VEHICLE_TRANSITION_DURATION
+local camTransitionDeltaOffset0 = Vector3.zero
+local camTransitionFromRot = CFrame.identity
+local camTransitionNeedsOffsetInit = false
+local camTransitionSavedWorldCF = CFrame.identity
 
 -- UFO Tractor-Beam Ascent & Sealed Alien Spaceship Interior Camera State
 local INDOOR_SPACESHIP_MAX_ZOOM = 14.0
@@ -2255,39 +2433,85 @@ player.CharacterAdded:Connect(function(newChar: Model)
 	bindCharacterTransparencyCache(newChar)
 end)
 
-local function castThirdPersonCameraWallPullback(pivotPos: Vector3, desiredPos: Vector3, char: Model?): Vector3
+local NON_COLLIDE_CAMERA_VFX_FOLDERS = {
+	"WODClientDebris",
+	"WODWeaponVFX",
+	"WODClientMagnetCoins",
+	"WoDDebris",
+	"WODFloatingPopups",
+}
+
+local thirdPersonFilterBuffer: { Instance } = {}
+local cachedTpFilterChar: Model? = nil
+local cachedTpFilterVeh: Model? = nil
+local cachedTpFilterCam: Camera? = nil
+local lastTpFilterRefreshAt = -10.0
+
+local function refreshThirdPersonRayFilter(char: Model?, extraIgnoreModel: Model?)
+	local now = os.clock()
+	local curCam = Workspace.CurrentCamera
+	if
+		char == cachedTpFilterChar
+		and extraIgnoreModel == cachedTpFilterVeh
+		and curCam == cachedTpFilterCam
+		and (now - lastTpFilterRefreshAt) < 0.75
+	then
+		return
+	end
+	cachedTpFilterChar = char
+	cachedTpFilterVeh = extraIgnoreModel
+	cachedTpFilterCam = curCam
+	lastTpFilterRefreshAt = now
+
+	table.clear(thirdPersonFilterBuffer)
+	if char then
+		table.insert(thirdPersonFilterBuffer, char)
+	end
+	if extraIgnoreModel then
+		table.insert(thirdPersonFilterBuffer, extraIgnoreModel)
+	end
+	if curCam then
+		table.insert(thirdPersonFilterBuffer, curCam)
+	end
+	for _, folderName in ipairs(NON_COLLIDE_CAMERA_VFX_FOLDERS) do
+		local f = Workspace:FindFirstChild(folderName)
+		if f then
+			table.insert(thirdPersonFilterBuffer, f)
+		end
+	end
+	thirdPersonRayParams.FilterDescendantsInstances = thirdPersonFilterBuffer
+end
+
+-- Smooth Spherecast + Raycast pullback that respects structural indoor glass/ceilings/walls
+-- inside AlienMothershipInterior (BellyViewportGlass Transparency = 0.55!) and LeoCitySafeShelters!
+local function castThirdPersonCameraWallPullback(
+	pivotPos: Vector3,
+	desiredPos: Vector3,
+	char: Model?,
+	extraIgnoreModel: Model?
+): Vector3
 	local span = desiredPos - pivotPos
 	local totalDist = span.Magnitude
 	if totalDist < 0.25 then
 		return desiredPos
 	end
 
-	local filterList: { Instance } = {}
-	if char then
-		table.insert(filterList, char)
-	end
-	local curCam = Workspace.CurrentCamera
-	if curCam then
-		table.insert(filterList, curCam)
-	end
-	for _, folderName in ipairs({ "WODClientDebris", "WODWeaponVFX", "WODClientMagnetCoins", "WoDDebris", "WODFloatingPopups" }) do
-		local f = Workspace:FindFirstChild(folderName)
-		if f then
-			table.insert(filterList, f)
-		end
-	end
-	thirdPersonRayParams.FilterDescendantsInstances = filterList
+	refreshThirdPersonRayFilter(char, extraIgnoreModel)
 
-	local dir = span.Unit
+	local dir = span / totalDist
 	local curOrigin = pivotPos
 	local remDist = totalDist
 	local traveled = 0.0
+	local sphereRadius = 0.36
 
 	for _ = 1, 5 do
 		if remDist <= 0.15 then
 			break
 		end
-		local hit = Workspace:Raycast(curOrigin, dir * remDist, thirdPersonRayParams)
+		local hit = Workspace:Spherecast(curOrigin, sphereRadius, dir * remDist, thirdPersonRayParams)
+		if not hit then
+			hit = Workspace:Raycast(curOrigin, dir * remDist, thirdPersonRayParams)
+		end
 		if not hit then
 			return desiredPos
 		end
@@ -2297,37 +2521,109 @@ local function castThirdPersonCameraWallPullback(pivotPos: Vector3, desiredPos: 
 			if
 				inst.CanCollide == false
 				or inst.Material == Enum.Material.ForceField
-				or inst.Transparency >= 0.55
+				or inst.Transparency >= 0.90
 			then
 				skipObstacle = true
 			end
 		end
 		if skipObstacle then
-			local step = math.max(0.20, hit.Distance + 0.20)
+			local step = math.max(0.22, hit.Distance + 0.24)
 			curOrigin += dir * step
 			traveled += step
 			remDist -= step
 		else
 			local hitDistFromPivot = traveled + hit.Distance
-			local pulledDist = math.max(0.85, hitDistFromPivot - 0.45)
-			return pivotPos + dir * pulledDist
+			local pulledDist = math.max(0.85, hitDistFromPivot - 0.32)
+			local candidatePos = pivotPos + dir * pulledDist
+			-- Push slightly off the hit surface normal so angled ceiling/bulkhead corners never clip near-plane
+			if hit.Normal.Magnitude > 0.5 then
+				local surfaceGap = (candidatePos - hit.Position):Dot(hit.Normal)
+				if surfaceGap < 0.38 then
+					candidatePos += hit.Normal * (0.38 - surfaceGap)
+				end
+			end
+			return candidatePos
 		end
 	end
 
 	return desiredPos
 end
 
-local occludedCameraParts: { [BasePart]: boolean } = {}
+local OCCLUSION_CACHE_MOVE_THRESH_SQ = 0.40 * 0.40
+local OCCLUSION_CACHE_MAX_AGE = 0.05
+local OCCLUSION_TARGET_ALPHA = 0.86
+local OCCLUSION_FADE_OUT_SPEED = 18.0
+local OCCLUSION_FADE_IN_SPEED = 12.0
+
+local occludedTargetSet: { [BasePart]: boolean } = {}
+local occludedCurrentAlpha: { [BasePart]: number } = {}
+local occlusionFilterBuffer: { Instance } = {}
+local cachedOccFilterVeh: Model? = nil
+local cachedOccFilterChar: Model? = nil
+local cachedOccFilterCam: Camera? = nil
+local lastOccFilterRefreshAt = -10.0
+
+local hasOcclusionQueryCache = false
+local lastOcclusionQueryPos = Vector3.new(0, -9999, 0)
+local lastOcclusionQueryAt = -10.0
+local lastOcclusionVehicleModel: Model? = nil
+
 local cameraOverlapParams = OverlapParams.new()
 cameraOverlapParams.FilterType = Enum.RaycastFilterType.Exclude
 
+local function releaseOccludedTargetsSmooth()
+	if next(occludedTargetSet) ~= nil then
+		table.clear(occludedTargetSet)
+	end
+	hasOcclusionQueryCache = false
+end
+
 local function clearOccludedParts()
-	for prevPart in pairs(occludedCameraParts) do
-		if prevPart.Parent then
+	table.clear(occludedTargetSet)
+	for prevPart in pairs(occludedCurrentAlpha) do
+		if prevPart.Parent and not (charPartsHiddenForFps and trackedCharModel and prevPart:IsDescendantOf(trackedCharModel)) then
 			prevPart.LocalTransparencyModifier = 0
 		end
 	end
-	occludedCameraParts = {}
+	table.clear(occludedCurrentAlpha)
+	hasOcclusionQueryCache = false
+end
+
+local function stepCameraOcclusionFades(dt: number, char: Model?, vehicleModel: Model?)
+	if next(occludedCurrentAlpha) == nil then
+		return
+	end
+	local fadeToTransparentAlpha = 1.0 - math.exp(-OCCLUSION_FADE_OUT_SPEED * dt)
+	local fadeToOpaqueAlpha = 1.0 - math.exp(-OCCLUSION_FADE_IN_SPEED * dt)
+
+	for part, curAlpha in pairs(occludedCurrentAlpha) do
+		if not part.Parent then
+			occludedCurrentAlpha[part] = nil
+			occludedTargetSet[part] = nil
+		elseif
+			(char and part:IsDescendantOf(char))
+			or (vehicleModel and part:IsDescendantOf(vehicleModel))
+		then
+			if not (charPartsHiddenForFps and char and part:IsDescendantOf(char)) then
+				part.LocalTransparencyModifier = 0
+			end
+			occludedCurrentAlpha[part] = nil
+			occludedTargetSet[part] = nil
+		elseif occludedTargetSet[part] then
+			local nextAlpha = curAlpha + (OCCLUSION_TARGET_ALPHA - curAlpha) * fadeToTransparentAlpha
+			occludedCurrentAlpha[part] = nextAlpha
+			part.LocalTransparencyModifier = nextAlpha
+		else
+			local nextAlpha = curAlpha * (1.0 - fadeToOpaqueAlpha)
+			if nextAlpha <= 0.008 then
+				part.LocalTransparencyModifier = 0
+				occludedCurrentAlpha[part] = nil
+			else
+				occludedCurrentAlpha[part] = nextAlpha
+				part.LocalTransparencyModifier = nextAlpha
+			end
+		end
+	end
 end
 
 local function isGroundOrRoadPart(part: BasePart): boolean
@@ -2365,63 +2661,112 @@ local function resolveSeatedVehicleRoot(char: Model?, humanoid: Humanoid?, fallb
 	return fallbackRoot, nil
 end
 
--- Single-pass Anti-Occlusion: NEVER fades the player's own `vehicleModel` or 1st-person viewmodel!
-local function runCameraAntiOcclusionPass(camPos: Vector3, vehicleRoot: BasePart?, vehicleModel: Model?, char: Model?)
-	local filter: { Instance } = {}
-	if vehicleModel then
-		table.insert(filter, vehicleModel)
+local function markCandidatePartOccluded(
+	part: BasePart,
+	curCam: Camera?,
+	vehicleModel: Model?,
+	char: Model?
+)
+	if part.Transparency >= 0.92 or isGroundOrRoadPart(part) then
+		return
 	end
-	if char then
-		table.insert(filter, char)
+	if curCam and part:IsDescendantOf(curCam) then
+		return
 	end
+	if vehicleModel and part:IsDescendantOf(vehicleModel) then
+		return
+	end
+	if char and part:IsDescendantOf(char) then
+		return
+	end
+	occludedTargetSet[part] = true
+	if occludedCurrentAlpha[part] == nil then
+		occludedCurrentAlpha[part] = 0.0
+	end
+end
+
+-- Cached broadphase Anti-Occlusion: skips 150k-part GetPartBoundsInRadius/InBox when camPos moves < 0.40 studs
+-- AND < 0.05s elapsed, and smoothly lerps LocalTransparencyModifier so pillars/trees fade without popping or tablet lag!
+local function runCameraAntiOcclusionPass(
+	camPos: Vector3,
+	vehicleRoot: BasePart?,
+	vehicleModel: Model?,
+	char: Model?,
+	now: number,
+	dt: number
+)
 	local curCam = Workspace.CurrentCamera
-	if curCam then
-		table.insert(filter, curCam)
-	end
-	cameraOverlapParams.FilterDescendantsInstances = filter
+	local deltaPos = camPos - lastOcclusionQueryPos
+	local movedDistSq = deltaPos.X * deltaPos.X + deltaPos.Y * deltaPos.Y + deltaPos.Z * deltaPos.Z
+	local elapsed = now - lastOcclusionQueryAt
 
-	local newOccluded: { [BasePart]: boolean } = {}
-	local function markPartOccluded(part: BasePart)
-		if isGroundOrRoadPart(part) then
-			return
-		end
-		if curCam and part:IsDescendantOf(curCam) then
-			return
-		end
-		if vehicleModel and part:IsDescendantOf(vehicleModel) then
-			return
-		end
-		if char and part:IsDescendantOf(char) then
-			return
-		end
-		newOccluded[part] = true
-		part.LocalTransparencyModifier = 0.88
-	end
+	local useCachedBroadphase = hasOcclusionQueryCache
+		and (vehicleModel == lastOcclusionVehicleModel)
+		and (movedDistSq < OCCLUSION_CACHE_MOVE_THRESH_SQ)
+		and (elapsed < OCCLUSION_CACHE_MAX_AGE)
 
-	local nearbyParts = Workspace:GetPartBoundsInRadius(camPos, 8.5, cameraOverlapParams)
-	for _, part in ipairs(nearbyParts) do
-		markPartOccluded(part)
-	end
+	if not useCachedBroadphase then
+		hasOcclusionQueryCache = true
+		lastOcclusionQueryPos = camPos
+		lastOcclusionQueryAt = now
+		lastOcclusionVehicleModel = vehicleModel
 
-	if vehicleRoot then
-		local toCar = vehicleRoot.Position - camPos
-		local dist = toCar.Magnitude
-		if dist > 3.0 then
-			local midPos = camPos + toCar * 0.45
-			local boxCF = CFrame.lookAt(midPos, vehicleRoot.Position)
-			local losParts = Workspace:GetPartBoundsInBox(boxCF, Vector3.new(5.0, 4.2, math.max(2.0, dist - 4.5)), cameraOverlapParams)
-			for _, part in ipairs(losParts) do
-				markPartOccluded(part)
+		if
+			vehicleModel ~= cachedOccFilterVeh
+			or char ~= cachedOccFilterChar
+			or curCam ~= cachedOccFilterCam
+			or (now - lastOccFilterRefreshAt) >= 0.75
+		then
+			cachedOccFilterVeh = vehicleModel
+			cachedOccFilterChar = char
+			cachedOccFilterCam = curCam
+			lastOccFilterRefreshAt = now
+
+			table.clear(occlusionFilterBuffer)
+			if vehicleModel then
+				table.insert(occlusionFilterBuffer, vehicleModel)
+			end
+			if char then
+				table.insert(occlusionFilterBuffer, char)
+			end
+			if curCam then
+				table.insert(occlusionFilterBuffer, curCam)
+			end
+			for _, folderName in ipairs(NON_COLLIDE_CAMERA_VFX_FOLDERS) do
+				local f = Workspace:FindFirstChild(folderName)
+				if f then
+					table.insert(occlusionFilterBuffer, f)
+				end
+			end
+			cameraOverlapParams.FilterDescendantsInstances = occlusionFilterBuffer
+		end
+
+		table.clear(occludedTargetSet)
+
+		local nearbyParts = Workspace:GetPartBoundsInRadius(camPos, 8.5, cameraOverlapParams)
+		for _, part in ipairs(nearbyParts) do
+			markCandidatePartOccluded(part, curCam, vehicleModel, char)
+		end
+
+		if vehicleRoot then
+			local toCar = vehicleRoot.Position - camPos
+			local dist = toCar.Magnitude
+			if dist > 3.0 then
+				local midPos = camPos + toCar * 0.45
+				local boxCF = CFrame.lookAt(midPos, vehicleRoot.Position)
+				local losParts = Workspace:GetPartBoundsInBox(
+					boxCF,
+					Vector3.new(5.0, 4.2, math.max(2.0, dist - 4.5)),
+					cameraOverlapParams
+				)
+				for _, part in ipairs(losParts) do
+					markCandidatePartOccluded(part, curCam, vehicleModel, char)
+				end
 			end
 		end
 	end
 
-	for prevPart in pairs(occludedCameraParts) do
-		if not newOccluded[prevPart] and prevPart.Parent then
-			prevPart.LocalTransparencyModifier = 0
-		end
-	end
-	occludedCameraParts = newOccluded
+	stepCameraOcclusionFades(dt, char, vehicleModel)
 end
 
 local lastStepClock = os.clock()
@@ -2463,6 +2808,8 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
 	local beingAbductedByUFO = (player:GetAttribute("BeingAbductedByUFO") == true)
 	local insideAlienSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+	local insideSafeShelter = (player:GetAttribute("InsideSafeShelter") == true)
+		or (player:GetAttribute("InSafeShelter") == true)
 	local escapeStage = tostring(player:GetAttribute("SpaceshipEscapeStage") or "")
 	local isEscapePodDropping = (escapeStage == "DROPPING")
 
@@ -2604,7 +2951,12 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	if introCamActive then
 		hasSmoothCam = false
 		hasSmoothVehicleFocus = false
+		hasSmoothVehicleWallDist = false
 		hasSmoothOtsCam = false
+		camTransitionActive = false
+		prevCamTransitionContext = "Intro"
+		lastBaseCamCF = nil
+		clearOccludedParts()
 		setCharacterFirstPersonHidden(false, char)
 		restoreShooterAutoRotate()
 		return
@@ -2612,12 +2964,17 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 
 	-- Seamless Vehicle <-> On-Foot Shooter Transition
 	if isSeatedInVehicle then
-		wasSeatedInVehicle = true
+		if not wasSeatedInVehicle then
+			wasSeatedInVehicle = true
+			hasSmoothVehicleFocus = false
+			hasSmoothVehicleWallDist = false
+		end
 		setCharacterFirstPersonHidden(false, char)
 		restoreShooterAutoRotate()
 		hasSmoothOtsCam = false
 	else
 		hasSmoothVehicleFocus = false
+		hasSmoothVehicleWallDist = false
 		local exitStamp = tonumber(player:GetAttribute("WODExitVehicleAt")) or -20
 		if wasSeatedInVehicle or (exitStamp > lastHandledExitStamp and (now - exitStamp) < 0.6) then
 			wasSeatedInVehicle = false
@@ -2640,43 +2997,118 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		end
 	end
 
-	-- Gamepad Thumbstick2 Look-Around (Vehicle Orbit vs On-Foot FPS / 3rd-Person Shooter Aim!)
+	-- Gamepad Thumbstick2 Radial-Deadzone + Smooth Cubic Aiming + Tactical Rotational Aiming Magnetism
 	if not inHomeMenu and not uiModalOpen then
-		local okPad, padState = pcall(function()
-			return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
-		end)
-		if okPad and padState then
-			for _, st in ipairs(padState) do
-				if st.KeyCode == Enum.KeyCode.Thumbstick2 then
-					if math.abs(st.Position.X) > 0.14 or math.abs(st.Position.Y) > 0.14 then
-						if isSeatedInVehicle then
-							orbitYawOffset = math.clamp(orbitYawOffset - st.Position.X * dt * 2.6, -math.rad(165), math.rad(165))
-							orbitPitchOffset = math.clamp(orbitPitchOffset - st.Position.Y * dt * 1.6, -math.rad(12), math.rad(28))
-							lastOrbitInputAt = now
-						else
-							local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
-							local adsScale = if isAdsOnFoot then 0.72 else 1.0
-							local maxUpPitch = if beingAbductedByUFO then math.rad(87) else math.rad(82)
-							shooterYaw -= st.Position.X * dt * 2.85 * sens * adsScale
-							if shooterYaw > math.pi or shooterYaw < -math.pi then
-								shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
-							end
-							shooterPitch = math.clamp(
-								shooterPitch + st.Position.Y * dt * 2.15 * sens * adsScale,
-								math.rad(-82),
-								maxUpPitch
-							)
-							hasShooterAngles = true
-						end
+		local stickCurvedX = 0.0
+		local stickCurvedY = 0.0
+		local stickRawNorm = 0.0
+
+		local sharedClock = tonumber((shared :: any).WODGamepadSampleClock) or -10.0
+		if (now - sharedClock) < 0.05 then
+			stickCurvedX = tonumber((shared :: any).WODGamepadAimX) or 0.0
+			stickCurvedY = tonumber((shared :: any).WODGamepadAimY) or 0.0
+			stickRawNorm = tonumber((shared :: any).WODGamepadAimRawNorm) or 0.0
+		elseif UserInputService.GamepadEnabled then
+			local okPad, padState = pcall(function()
+				return UserInputService:GetGamepadState(Enum.UserInputType.Gamepad1)
+			end)
+			if okPad and padState then
+				for _, st in ipairs(padState) do
+					if st.KeyCode == Enum.KeyCode.Thumbstick2 then
+						stickCurvedX, stickCurvedY, stickRawNorm = applyRadialCubicAimStick(st.Position.X, st.Position.Y)
+						break
 					end
-					break
+				end
+			end
+		end
+
+		if stickRawNorm > 0.001 then
+			if isSeatedInVehicle then
+				gamepadOuterTurnBoost = 0.0
+				orbitYawOffset = math.clamp(orbitYawOffset - stickCurvedX * dt * 2.75, -math.rad(165), math.rad(165))
+				orbitPitchOffset = math.clamp(orbitPitchOffset - stickCurvedY * dt * 1.70, -math.rad(12), math.rad(28))
+				lastOrbitInputAt = now
+			else
+				local targetTurnBoost = if stickRawNorm > 0.90 and not isAdsOnFoot then 1.0 else 0.0
+				local boostRate = if targetTurnBoost > gamepadOuterTurnBoost then 6.5 else 16.0
+				gamepadOuterTurnBoost += (targetTurnBoost - gamepadOuterTurnBoost) * (1.0 - math.exp(-boostRate * dt))
+
+				local sens = math.clamp(tonumber(player:GetAttribute("CameraSensitivity")) or 1.0, 0.15, 4.0)
+				local adsScale = if isAdsOnFoot then 0.70 else 1.0
+				local frictionScale = 1.0
+				local pullYawRate = 0.0
+				local pullPitchRate = 0.0
+
+				if root and not inCommandLobby then
+					local curRot = CFrame.Angles(0, shooterYaw, 0) * CFrame.Angles(shooterPitch, 0, 0)
+					frictionScale, pullYawRate, pullPitchRate = evaluateAimMagnetismAssist(
+						root.Position + Vector3.new(0, 1.65, 0),
+						curRot,
+						isAdsOnFoot
+					)
+				end
+
+				local accelMult = 1.0 + gamepadOuterTurnBoost * 0.36 * frictionScale
+				local maxUpPitch = if beingAbductedByUFO then math.rad(87) else math.rad(82)
+				local stickYawDelta = -stickCurvedX * dt * 3.05 * sens * adsScale * frictionScale * accelMult
+				local stickPitchDelta = stickCurvedY * dt * 2.25 * sens * adsScale * frictionScale * accelMult
+
+				-- Gentle rotational magnetism pull when tracking toward target (never fights stick pushing away)
+				local magnetBlend = math.clamp(stickRawNorm * 1.35, 0.0, 1.0)
+				if stickYawDelta * pullYawRate >= -0.0001 then
+					stickYawDelta += pullYawRate * dt * magnetBlend
+				end
+				if stickPitchDelta * pullPitchRate >= -0.0001 then
+					stickPitchDelta += pullPitchRate * dt * magnetBlend
+				end
+
+				shooterYaw += stickYawDelta
+				if shooterYaw > math.pi or shooterYaw < -math.pi then
+					shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
+				end
+				shooterPitch = math.clamp(shooterPitch + stickPitchDelta, math.rad(-82), maxUpPitch)
+				hasShooterAngles = true
+			end
+		else
+			gamepadOuterTurnBoost = 0.0
+			-- Subtle strafe-tracking rotational magnetism on Console/Touch ONLY while actively strafing near an alien
+			local activePlatform = tostring(player:GetAttribute("ActiveInputPlatform") or "PC")
+			if
+				not isSeatedInVehicle
+				and not inCommandLobby
+				and (activePlatform == "Console" or activePlatform == "Touch")
+				and root
+				and humanoid
+			then
+				local moveMag = humanoid.MoveDirection.Magnitude
+				if moveMag > 0.18 then
+					local curRot = CFrame.Angles(0, shooterYaw, 0) * CFrame.Angles(shooterPitch, 0, 0)
+					local _, pullYawRate, pullPitchRate = evaluateAimMagnetismAssist(
+						root.Position + Vector3.new(0, 1.65, 0),
+						curRot,
+						isAdsOnFoot
+					)
+					if math.abs(pullYawRate) > 0.001 then
+						local strafeFactor = math.clamp(moveMag, 0.0, 1.0) * 0.62
+						shooterYaw += pullYawRate * dt * strafeFactor
+						if shooterYaw > math.pi or shooterYaw < -math.pi then
+							shooterYaw = ((shooterYaw + math.pi) % (math.pi * 2)) - math.pi
+						end
+						local maxUpPitch = if beingAbductedByUFO then math.rad(87) else math.rad(82)
+						shooterPitch = math.clamp(
+							shooterPitch + pullPitchRate * dt * (strafeFactor * 0.5),
+							math.rad(-82),
+							maxUpPitch
+						)
+						hasShooterAngles = true
+					end
 				end
 			end
 		end
 
 		-- Smooth auto-recenter when driving and orbit stick/mouse released
 		if isSeatedInVehicle and not rightMouseHeld and (now - lastOrbitInputAt) > 1.35 and speedMph > 4 then
-			local recenterAlpha = math.min(1, dt * 3.6)
+			local recenterAlpha = 1.0 - math.exp(-3.6 * dt)
 			orbitYawOffset += (0 - orbitYawOffset) * recenterAlpha
 			orbitPitchOffset += (0 - orbitPitchOffset) * recenterAlpha
 		end
@@ -2698,7 +3130,11 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		scriptOwnsCameraType = false
 		hasSmoothCam = false
 		hasSmoothVehicleFocus = false
+		hasSmoothVehicleWallDist = false
 		hasSmoothOtsCam = false
+		camTransitionActive = false
+		prevCamTransitionContext = ""
+		lastBaseCamCF = nil
 		clearOccludedParts()
 		setCharacterFirstPersonHidden(false, char)
 		restoreShooterAutoRotate()
@@ -2708,32 +3144,71 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		end
 	end
 
+	-- Detect Vehicle <-> On-Foot mount/dismount (0.22s) and On-Foot FPS <-> TPS toggle (0.18s) transitions
+	local curCamContext = if inHomeMenu
+		then "HomeMenu"
+		elseif isSeatedInVehicle and vehicleRoot ~= nil then ("Vehicle_" .. camMode)
+		elseif onFootReady then ("OnFoot_" .. onFootCamMode)
+		else "Fallback"
+
+	if curCamContext ~= prevCamTransitionContext then
+		local prevIsVeh = string.sub(prevCamTransitionContext, 1, 8) == "Vehicle_"
+		local curIsVeh = string.sub(curCamContext, 1, 8) == "Vehicle_"
+		local prevIsFoot = string.sub(prevCamTransitionContext, 1, 7) == "OnFoot_"
+		local curIsFoot = string.sub(curCamContext, 1, 7) == "OnFoot_"
+
+		if lastBaseCamCF ~= nil and ((prevIsVeh and curIsFoot) or (prevIsFoot and curIsVeh) or (prevIsFoot and curIsFoot) or (prevIsVeh and curIsVeh)) then
+			local jumpDist = (lastBaseCamCF.Position - (if root then root.Position else lastBaseCamCF.Position)).Magnitude
+			if jumpDist < 85.0 then
+				camTransitionActive = true
+				camTransitionNeedsOffsetInit = true
+				camTransitionSavedWorldCF = lastBaseCamCF
+				camTransitionStartAt = now
+				camTransitionDuration = if (prevIsVeh ~= curIsVeh)
+					then VEHICLE_TRANSITION_DURATION
+					else MODE_TRANSITION_DURATION
+			else
+				camTransitionActive = false
+			end
+		else
+			camTransitionActive = false
+		end
+		prevCamTransitionContext = curCamContext
+	end
+
+	local desiredBaseCamCF: CFrame? = nil
+	local fpsEyeTargetPos: Vector3? = nil
+
 	if inHomeMenu then
 		hasSmoothCam = false
 		hasSmoothVehicleFocus = false
+		hasSmoothVehicleWallDist = false
 		hasSmoothOtsCam = false
+		camTransitionActive = false
 		clearOccludedParts()
 		setCharacterFirstPersonHidden(false, char)
 		restoreShooterAutoRotate()
 		local sway = math.sin(now * 0.28)
 		local heroPos = Vector3.new(sway * 18.0, 22.0, 54.0)
-		cam.CFrame = CFrame.lookAt(heroPos, Vector3.new(sway * 3.0, 12.0, -40.0))
+		desiredBaseCamCF = CFrame.lookAt(heroPos, Vector3.new(sway * 3.0, 12.0, -40.0))
 	elseif isSeatedInVehicle and vehicleRoot and camMode == "Hood" then
 		hasSmoothCam = false
-		clearOccludedParts()
+		hasSmoothVehicleWallDist = false
+		releaseOccludedTargetsSmooth()
+		stepCameraOcclusionFades(dt, char, vehicleModel)
 		local rawRootPos = vehicleRoot.Position
 		if not hasSmoothVehicleFocus or (smoothVehicleFocusPos - rawRootPos).Magnitude > 65 then
 			smoothVehicleFocusPos = rawRootPos
 			smoothVehicleLookVec = vehicleRoot.CFrame.LookVector
 			hasSmoothVehicleFocus = true
 		else
-			local yAlpha = math.min(1, dt * 14.0)
+			local yAlpha = 1.0 - math.exp(-14.0 * dt)
 			smoothVehicleFocusPos = Vector3.new(
 				rawRootPos.X,
 				smoothVehicleFocusPos.Y + (rawRootPos.Y - smoothVehicleFocusPos.Y) * yAlpha,
 				rawRootPos.Z
 			)
-			local blendedLook = smoothVehicleLookVec:Lerp(vehicleRoot.CFrame.LookVector, math.min(1, dt * 18.0))
+			local blendedLook = smoothVehicleLookVec:Lerp(vehicleRoot.CFrame.LookVector, 1.0 - math.exp(-18.0 * dt))
 			smoothVehicleLookVec = if blendedLook.Magnitude > 0.01 then blendedLook.Unit else vehicleRoot.CFrame.LookVector
 		end
 		local roofTopY = if vehicleModel then tonumber(vehicleModel:GetAttribute("RoofTopY")) else nil
@@ -2744,14 +3219,42 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		local baseOffset = (vehicleRoot.CFrame * CFrame.new(0, mountY, -vehicleRoot.Size.Z * 0.08)).Position - rawRootPos
 		local eye = smoothVehicleFocusPos + baseOffset
 		local lookTarget = eye + look * 18 - up * 1.1
-		cam.CFrame = CFrame.lookAt(eye, lookTarget)
+		desiredBaseCamCF = CFrame.lookAt(eye, lookTarget)
 	elseif isSeatedInVehicle and vehicleRoot then
 		local rawRootPos = vehicleRoot.Position
 		local rawLookVec = vehicleRoot.CFrame.LookVector
 		local flatCarLook = Vector3.new(rawLookVec.X, 0, rawLookVec.Z)
 		flatCarLook = if flatCarLook.Magnitude > 0.01 then flatCarLook.Unit else Vector3.new(0, 0, -1)
-		local targetCarYaw = math.atan2(-flatCarLook.X, -flatCarLook.Z)
-		local targetCarPitch = math.asin(math.clamp(rawLookVec.Y, -0.68, 0.68)) * 0.55
+
+		-- Velocity-guided heading & horizon pitch filtering: eliminates micro-jitter when reversing or grazing curbs!
+		local rawVel = vehicleRoot.AssemblyLinearVelocity
+		local flatVel = Vector3.new(rawVel.X, 0, rawVel.Z)
+		local planarSpeed = flatVel.Magnitude
+		local signedFwdSpeed = flatVel:Dot(flatCarLook)
+		local isReversing = (signedFwdSpeed < -2.2)
+
+		local guidedHeading = flatCarLook
+		if signedFwdSpeed > 4.5 and planarSpeed > 4.5 then
+			local velDir = flatVel / planarSpeed
+			local alignDot = velDir:Dot(flatCarLook)
+			if alignDot > 0.15 then
+				local velBlend = math.clamp((signedFwdSpeed - 4.5) / 30.0, 0.0, 0.65) * math.clamp(alignDot, 0.0, 1.0)
+				local mixed = flatCarLook * (1.0 - velBlend) + velDir * velBlend
+				if mixed.Magnitude > 0.01 then
+					guidedHeading = mixed.Unit
+				end
+			end
+		end
+
+		local targetCarYaw = math.atan2(-guidedHeading.X, -guidedHeading.Z)
+		local geomPitch = math.asin(math.clamp(rawLookVec.Y, -0.68, 0.68)) * 0.52
+		local trajPitch = if planarSpeed > 7.5
+			then math.asin(math.clamp(rawVel.Y / math.max(8.0, rawVel.Magnitude), -0.68, 0.68)) * 0.52
+			else 0.0
+		local rawTargetPitch = if isReversing
+			then (geomPitch * 0.32)
+			elseif planarSpeed > 7.5 then (geomPitch * 0.44 + trajPitch * 0.56)
+			else (geomPitch * 0.38)
 
 		smoothVehicleZoom += (vehicleChaseZoom - smoothVehicleZoom) * (1 - math.exp(-15.0 * dt))
 
@@ -2759,27 +3262,57 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 			smoothVehicleFocusPos = rawRootPos
 			smoothVehicleLookVec = rawLookVec
 			smoothVehicleCamYaw = targetCarYaw
-			smoothVehicleCamPitch = targetCarPitch
+			filteredVehiclePitch = rawTargetPitch
+			smoothVehicleCamPitch = rawTargetPitch
 			hasSmoothVehicleFocus = true
 		else
-			-- Lock X/Z 1:1 to rawRootPos so camera-to-chassis horizontal distance is mathematically invariant
-			-- across 30/60/120 Hz frames (zero fore-and-aft oscillation while driving!), smoothing only Y & angles!
-			local yAlpha = 1 - math.exp(-16.0 * dt)
+			-- Lock fore-and-aft 1:1 along travel axis (zero distance oscillation across 30/60/120 Hz),
+			-- while gently filtering vertical & lateral curb-graze depenetration impulses!
+			local posErr = rawRootPos - smoothVehicleFocusPos
+			local vertGap = math.abs(posErr.Y)
+			local yRate = if vertGap < 1.15 then 11.5 else 18.0
+			local yAlpha = 1.0 - math.exp(-yRate * dt)
+
+			local rightAxis = Vector3.new(-flatCarLook.Z, 0, flatCarLook.X)
+			local fwdErr = Vector3.new(posErr.X, 0, posErr.Z):Dot(flatCarLook)
+			local latErr = Vector3.new(posErr.X, 0, posErr.Z):Dot(rightAxis)
+			local latAlpha = if math.abs(latErr) < 1.35 then (1.0 - math.exp(-26.0 * dt)) else 1.0
+			local nextXZ = Vector3.new(smoothVehicleFocusPos.X, 0, smoothVehicleFocusPos.Z)
+				+ flatCarLook * fwdErr
+				+ rightAxis * (latErr * latAlpha)
+
 			smoothVehicleFocusPos = Vector3.new(
-				rawRootPos.X,
-				smoothVehicleFocusPos.Y + (rawRootPos.Y - smoothVehicleFocusPos.Y) * yAlpha,
-				rawRootPos.Z
+				nextXZ.X,
+				smoothVehicleFocusPos.Y + posErr.Y * yAlpha,
+				nextXZ.Z
 			)
-			local blendedLook = smoothVehicleLookVec:Lerp(rawLookVec, 1 - math.exp(-16.0 * dt))
+			local blendedLook = smoothVehicleLookVec:Lerp(rawLookVec, 1 - math.exp(-14.0 * dt))
 			smoothVehicleLookVec = if blendedLook.Magnitude > 0.01 then blendedLook.Unit else rawLookVec
 
 			local yawDiff = ((targetCarYaw - smoothVehicleCamYaw + math.pi) % (math.pi * 2)) - math.pi
-			local yawRate = if punchActive then 5.5 else 10.5
-			smoothVehicleCamYaw += yawDiff * (1 - math.exp(-yawRate * dt))
+			local baseYawRate: number
+			if punchActive then
+				baseYawRate = 5.5
+			elseif planarSpeed < 1.5 then
+				baseYawRate = 1.5
+			elseif isReversing then
+				baseYawRate = math.clamp(2.1 + (planarSpeed / 36.0) * 2.6, 2.1, 4.7)
+			else
+				baseYawRate = math.clamp(4.0 + (planarSpeed / 40.0) * 6.6, 4.0, 10.6)
+			end
+			-- Micro-jitter deadband attenuation when grazing curbs (< 1.4 deg angular chatter)
+			local absYawDiff = math.abs(yawDiff)
+			if absYawDiff < math.rad(1.4) then
+				baseYawRate *= math.clamp(absYawDiff / math.rad(1.4), 0.20, 1.0)
+			end
+
+			smoothVehicleCamYaw += yawDiff * (1 - math.exp(-baseYawRate * dt))
 			if smoothVehicleCamYaw > math.pi or smoothVehicleCamYaw < -math.pi then
 				smoothVehicleCamYaw = ((smoothVehicleCamYaw + math.pi) % (math.pi * 2)) - math.pi
 			end
-			smoothVehicleCamPitch += (targetCarPitch - smoothVehicleCamPitch) * (1 - math.exp(-10.5 * dt))
+
+			filteredVehiclePitch += (rawTargetPitch - filteredVehiclePitch) * (1 - math.exp(-7.5 * dt))
+			smoothVehicleCamPitch += (filteredVehiclePitch - smoothVehicleCamPitch) * (1 - math.exp(-9.0 * dt))
 		end
 
 		local totalYaw = smoothVehicleCamYaw + orbitYawOffset
@@ -2795,8 +3328,26 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		local vertHeight = 1.5 + math.sin(baseElevRad) * backDist
 		local camOffset = Vector3.new(math.sin(totalYaw) * planarDist, vertHeight, math.cos(totalYaw) * planarDist)
 
-		local finalCamPos = smoothVehicleFocusPos + camOffset
+		local desiredCamPos = smoothVehicleFocusPos + camOffset
 		local minY = smoothVehicleFocusPos.Y + math.max(2.4, 4.2 * math.min(1.0, smoothVehicleZoom))
+		if desiredCamPos.Y < minY then
+			desiredCamPos = Vector3.new(desiredCamPos.X, minY, desiredCamPos.Z)
+		end
+
+		-- Smooth wall/overpass Spherecast pullback so backing against buildings or ceilings never clips
+		local vehPivot = smoothVehicleFocusPos + Vector3.new(0, 2.35, 0)
+		local pulledVehPos = castThirdPersonCameraWallPullback(vehPivot, desiredCamPos, char, vehicleModel)
+		local vehOffsetSpan = pulledVehPos - vehPivot
+		local targetVehDist = vehOffsetSpan.Magnitude
+		local vehDir = if targetVehDist > 0.05 then (vehOffsetSpan / targetVehDist) else camOffset.Unit
+		if not hasSmoothVehicleWallDist or math.abs(smoothVehicleWallDist - targetVehDist) > 35 then
+			smoothVehicleWallDist = targetVehDist
+			hasSmoothVehicleWallDist = true
+		else
+			local distRate = if targetVehDist < smoothVehicleWallDist then 26.0 else 12.0
+			smoothVehicleWallDist += (targetVehDist - smoothVehicleWallDist) * (1 - math.exp(-distRate * dt))
+		end
+		local finalCamPos = vehPivot + vehDir * smoothVehicleWallDist
 		if finalCamPos.Y < minY then
 			finalCamPos = Vector3.new(finalCamPos.X, minY, finalCamPos.Z)
 		end
@@ -2807,9 +3358,10 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		smoothCamPos = finalCamPos
 		smoothLookTarget = finalLookTarget
 		hasSmoothCam = true
-		cam.CFrame = CFrame.lookAt(finalCamPos, finalLookTarget)
+		desiredBaseCamCF = CFrame.lookAt(finalCamPos, finalLookTarget)
 	elseif onFootReady and root and humanoid then
-		clearOccludedParts()
+		releaseOccludedTargetsSmooth()
+		stepCameraOcclusionFades(dt, char, nil)
 		;(shared :: any).WODLocalShooterYaw = shooterYaw
 		;(shared :: any).WODLocalShooterPitch = shooterPitch
 		local shooterRot = CFrame.Angles(0, shooterYaw, 0) * CFrame.Angles(shooterPitch, 0, 0)
@@ -2817,7 +3369,6 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 
 		if onFootCamMode == "FirstPerson" then
 			hasSmoothOtsCam = false
-			setCharacterFirstPersonHidden(true, char)
 
 			if humanoid.Health > 0 and not isDodgingNow then
 				if humanoid.AutoRotate then
@@ -2827,12 +3378,16 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 				local curLook = root.CFrame.LookVector
 				local curYaw = math.atan2(-curLook.X, -curLook.Z)
 				local yawDiff = ((shooterYaw - curYaw + math.pi) % (math.pi * 2)) - math.pi
-				local nextYaw = curYaw + yawDiff * math.min(1, dt * 28.0)
+				local nextYaw = curYaw + yawDiff * (1.0 - math.exp(-28.0 * dt))
 				root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, nextYaw, 0)
 			end
 
 			local eyePos = root.Position + Vector3.new(0, 1.65, 0)
-			cam.CFrame = CFrame.new(eyePos) * shooterRot
+			fpsEyeTargetPos = eyePos
+			desiredBaseCamCF = CFrame.new(eyePos) * shooterRot
+			if not camTransitionActive then
+				setCharacterFirstPersonHidden(true, char)
+			end
 		else
 			-- Tactical Over-the-Shoulder 3rd-Person Shooter Camera (+2.1, +1.5, +6.6 * zoom)
 			setCharacterFirstPersonHidden(false, char)
@@ -2847,7 +3402,7 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 				local curLook = root.CFrame.LookVector
 				local curYaw = math.atan2(-curLook.X, -curLook.Z)
 				local yawDiff = ((shooterYaw - curYaw + math.pi) % (math.pi * 2)) - math.pi
-				local nextYaw = curYaw + yawDiff * math.min(1, dt * 25.0)
+				local nextYaw = curYaw + yawDiff * (1.0 - math.exp(-25.0 * dt))
 				root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, nextYaw, 0)
 			else
 				restoreShooterAutoRotate()
@@ -2856,15 +3411,41 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 			smoothOnFootZoom += (onFootThirdPersonZoom - smoothOnFootZoom) * (1 - math.exp(-16.0 * dt))
 			-- Gently cap 3rd-person OTS distance <= 14 studs inside the 24-stud-tall Alien Spaceship without altering saved zoom!
 			local indoorMaxZoomScale = if insideAlienSpaceship then (INDOOR_SPACESHIP_MAX_ZOOM / 7.2) else MAX_ONFOOT_ZOOM
-			local clampedZoom = math.min(smoothOnFootZoom, indoorMaxZoomScale)
+			local clampedZoom = math.clamp(math.min(smoothOnFootZoom, indoorMaxZoomScale), MIN_ONFOOT_ZOOM, MAX_ONFOOT_ZOOM)
 			local zoomNow = if isAdsOnFoot then math.min(clampedZoom, 1.0) else clampedZoom
 			local shoulderScaleX = math.clamp(0.65 + 0.35 * zoomNow, 0.52, 1.28)
 			local shoulderX = (if isAdsOnFoot then 1.75 else 2.1) * shoulderScaleX
 			local shoulderY = (if isAdsOnFoot then 1.55 else 1.5) + math.max(0.0, zoomNow - 1.0) * 0.48
 			local shoulderZ = (if isAdsOnFoot then 4.8 else 6.6) * zoomNow
 			local pivotPos = root.Position + Vector3.new(0, shoulderY, 0)
+
+			-- Indoor ceiling headroom clamp inside AlienMothershipInterior & SafeShelters
+			if insideAlienSpaceship or insideSafeShelter then
+				refreshThirdPersonRayFilter(char, nil)
+				local ceilHit = Workspace:Raycast(root.Position + Vector3.new(0, 0.5, 0), Vector3.new(0, 9.5, 0), thirdPersonRayParams)
+				if ceilHit and ceilHit.Instance:IsA("BasePart") and ceilHit.Instance.CanCollide and ceilHit.Instance.Transparency < 0.90 then
+					local maxPivotY = ceilHit.Position.Y - 0.85
+					if pivotPos.Y > maxPivotY then
+						pivotPos = Vector3.new(pivotPos.X, math.max(root.Position.Y + 0.45, maxPivotY), pivotPos.Z)
+					end
+				end
+			end
+
 			local desiredOtsPos = (CFrame.new(pivotPos) * shooterRot * CFrame.new(shoulderX, 0, shoulderZ)).Position
-			local pulledOtsPos = castThirdPersonCameraWallPullback(pivotPos, desiredOtsPos, char)
+			local pulledOtsPos = castThirdPersonCameraWallPullback(pivotPos, desiredOtsPos, char, nil)
+
+			if insideAlienSpaceship or insideSafeShelter then
+				local ceilAboveCam = Workspace:Raycast(
+					Vector3.new(pulledOtsPos.X, pivotPos.Y, pulledOtsPos.Z),
+					Vector3.new(0, math.max(1.5, pulledOtsPos.Y - pivotPos.Y + 0.65), 0),
+					thirdPersonRayParams
+				)
+				if ceilAboveCam and ceilAboveCam.Instance:IsA("BasePart") and ceilAboveCam.Instance.CanCollide and ceilAboveCam.Instance.Transparency < 0.90 then
+					local clampedY = math.min(pulledOtsPos.Y, ceilAboveCam.Position.Y - 0.52)
+					pulledOtsPos = Vector3.new(pulledOtsPos.X, clampedY, pulledOtsPos.Z)
+				end
+			end
+
 			local offsetFromPivot = pulledOtsPos - pivotPos
 			local rawDist = offsetFromPivot.Magnitude
 			local targetDist = if insideAlienSpaceship then math.min(rawDist, INDOOR_SPACESHIP_MAX_ZOOM) else rawDist
@@ -2874,13 +3455,47 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 				smoothOtsDist = targetDist
 				hasSmoothOtsCam = true
 			else
-				local distRate = if targetDist < smoothOtsDist then 28.0 else 18.0
+				local distRate = if targetDist < smoothOtsDist then 32.0 else 15.0
 				smoothOtsDist += (targetDist - smoothOtsDist) * (1 - math.exp(-distRate * dt))
 			end
 			smoothOtsCamPos = pivotPos + dirFromPivot * smoothOtsDist
 
-			cam.CFrame = CFrame.new(smoothOtsCamPos) * shooterRot
+			desiredBaseCamCF = CFrame.new(smoothOtsCamPos) * shooterRot
 		end
+	end
+
+	-- Apply seamless 0.22s exponential position/look blend when mounting or dismounting vehicles (zero 1-frame snap!)
+	if desiredBaseCamCF then
+		local appliedBaseCF = desiredBaseCamCF
+		if camTransitionActive then
+			if camTransitionNeedsOffsetInit then
+				camTransitionNeedsOffsetInit = false
+				camTransitionDeltaOffset0 = camTransitionSavedWorldCF.Position - desiredBaseCamCF.Position
+				camTransitionFromRot = camTransitionSavedWorldCF.Rotation
+			end
+			local elapsedTrans = now - camTransitionStartAt
+			if elapsedTrans >= camTransitionDuration then
+				camTransitionActive = false
+				if fpsEyeTargetPos then
+					setCharacterFirstPersonHidden(true, char)
+				end
+			else
+				local u = math.clamp(elapsedTrans / math.max(0.05, camTransitionDuration), 0.0, 1.0)
+				local expDenom = 1.0 - math.exp(-6.8)
+				local blendAlpha = (1.0 - math.exp(-6.8 * u)) / expDenom
+				local blendedPos = desiredBaseCamCF.Position + camTransitionDeltaOffset0 * (1.0 - blendAlpha)
+				local blendedRot = camTransitionFromRot:Lerp(desiredBaseCamCF.Rotation, blendAlpha)
+				appliedBaseCF = CFrame.new(blendedPos) * blendedRot
+
+				if fpsEyeTargetPos then
+					local hideCharNow = (u >= 0.58) or ((blendedPos - fpsEyeTargetPos).Magnitude <= 1.85)
+					setCharacterFirstPersonHidden(hideCharNow, char)
+				end
+			end
+		end
+
+		lastBaseCamCF = appliedBaseCF
+		cam.CFrame = appliedBaseCF
 	end
 
 	-- Continuously track vehicle camera heading so exiting [V] snaps cleanly with zero camera flip!
@@ -2985,9 +3600,9 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 		trauma = 0
 	end
 
-	-- 5. Single-Pass Anti-Occlusion (NEVER runs twice, NEVER fades own vehicleModel!)
+	-- 5. Single-Pass Cached Anti-Occlusion (NEVER runs twice, NEVER fades own vehicleModel, smooth LTM fade!)
 	if isSeatedInVehicle and not inHomeMenu and camMode ~= "Hood" then
-		runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char)
+		runCameraAntiOcclusionPass(cam.CFrame.Position, vehicleRoot, vehicleModel, char, now, dt)
 	end
 
 	-- 6. Police Pursuit Screen Vignette

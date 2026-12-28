@@ -4099,6 +4099,8 @@ do
 	"SideStoryArcsJson",
 	"SideStoryProgressJson",
 	"InCommandLobby",
+	"InsideAlienSpaceship",
+	"SpaceshipEscapeStage",
 	"InSquadBoothId",
 	"SquadBoothCount",
 	"SquadBoothMax",
@@ -4401,18 +4403,59 @@ end
 	local smoothedTargetDir: Vector3? = nil
 	local stabilizedGuideTargetPos: Vector3? = nil
 	local smoothedCarStartAngle: number? = nil
+	local smoothedOriginXZ: Vector3? = nil
+	local smoothedOverheadAngle: number? = nil
 
 	local lastEdgeOnLeft = false
+	local edgeBeaconActive = false
+	local smoothedEdgeTurnScore = 0.0
+	local smoothedEdgeYScale = 0.5
+	local smoothedEdgeArrowRot = 0.0
 	local chevronCombatFadeAlpha = 0.0
 
-	-- Fast 2.5-Stud Quantized Road Surface Cache + Smoothed Per-Chevron Y (zero raycast spikes & zero 1.2-stud freeze-and-snap!)
+	-- Fast 2.5-Stud Quantized Road Surface Cache + Exponentially Damped Per-Chevron Pose (zeroshake, zero curb-snap!)
 	local roadSurfaceGridCache: { [number]: { y: number, n: Vector3 } } = {}
 	local roadSurfaceGridCount = 0
 	local nextRoadCacheClearAt = 0.0
 	local smoothedChevronY: { number } = {}
+	local smoothedChevronXZ: { Vector3 } = {}
+	local smoothedChevronYaw: { number } = {}
+	local smoothedChevronNormal: { Vector3 } = {}
 	local cachedChevronLeftCF: { CFrame } = {}
 	local cachedChevronRightCF: { CFrame } = {}
 	local cachedChevronBackOffset: { Vector3 } = {}
+
+	local function resetWayfindingSmoothing()
+		smoothedTargetDir = nil
+		stabilizedGuideTargetPos = nil
+		smoothedCarStartAngle = nil
+		smoothedOriginXZ = nil
+		smoothedOverheadAngle = nil
+		edgeBeaconActive = false
+		smoothedEdgeTurnScore = 0.0
+		smoothedEdgeYScale = 0.5
+		table.clear(smoothedChevronY)
+		table.clear(smoothedChevronXZ)
+		table.clear(smoothedChevronYaw)
+		table.clear(smoothedChevronNormal)
+	end
+
+	player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
+		resetWayfindingSmoothing()
+		if player:GetAttribute("InCommandLobby") == true then
+			hideAll3DGuides()
+		end
+	end)
+	player:GetAttributeChangedSignal("InsideAlienSpaceship"):Connect(function()
+		resetWayfindingSmoothing()
+		if player:GetAttribute("InsideAlienSpaceship") == true then
+			if mapBackdrop.Visible then
+				mapBackdrop.Visible = false
+				mapModal.Visible = false
+			end
+			hideAll3DGuides()
+		end
+	end)
 
 	local function sampleRoadSurfaceCached(x: number, z: number, refY: number, nowAnim: number): (number, Vector3)
 		if nowAnim >= nextRoadCacheClearAt or roadSurfaceGridCount > 640 then
@@ -4764,38 +4807,28 @@ RunService.RenderStepped:Connect(function(dt: number)
 		return
 	end
 
-	-- Sky Command Lobby Guidance Mode: Hide OffscreenTargetEdgeIndicator & combat beacons, and point
-	-- gentle 3D floor guide chevrons inside Sky Command Lobby (Y >= 300) toward SQUAD 1 / SQUAD 2 (0, 320.55, 402.5)!
+	-- Suppress all outdoor city GPS arrows & off-screen beacons cleanly whenever `InCommandLobby == true` or `InsideAlienSpaceship == true`
+	-- so players inside the Alien Mothership only see the clean indoor green escape arrows!
 	local inCommandLobby = (player:GetAttribute("InCommandLobby") == true)
-	local squadBoothId = math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0)
-	if inCommandLobby then
-		edgeIndicator.Visible = false
-		sideEdgePill.Visible = false
-		sideBeaconBillboard.Enabled = false
-		hideOverheadArrow()
-		hideSkyPillar()
-		hideTargetBeacon()
-		hideChevrons()
+	local insideAlienSpaceship = (player:GetAttribute("InsideAlienSpaceship") == true)
+	if inCommandLobby or insideAlienSpaceship then
+		edgeBeaconActive = false
+		isTrackingSideMission = false
+		hideAll3DGuides()
 		return
 	end
-	local inLobbyNeedSquad = inCommandLobby and (squadBoothId == 0) and (refPos.Y >= 300)
+	local inLobbyNeedSquad = false
 
 	-- Resolve Low-HP Safe Shelter Emergency Alert (< 45% HP) or Tracked Optional Side Mission
 	local sideActive, sideWorldPos = readSideMissionInfo()
-	if not sideActive or inCommandLobby then
+	if not sideActive then
 		isTrackingSideMission = false
 	end
 
-	local lowHpAlert = (not inCommandLobby) and isPlayerLowHpNeedShelter()
+	local lowHpAlert = isPlayerLowHpNeedShelter()
 	local effectiveTargetPos = currentTargetPos
 	local effectiveMode: TargetColorMode = currentColorMode
-	if inLobbyNeedSquad then
-		local attrBoothPos = player:GetAttribute("LobbySquadBoothPos") or Workspace:GetAttribute("SquadBooth1Pos")
-		effectiveTargetPos = if typeof(attrBoothPos) == "Vector3" and attrBoothPos.Y >= 300
-			then attrBoothPos
-			else LOBBY_CENTER_SQUAD_BOOTH_POS
-		effectiveMode = "GREEN"
-	elseif lowHpAlert then
+	if lowHpAlert then
 		local nearestShelter = findNearestSafeShelterForPos(refPos)
 		if nearestShelter then
 			effectiveTargetPos = nearestShelter.Center
@@ -4805,22 +4838,34 @@ RunService.RenderStepped:Connect(function(dt: number)
 		effectiveTargetPos = sideWorldPos
 	end
 
-	-- Stabilize live guide destination so strafing/swapping wave aliens within the same cluster never whips arrows back and forth!
-	if not stabilizedGuideTargetPos or inLobbyNeedSquad then
+	-- Clamp dt cleanly for frame-rate-independent exponential damping (`1 - math.exp(-dt * rate)`)
+	local safeDt = math.clamp(dt, 0.0005, 0.12)
+
+	-- Stabilize live guide destination so strafing/swapping wave aliens never whips arrows back and forth!
+	if not stabilizedGuideTargetPos then
 		stabilizedGuideTargetPos = effectiveTargetPos
 	else
 		local jumpDist = (flatVec(effectiveTargetPos) - flatVec(stabilizedGuideTargetPos)).Magnitude
-		if jumpDist > 42.0 then
+		if jumpDist > 260.0 then
 			stabilizedGuideTargetPos = effectiveTargetPos
-		elseif jumpDist > 0.05 then
-			local posAlpha = 1.0 - math.exp(-5.0 * dt)
+		elseif jumpDist > 0.02 then
+			local posAlpha = 1.0 - math.exp(-safeDt * 6.5)
 			stabilizedGuideTargetPos = stabilizedGuideTargetPos:Lerp(effectiveTargetPos, posAlpha)
 		end
 	end
 	local guideDestPos = stabilizedGuideTargetPos :: Vector3
 
+	-- Exponentially damp breadcrumb origin XZ so vehicle suspension bounce never shakes ground chevrons
+	local rawOriginXZ = flatVec(refPos)
+	if not smoothedOriginXZ or (rawOriginXZ - smoothedOriginXZ).Magnitude > 36.0 then
+		smoothedOriginXZ = rawOriginXZ
+	else
+		smoothedOriginXZ = smoothedOriginXZ:Lerp(rawOriginXZ, 1.0 - math.exp(-safeDt * 24.0))
+	end
+	local dampedOriginXZ = smoothedOriginXZ :: Vector3
+
 	-- Compute flat direction & distance from player/car to guideDestPos
-	local flatDelta = flatVec(guideDestPos) - flatVec(refPos)
+	local flatDelta = flatVec(guideDestPos) - dampedOriginXZ
 	local dist = flatDelta.Magnitude
 	local meters = math.max(1, math.floor(dist / 3.5))
 
@@ -4835,7 +4880,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local prevAng = math.atan2(prevDir.Z, prevDir.X)
 		local rawAng = math.atan2(rawDirToTarget.Z, rawDirToTarget.X)
 		local angDiff = math.atan2(math.sin(rawAng - prevAng), math.cos(rawAng - prevAng))
-		local nextAng = prevAng + angDiff * (1.0 - math.exp(-8.5 * dt))
+		local nextAng = prevAng + angDiff * (1.0 - math.exp(-safeDt * 9.0))
 		smoothedTargetDir = Vector3.new(math.cos(nextAng), 0, math.sin(nextAng))
 	end
 	local flatDirToTarget = smoothedTargetDir :: Vector3
@@ -4848,10 +4893,10 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local rawArrowFwdDot = 1.0
 	local lookUnitFlat = carFwd
 	if camNow then
-		vp = camNow:WorldToViewportPoint(effectiveTargetPos)
+		vp = camNow:WorldToViewportPoint(guideDestPos)
 		local camFwdFlat = flatVec(camNow.CFrame.LookVector)
 		local camRightFlat = flatVec(camNow.CFrame.RightVector)
-		local toTgtFlat = flatVec(effectiveTargetPos - camNow.CFrame.Position)
+		local toTgtFlat = flatVec(guideDestPos - camNow.CFrame.Position)
 		if camFwdFlat.Magnitude > 0.01 then
 			local camFwdUnit = camFwdFlat.Unit
 			lookUnitFlat = camFwdUnit
@@ -4863,23 +4908,17 @@ RunService.RenderStepped:Connect(function(dt: number)
 		end
 		if camRightFlat.Magnitude > 0.01 then
 			local camRightUnit = camRightFlat.Unit
-			if toTgtFlat.Magnitude > 0.01 then
-				rightDot = camRightUnit:Dot(toTgtFlat.Unit)
-			else
-				rightDot = camRightUnit:Dot(flatDirToTarget)
-			end
+			rightDot = camRightUnit:Dot(flatDirToTarget)
 		end
 	end
 
 	-- Active Gunfight Check: True whenever within 55 studs of an active enemy and looking toward it!
-	local isAlienTarget = (effectiveMode ~= "GREEN") and (not lowHpAlert) and (not inCommandLobby)
-	local engagedInGunfight = (not inCommandLobby) and (
-		(isAlienTarget and dist <= 55.0 and fwdDot > 0.22)
+	local isAlienTarget = (effectiveMode ~= "GREEN") and (not lowHpAlert)
+	local engagedInGunfight = (isAlienTarget and dist <= 55.0 and fwdDot > 0.22)
 		or isLookingAtEnemyWithin55Studs(refPos, lookUnitFlat)
-	)
 	local fadeTarget = if engagedInGunfight then 1.0 else 0.0
 	local fadeRate = if engagedInGunfight then 10.0 else 5.5
-	chevronCombatFadeAlpha += (fadeTarget - chevronCombatFadeAlpha) * math.min(1.0, dt * fadeRate)
+	chevronCombatFadeAlpha += (fadeTarget - chevronCombatFadeAlpha) * (1.0 - math.exp(-safeDt * fadeRate))
 
 	-- Sacred Center Aim Zone: Permanently suppress all floating 3D/screen-space text billboards!
 	overheadBillboard.Enabled = false
@@ -4889,7 +4928,7 @@ RunService.RenderStepped:Connect(function(dt: number)
 	hideTargetBeacon()
 
 	local minVehicleGuideDist = if isAlienTarget then 65.0 else VEHICLE_GUIDE_MIN_DIST_DISTRICT
-	local allowOverheadVehicleArrow = (not inCommandLobby) and (not engagedInGunfight) and isDrivingVehicle and (dist > minVehicleGuideDist)
+	local allowOverheadVehicleArrow = (not engagedInGunfight) and isDrivingVehicle and (dist > minVehicleGuideDist)
 
 	local cullOverheadArrow = (not allowOverheadVehicleArrow)
 		or (fwdDot < OVERHEAD_HIDE_FWD_DOT)
@@ -4900,9 +4939,17 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if cullOverheadArrow then
 		hideOverheadArrow()
 	else
+		local targetOverAng = math.atan2(flatDirToTarget.Z, flatDirToTarget.X)
+		if smoothedOverheadAngle == nil then
+			smoothedOverheadAngle = targetOverAng
+		else
+			local oDiff = math.atan2(math.sin(targetOverAng - smoothedOverheadAngle), math.cos(targetOverAng - smoothedOverheadAngle))
+			smoothedOverheadAngle = smoothedOverheadAngle + oDiff * (1.0 - math.exp(-safeDt * 12.0))
+		end
+		local overDir = Vector3.new(math.cos(smoothedOverheadAngle :: number), 0, math.sin(smoothedOverheadAngle :: number))
 		local bobY = math.sin(animClock * 3.0) * OVERHEAD_BOB_AMP
 		local arrowPos = refPos + Vector3.new(0, roofOffset + OVERHEAD_ROOF_HOVER + bobY, 0)
-		local baseArrowCF = CFrame.lookAt(arrowPos, arrowPos + flatDirToTarget)
+		local baseArrowCF = CFrame.lookAt(arrowPos, arrowPos + overDir)
 		local camTiltCF = CFrame.identity
 		if camNow then
 			local toCamFlat = flatVec(camNow.CFrame.Position - arrowPos)
@@ -4929,9 +4976,40 @@ RunService.RenderStepped:Connect(function(dt: number)
 		end
 	end
 
-	-- Compact Off-Screen Edge Pointer (`104x34px`, Matte `#0B0E14`, `#F59E0B` Arrow + `64m` ONLY, pinned at `14px`, `dot < 0.22`)
-	local isTargetGenuinelyOffscreen = (vp.Z < 0) or (fwdDot < 0.22)
-	if (not inCommandLobby) and camNow and dist > 20.0 and isTargetGenuinelyOffscreen then
+	-- Compact Off-Screen Edge Pointer (`104x34px`, Hysteresis + Exponential Damping so zero boundary flicker or left/right flip!)
+	if edgeBeaconActive then
+		if ((vp.Z > 0) and (fwdDot > 0.30)) or (dist < 18.0) then
+			edgeBeaconActive = false
+		end
+	else
+		if ((vp.Z < 0) or (fwdDot < 0.18)) and (dist > 22.0) then
+			edgeBeaconActive = true
+		end
+	end
+
+	if camNow and edgeBeaconActive then
+		local turnDamp = 1.0 - math.exp(-safeDt * 11.0)
+		smoothedEdgeTurnScore += (rightDot - smoothedEdgeTurnScore) * turnDamp
+
+		local dockLeft = if smoothedEdgeTurnScore < -0.14
+			then true
+			elseif smoothedEdgeTurnScore > 0.14 then false
+			else lastEdgeOnLeft
+		lastEdgeOnLeft = dockLeft
+
+		local vpHeight = math.max(1, camNow.ViewportSize.Y)
+		local rawYScale = if vp.Z > 0 then math.clamp(vp.Y / vpHeight, 0.30, 0.70) else 0.52
+		smoothedEdgeYScale += (rawYScale - smoothedEdgeYScale) * (1.0 - math.exp(-safeDt * 12.0))
+
+		local targetArrowRot = if dockLeft then 180.0 else 0.0
+		local rotDiff = math.deg(
+			math.atan2(
+				math.sin(math.rad(targetArrowRot - smoothedEdgeArrowRot)),
+				math.cos(math.rad(targetArrowRot - smoothedEdgeArrowRot))
+			)
+		)
+		smoothedEdgeArrowRot += rotDiff * (1.0 - math.exp(-safeDt * 16.0))
+
 		edgeIndicator.Visible = true
 		edgeIndicator.BackgroundColor3 = COL_SLATE
 		edgeIndicator.BackgroundTransparency = 0.06
@@ -4943,31 +5021,21 @@ RunService.RenderStepped:Connect(function(dt: number)
 		edgeUI.distLbl.Text = string.format("%dm", meters)
 		edgeUI.distLbl.TextColor3 = COL_TEXT
 
-		local turnScore = rightDot
-		if math.abs(turnScore) < 0.04 then
-			local camRightFlat = flatVec(camNow.CFrame.RightVector)
-			if camRightFlat.Magnitude > 0.01 then
-				turnScore = camRightFlat.Unit:Dot(flatDirToTarget)
-			end
-		end
-		local dockLeft = if turnScore < -0.06 then true elseif turnScore > 0.06 then false else lastEdgeOnLeft
-		lastEdgeOnLeft = dockLeft
-
 		edgeIndicator.Size = UDim2.fromOffset(104, 34)
 		edgeUI.uTurnGroup.Visible = false
 		edgeUI.arrowGroup.Visible = true
-		edgeUI.chevronBox.Rotation = if dockLeft then 180 else 0
+		edgeUI.chevronBox.Rotation = smoothedEdgeArrowRot
 
 		if dockLeft then
 			edgeIndicator.AnchorPoint = Vector2.new(0, 0.5)
-			edgeIndicator.Position = UDim2.new(0, 14, 0.5, 0)
+			edgeIndicator.Position = UDim2.new(0, 14, smoothedEdgeYScale, 0)
 			edgeUI.chevronBox.Position = UDim2.new(0, 17, 0.5, 0)
 			edgeUI.distLbl.Position = UDim2.fromOffset(32, 0)
 			edgeUI.distLbl.Size = UDim2.new(1, -44, 1, 0)
 			edgeUI.distLbl.TextXAlignment = Enum.TextXAlignment.Left
 		else
 			edgeIndicator.AnchorPoint = Vector2.new(1, 0.5)
-			edgeIndicator.Position = UDim2.new(1, -14, 0.5, 0)
+			edgeIndicator.Position = UDim2.new(1, -14, smoothedEdgeYScale, 0)
 			edgeUI.chevronBox.Position = UDim2.new(1, -17, 0.5, 0)
 			edgeUI.distLbl.Position = UDim2.fromOffset(12, 0)
 			edgeUI.distLbl.Size = UDim2.new(1, -44, 1, 0)
@@ -4980,11 +5048,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 	------------------------------------------------------------------------
 	-- LAYER 2: WODVisualGuidePath -- Grounded Warm Tactical Amber Chevrons
 	--   * Color3.fromRGB(235, 162, 42), SmoothPlastic, Transparency = 0.42
-	--   * Smoothly fades & hides whenever within 55 studs of an active enemy and looking toward it!
+	--   * Frame-rate-independent exponential damping across XZ, Y, Yaw & Normal!
 	------------------------------------------------------------------------
-	local showGroundChevrons = if inLobbyNeedSquad
-		then (dist > 2.4)
-		else (dist > COMBAT_CHEVRON_MIN_DIST and chevronCombatFadeAlpha < 0.96)
+	local showGroundChevrons = (dist > COMBAT_CHEVRON_MIN_DIST and chevronCombatFadeAlpha < 0.96)
 
 	if not showGroundChevrons then
 		hideChevrons()
@@ -4992,61 +5058,69 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	local targetAngle = math.atan2(flatDirToTarget.Z, flatDirToTarget.X)
-	local rawStartAngle: number
-	if inLobbyNeedSquad then
-		if carFwd:Dot(flatDirToTarget) > 0.25 then
-			local gentleFwd = (carFwd * 0.45 + flatDirToTarget * 0.55)
-			rawStartAngle = if gentleFwd.Magnitude > 0.01
-				then math.atan2(gentleFwd.Z, gentleFwd.X)
-				else targetAngle
-		else
-			rawStartAngle = targetAngle
-		end
-	elseif not isDrivingVehicle then
-		rawStartAngle = targetAngle
-	else
-		rawStartAngle = math.atan2(carFwd.Z, carFwd.X)
-	end
-	if smoothedCarStartAngle == nil or not isDrivingVehicle then
+	local rawStartAngle = if isDrivingVehicle
+		then math.atan2(carFwd.Z, carFwd.X)
+		else targetAngle
+	if smoothedCarStartAngle == nil then
 		smoothedCarStartAngle = rawStartAngle
 	else
 		local sDiff = math.atan2(math.sin(rawStartAngle - smoothedCarStartAngle), math.cos(rawStartAngle - smoothedCarStartAngle))
-		smoothedCarStartAngle = smoothedCarStartAngle + sDiff * (1.0 - math.exp(-10.5 * dt))
+		smoothedCarStartAngle = smoothedCarStartAngle + sDiff * (1.0 - math.exp(-safeDt * 10.0))
 	end
 	local startAngle = smoothedCarStartAngle :: number
 	local deltaAngle = math.atan2(math.sin(targetAngle - startAngle), math.cos(targetAngle - startAngle))
 
-	local wavePhase = (animClock * (if inLobbyNeedSquad then 3.2 else 2.8)) % CHEVRON_COUNT
+	local wavePhase = (animClock * 2.8) % CHEVRON_COUNT
 
-	-- Update all 8 floor chevrons continuously EVERY frame (zero 1.2-stud freeze-and-snap back-and-forth jitter!)
-	local baseFirstAhead = if inLobbyNeedSquad
-		then CHEVRON_LOBBY_START_AHEAD
-		elseif isDrivingVehicle then (CHEVRON_START_AHEAD + extraLargeCarOffset)
+	local baseFirstAhead = if isDrivingVehicle
+		then (CHEVRON_START_AHEAD + extraLargeCarOffset)
 		else CHEVRON_ON_FOOT_START_AHEAD
-	local minStepSpacing = if inLobbyNeedSquad then CHEVRON_LOBBY_MIN_SPACING else CHEVRON_MIN_SPACING
+	local minStepSpacing = CHEVRON_MIN_SPACING
 	local firstAhead = math.min(baseFirstAhead, math.max(1.8, dist * 0.22))
-	local endBuffer = if inLobbyNeedSquad then 1.2 else 5.0
+	local endBuffer = 5.0
 	local availSpan = math.max(minStepSpacing * (CHEVRON_COUNT - 1), dist - firstAhead - endBuffer)
 	local dynamicSpacing = math.clamp(availSpan / (CHEVRON_COUNT - 1), minStepSpacing, CHEVRON_SPACING)
 
-	local cursorX = refPos.X
-	local cursorZ = refPos.Z
-	local ySmoothAlpha = 1.0 - math.exp(-22.0 * dt)
+	local cursorX = dampedOriginXZ.X
+	local cursorZ = dampedOriginXZ.Z
+	local xzSmoothAlpha = 1.0 - math.exp(-safeDt * 18.0)
+	local yawSmoothAlpha = 1.0 - math.exp(-safeDt * 15.0)
+	local ySmoothAlpha = 1.0 - math.exp(-safeDt * 20.0)
+	local normalSmoothAlpha = 1.0 - math.exp(-safeDt * 14.0)
+
 	for i = 1, CHEVRON_COUNT do
 		local u = (i - 1) / (CHEVRON_COUNT - 1)
 		local t = 0.15 + 0.85 * u
-		local theta = startAngle + deltaAngle * t
-		local tangent = Vector3.new(math.cos(theta), 0, math.sin(theta))
+		local rawTheta = startAngle + deltaAngle * t
+		local rawTangent = Vector3.new(math.cos(rawTheta), 0, math.sin(rawTheta))
 
 		local stepAdvance = if i == 1 then firstAhead else dynamicSpacing
-		cursorX += tangent.X * stepAdvance
-		cursorZ += tangent.Z * stepAdvance
+		cursorX += rawTangent.X * stepAdvance
+		cursorZ += rawTangent.Z * stepAdvance
 
-		local rawGroundY: number, groundNormal: Vector3
-		if inLobbyNeedSquad then
-			rawGroundY, groundNormal = sampleLobbySurface(cursorX, cursorZ, refPos.Y)
+		local targetXZ = Vector3.new(cursorX, 0, cursorZ)
+		local prevXZ = smoothedChevronXZ[i]
+		local dampedXZ = if prevXZ == nil or (targetXZ - prevXZ).Magnitude > 36.0
+			then targetXZ
+			else prevXZ:Lerp(targetXZ, xzSmoothAlpha)
+		smoothedChevronXZ[i] = dampedXZ
+
+		local prevYaw = smoothedChevronYaw[i]
+		local dampedTheta: number
+		if prevYaw == nil then
+			dampedTheta = rawTheta
 		else
-			rawGroundY, groundNormal = sampleRoadSurfaceCached(cursorX, cursorZ, refPos.Y, animClock)
+			local yDiff = math.atan2(math.sin(rawTheta - prevYaw), math.cos(rawTheta - prevYaw))
+			dampedTheta = prevYaw + yDiff * yawSmoothAlpha
+		end
+		smoothedChevronYaw[i] = dampedTheta
+		local tangent = Vector3.new(math.cos(dampedTheta), 0, math.sin(dampedTheta))
+
+		local rawGroundY: number, rawGroundNormal: Vector3
+		if inLobbyNeedSquad then
+			rawGroundY, rawGroundNormal = sampleLobbySurface(dampedXZ.X, dampedXZ.Z, refPos.Y)
+		else
+			rawGroundY, rawGroundNormal = sampleRoadSurfaceCached(dampedXZ.X, dampedXZ.Z, refPos.Y, animClock)
 		end
 		local prevY = smoothedChevronY[i]
 		local groundY = if prevY == nil or math.abs(rawGroundY - prevY) > 6.0
@@ -5054,8 +5128,14 @@ RunService.RenderStepped:Connect(function(dt: number)
 			else (prevY + (rawGroundY - prevY) * ySmoothAlpha)
 		smoothedChevronY[i] = groundY
 
-		local lift = if inLobbyNeedSquad then 0.16 else CHEVRON_GROUND_LIFT
-		local center = Vector3.new(cursorX, groundY + lift, cursorZ)
+		local prevNormal = smoothedChevronNormal[i]
+		local blendedNormal = if prevNormal == nil
+			then rawGroundNormal
+			else prevNormal:Lerp(rawGroundNormal, normalSmoothAlpha)
+		local groundNormal = if blendedNormal.Magnitude > 0.01 then blendedNormal.Unit else Vector3.yAxis
+		smoothedChevronNormal[i] = groundNormal
+
+		local center = Vector3.new(dampedXZ.X, groundY + CHEVRON_GROUND_LIFT, dampedXZ.Z)
 
 		local projFwd = tangent - groundNormal * tangent:Dot(groundNormal)
 		local fwdOnGround = if projFwd.Magnitude > 0.01 then projFwd.Unit else tangent

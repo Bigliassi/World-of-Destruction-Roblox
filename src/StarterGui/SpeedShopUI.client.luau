@@ -4202,43 +4202,128 @@ local function addTurntablePedestal(targetModel: Model, _ringColor: Color3, minD
 	)
 end
 
+local sanitizedMeshTemplateCache: { [string]: Instance } = {}
+local cachedVehicleRowThumbExtents: { [string]: Vector3 } = {}
+
+type CachedShowroomEntry = {
+	sig: string,
+	model: Model,
+	lookTarget: Vector3,
+	camDistance: number,
+	camHeight: number,
+	lastUsedClock: number,
+}
+local MAX_SHOWROOM_POOL_ENTRIES = 32
+local cachedShowroomPool: { [string]: CachedShowroomEntry } = {}
+local cachedShowroomCount = 0
+
+local function clearAllShowroomAndMeshCaches()
+	for _, proto in pairs(sanitizedMeshTemplateCache) do
+		proto:Destroy()
+	end
+	table.clear(sanitizedMeshTemplateCache)
+	table.clear(cachedVehicleRowThumbExtents)
+	if activePreviewModel then
+		activePreviewModel.Parent = nil
+		activePreviewModel = nil
+	end
+	for _, entry in pairs(cachedShowroomPool) do
+		entry.model:Destroy()
+	end
+	table.clear(cachedShowroomPool)
+	cachedShowroomCount = 0
+end
+
+local function storeShowroomPoolEntry(sig: string, model: Model, lookTarget: Vector3, camDist: number, camHeight: number)
+	if cachedShowroomPool[sig] == nil then
+		if cachedShowroomCount >= MAX_SHOWROOM_POOL_ENTRIES then
+			local oldestKey: string? = nil
+			local oldestTime = math.huge
+			for k, entry in pairs(cachedShowroomPool) do
+				if entry.model ~= activePreviewModel and entry.lastUsedClock < oldestTime then
+					oldestTime = entry.lastUsedClock
+					oldestKey = k
+				end
+			end
+			if oldestKey then
+				local evicted = cachedShowroomPool[oldestKey]
+				cachedShowroomPool[oldestKey] = nil
+				cachedShowroomCount = math.max(0, cachedShowroomCount - 1)
+				if evicted and evicted.model ~= activePreviewModel then
+					evicted.model:Destroy()
+				end
+			end
+		end
+		cachedShowroomCount += 1
+	end
+	cachedShowroomPool[sig] = {
+		sig = sig,
+		model = model,
+		lookTarget = lookTarget,
+		camDistance = camDist,
+		camHeight = camHeight,
+		lastUsedClock = os.clock(),
+	}
+end
+
+local function sanitizeTemplateHierarchyOnce(rootInst: Instance)
+	local stack: { Instance } = { rootInst }
+	local top = 1
+	while top > 0 do
+		local node = stack[top]
+		stack[top] = nil :: any
+		top -= 1
+		if node:IsA("BasePart") then
+			node.Anchored = true
+			node.CanCollide = false
+			node.CastShadow = false
+		elseif
+			node ~= rootInst
+			and (
+				node:IsA("Script")
+				or node:IsA("LocalScript")
+				or node:IsA("ProximityPrompt")
+				or node:IsA("Weld")
+				or node:IsA("WeldConstraint")
+			)
+		then
+			node:Destroy()
+			continue
+		end
+		for _, ch in ipairs(node:GetChildren()) do
+			top += 1
+			stack[top] = ch
+		end
+	end
+end
+
 local function cloneSanitizedTemplate(templateName: string): Instance?
+	local cachedProto = sanitizedMeshTemplateCache[templateName]
+	if cachedProto then
+		return cachedProto:Clone()
+	end
 	local folder = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
 	local tpl = if folder then folder:FindFirstChild(templateName) else nil
 	if not tpl then
 		return nil
 	end
-	local clone = tpl:Clone()
-	for _, d in ipairs(clone:GetDescendants()) do
-		if d:IsA("BasePart") then
-			d.Anchored = true
-			d.CanCollide = false
-			d.CastShadow = false
-		elseif d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ProximityPrompt") or d:IsA("Weld") or d:IsA("WeldConstraint") then
-			d:Destroy()
-		end
-	end
-	if clone:IsA("BasePart") then
-		clone.Anchored = true
-		clone.CanCollide = false
-		clone.CastShadow = false
-	end
-	return clone
+	local proto = tpl:Clone()
+	sanitizeTemplateHierarchyOnce(proto)
+	sanitizedMeshTemplateCache[templateName] = proto
+	return proto:Clone()
 end
 
-local function resolveBestWeaponTemplate(w: WeaponCardInfo): Instance?
+local function resolveBestWeaponTemplateName(w: WeaponCardInfo): string?
 	local meshTemplates = ReplicatedStorage:FindFirstChild("WODMeshTemplates")
 	if not meshTemplates then
 		return nil
 	end
-	local direct = meshTemplates:FindFirstChild(w.meshTemplate)
-	if direct then
-		return direct
+	if meshTemplates:FindFirstChild(w.meshTemplate) then
+		return w.meshTemplate
 	end
 	for _, candidateName in ipairs(w.preferredMeshCandidates) do
-		local found = meshTemplates:FindFirstChild(candidateName)
-		if found then
-			return found
+		if meshTemplates:FindFirstChild(candidateName) then
+			return candidateName
 		end
 	end
 	return nil
@@ -4334,7 +4419,7 @@ local function attach3DWeaponAttachmentsToShowcaseModel(weaponModel: Model, w: W
 		end
 		partAt("HeavyTopCarryBar", Vector3.new(0.12, 0.09, lenZ * 0.42), CFrame.new(0, topY + 0.15, 0.05), darkMetal, Enum.Material.Metal)
 	elseif style == "IncendiaryFuelTorch" then
-		for _, disp in ipairs(weaponModel:GetDescendants()) do
+		for _, disp in ipairs(weaponModel:GetChildren()) do
 			if disp:IsA("BasePart") and disp.Name ~= "SignatureOpticRail" then
 				disp.Color = Color3.fromRGB(76, 38, 26)
 			end
@@ -4424,7 +4509,7 @@ local function attach3DWeaponAttachmentsToShowcaseModel(weaponModel: Model, w: W
 			partAt("XenoContainmentRib", Vector3.new(0.07, 0.15, lenZ * 0.56), CFrame.new(side * (widX * 0.66 + 0.08), 0.12, -lenZ * 0.16), Color3.fromRGB(36, 20, 58), Enum.Material.Metal, nil, 0.26)
 		end
 	elseif style == "SolarGoldPrisms" then
-		for _, disp in ipairs(weaponModel:GetDescendants()) do
+		for _, disp in ipairs(weaponModel:GetChildren()) do
 			if disp:IsA("BasePart") and disp.Name ~= "SignatureOpticRail" then
 				disp.Color = goldMetal
 				disp.Material = Enum.Material.Metal
@@ -4468,24 +4553,12 @@ build3DWeaponShowcaseModel = function(w: WeaponCardInfo, includePedestal: boolea
 	local weaponModel = Instance.new("Model")
 	weaponModel.Name = "WeaponPreview_" .. w.id
 
-	local tpl = resolveBestWeaponTemplate(w)
+	local tplName = resolveBestWeaponTemplateName(w)
+	local clone = if tplName then cloneSanitizedTemplate(tplName) else nil
 	local clonedMesh = false
 
-	if tpl then
-		local clone = tpl:Clone()
-		for _, desc in ipairs(clone:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				desc.Anchored = true
-				desc.CanCollide = false
-				desc.CastShadow = false
-			elseif desc:IsA("ProximityPrompt") or desc:IsA("Script") or desc:IsA("LocalScript") then
-				desc:Destroy()
-			end
-		end
+	if clone then
 		if clone:IsA("BasePart") then
-			clone.Anchored = true
-			clone.CanCollide = false
-			clone.CastShadow = false
 			clone.CFrame = CFrame.new(0, 0.9, 0)
 			clone.Parent = weaponModel
 			clonedMesh = true
@@ -4765,7 +4838,10 @@ build3DDioramaShowcaseModel = function(dioramaId: string, includePedestal: boole
 	return mdl
 end
 
-local highlight3DUpgradePartOnModel: (Model, string) -> ()
+local highlight3DUpgradePartOnModel: (Model, string?) -> ()
+local indexAndAnchorVehiclePreviewModel: (Model, boolean) -> ()
+local applySignaturePaintToIndexedVehicle: (Model, VehicleCardInfo) -> ()
+local countVisibleNonWheelPartsStack: (Model) -> number
 do
 	local TRACK_PART_PREFIXES: { [string]: { string } } = {
 		Plow = { "Plow", "BulldozerBlade" },
@@ -4792,7 +4868,157 @@ do
 		RacingStripe = true,
 	}
 
+	type IndexedVehiclePreviewRig = {
+		bodyPaintParts: { BasePart },
+		rimParts: { BasePart },
+		neonTrimParts: { BasePart },
+		defaultTrimState: { { part: BasePart, color: Color3, material: Enum.Material, reflectance: number } },
+		upgradePartsByTrack: { [string]: { BasePart } },
+		selectionBoxes: { SelectionBox },
+		activeTrackId: string,
+	}
+
+	local indexedVehicleRigs: { [Model]: IndexedVehiclePreviewRig } = setmetatable({}, { __mode = "k" }) :: any
+
+	countVisibleNonWheelPartsStack = function(carModel: Model): number
+		local count = 0
+		local stack: { Instance } = { carModel }
+		local top = 1
+		while top > 0 do
+			local node = stack[top]
+			stack[top] = nil :: any
+			top -= 1
+			if node:IsA("BasePart") then
+				if node.Transparency < 0.98 and string.find(node.Name, "WheelCollider", 1, true) == nil then
+					count += 1
+				end
+			end
+			for _, ch in ipairs(node:GetChildren()) do
+				top += 1
+				stack[top] = ch
+			end
+		end
+		return count
+	end
+
+	indexAndAnchorVehiclePreviewModel = function(carModel: Model, isGoldenDozer: boolean)
+		local bodyPaintParts: { BasePart } = {}
+		local rimParts: { BasePart } = {}
+		local neonTrimParts: { BasePart } = {}
+		local defaultTrimState: { { part: BasePart, color: Color3, material: Enum.Material, reflectance: number } } = {}
+		local upgradePartsByTrack: { [string]: { BasePart } } = {}
+		for trackKey, _ in pairs(TRACK_PART_PREFIXES) do
+			upgradePartsByTrack[trackKey] = {}
+		end
+
+		local stack: { Instance } = { carModel }
+		local top = 1
+		while top > 0 do
+			local node = stack[top]
+			stack[top] = nil :: any
+			top -= 1
+			if node:IsA("BasePart") then
+				node.Anchored = true
+				node.CanCollide = false
+				local n = node.Name
+				if n ~= "PreviewUnderglow" and n ~= "PreviewUnderglowFloor" and n ~= "ShowroomTurntable" and n ~= "ShowroomTurntableRing" then
+					if node:GetAttribute("BodyPaint") == true then
+						table.insert(bodyPaintParts, node)
+						if isGoldenDozer then
+							node.Color = Color3.fromRGB(255, 205, 46)
+							node.Material = Enum.Material.Metal
+							node.Reflectance = 0.40
+						end
+					elseif string.find(n, "_Rim", 1, true) or string.find(n, "_Spoke", 1, true) or n == "SpareTireHub" then
+						table.insert(rimParts, node)
+					elseif NEON_TRIM_PARTS[n] or node:GetAttribute("NeonTrimCandidate") == true then
+						table.insert(neonTrimParts, node)
+						table.insert(defaultTrimState, {
+							part = node,
+							color = node.Color,
+							material = node.Material,
+							reflectance = node.Reflectance,
+						})
+					end
+					local pName = if node.Parent then node.Parent.Name else ""
+					for trackKey, prefixes in pairs(TRACK_PART_PREFIXES) do
+						for _, pre in ipairs(prefixes) do
+							if string.find(n, pre, 1, true) ~= nil or (pName ~= "" and string.find(pName, pre, 1, true) ~= nil) then
+								table.insert(upgradePartsByTrack[trackKey], node)
+								break
+							end
+						end
+					end
+				end
+			elseif node:IsA("ProximityPrompt") then
+				node:Destroy()
+				continue
+			end
+			for _, ch in ipairs(node:GetChildren()) do
+				top += 1
+				stack[top] = ch
+			end
+		end
+
+		indexedVehicleRigs[carModel] = {
+			bodyPaintParts = bodyPaintParts,
+			rimParts = rimParts,
+			neonTrimParts = neonTrimParts,
+			defaultTrimState = defaultTrimState,
+			upgradePartsByTrack = upgradePartsByTrack,
+			selectionBoxes = {},
+			activeTrackId = "",
+		}
+	end
+
+	applySignaturePaintToIndexedVehicle = function(carModel: Model, v: VehicleCardInfo)
+		local rig = indexedVehicleRigs[carModel]
+		if not rig then
+			indexAndAnchorVehiclePreviewModel(carModel, v.id == "GoldenDozer")
+			rig = indexedVehicleRigs[carModel]
+		end
+		if not rig then
+			return
+		end
+		for _, child in ipairs(carModel:GetChildren()) do
+			if child.Name == "PreviewUnderglow" or child.Name == "PreviewUnderglowFloor" then
+				child:Destroy()
+			end
+		end
+		local isGolden = (v.id == "GoldenDozer")
+		local sigCol = if isGolden
+			then Color3.fromRGB(255, 205, 46)
+			else (THUMBNAIL_SIGNATURE_COLORS[v.id] or v.primaryColor)
+		local sigMat = if isGolden then Enum.Material.Metal else FINISH_OPTIONS[1].Material
+		local sigRefl = if isGolden then 0.40 else FINISH_OPTIONS[1].Reflectance
+		for _, bp in ipairs(rig.bodyPaintParts) do
+			bp.Color = sigCol
+			bp.Material = sigMat
+			bp.Reflectance = sigRefl
+		end
+		local defRim = RIM_OPTIONS[if isGolden then 3 elseif v.baseTier >= 5 then 6 else 1] or RIM_OPTIONS[1]
+		for _, rp in ipairs(rig.rimParts) do
+			rp.Color = defRim.Color
+			rp.Material = defRim.Material
+			rp.Reflectance = defRim.Reflectance
+		end
+		for _, st in ipairs(rig.defaultTrimState) do
+			st.part.Color = st.color
+			st.part.Material = st.material
+			st.part.Reflectance = st.reflectance
+		end
+	end
+
 	applyCustomizationToPreviewModel = function(carModel: Model)
+		local rig = indexedVehicleRigs[carModel]
+		if not rig then
+			indexAndAnchorVehiclePreviewModel(carModel, false)
+			rig = indexedVehicleRigs[carModel]
+		end
+		if not rig then
+			return
+		end
+
 		local pIdx = previewPaintIdx or getEquippedPaintIdx()
 		local fId = previewFinishId or getEquippedFinishId()
 		local rIdx = previewRimIdx or getEquippedRimIdx()
@@ -4816,46 +5042,38 @@ do
 			end
 		end
 
-		local appliedViaCatalog = false
-		if type((VehicleCatalog :: any).ApplyCustomization) == "function" then
-			local ok = pcall((VehicleCatalog :: any).ApplyCustomization, carModel, {
-				PaintIndex = pIdx,
-				PrimaryColor = paintOpt.Color,
-				PaintColor = paintOpt.Color,
-				Finish = fId,
-				RimIndex = rIdx,
-				UnderglowIndex = gIdx,
-			})
-			appliedViaCatalog = ok
+		for _, bp in ipairs(rig.bodyPaintParts) do
+			if Palette and type(Palette.applyVehicleFinish) == "function" then
+				Palette.applyVehicleFinish(bp, paintOpt.Color, fId)
+			else
+				bp.Color = paintOpt.Color
+				bp.Material = finishOpt.Material
+				bp.Reflectance = finishOpt.Reflectance
+			end
 		end
 
-		for _, desc in ipairs(carModel:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				desc.Anchored = true
-				desc.CanCollide = false
-				local n = desc.Name
-				if desc:GetAttribute("BodyPaint") == true then
-					if Palette and type(Palette.applyVehicleFinish) == "function" then
-						Palette.applyVehicleFinish(desc, paintOpt.Color, fId)
-					else
-						desc.Color = paintOpt.Color
-						desc.Material = finishOpt.Material
-						desc.Reflectance = finishOpt.Reflectance
-					end
-				elseif string.find(n, "_Rim", 1, true) or string.find(n, "_Spoke", 1, true) or n == "SpareTireHub" then
-					desc.Color = rimOpt.Color
-					desc.Material = rimOpt.Material
-					desc.Reflectance = rimOpt.Reflectance
-				elseif finishOpt.NeonTrim and (NEON_TRIM_PARTS[n] or desc:GetAttribute("NeonTrimCandidate") == true) then
-					desc.Color = neonAccent
-					desc.Material = Enum.Material.Neon
-					desc.Reflectance = 0
-				end
+		for _, rp in ipairs(rig.rimParts) do
+			rp.Color = rimOpt.Color
+			rp.Material = rimOpt.Material
+			rp.Reflectance = rimOpt.Reflectance
+		end
+
+		if finishOpt.NeonTrim then
+			for _, np in ipairs(rig.neonTrimParts) do
+				np.Color = neonAccent
+				np.Material = Enum.Material.Neon
+				np.Reflectance = 0
+			end
+		else
+			for _, st in ipairs(rig.defaultTrimState) do
+				st.part.Color = st.color
+				st.part.Material = st.material
+				st.part.Reflectance = st.reflectance
 			end
 		end
 
 		local chassis = carModel.PrimaryPart or carModel:FindFirstChild("Chassis") :: BasePart?
-		if chassis and glowOpt.Enabled and gIdx > 0 and not appliedViaCatalog then
+		if chassis and glowOpt.Enabled and gIdx > 0 then
 			local cSize = chassis.Size
 			local bottomY = -cSize.Y * 0.48
 			local bars = {
@@ -4867,31 +5085,58 @@ do
 			for _, b in ipairs(bars) do
 				makeAnchoredPreviewPart(carModel, "PreviewUnderglow", b.Size, b.CF, glowOpt.Color, Enum.Material.Neon)
 			end
-			makeAnchoredPreviewPart(carModel, "PreviewUnderglowFloor", Vector3.new(0.08, cSize.Z * 0.88, cSize.X * 1.15), CFrame.new(0, -2.16, 0) * CFrame.Angles(0, 0, math.rad(90)), glowOpt.Color, Enum.Material.Neon, Enum.PartType.Cylinder, 0, 0.54)
+			local bboxCF, extSize = carModel:GetBoundingBox()
+			local floorY = (bboxCF.Position.Y - extSize.Y * 0.5) + 0.05
+			makeAnchoredPreviewPart(
+				carModel,
+				"PreviewUnderglowFloor",
+				Vector3.new(0.08, cSize.Z * 0.88, cSize.X * 1.15),
+				CFrame.new(bboxCF.Position.X, floorY, bboxCF.Position.Z) * CFrame.Angles(0, 0, math.rad(90)),
+				glowOpt.Color,
+				Enum.Material.Neon,
+				Enum.PartType.Cylinder,
+				0,
+				0.54
+			)
 		end
 	end
 
-	highlight3DUpgradePartOnModel = function(carModel: Model, trackId: string)
-		local prefixes = TRACK_PART_PREFIXES[trackId]
-		if not prefixes then
+	highlight3DUpgradePartOnModel = function(carModel: Model, trackId: string?)
+		local rig = indexedVehicleRigs[carModel]
+		if not rig then
+			indexAndAnchorVehiclePreviewModel(carModel, false)
+			rig = indexedVehicleRigs[carModel]
+		end
+		if not rig then
 			return
 		end
-		for _, desc in ipairs(carModel:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				for _, pre in ipairs(prefixes) do
-					if string.find(desc.Name, pre, 1, true) ~= nil or (desc.Parent and string.find(desc.Parent.Name, pre, 1, true) ~= nil) then
-						local sel = Instance.new("SelectionBox")
-						sel.Name = "UpgradeHighlight"
-						sel.Adornee = desc
-						sel.Color3 = THEME.TacticalCyan
-						sel.LineThickness = 0.04
-						sel.SurfaceColor3 = THEME.TacticalCyan
-						sel.SurfaceTransparency = 0.78
-						sel.Parent = desc
-						break
-					end
-				end
+		local wantedTrack = trackId or ""
+		if rig.activeTrackId == wantedTrack then
+			return
+		end
+		rig.activeTrackId = wantedTrack
+
+		local targetParts = if wantedTrack ~= "" then rig.upgradePartsByTrack[wantedTrack] else nil
+		local needed = if targetParts then #targetParts else 0
+		for i = 1, needed do
+			local box = rig.selectionBoxes[i]
+			if not box then
+				box = Instance.new("SelectionBox")
+				box.Name = "UpgradeHighlight"
+				box.Color3 = THEME.TacticalCyan
+				box.LineThickness = 0.04
+				box.SurfaceColor3 = THEME.TacticalCyan
+				box.SurfaceTransparency = 0.78
+				box.Parent = carModel
+				rig.selectionBoxes[i] = box
 			end
+			box.Adornee = (targetParts :: { BasePart })[i]
+			box.Visible = true
+		end
+		for i = needed + 1, #rig.selectionBoxes do
+			local box = rig.selectionBoxes[i]
+			box.Adornee = nil
+			box.Visible = false
 		end
 	end
 end
@@ -4899,12 +5144,7 @@ end
 local compactBaselineSignature: { partCount: number, extents: Vector3 }? = nil
 
 local function measureVisibleVehicleSignature(carModel: Model): (number, Vector3)
-	local count = 0
-	for _, desc in ipairs(carModel:GetDescendants()) do
-		if desc:IsA("BasePart") and desc.Transparency < 0.98 and string.find(desc.Name, "WheelCollider", 1, true) == nil then
-			count += 1
-		end
-	end
+	local count = countVisibleNonWheelPartsStack(carModel)
 	local _, ext = carModel:GetBoundingBox()
 	return count, ext
 end
@@ -5087,12 +5327,18 @@ local function buildVehicleCatalogModelWithFallback(v: VehicleCardInfo, buildOpt
 end
 
 local function stripRuntimeVehicleThumbInstances(carModel: Model, bodyColor: Color3?, isGoldenDozer: boolean)
-	-- Step 1: Anchor all visible BaseParts at their exact built CFrames and mark invisible hitboxes/WheelColliders for removal
+	-- Step 1: Single explicit stack walk to anchor visible BaseParts and prune invisible hitboxes/runtime instances
 	local toDestroy: { Instance } = {}
-	for _, desc in ipairs(carModel:GetDescendants()) do
+	local stack: { Instance } = { carModel }
+	local top = 1
+	while top > 0 do
+		local desc = stack[top]
+		stack[top] = nil :: any
+		top -= 1
 		if desc:IsA("BasePart") then
 			if string.find(desc.Name, "WheelCollider", 1, true) ~= nil or desc.Transparency >= 0.98 then
 				table.insert(toDestroy, desc)
+				continue
 			else
 				desc.Anchored = true
 				desc.CanCollide = false
@@ -5110,23 +5356,31 @@ local function stripRuntimeVehicleThumbInstances(carModel: Model, bodyColor: Col
 				end
 			end
 		elseif
-			desc:IsA("Script")
-			or desc:IsA("LocalScript")
-			or desc:IsA("Constraint")
-			or desc:IsA("WeldConstraint")
-			or desc:IsA("Motor6D")
-			or desc:IsA("JointInstance")
-			or desc:IsA("PointLight")
-			or desc:IsA("SpotLight")
-			or desc:IsA("SurfaceLight")
-			or desc:IsA("ParticleEmitter")
-			or desc:IsA("Trail")
-			or desc:IsA("Beam")
-			or desc:IsA("Sound")
-			or desc:IsA("BillboardGui")
-			or desc:IsA("ProximityPrompt")
+			desc ~= carModel
+			and (
+				desc:IsA("Script")
+				or desc:IsA("LocalScript")
+				or desc:IsA("Constraint")
+				or desc:IsA("WeldConstraint")
+				or desc:IsA("Motor6D")
+				or desc:IsA("JointInstance")
+				or desc:IsA("PointLight")
+				or desc:IsA("SpotLight")
+				or desc:IsA("SurfaceLight")
+				or desc:IsA("ParticleEmitter")
+				or desc:IsA("Trail")
+				or desc:IsA("Beam")
+				or desc:IsA("Sound")
+				or desc:IsA("BillboardGui")
+				or desc:IsA("ProximityPrompt")
+			)
 		then
 			table.insert(toDestroy, desc)
+			continue
+		end
+		for _, ch in ipairs(desc:GetChildren()) do
+			top += 1
+			stack[top] = ch
 		end
 	end
 	for _, inst in ipairs(toDestroy) do
@@ -5169,10 +5423,11 @@ getOrBuildCachedVehicleRowThumbTemplate = function(v: VehicleCardInfo): Model?
 
 	-- Center visual bounding box at origin while keeping strict -Z forward orientation
 	carModel.PrimaryPart = nil
-	local bboxCF, _ = carModel:GetBoundingBox()
+	local bboxCF, ext = carModel:GetBoundingBox()
 	carModel.WorldPivot = CFrame.new(bboxCF.Position)
 	carModel:PivotTo(CFrame.new(Vector3.zero))
 
+	cachedVehicleRowThumbExtents[v.id] = ext
 	cachedVehicleRowThumbTemplates[v.id] = carModel
 	return carModel
 end
@@ -5211,26 +5466,15 @@ build3DVehicleOrExoticModel = function(v: VehicleCardInfo, applyPlayerCustom: bo
 		return nil
 	end
 
-	if applyPlayerCustom and not v.isSpecialOrVip then
-		applyCustomizationToPreviewModel(carModel)
-	end
-
 	if v.isSpecialOrVip and usedFallback then
 		augmentSpecialOrVipVehicleModel(carModel, v)
 	end
 
-	for _, desc in ipairs(carModel:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			desc.Anchored = true
-			desc.CanCollide = false
-			if v.id == "GoldenDozer" and desc:GetAttribute("BodyPaint") == true then
-				desc.Color = Color3.fromRGB(255, 205, 46)
-				desc.Material = Enum.Material.Metal
-				desc.Reflectance = 0.40
-			end
-		elseif desc:IsA("ProximityPrompt") then
-			desc:Destroy()
-		end
+	-- Single one-time stack pass to anchor parts and pre-index BodyPaint, Rims, Trim & Upgrade highlight groups!
+	indexAndAnchorVehiclePreviewModel(carModel, v.id == "GoldenDozer")
+
+	if applyPlayerCustom and not v.isSpecialOrVip then
+		applyCustomizationToPreviewModel(carModel)
 	end
 
 	return carModel
@@ -5294,19 +5538,39 @@ local function positionShowroomCameraNow()
 	vpCam.CFrame = CFrame.lookAt(initCamPos, previewLookTarget)
 end
 
+local function mountCachedShowroomEntry(entry: CachedShowroomEntry)
+	entry.lastUsedClock = os.clock()
+	if activePreviewModel and activePreviewModel ~= entry.model then
+		activePreviewModel.Parent = nil
+	end
+	activePreviewSignature = entry.sig
+	previewLookTarget = entry.lookTarget
+	previewCamDistance = entry.camDistance
+	previewCamHeight = entry.camHeight
+	if entry.model.Parent ~= vpWorld then
+		entry.model.Parent = vpWorld
+	end
+	activePreviewModel = entry.model
+	positionShowroomCameraNow()
+end
+
 local function rebuild3DShowroomModel()
 	local target = resolveActiveShowroomTarget()
 
 	if target.mode == "Weapon" and target.weapon then
 		local w = target.weapon
-		local resolvedTpl = resolveBestWeaponTemplate(w)
-		local tplKey = if resolvedTpl then resolvedTpl.Name else "fallback"
-		local wSig = string.format("WEAPON|%s|%s|%s", w.id, w.attachmentStyle, tplKey)
+		local tplKey = resolveBestWeaponTemplateName(w) or "fallback"
+		local wSig = string.format("WEAPON|%s|%s|%s|%s", w.id, w.attachmentStyle, tplKey, if activeTab == "VIP" then "GOLD" else "STD")
 		if activePreviewModel and activePreviewModel.Parent == vpWorld and activePreviewSignature == wSig then
 			return
 		end
+		local cachedEntry = cachedShowroomPool[wSig]
+		if cachedEntry and cachedEntry.model then
+			mountCachedShowroomEntry(cachedEntry)
+			return
+		end
 		if activePreviewModel then
-			activePreviewModel:Destroy()
+			activePreviewModel.Parent = nil
 			activePreviewModel = nil
 		end
 		activePreviewSignature = wSig
@@ -5315,25 +5579,29 @@ local function rebuild3DShowroomModel()
 		local bboxCF, extSize = wModel:GetBoundingBox()
 		local centerPos = bboxCF.Position
 		local maxSpan = math.max(extSize.X, extSize.Z, 2.4)
-		previewLookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.06, centerPos.Z)
-		previewCamDistance = math.clamp(maxSpan * 1.24, 3.8, 8.2)
-		previewCamHeight = previewLookTarget.Y + math.clamp(extSize.Y * 0.42 + 0.55, 1.1, 3.1)
+		local lookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.06, centerPos.Z)
+		local camDist = math.clamp(maxSpan * 1.24, 3.8, 8.2)
+		local camHeight = lookTarget.Y + math.clamp(extSize.Y * 0.42 + 0.55, 1.1, 3.1)
 
-		wModel.Parent = vpWorld
-		activePreviewModel = wModel
-		positionShowroomCameraNow()
+		storeShowroomPoolEntry(wSig, wModel, lookTarget, camDist, camHeight)
+		mountCachedShowroomEntry(cachedShowroomPool[wSig])
 		return
 	end
 
 	if target.mode == "Vest" and target.vest then
 		local av = target.vest
 		local tplReady = if ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil then "tpl" else "proc"
-		local vSig = string.format("VEST|%s|%d|%s", av.id, av.tier, tplReady)
+		local vSig = string.format("VEST|%s|%d|%s|%s", av.id, av.tier, tplReady, if activeTab == "VIP" then "GOLD" else "STD")
 		if activePreviewModel and activePreviewModel.Parent == vpWorld and activePreviewSignature == vSig then
 			return
 		end
+		local cachedEntry = cachedShowroomPool[vSig]
+		if cachedEntry and cachedEntry.model then
+			mountCachedShowroomEntry(cachedEntry)
+			return
+		end
 		if activePreviewModel then
-			activePreviewModel:Destroy()
+			activePreviewModel.Parent = nil
 			activePreviewModel = nil
 		end
 		activePreviewSignature = vSig
@@ -5342,25 +5610,29 @@ local function rebuild3DShowroomModel()
 		local bboxCF, extSize = vestModel:GetBoundingBox()
 		local centerPos = bboxCF.Position
 		local maxSpan = math.max(extSize.X, extSize.Z, 2.8)
-		previewLookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.06, centerPos.Z)
-		previewCamDistance = math.clamp(maxSpan * 1.38, 4.5, 8.2)
-		previewCamHeight = previewLookTarget.Y + math.clamp(extSize.Y * 0.36 + 0.55, 1.2, 3.2)
+		local lookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.06, centerPos.Z)
+		local camDist = math.clamp(maxSpan * 1.38, 4.5, 8.2)
+		local camHeight = lookTarget.Y + math.clamp(extSize.Y * 0.36 + 0.55, 1.2, 3.2)
 
-		vestModel.Parent = vpWorld
-		activePreviewModel = vestModel
-		positionShowroomCameraNow()
+		storeShowroomPoolEntry(vSig, vestModel, lookTarget, camDist, camHeight)
+		mountCachedShowroomEntry(cachedShowroomPool[vSig])
 		return
 	end
 
 	if target.mode == "Diorama" and target.dioramaId then
 		local dId = target.dioramaId
 		local tplReady = if ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil then "tpl" else "proc"
-		local dSig = string.format("DIORAMA|%s|%s", dId, tplReady)
+		local dSig = string.format("DIORAMA|%s|%s|%s", dId, tplReady, if activeTab == "VIP" then "GOLD" else "STD")
 		if activePreviewModel and activePreviewModel.Parent == vpWorld and activePreviewSignature == dSig then
 			return
 		end
+		local cachedEntry = cachedShowroomPool[dSig]
+		if cachedEntry and cachedEntry.model then
+			mountCachedShowroomEntry(cachedEntry)
+			return
+		end
 		if activePreviewModel then
-			activePreviewModel:Destroy()
+			activePreviewModel.Parent = nil
 			activePreviewModel = nil
 		end
 		activePreviewSignature = dSig
@@ -5369,13 +5641,12 @@ local function rebuild3DShowroomModel()
 		local bboxCF, extSize = dModel:GetBoundingBox()
 		local centerPos = bboxCF.Position
 		local maxSpan = math.max(extSize.X, extSize.Z, 3.2)
-		previewLookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.08, centerPos.Z)
-		previewCamDistance = math.clamp(maxSpan * 1.38, 5.2, 9.6)
-		previewCamHeight = previewLookTarget.Y + math.clamp(extSize.Y * 0.52 + 0.9, 1.8, 4.2)
+		local lookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.08, centerPos.Z)
+		local camDist = math.clamp(maxSpan * 1.38, 5.2, 9.6)
+		local camHeight = lookTarget.Y + math.clamp(extSize.Y * 0.52 + 0.9, 1.8, 4.2)
 
-		dModel.Parent = vpWorld
-		activePreviewModel = dModel
-		positionShowroomCameraNow()
+		storeShowroomPoolEntry(dSig, dModel, lookTarget, camDist, camHeight)
+		mountCachedShowroomEntry(cachedShowroomPool[dSig])
 		return
 	end
 
@@ -5403,12 +5674,9 @@ local function rebuild3DShowroomModel()
 	end
 
 	local tplReady = if ReplicatedStorage:FindFirstChild("WODMeshTemplates") ~= nil then "tpl" else "proc"
-	local nextSig = string.format(
-		"VEHICLE|%s|%s|%s|%s|%s|%d|%d|%d|%d|%d",
+	local baseVehSig = string.format(
+		"VEHICLE|%s|%s|%d|%d|%d|%d|%d",
 		previewVeh.id,
-		activeTab,
-		tostring(applyCustom),
-		tostring(previewTrackHighlight or ""),
 		tplReady,
 		engVis,
 		armVis,
@@ -5417,24 +5685,30 @@ local function rebuild3DShowroomModel()
 		magVis
 	)
 
-	if activePreviewModel and activePreviewModel.Parent == vpWorld and activeTab == "Customize" and activePreviewSignature == nextSig then
-		applyCustomizationToPreviewModel(activePreviewModel)
+	local cachedVehEntry = cachedShowroomPool[baseVehSig]
+	if cachedVehEntry and cachedVehEntry.model then
+		local cachedCar = cachedVehEntry.model
+		if not previewVeh.isSpecialOrVip then
+			if applyCustom then
+				applyCustomizationToPreviewModel(cachedCar)
+			else
+				applySignaturePaintToIndexedVehicle(cachedCar, previewVeh)
+			end
+		end
+		highlight3DUpgradePartOnModel(cachedCar, if activeTab == "Upgrades" then previewTrackHighlight else nil)
+		mountCachedShowroomEntry(cachedVehEntry)
 		return
 	end
 
 	if activePreviewModel then
-		activePreviewModel:Destroy()
+		activePreviewModel.Parent = nil
 		activePreviewModel = nil
 	end
-	activePreviewSignature = nextSig
+	activePreviewSignature = baseVehSig
 
 	local carModel = build3DVehicleOrExoticModel(previewVeh, applyCustom, engVis, armVis, nitVis, plwVis, magVis)
 	if not carModel then
 		return
-	end
-
-	if activeTab == "Upgrades" and previewTrackHighlight then
-		highlight3DUpgradePartOnModel(carModel, previewTrackHighlight)
 	end
 
 	local bboxCF, extSize = carModel:GetBoundingBox()
@@ -5442,9 +5716,9 @@ local function rebuild3DShowroomModel()
 	local bottomY = centerPos.Y - extSize.Y * 0.5
 	local maxSpan = math.max(extSize.X, extSize.Z, 12)
 	local pedestalDiam = math.max(21.5, maxSpan * 1.16)
-	previewLookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.04, centerPos.Z)
-	previewCamDistance = math.clamp(maxSpan * 1.18, 17.5, 31.0)
-	previewCamHeight = previewLookTarget.Y + math.clamp(extSize.Y * 0.68 + 2.0, 4.6, 9.8)
+	local lookTarget = Vector3.new(centerPos.X, centerPos.Y + extSize.Y * 0.04, centerPos.Z)
+	local camDist = math.clamp(maxSpan * 1.18, 17.5, 31.0)
+	local camHeight = lookTarget.Y + math.clamp(extSize.Y * 0.68 + 2.0, 4.6, 9.8)
 
 	local floorGlow = carModel:FindFirstChild("PreviewUnderglowFloor")
 	if floorGlow and floorGlow:IsA("BasePart") then
@@ -5455,9 +5729,10 @@ local function rebuild3DShowroomModel()
 	makeAnchoredPreviewPart(carModel, "ShowroomTurntable", Vector3.new(0.28, pedestalDiam, pedestalDiam), CFrame.new(centerPos.X, bottomY - 0.16, centerPos.Z) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(22, 27, 36), Enum.Material.Metal, Enum.PartType.Cylinder, 0.14)
 	makeAnchoredPreviewPart(carModel, "ShowroomTurntableRing", Vector3.new(0.08, pedestalDiam + 0.34, pedestalDiam + 0.34), CFrame.new(centerPos.X, bottomY - 0.18, centerPos.Z) * CFrame.Angles(0, 0, math.rad(90)), ringCol, Enum.Material.Metal, Enum.PartType.Cylinder, 0.24, 0.16)
 
-	carModel.Parent = vpWorld
-	activePreviewModel = carModel
-	positionShowroomCameraNow()
+	highlight3DUpgradePartOnModel(carModel, if activeTab == "Upgrades" then previewTrackHighlight else nil)
+
+	storeShowroomPoolEntry(baseVehSig, carModel, lookTarget, camDist, camHeight)
+	mountCachedShowroomEntry(cachedShowroomPool[baseVehSig])
 end
 
 --------------------------------------------------------------------------------
@@ -6594,23 +6869,16 @@ local function mountCachedVehicleThumbClone(vp: ViewportFrame, v: VehicleCardInf
 		return false
 	end
 	local clone = tpl:Clone()
-	local rowBodyColor = if v.id == "GoldenDozer" then nil else (THUMBNAIL_SIGNATURE_COLORS[v.id] or v.primaryColor)
-	if rowBodyColor then
-		for _, desc in ipairs(clone:GetDescendants()) do
-			if desc:IsA("BasePart") and desc:GetAttribute("BodyPaint") == true then
-				desc.Color = rowBodyColor
-			end
-		end
-	end
-
 	local cam, wm = setupMiniViewportCameraAndWorld(vp)
 	cam.FieldOfView = 36
-	clone:PivotTo(CFrame.new(Vector3.zero))
-	local bboxCF, ext = clone:GetBoundingBox()
-	if bboxCF.Position.Magnitude > 0.01 then
-		clone:PivotTo(clone:GetPivot() * CFrame.new(-bboxCF.Position))
-	end
 	clone.Parent = wm
+
+	local ext = cachedVehicleRowThumbExtents[v.id]
+	if not ext then
+		local _, measuredExt = clone:GetBoundingBox()
+		ext = measuredExt
+		cachedVehicleRowThumbExtents[v.id] = measuredExt
+	end
 
 	local maxDim = math.max(ext.X, ext.Y, ext.Z, 4)
 	-- VehicleCatalog cars face -Z; placing camera at (+X, +Y, -Z) shows the unmistakable front-3/4 hood/grille dealership angle
@@ -6758,6 +7026,7 @@ end
 
 ReplicatedStorage.ChildAdded:Connect(function(child: Instance)
 	if child.Name == "WODMeshTemplates" then
+		clearAllShowroomAndMeshCaches()
 		for _, cachedMdl in pairs(cachedVehicleRowThumbTemplates) do
 			cachedMdl:Destroy()
 		end
@@ -9079,14 +9348,38 @@ Rows.applyWeaponAndVestPayload = applyWeaponAndVestPayload
 Rows.computeBestAffordableWeaponId = computeBestAffordableWeaponId
 Rows.computeBestAffordableVehicleId = computeBestAffordableVehicleId
 
+local hasInitializedAllShopTabsOnce = false
+
 refreshAllTabs = function()
-	refreshWeaponsTab()
-	refreshVestsTab()
-	refreshUpgradesTab()
-	refreshGadgetsTab()
-	refreshVehiclesTab()
-	refreshCustomizeTab()
-	refreshVipTab()
+	if not hasInitializedAllShopTabsOnce then
+		hasInitializedAllShopTabsOnce = true
+		refreshWeaponsTab()
+		refreshVestsTab()
+		refreshUpgradesTab()
+		refreshGadgetsTab()
+		refreshVehiclesTab()
+		refreshCustomizeTab()
+		refreshVipTab()
+		refreshShowroomPanel()
+		refreshTabNotificationDots()
+		return
+	end
+
+	-- Instant 0ms Active-Tab-Only Refresh: never mutate 6 hidden scrolling pages on tab switches or purchases!
+	if activeTab == "Weapons" then
+		refreshWeaponsTab()
+	elseif activeTab == "Vests" then
+		refreshVestsTab()
+	elseif activeTab == "Upgrades" then
+		refreshUpgradesTab()
+		refreshGadgetsTab()
+	elseif activeTab == "Vehicles" then
+		refreshVehiclesTab()
+	elseif activeTab == "Customize" then
+		refreshCustomizeTab()
+	elseif activeTab == "VIP" then
+		refreshVipTab()
+	end
 	refreshShowroomPanel()
 	refreshTabNotificationDots()
 end
