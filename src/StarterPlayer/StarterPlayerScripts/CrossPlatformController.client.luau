@@ -457,10 +457,20 @@ local function getMapModal(): GuiObject?
 	if not gui then
 		return nil
 	end
-	return (gui:FindFirstChild("MapModalBackdrop") or gui:FindFirstChild("InteractiveIronhavenMapModal")) :: GuiObject?
+	return (gui:FindFirstChild("MapModalBackdrop") or gui:FindFirstChild("InteractiveDefenseMapModal") or gui:FindFirstChild("InteractiveIronhavenMapModal")) :: GuiObject?
 end
 
-local function getActiveModalRoot(): GuiObject?
+local function getSquadBoothModals(): (GuiObject?, GuiObject?)
+	local hud = playerGui:FindFirstChild("WorldOfDestructionHUD")
+	if not hud then
+		return nil, nil
+	end
+	local partyModal = hud:FindFirstChild("SquadBoothPartyModal") :: GuiObject?
+	local countdownCard = hud:FindFirstChild("SquadLaunchCountdownCard") :: GuiObject?
+	return partyModal, countdownCard
+end
+
+local function getTopNonSquadModalRoot(): GuiObject?
 	local homeOverlay, settingsModal, victoryModal, feedbackModal = getHomeMenuFrames()
 	if feedbackModal and feedbackModal.Visible then
 		return feedbackModal
@@ -489,6 +499,21 @@ local function getActiveModalRoot(): GuiObject?
 	end
 	if homeOverlay and homeOverlay.Visible then
 		return homeOverlay
+	end
+	return nil
+end
+
+local function getActiveModalRoot(): GuiObject?
+	local topModal = getTopNonSquadModalRoot()
+	if topModal then
+		return topModal
+	end
+	local partyModal, countdownCard = getSquadBoothModals()
+	if partyModal and partyModal.Visible then
+		return partyModal
+	end
+	if countdownCard and countdownCard.Visible and localPlayer:GetAttribute("InCommandLobby") == true then
+		return countdownCard
 	end
 	return nil
 end
@@ -531,7 +556,28 @@ local MODAL_OPEN_FLAG_ATTRS = {
 	"WODModalOpen_Guide",
 }
 
+local function isNonSquadModalOpen(): boolean
+	if
+		localPlayer:GetAttribute("HomeMenuActive") == true
+		or tostring(localPlayer:GetAttribute("ActiveModal") or "") ~= ""
+		or localPlayer:GetAttribute("StoryCutscenePlaying") == true
+		or localPlayer:GetAttribute("TriggerStoryCutscene") == true
+		or localPlayer:GetAttribute("StoryMoviePlaying") == true
+		or localPlayer:GetAttribute("CutsceneActive") == true
+	then
+		return true
+	end
+	for _, openAttr in ipairs(MODAL_OPEN_FLAG_ATTRS) do
+		if localPlayer:GetAttribute(openAttr) == true then
+			return true
+		end
+	end
+	return getTopNonSquadModalRoot() ~= nil
+end
+
 local PREFERRED_MODAL_BUTTON_NAMES = {
+	"PartySizeBtn_1",
+	"SquadStartNowBtn",
 	"PlayNowBtn",
 	"ClaimAllReadyButton",
 	"TabBtn_Roadmap",
@@ -551,18 +597,33 @@ local PREFERRED_MODAL_BUTTON_NAMES = {
 local initializedSelectableModals: { [Instance]: RBXScriptConnection } = setmetatable({}, { __mode = "k" }) :: any
 local cachedPrimaryButtonByModal: { [GuiObject]: GuiObject } = setmetatable({}, { __mode = "k" }) :: any
 
+local function isSelectableInteractiveButton(desc: Instance): boolean
+	if not (desc:IsA("TextButton") or desc:IsA("ImageButton")) then
+		return false
+	end
+	local nm = desc.Name
+	if
+		string.find(nm, "Backdrop", 1, true) ~= nil
+		or string.find(nm, "Scrim", 1, true) ~= nil
+		or nm == "SliderTrack"
+	then
+		return false
+	end
+	return true
+end
+
 local function ensureButtonsSelectable(root: Instance)
 	if initializedSelectableModals[root] ~= nil then
 		return
 	end
 	for _, desc in ipairs(root:GetDescendants()) do
-		if desc:IsA("TextButton") or desc:IsA("ImageButton") then
-			desc.Selectable = true
+		if isSelectableInteractiveButton(desc) then
+			(desc :: GuiButton).Selectable = true
 		end
 	end
 	initializedSelectableModals[root] = root.DescendantAdded:Connect(function(desc: Instance)
-		if desc:IsA("TextButton") or desc:IsA("ImageButton") then
-			desc.Selectable = true
+		if isSelectableInteractiveButton(desc) then
+			(desc :: GuiButton).Selectable = true
 		end
 	end)
 end
@@ -570,12 +631,7 @@ end
 local function findPrimaryButtonInModal(modalRoot: GuiObject): GuiObject?
 	ensureButtonsSelectable(modalRoot)
 
-	local cachedBtn = cachedPrimaryButtonByModal[modalRoot]
-	if cachedBtn and cachedBtn.Parent and cachedBtn:IsDescendantOf(modalRoot) and isGuiChainVisible(cachedBtn) then
-		return cachedBtn
-	end
-
-	-- Priority primary button candidates by name across HomeMenu, Settings, SpeedShop, AvatarShop, Guide
+	-- Priority primary button candidates by name across SquadBooth, HomeMenu, Settings, SpeedShop, AvatarShop, Guide
 	for _, name in ipairs(PREFERRED_MODAL_BUTTON_NAMES) do
 		local found = modalRoot:FindFirstChild(name, true)
 		if found then
@@ -591,10 +647,15 @@ local function findPrimaryButtonInModal(modalRoot: GuiObject): GuiObject?
 		end
 	end
 
+	local cachedBtn = cachedPrimaryButtonByModal[modalRoot]
+	if cachedBtn and cachedBtn.Parent and cachedBtn:IsDescendantOf(modalRoot) and isGuiChainVisible(cachedBtn) then
+		return cachedBtn
+	end
+
 	for _, desc in ipairs(modalRoot:GetDescendants()) do
-		if (desc:IsA("TextButton") or desc:IsA("ImageButton")) and desc.Visible and isGuiChainVisible(desc) then
-			cachedPrimaryButtonByModal[modalRoot] = desc
-			return desc
+		if isSelectableInteractiveButton(desc) and (desc :: GuiObject).Visible and isGuiChainVisible(desc :: GuiObject) then
+			cachedPrimaryButtonByModal[modalRoot] = desc :: GuiObject
+			return desc :: GuiObject
 		end
 	end
 
@@ -603,6 +664,9 @@ end
 
 local lastFocusedModal: GuiObject? = nil
 local lastCursorEnabledModal: GuiObject? = nil
+local userManualVirtualCursor = false
+local autoOpenedModalCursor = false
+local wasInCommandLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
 local lastSquadDeployAt = 0
 
 local function isGamepadVirtualCursorActive(): boolean
@@ -612,15 +676,24 @@ local function isGamepadVirtualCursorActive(): boolean
 	return ok and enabled == true
 end
 
-local function clearGamepadModalCursorAndSelectionImmediate()
-	if lastCursorEnabledModal ~= nil or isGamepadVirtualCursorActive() then
-		pcall(function()
-			GamepadService:DisableGamepadCursor()
-		end)
+local function handleModalClosedCursorEdge()
+	if lastCursorEnabledModal ~= nil then
 		lastCursorEnabledModal = nil
-	end
-	if GuiService.SelectedObject ~= nil then
-		GuiService.SelectedObject = nil
+		if autoOpenedModalCursor and not userManualVirtualCursor then
+			autoOpenedModalCursor = false
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+		else
+			autoOpenedModalCursor = false
+		end
+		if not isGamepadVirtualCursorActive() and GuiService.SelectedObject ~= nil then
+			GuiService.SelectedObject = nil
+		end
+	elseif lastFocusedModal ~= nil and not isGamepadVirtualCursorActive() then
+		if GuiService.SelectedObject ~= nil then
+			GuiService.SelectedObject = nil
+		end
 	end
 	lastFocusedModal = nil
 end
@@ -633,15 +706,14 @@ local function updateGamepadModalFocus()
 		localPlayer:SetAttribute("UIModalOpen", modalOpen)
 	end
 
-	if activePlatform ~= "Console" then
-		clearGamepadModalCursorAndSelectionImmediate()
+	if not modalRoot then
+		-- Single edge transition ONLY when an auto-opened modal closes (NEVER disables userManualVirtualCursor in RenderStepped!)
+		handleModalClosedCursorEdge()
 		return
 	end
 
-	if not modalRoot then
-		-- Synchronously clear virtual cursor & GuiService.SelectedObject when no modal is open so PS5/Xbox
-		-- ButtonA (Jump), ButtonX (ProximityPrompt), and ButtonB (Evade) NEVER get swallowed after closing UI!
-		clearGamepadModalCursorAndSelectionImmediate()
+	if activePlatform ~= "Console" then
+		-- NEVER call GamepadService:DisableGamepadCursor() in the 0.12s poll when activePlatform ~= "Console"!
 		return
 	end
 
@@ -651,10 +723,10 @@ local function updateGamepadModalFocus()
 	end)
 	ensureButtonsSelectable(modalRoot)
 
-	-- Auto-enable PS5 / Xbox Virtual Mouse Cursor ONCE per modal open transition so players can freely glide
-	-- the pointer across Weapon/Car/Upgrade cards without resetting cursor position every 0.12s!
+	-- Auto-enable PS5 / Xbox Virtual Mouse Cursor ONCE per modal open transition so cursor lands right on primary button!
 	if modalRoot ~= lastCursorEnabledModal then
 		local primaryBtn = findPrimaryButtonInModal(modalRoot)
+		autoOpenedModalCursor = true
 		pcall(function()
 			GamepadService:EnableGamepadCursor(primaryBtn or modalRoot)
 		end)
@@ -757,12 +829,28 @@ local function closeAnyOpenModal(): boolean
 		end
 	end
 
+	-- If SquadBoothPartyModal or SquadLaunchCountdownCard is visible in the Command Lobby (InSquadBoothId >= 1),
+	-- pressing Circle (ButtonB) cleanly fires SquadDeployNow:FireServer("LeaveBooth", boothId) to exit the squad pod!
+	if not closedAny and localPlayer:GetAttribute("InCommandLobby") == true then
+		local boothId = tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0
+		local partyModal, countdownCard = getSquadBoothModals()
+		local squadUiVisible = (partyModal ~= nil and partyModal.Visible)
+			or (countdownCard ~= nil and countdownCard.Visible)
+		if boothId >= 1 and squadUiVisible then
+			local deployRemote = getRemoteEvent("SquadDeployNow")
+			if deployRemote then
+				deployRemote:FireServer("LeaveBooth", math.max(1, math.floor(boothId)))
+			end
+			closedAny = true
+		end
+	end
+
 	if closedAny then
 		local stillOpen = isAnyModalOpen()
 		localPlayer:SetAttribute("LastModalClosedAt", os.clock())
 		localPlayer:SetAttribute("UIModalOpen", stillOpen)
 		if not stillOpen then
-			clearGamepadModalCursorAndSelectionImmediate()
+			handleModalClosedCursorEdge()
 		end
 		updateGamepadModalFocus()
 	end
@@ -795,7 +883,7 @@ local function toggleSettingsOrMenuModal()
 	end
 
 	-- If another shop/wardrobe/map modal is currently open, close it cleanly before opening Settings
-	if not (homeOverlay and homeOverlay.Visible) and getActiveModalRoot() ~= nil then
+	if not (homeOverlay and homeOverlay.Visible) and getTopNonSquadModalRoot() ~= nil then
 		closeAnyOpenModal()
 	end
 
@@ -815,6 +903,9 @@ end
 --------------------------------------------------------------------------------
 local touchGui: ScreenGui? = nil
 local layoutTouchZonesRef: (() -> ())? = nil
+local lastGamepadHardwareInputAt = if string.find(UserInputService:GetLastInputType().Name, "Gamepad") ~= nil
+	then os.clock()
+	else -100.0
 
 local function isTenFootConsole(): boolean
 	local ok, res = pcall(function()
@@ -832,6 +923,31 @@ local function readPreferredInputName(): string
 		return pName
 	end
 	return ""
+end
+
+local function isGamepadProtectedFromSyntheticMouse(): boolean
+	if isGamepadVirtualCursorActive() then
+		return true
+	end
+	if isTenFootConsole() then
+		return true
+	end
+	if string.find(readPreferredInputName(), "Gamepad") ~= nil then
+		return true
+	end
+	if (os.clock() - lastGamepadHardwareInputAt) < 2.5 then
+		return true
+	end
+	return false
+end
+
+local function isMouseInputType(t: Enum.UserInputType): boolean
+	return t == Enum.UserInputType.MouseMovement
+		or t == Enum.UserInputType.MouseButton1
+		or t == Enum.UserInputType.MouseButton2
+		or t == Enum.UserInputType.MouseButton3
+		or t == Enum.UserInputType.MouseWheel
+		or string.find(t.Name, "Mouse") ~= nil
 end
 
 local function classifyTouchFormFactor(): ("Tablet" | "Phone")
@@ -854,8 +970,12 @@ local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard"
 	local prefName = readPreferredInputName()
 	local isPureTouchPref = (string.find(prefName, "Touch") ~= nil)
 		or (UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled and not UserInputService.GamepadEnabled)
+	local gamepadProtected = isGamepadProtectedFromSyntheticMouse()
 
 	-- 1) Immediate explicit hardware event trigger when switching mid-session
+	--    CRITICAL: Roblox GamepadService Virtual Cursor synthesizes MouseMovement & MouseButton1!
+	--    NEVER allow Mouse* to return "Keyboard" when gamepadProtected is true; only a physical
+	--    Enum.UserInputType.Keyboard press (when not isTenFootConsole()) can switch from Gamepad to Keyboard!
 	if inputType ~= nil then
 		local eName = inputType.Name
 		if string.find(eName, "Gamepad") ~= nil then
@@ -863,14 +983,18 @@ local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard"
 		elseif inputType == Enum.UserInputType.Touch then
 			return "Touch"
 		elseif inputType == Enum.UserInputType.Keyboard then
-			return "Keyboard"
-		elseif string.find(eName, "Mouse") ~= nil and UserInputService.KeyboardEnabled and not isPureTouchPref then
-			return "Keyboard"
+			return if isTenFootConsole() then "Gamepad" else "Keyboard"
+		elseif isMouseInputType(inputType) then
+			if gamepadProtected then
+				return "Gamepad"
+			elseif UserInputService.KeyboardEnabled and not isPureTouchPref then
+				return "Keyboard"
+			end
 		end
 	end
 
-	-- 2) Ten-foot console TV interface (Xbox / PlayStation)
-	if isTenFootConsole() then
+	-- 2) Ten-foot console TV interface (Xbox / PlayStation) or active Gamepad Virtual Cursor / recent Gamepad hardware input
+	if isTenFootConsole() or isGamepadVirtualCursorActive() or (os.clock() - lastGamepadHardwareInputAt) < 2.5 then
 		return "Gamepad"
 	end
 
@@ -890,11 +1014,12 @@ local function detectRawInputDevice(inputType: Enum.UserInputType?): ("Keyboard"
 		return "Gamepad"
 	elseif lastType == Enum.UserInputType.Touch then
 		return "Touch"
-	elseif
-		lastType == Enum.UserInputType.Keyboard
-		or string.find(name, "Mouse") ~= nil
-		or lastType == Enum.UserInputType.TextInput
-	then
+	elseif lastType == Enum.UserInputType.Keyboard or lastType == Enum.UserInputType.TextInput then
+		return if isTenFootConsole() then "Gamepad" else "Keyboard"
+	elseif isMouseInputType(lastType) then
+		if gamepadProtected then
+			return "Gamepad"
+		end
 		return "Keyboard"
 	end
 
@@ -1037,6 +1162,12 @@ end
 
 localPlayer:GetAttributeChangedSignal("IsBoosting"):Connect(function()
 	local boostingNow = localPlayer:GetAttribute("IsBoosting") == true
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		wasBoosting = false
+		setMotorStrength(Enum.VibrationMotor.Large, 0)
+		setMotorStrength(Enum.VibrationMotor.Small, 0)
+		return
+	end
 	if boostingNow and not wasBoosting then
 		wasBoosting = true
 		pulseHapticMotor(Enum.VibrationMotor.Large, 0.62, 0.18)
@@ -1051,6 +1182,10 @@ end)
 local lastTotalDestructions = tonumber(localPlayer:GetAttribute("TotalDestructions")) or 0
 localPlayer:GetAttributeChangedSignal("TotalDestructions"):Connect(function()
 	local nowCount = tonumber(localPlayer:GetAttribute("TotalDestructions")) or 0
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		lastTotalDestructions = nowCount
+		return
+	end
 	if nowCount > lastTotalDestructions then
 		triggerSmashHaptics(0.85)
 	end
@@ -1071,16 +1206,25 @@ task.spawn(function()
 	end
 
 	connectRemote("DestructionOccurred", function(payload: any)
+		if localPlayer:GetAttribute("InCommandLobby") == true then
+			return
+		end
 		local isHeavy = type(payload) == "table" and (payload.IsHeavy == true or (tonumber(payload.CashEarned) or 0) >= 250)
 		triggerSmashHaptics(if isHeavy then 1.0 else 0.78)
 	end)
 
 	connectRemote("ExplosionEffect", function()
+		if localPlayer:GetAttribute("InCommandLobby") == true then
+			return
+		end
 		pulseHapticMotor(Enum.VibrationMotor.Large, 1.0, 0.30)
 		pulseHapticMotor(Enum.VibrationMotor.Small, 0.85, 0.26)
 	end)
 
 	connectRemote("StyleCallout", function(arg1: any, _arg2: any)
+		if localPlayer:GetAttribute("InCommandLobby") == true then
+			return
+		end
 		local text = if type(arg1) == "table" then tostring(arg1.Text or arg1.Title or "JACKPOT") else tostring(arg1 or "")
 		triggerJackpotOrCalloutHaptics(text)
 	end)
@@ -1091,15 +1235,24 @@ task.spawn(function()
 		end
 		if child.Name == "DestructionOccurred" then
 			child.OnClientEvent:Connect(function()
+				if localPlayer:GetAttribute("InCommandLobby") == true then
+					return
+				end
 				triggerSmashHaptics(0.85)
 			end)
 		elseif child.Name == "StyleCallout" then
 			child.OnClientEvent:Connect(function(arg1: any)
+				if localPlayer:GetAttribute("InCommandLobby") == true then
+					return
+				end
 				local text = if type(arg1) == "table" then tostring(arg1.Text or arg1.Title or "JACKPOT") else tostring(arg1 or "")
 				triggerJackpotOrCalloutHaptics(text)
 			end)
 		elseif child.Name == "ExplosionEffect" then
 			child.OnClientEvent:Connect(function()
+				if localPlayer:GetAttribute("InCommandLobby") == true then
+					return
+				end
 				pulseHapticMotor(Enum.VibrationMotor.Large, 1.0, 0.30)
 				pulseHapticMotor(Enum.VibrationMotor.Small, 0.85, 0.26)
 			end)
@@ -1312,6 +1465,17 @@ thumbstickBase.InputBegan:Connect(function(input: InputObject)
 end)
 
 UserInputService.InputChanged:Connect(function(input: InputObject)
+	if string.find(input.UserInputType.Name, "Gamepad") ~= nil then
+		local pos = input.Position
+		local kc = input.KeyCode
+		if kc == Enum.KeyCode.Thumbstick1 or kc == Enum.KeyCode.Thumbstick2 then
+			if (pos.X * pos.X + pos.Y * pos.Y) > (0.11 * 0.11) then
+				lastGamepadHardwareInputAt = os.clock()
+			end
+		elseif pos.Z > 0.11 or math.abs(pos.X) > 0.11 or math.abs(pos.Y) > 0.11 then
+			lastGamepadHardwareInputAt = os.clock()
+		end
+	end
 	if activeSteerInput ~= nil then
 		if
 			input == activeSteerInput
@@ -1837,6 +2001,11 @@ end)
 -- Console Gamepad Global Navigation & Shortcuts (Xbox / PlayStation DualSense)
 --------------------------------------------------------------------------------
 UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+	if string.find(input.UserInputType.Name, "Gamepad") ~= nil then
+		lastGamepadHardwareInputAt = os.clock()
+	elseif input.UserInputType == Enum.UserInputType.Keyboard and not isTenFootConsole() then
+		lastGamepadHardwareInputAt = -100.0
+	end
 	refreshInputPlatform(input.UserInputType)
 
 	if UserInputService:GetFocusedTextBox() then
@@ -1848,8 +2017,36 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	local tutStage = tonumber(localPlayer:GetAttribute("TutorialHudStage"))
 	local tutorialRunning = (localPlayer:GetAttribute("TutorialActive") == true) or (tutStage ~= nil and tutStage < 5)
 
-	-- 0. ButtonSelect (PS5 DualSense Touchpad Click): NEVER intercept or sink so native Virtual Mouse Cursor toggles instantly!
+	-- 0. ButtonSelect (PS5 DualSense Touchpad Click): NEVER sink; guarantee 100% reliable Virtual Mouse Cursor toggle!
 	if key == Enum.KeyCode.ButtonSelect then
+		lastGamepadHardwareInputAt = os.clock()
+		local wasOn = isGamepadVirtualCursorActive()
+		task.defer(function()
+			local nowOn = isGamepadVirtualCursorActive()
+			if nowOn == wasOn then
+				if wasOn then
+					userManualVirtualCursor = false
+					autoOpenedModalCursor = false
+					pcall(function()
+						GamepadService:DisableGamepadCursor()
+					end)
+				else
+					userManualVirtualCursor = true
+					local target = (function()
+						local mr = getActiveModalRoot()
+						return if mr then (findPrimaryButtonInModal(mr) or mr) else nil
+					end)()
+					pcall(function()
+						GamepadService:EnableGamepadCursor(target)
+					end)
+				end
+			else
+				userManualVirtualCursor = nowOn
+				if not nowOn then
+					autoOpenedModalCursor = false
+				end
+			end
+		end)
 		return
 	end
 
@@ -1862,14 +2059,27 @@ UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: 
 	end
 
 	-- 1B. 4-Player Squad Booth Instant-Start Shortcut (ButtonX / Square on PS5, X on Xbox, or keyboard [E])
-	if (tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0) > 0 and not modalOpen and localPlayer:GetAttribute("HomeMenuActive") ~= true then
+	if
+		(tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 0) >= 1
+		and localPlayer:GetAttribute("InCommandLobby") == true
+		and not isNonSquadModalOpen()
+	then
 		if key == Enum.KeyCode.ButtonX or (key == Enum.KeyCode.E and not gameProcessed) then
 			local now = os.clock()
 			if (now - lastSquadDeployAt) >= 0.35 then
 				lastSquadDeployAt = now
+				local bId = tonumber(localPlayer:GetAttribute("InSquadBoothId")) or 1
+				local st = tostring(localPlayer:GetAttribute("SquadBoothState") or "")
 				local deployRemote = getRemoteEvent("SquadDeployNow")
 				if deployRemote then
-					deployRemote:FireServer()
+					if st == "Configuring" or st == "" then
+						deployRemote:FireServer("ConfigureBooth", bId, 1)
+						task.delay(0.05, function()
+							deployRemote:FireServer("StartNow", bId)
+						end)
+					elseif st == "Countdown" then
+						deployRemote:FireServer("StartNow", bId)
+					end
 				end
 			end
 			return
@@ -2004,6 +2214,9 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 end)
 
 UserInputService.LastInputTypeChanged:Connect(function(lastInputType: Enum.UserInputType)
+	if string.find(lastInputType.Name, "Gamepad") ~= nil then
+		lastGamepadHardwareInputAt = os.clock()
+	end
 	refreshInputPlatform(lastInputType)
 end)
 
@@ -2036,9 +2249,35 @@ localPlayer:GetAttributeChangedSignal("TutorialHudStage"):Connect(function()
 end)
 
 localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
+	local inLobbyNow = (localPlayer:GetAttribute("InCommandLobby") == true)
+	if wasInCommandLobby and not inLobbyNow then
+		userManualVirtualCursor = false
+		autoOpenedModalCursor = false
+		lastCursorEnabledModal = nil
+		lastFocusedModal = nil
+		pcall(function()
+			GamepadService:DisableGamepadCursor()
+		end)
+		if GuiService.SelectedObject ~= nil then
+			GuiService.SelectedObject = nil
+		end
+	elseif inLobbyNow then
+		wasBoosting = false
+		setMotorStrength(Enum.VibrationMotor.Large, 0)
+		setMotorStrength(Enum.VibrationMotor.Small, 0)
+	end
+	wasInCommandLobby = inLobbyNow
 	updateContextCarButtonVisual()
 	layoutTouchZones()
 	refreshInputPlatform(nil)
+end)
+
+localPlayer:GetAttributeChangedSignal("InSquadBoothId"):Connect(function()
+	task.defer(updateGamepadModalFocus)
+end)
+
+localPlayer:GetAttributeChangedSignal("SquadBoothState"):Connect(function()
+	task.defer(updateGamepadModalFocus)
 end)
 
 localPlayer:GetAttributeChangedSignal("IsAimingDownSights"):Connect(function()
@@ -2108,13 +2347,19 @@ RunService:BindToRenderStep("WODCrossPlatformInputProcessor", Enum.RenderPriorit
 			AIM_STICK_OUTER_DEADZONE,
 			AIM_STICK_CUBIC_WEIGHT
 		)
-		local moveX, moveY, _ = applyRadialCubicStickCurve(
+		local moveX, moveY, moveNorm = applyRadialCubicStickCurve(
 			rawLStickX,
 			rawLStickY,
 			DRIVE_STICK_INNER_DEADZONE,
 			DRIVE_STICK_OUTER_DEADZONE,
 			0.35
 		)
+		if aimNorm > 0.001 or moveNorm > 0.001 then
+			lastGamepadHardwareInputAt = now
+			if tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "PC") ~= "Console" then
+				refreshInputPlatform(Enum.UserInputType.Gamepad1)
+			end
+		end
 		local targetSteer = applyDrivingRadialCubicSteer(rawLStickX, rawLStickY)
 		smoothedGamepadDriveSteer += (targetSteer - smoothedGamepadDriveSteer) * (1.0 - math.exp(-26.0 * dt))
 		if math.abs(smoothedGamepadDriveSteer) < 0.004 and math.abs(targetSteer) < 0.001 then

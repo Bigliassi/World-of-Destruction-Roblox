@@ -266,6 +266,7 @@ local function makeLargePillButton(params: {
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
 	btn.Text = ""
+	btn.Active = true
 	btn.Selectable = true
 	btn.ZIndex = zBase
 	btn.Parent = params.parent
@@ -298,7 +299,7 @@ local function makeLargePillButton(params: {
 		}):Play()
 		stroke.Color = borderCol
 	end)
-	btn.MouseButton1Click:Connect(params.onClick)
+	btn.Activated:Connect(params.onClick)
 
 	return btn, lbl
 end
@@ -446,6 +447,7 @@ skipCutsceneBtn.Font = Enum.Font.GothamBlack
 skipCutsceneBtn.Text = "SKIP INTRO >>"
 skipCutsceneBtn.TextSize = 20
 skipCutsceneBtn.TextColor3 = Color3.fromRGB(8, 18, 14)
+skipCutsceneBtn.Active = true
 skipCutsceneBtn.Selectable = true
 skipCutsceneBtn.Visible = false
 skipCutsceneBtn.ZIndex = 50
@@ -453,7 +455,7 @@ skipCutsceneBtn.Parent = screenGui
 addCorner(skipCutsceneBtn, 11)
 addStroke(skipCutsceneBtn, Color3.fromRGB(210, 255, 232), 2.0, 0.08)
 
-skipCutsceneBtn.MouseButton1Click:Connect(function()
+skipCutsceneBtn.Activated:Connect(function()
 	forceSkipActiveStoryCutscene()
 end)
 
@@ -574,7 +576,7 @@ settingsBackdrop.Visible = false
 settingsBackdrop.ZIndex = 30
 settingsBackdrop.Parent = screenGui
 
-settingsBackdrop.MouseButton1Click:Connect(function()
+settingsBackdrop.Activated:Connect(function()
 	setSettingsOpen(false)
 end)
 
@@ -855,6 +857,7 @@ for idx, entry in ipairs(CAMERA_VIEW_MODES) do
 	btn.Text = entry.label
 	btn.TextSize = 18
 	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Active = true
 	btn.Selectable = true
 	btn.ZIndex = 34
 	btn.Parent = camViewSegHost
@@ -862,7 +865,7 @@ for idx, entry in ipairs(CAMERA_VIEW_MODES) do
 	local st = addStroke(btn, COL_STEEL_BORDER, 1.4, 0.22)
 	camViewButtons[entry.id] = { btn = btn, stroke = st }
 
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		localPlayer:SetAttribute("OnFootCameraMode", entry.id)
 		syncCameraViewToggleUI()
 	end)
@@ -944,6 +947,7 @@ for idx, opt in ipairs(SENSITIVITY_OPTIONS) do
 	btn.Text = opt.label
 	btn.TextSize = 18
 	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Active = true
 	btn.Selectable = true
 	btn.ZIndex = 34
 	btn.Parent = aimSensHost
@@ -951,7 +955,7 @@ for idx, opt in ipairs(SENSITIVITY_OPTIONS) do
 	local st = addStroke(btn, COL_STEEL_BORDER, 1.4, 0.22)
 	table.insert(aimSensButtons, { val = opt.val, btn = btn, stroke = st })
 
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		localPlayer:SetAttribute("CameraSensitivity", opt.val)
 		syncAimSensitivityUI()
 	end)
@@ -1004,6 +1008,7 @@ local function makeVolumeSliderRow(
 	minusBtn.Text = "-"
 	minusBtn.TextSize = 20
 	minusBtn.TextColor3 = COL_TEXT_MAIN
+	minusBtn.Active = true
 	minusBtn.Selectable = true
 	minusBtn.ZIndex = 33
 	minusBtn.Parent = row
@@ -1052,6 +1057,7 @@ local function makeVolumeSliderRow(
 	plusBtn.Text = "+"
 	plusBtn.TextSize = 20
 	plusBtn.TextColor3 = COL_TEXT_MAIN
+	plusBtn.Active = true
 	plusBtn.Selectable = true
 	plusBtn.ZIndex = 33
 	plusBtn.Parent = row
@@ -1094,11 +1100,11 @@ local function makeVolumeSliderRow(
 			activeSliderDrag = setFromScreenX
 		end
 	end)
-	minusBtn.MouseButton1Click:Connect(function()
+	minusBtn.Activated:Connect(function()
 		local cur = tonumber(localPlayer:GetAttribute(attrName)) or 1.0
 		applyValue(cur - 0.1)
 	end)
-	plusBtn.MouseButton1Click:Connect(function()
+	plusBtn.Activated:Connect(function()
 		local cur = tonumber(localPlayer:GetAttribute(attrName)) or 1.0
 		applyValue(cur + 0.1)
 	end)
@@ -1211,6 +1217,7 @@ for idx, wp in ipairs(WEATHER_PRESETS) do
 	btn.Text = wp.label
 	btn.TextSize = 18
 	btn.TextColor3 = COL_TEXT_MAIN
+	btn.Active = true
 	btn.Selectable = true
 	btn.ZIndex = 34
 	btn.Parent = weatherRow
@@ -1218,7 +1225,7 @@ for idx, wp in ipairs(WEATHER_PRESETS) do
 	local st = addStroke(btn, COL_STEEL_BORDER, 1.3, 0.22)
 	weatherPillUIs[wp.id] = { btn = btn, stroke = st }
 
-	btn.MouseButton1Click:Connect(function()
+	btn.Activated:Connect(function()
 		applyWeatherSelection(wp.id, true)
 	end)
 end
@@ -1431,6 +1438,7 @@ fbCloseBtn.Font = Enum.Font.GothamBlack
 fbCloseBtn.Text = "CLOSE"
 fbCloseBtn.TextSize = 18
 fbCloseBtn.TextColor3 = COL_TEXT_MAIN
+fbCloseBtn.Active = true
 fbCloseBtn.Selectable = true
 fbCloseBtn.ZIndex = 45
 fbCloseBtn.Parent = fbHeader
@@ -1482,13 +1490,14 @@ for sIdx = 1, 5 do
 	sb.Font = Enum.Font.GothamBlack
 	sb.Text = tostring(sIdx) .. (if sIdx == 1 then " STAR" else " STARS")
 	sb.TextSize = 18
+	sb.Active = true
 	sb.Selectable = true
 	sb.ZIndex = 45
 	sb.Parent = starRow
 	addCorner(sb, 9)
 	local sst = addStroke(sb, COL_STEEL_BORDER, 1.4, 0.18)
 	table.insert(starButtons, { idx = sIdx, btn = sb, st = sst })
-	sb.MouseButton1Click:Connect(function()
+	sb.Activated:Connect(function()
 		selectedStars = sIdx
 		refreshStarsUI()
 	end)
@@ -1544,13 +1553,14 @@ for tIdx, tName in ipairs(TOPICS) do
 	tb.Font = Enum.Font.GothamBlack
 	tb.Text = tName
 	tb.TextSize = 18
+	tb.Active = true
 	tb.Selectable = true
 	tb.ZIndex = 45
 	tb.Parent = topicGridHost
 	addCorner(tb, 9)
 	local tst = addStroke(tb, COL_STEEL_BORDER, 1.3, 0.22)
 	table.insert(topicButtons, { topic = tName, btn = tb, st = tst })
-	tb.MouseButton1Click:Connect(function()
+	tb.Activated:Connect(function()
 		selectedTopic = tName
 		refreshTopicsUI()
 	end)
@@ -1606,21 +1616,22 @@ fbSubmitBtn.Font = Enum.Font.GothamBlack
 fbSubmitBtn.Text = "SEND FEEDBACK"
 fbSubmitBtn.TextSize = 19
 fbSubmitBtn.TextColor3 = Color3.fromRGB(11, 14, 20)
+fbSubmitBtn.Active = true
 fbSubmitBtn.Selectable = true
 fbSubmitBtn.ZIndex = 45
 fbSubmitBtn.Parent = feedbackCard
 addCorner(fbSubmitBtn, 10)
 addStroke(fbSubmitBtn, COL_ACCENT_AMBER_HOVER, 1.4, 0.12)
 
-fbCloseBtn.MouseButton1Click:Connect(function()
+fbCloseBtn.Activated:Connect(function()
 	feedbackBackdrop.Visible = false
 end)
-feedbackBackdrop.MouseButton1Click:Connect(function()
+feedbackBackdrop.Activated:Connect(function()
 	feedbackBackdrop.Visible = false
 end)
 
 local submittingFeedback = false
-fbSubmitBtn.MouseButton1Click:Connect(function()
+fbSubmitBtn.Activated:Connect(function()
 	if submittingFeedback then
 		return
 	end

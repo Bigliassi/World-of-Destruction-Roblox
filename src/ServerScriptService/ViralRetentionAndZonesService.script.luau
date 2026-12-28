@@ -160,6 +160,27 @@ local function awardZoneCash(player: Player, amount: number, reason: string)
 	end
 end
 
+local function isPlayerDeployedInCity(plr: Player): boolean
+	if plr:GetAttribute("InCommandLobby") == true then
+		return false
+	end
+	local char = plr.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	if hrp and hrp:IsA("BasePart") then
+		return hrp.Position.Y < 240.0
+	end
+	return plr:GetAttribute("HasDeployedOnce") == true
+end
+
+local function hasAnyDeployedPlayerInCity(): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerDeployedInCity(plr) then
+			return true
+		end
+	end
+	return false
+end
+
 local function findVehicleAndDriver(hit: BasePart): (Model?, Player?)
 	if hit.Anchored or hit:GetAttribute("WoDDebris") == true then
 		return nil, nil
@@ -186,23 +207,25 @@ local function findVehicleAndDriver(hit: BasePart): (Model?, Player?)
 	local seat = vehModel:FindFirstChildWhichIsA("VehicleSeat", true)
 	if seat and seat.Occupant and seat.Occupant.Parent then
 		local p = Players:GetPlayerFromCharacter(seat.Occupant.Parent)
-		if p then
+		if p and isPlayerDeployedInCity(p) then
 			return vehModel, p
 		end
 	end
 
-	-- 2) Fallback to OwnerUserId / name prefix
+	-- 2) Fallback to OwnerUserId / name prefix ONLY for players actively deployed in Leo's City
 	local ownerId = tonumber(vehModel:GetAttribute("OwnerUserId"))
 	if ownerId then
 		local p = Players:GetPlayerByUserId(ownerId)
-		if p then
+		if p and isPlayerDeployedInCity(p) then
 			return vehModel, p
 		end
 	end
 	for _, p in ipairs(Players:GetPlayers()) do
-		local prefix = p.Name .. "_"
-		if string.sub(vehModel.Name, 1, #prefix) == prefix then
-			return vehModel, p
+		if isPlayerDeployedInCity(p) then
+			local prefix = p.Name .. "_"
+			if string.sub(vehModel.Name, 1, #prefix) == prefix then
+				return vehModel, p
+			end
 		end
 	end
 	return nil, nil
@@ -734,8 +757,12 @@ local function buildMegaShredderPit(zonesFolder: Folder)
 	local safeExitCF = CFrame.lookAt(safeExitPos, safeExitLook)
 
 	trigger.Touched:Connect(function(hit: BasePart)
+		-- Never trigger shredder or play ShredderCrunchSFX when 0 players are deployed in Leo's City!
+		if not hasAnyDeployedPlayerInCity() then
+			return
+		end
 		local veh, driver = findVehicleAndDriver(hit)
-		if not veh or not driver then
+		if not veh or not driver or not isPlayerDeployedInCity(driver) then
 			return
 		end
 		local uid = driver.UserId
@@ -1488,6 +1515,7 @@ local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder
 
 		local boothModel = Instance.new("Model")
 		boothModel.Name = tostring(booth.Id or ("DefenderBooth_" .. tostring(idx)))
+		boothModel:SetAttribute("ModalTarget", modalTarget)
 		boothModel:SetAttribute("BoothModalTarget", modalTarget)
 		boothModel:SetAttribute("BoothTitle", boothTitle)
 		boothModel.Parent = hqModel
@@ -2118,6 +2146,8 @@ local function buildHQDefenderLobbyBooths(hqModel: Model, sheltersFolder: Folder
 		steelOuter.CanQuery = false
 		steelOuter.CanTouch = false
 		steelOuter.CastShadow = false
+		steelOuter:SetAttribute("ModalTarget", modalTarget)
+		steelOuter:SetAttribute("BoothModalTarget", modalTarget)
 
 		local neonOuterRing = makeAnchoredPart(
 			boothModel,
@@ -2261,19 +2291,19 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 	local topTitleText: string
 	local bottomStatusText: string
 	local activeAccent: Color3
-	local pillTextCol = Color3.fromRGB(11, 14, 20)
+	local pillTextCol = Color3.fromRGB(8, 12, 18)
 
 	if not isOccupied then
-		topTitleText = string.format("SQUAD POD #%d", booth.BoothIndex)
-		bottomStatusText = "WALK IN TO CREATE SQUAD (1-4)"
+		topTitleText = "PLAY - DEPLOY TO CITY"
+		bottomStatusText = string.format("SQUAD POD %d (1-4 PLAYERS)", booth.BoothIndex)
 		activeAccent = SQUAD_EMERALD
 	elseif bState == "Configuring" then
 		if now < booth.FullFlashUntil and count >= 4 then
 			topTitleText = "POD FULL (4/4)"
 		else
-			topTitleText = string.format("SQUAD POD #%d", booth.BoothIndex)
+			topTitleText = string.format("SQUAD POD %d (1-4 PLAYERS)", booth.BoothIndex)
 		end
-		bottomStatusText = "HOST SELECTING SQUAD SIZE..."
+		bottomStatusText = "SELECT SQUAD SIZE OR PRESS DEPLOY!"
 		activeAccent = SQUAD_GOLD
 	else
 		local remSec = math.max(1, math.ceil(math.max(0, booth.CountdownRemaining)))
@@ -2281,38 +2311,38 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 			if now < booth.FullFlashUntil then
 				topTitleText = string.format("POD FULL (%d/%d)", count, capSlots)
 			else
-				topTitleText = string.format("SQUAD POD #%d  |  POD FULL (%d/%d)", booth.BoothIndex, count, capSlots)
+				topTitleText = string.format("SQUAD POD %d  |  POD FULL (%d/%d)", booth.BoothIndex, count, capSlots)
 			end
-			bottomStatusText = string.format("%d / %d FULL  |  LAUNCHING IN %ds!", count, capSlots, remSec)
+			bottomStatusText = string.format("%d / %d FULL  |  DEPLOYING IN %ds!", count, capSlots, remSec)
 		else
-			topTitleText = string.format("SQUAD POD #%d  [ %d / %d ]", booth.BoothIndex, count, capSlots)
-			bottomStatusText = string.format("%d / %d PLAYERS  |  STARTING IN %ds", count, capSlots, remSec)
+			topTitleText = string.format("SQUAD POD %d  [ %d / %d ]", booth.BoothIndex, count, capSlots)
+			bottomStatusText = string.format("%d / %d PLAYERS  |  DEPLOYING IN %ds", count, capSlots, remSec)
 		end
 		activeAccent = if remSec <= 3 then SQUAD_EMERALD else SQUAD_GOLD
 	end
 
 	for _, sv in ipairs(booth.SignVisuals) do
 		sv.TitleLabel.Text = topTitleText
-		sv.TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+		sv.TitleLabel.TextColor3 = if not isOccupied then Color3.fromRGB(110, 255, 198) else Color3.fromRGB(255, 255, 255)
 		sv.StatusLabel.Text = bottomStatusText
 		sv.StatusLabel.TextColor3 = pillTextCol
 		sv.StatusBg.BackgroundColor3 = activeAccent
-		sv.BorderStroke.Color = if isOccupied then activeAccent else Color3.fromRGB(42, 52, 70)
+		sv.BorderStroke.Color = activeAccent
 	end
 
 	if booth.JoinRing and booth.JoinRing.Parent then
 		booth.JoinRing.Material = Enum.Material.Neon
 		booth.JoinRing.Color = if isOccupied then activeAccent else SQUAD_EMERALD
-		booth.JoinRing.Transparency = if isOccupied then 0.06 else 0.24
+		booth.JoinRing.Transparency = if isOccupied then 0.06 else 0.20
 	end
 
 	if booth.PortalEnergyField and booth.PortalEnergyField.Parent then
 		booth.PortalEnergyField.Color = if isOccupied then Color3.fromRGB(34, 218, 158) else SQUAD_EMERALD
-		booth.PortalEnergyField.Transparency = if isOccupied then 0.68 else 0.84
+		booth.PortalEnergyField.Transparency = if isOccupied then 0.68 else 0.82
 	end
 
 	for stepIdx, chevParts in ipairs(booth.ApproachChevrons) do
-		local baseTrans = if isOccupied then 0.06 else (0.14 + (stepIdx - 1) * 0.07)
+		local baseTrans = if isOccupied then 0.06 else (0.12 + (stepIdx - 1) * 0.07)
 		local chevCol = if isOccupied then activeAccent else SQUAD_EMERALD
 		for _, cp in ipairs(chevParts) do
 			if cp and cp.Parent then
@@ -2346,8 +2376,8 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 
 	if booth.DeployPrompt and booth.DeployPrompt.Parent then
 		booth.DeployPrompt.Enabled = false
-		booth.DeployPrompt.ObjectText = string.format("SQUAD POD #%d (%d/%d)", booth.BoothIndex, count, capSlots)
-		booth.DeployPrompt.ActionText = "START NOW"
+		booth.DeployPrompt.ObjectText = string.format("SQUAD POD %d (%d/%d)", booth.BoothIndex, count, capSlots)
+		booth.DeployPrompt.ActionText = "DEPLOY TO CITY"
 	end
 
 	local prefix = "SquadBooth" .. tostring(booth.BoothIndex)
@@ -2372,9 +2402,12 @@ local function refreshSquadBoothVisuals(booth: SquadMatchmakingBoothRuntime)
 	end
 end
 
-local SKY_LOBBY_CENTER = Vector3.new(0.0, 320.4, 434.0)
+local SKY_LOBBY_CENTER = Vector3.new(0.0, 320.4, 440.0)
+local SKY_LOBBY_ROTUNDA_Z = 434.0
 local SKY_LOBBY_FLOOR_TOP_Y = 320.4
-local SKY_LOBBY_CEILING_Y = 354.4
+local SKY_LOBBY_CEILING_Y = 356.4
+local SKY_LOBBY_WIDTH = 188.0 -- X in [-94.0, +94.0]
+local SKY_LOBBY_DEPTH = 148.0 -- Z in [366.0, 514.0]
 local SKY_LOBBY_SPAWN_STAND_Y = 323.55
 local SKY_LOBBY_SPAWN_Z = 480.0
 local SKY_LOBBY_SQUAD_Z = 380.5
@@ -2386,18 +2419,121 @@ local COL_FASCIA_WHITE = Color3.fromRGB(255, 255, 255) -- #FFFFFF
 local COL_FASCIA_SILVER = Color3.fromRGB(203, 213, 225) -- #CBD5E1
 local COL_ARCH_BRASS = Color3.fromRGB(218, 158, 52)
 
+-- Signature Ages 4-10 Color Identity for the 5 Sky Command Lobby Specialist Pavilions
+local COL_BOOTH_WEAPONS = Color3.fromRGB(34, 211, 238) -- Tactical Cyan
+local COL_BOOTH_VESTS = Color3.fromRGB(16, 185, 129) -- Emerald-Teal
+local COL_BOOTH_UPGRADES = Color3.fromRGB(245, 158, 11) -- Warm Amber-Orange
+local COL_BOOTH_VEHICLES = Color3.fromRGB(239, 68, 68) -- Racing Crimson-Red
+local COL_BOOTH_VIP_GOLD = Color3.fromRGB(251, 191, 36) -- Royal Gold
+local COL_BOOTH_VIP_VIOLET = Color3.fromRGB(168, 85, 247) -- Royal Violet
+
+type SkyShopBoothSpec = {
+	Id: string,
+	ModalTarget: string,
+	Header: string,
+	Sub: string,
+	Accent: Color3,
+	SecondaryAccent: Color3,
+	BoothX: number,
+	PadX: number,
+	Z: number,
+	PavWidth: number,
+	PavDepth: number,
+	PavHeight: number,
+	FaceDir: Vector3,
+}
+
+local SKY_SHOP_BOOTH_LAYOUT: { SkyShopBoothSpec } = {
+	{
+		Id = "SkyShopBooth_Weapons",
+		ModalTarget = "Booth_Weapons",
+		Header = "WEAPONS ARMORY",
+		Sub = "GUNS & PLASMA RIFLES",
+		Accent = COL_BOOTH_WEAPONS,
+		SecondaryAccent = Color3.fromRGB(14, 165, 233),
+		BoothX = -73.0,
+		PadX = -61.0,
+		Z = 406.0,
+		PavWidth = 21.0,
+		PavDepth = 13.5,
+		PavHeight = 14.5,
+		FaceDir = Vector3.new(1, 0, 0),
+	},
+	{
+		Id = "SkyShopBooth_Vests",
+		ModalTarget = "Booth_Vests",
+		Header = "BODY ARMOR",
+		Sub = "VESTS & EXO-SHIELDS",
+		Accent = COL_BOOTH_VESTS,
+		SecondaryAccent = Color3.fromRGB(52, 211, 153),
+		BoothX = -73.0,
+		PadX = -61.0,
+		Z = 442.0,
+		PavWidth = 21.0,
+		PavDepth = 13.5,
+		PavHeight = 14.5,
+		FaceDir = Vector3.new(1, 0, 0),
+	},
+	{
+		Id = "SkyShopBooth_Upgrades",
+		ModalTarget = "Booth_Upgrades",
+		Header = "TECH UPGRADES",
+		Sub = "POWER, ENGINE & TURRET LAB",
+		Accent = COL_BOOTH_UPGRADES,
+		SecondaryAccent = Color3.fromRGB(251, 191, 36),
+		BoothX = -73.0,
+		PadX = -61.0,
+		Z = 478.0,
+		PavWidth = 21.0,
+		PavDepth = 13.5,
+		PavHeight = 14.5,
+		FaceDir = Vector3.new(1, 0, 0),
+	},
+	{
+		Id = "SkyShopBooth_Vehicles",
+		ModalTarget = "Booth_Vehicles",
+		Header = "VEHICLES",
+		Sub = "CARS, TRUCKS & CUSTOM PAINT",
+		Accent = COL_BOOTH_VEHICLES,
+		SecondaryAccent = Color3.fromRGB(248, 113, 113),
+		BoothX = 72.0,
+		PadX = 58.5,
+		Z = 415.0,
+		PavWidth = 28.0,
+		PavDepth = 16.5,
+		PavHeight = 15.5,
+		FaceDir = Vector3.new(-1, 0, 0),
+	},
+	{
+		Id = "SkyShopBooth_VIP",
+		ModalTarget = "Booth_VIP",
+		Header = "VIP & EXOTICS",
+		Sub = "SPECIAL MECHS & PASSES",
+		Accent = COL_BOOTH_VIP_GOLD,
+		SecondaryAccent = COL_BOOTH_VIP_VIOLET,
+		BoothX = 72.0,
+		PadX = 59.0,
+		Z = 467.0,
+		PavWidth = 25.0,
+		PavDepth = 15.5,
+		PavHeight = 15.5,
+		FaceDir = Vector3.new(-1, 0, 0),
+	},
+}
+
 local function attachSingleBuiltInShopSurfaceHeader(
 	signBoard: BasePart,
 	headerText: string,
 	subText: string,
-	_accentColor: Color3?
+	accentColor: Color3?
 )
+	local accent = accentColor or COL_FASCIA_AMBER
 	local sg = Instance.new("SurfaceGui")
 	sg.Name = "SkyShopSingleHeaderGui"
 	sg.Face = Enum.NormalId.Front
 	sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 	sg.PixelsPerStud = 48
-	sg.MaxDistance = 210
+	sg.MaxDistance = 235
 	sg.LightInfluence = 0
 	sg.AlwaysOnTop = false
 	sg.Parent = signBoard
@@ -2411,30 +2547,30 @@ local function attachSingleBuiltInShopSurfaceHeader(
 	bg.Parent = sg
 
 	local stroke = Instance.new("UIStroke")
-	stroke.Color = COL_FASCIA_BORDER
-	stroke.Thickness = 2
+	stroke.Color = accent
+	stroke.Thickness = 3
 	stroke.Parent = bg
 
 	local accentSpine = Instance.new("Frame")
 	accentSpine.Name = "WarmGoldAccentSpine"
-	accentSpine.Size = UDim2.new(1, 0, 0, 4)
+	accentSpine.Size = UDim2.new(1, 0, 0, 5)
 	accentSpine.Position = UDim2.fromOffset(0, 0)
-	accentSpine.BackgroundColor3 = COL_FASCIA_AMBER
+	accentSpine.BackgroundColor3 = accent
 	accentSpine.BorderSizePixel = 0
 	accentSpine.Parent = bg
 
 	local leftSpine = Instance.new("Frame")
 	leftSpine.Name = "WarmGoldLeftSpine"
-	leftSpine.Size = UDim2.new(0, 4, 1, -16)
+	leftSpine.Size = UDim2.new(0, 5, 1, -18)
 	leftSpine.Position = UDim2.fromOffset(8, 10)
-	leftSpine.BackgroundColor3 = COL_FASCIA_AMBER
+	leftSpine.BackgroundColor3 = accent
 	leftSpine.BorderSizePixel = 0
 	leftSpine.Parent = bg
 
 	local titleLbl = Instance.new("TextLabel")
 	titleLbl.Name = "TitleLabel"
-	titleLbl.Size = UDim2.fromScale(0.90, 0.52)
-	titleLbl.Position = UDim2.fromScale(0.05, 0.12)
+	titleLbl.Size = UDim2.fromScale(0.90, 0.50)
+	titleLbl.Position = UDim2.fromScale(0.05, 0.10)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
 	titleLbl.Text = headerText
@@ -2442,16 +2578,56 @@ local function attachSingleBuiltInShopSurfaceHeader(
 	titleLbl.TextScaled = true
 	titleLbl.Parent = bg
 
+	local subPill = Instance.new("Frame")
+	subPill.Name = "SubAccentPill"
+	subPill.Size = UDim2.fromScale(0.88, 0.28)
+	subPill.Position = UDim2.fromScale(0.06, 0.64)
+	subPill.BackgroundColor3 = accent
+	subPill.BorderSizePixel = 0
+	subPill.Parent = bg
+	local subCorner = Instance.new("UICorner")
+	subCorner.CornerRadius = UDim.new(0.30, 0)
+	subCorner.Parent = subPill
+
 	local subLbl = Instance.new("TextLabel")
 	subLbl.Name = "SubLabel"
-	subLbl.Size = UDim2.fromScale(0.90, 0.24)
-	subLbl.Position = UDim2.fromScale(0.05, 0.68)
+	subLbl.Size = UDim2.fromScale(0.94, 0.86)
+	subLbl.Position = UDim2.fromScale(0.03, 0.07)
 	subLbl.BackgroundTransparency = 1
-	subLbl.Font = Enum.Font.GothamBold
+	subLbl.Font = Enum.Font.GothamBlack
 	subLbl.Text = subText
-	subLbl.TextColor3 = COL_FASCIA_SILVER
+	subLbl.TextColor3 = COL_FASCIA_OBSIDIAN
 	subLbl.TextScaled = true
-	subLbl.Parent = bg
+	subLbl.Parent = subPill
+end
+
+local function preserveShowcaseMeshAppearance(
+	meshClone: BasePart,
+	origTemplate: BasePart,
+	optionalTint: Color3?
+)
+	meshClone:SetAttribute("WODTintableAppearance", true)
+	meshClone:SetAttribute("WODOrigColor", origTemplate.Color)
+	if meshClone:IsA("MeshPart") then
+		local existingSA = meshClone:FindFirstChildOfClass("SurfaceAppearance")
+		if existingSA then
+			if optionalTint then
+				local saTint = Color3.fromRGB(255, 255, 255):Lerp(optionalTint, 0.88)
+				pcall(function()
+					(existingSA :: any).Color = saTint
+				end)
+				meshClone.Color = optionalTint
+			end
+			return
+		end
+		if meshClone.TextureID ~= "" and optionalTint then
+			meshClone.Color = Color3.fromRGB(255, 255, 255):Lerp(optionalTint, 0.88)
+			return
+		end
+	end
+	if optionalTint then
+		meshClone.Color = optionalTint
+	end
 end
 
 local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: Instance?)
@@ -2466,73 +2642,38 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 	shopFolder.Name = "SkyShopBooths"
 	shopFolder.Parent = lobbyModel
 
+	-- Weapons templates
 	local fpsRifleTemplate = findWODMeshTemplate(meshTemplates, "Weapon_FPSAssaultRifle")
 	local fpsShotgunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_FPSPlasmaShotgun")
+	local minigunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_RotaryMinigun")
 	local railgunTemplate = findWODMeshTemplate(meshTemplates, "Weapon_TeslaRailgun")
+	local rocketPodTemplate = findWODMeshTemplate(meshTemplates, "Weapon_RocketPodLauncher")
 	local plasmaTemplate = findWODMeshTemplate(meshTemplates, "Weapon_HeavyPlasmaCannon")
 	local pulseTemplate = findWODMeshTemplate(meshTemplates, "Weapon_PulseRifle")
+	local singularityTemplate = findWODMeshTemplate(meshTemplates, "Weapon_AlienSingularityGun")
+
+	-- Body Armor & Shield templates
+	local kevlarVestTemplate = findWODMeshTemplate(meshTemplates, "Gear_TacticalKevlarVest")
+	local exoVestTemplate = findWODMeshTemplate(meshTemplates, "Gear_ExoShieldReactorVest")
+	local domeGenTemplate = findWODMeshTemplate(meshTemplates, "Shelter_DomeGenerator")
+
+	-- Tech Upgrades template
 	local energyCoreTemplate = findWODMeshTemplate(meshTemplates, "Alien_EnergyCorePickup")
 
-	local SKY_SHOP_SPECS = {
-		{
-			Id = "SkyShopBooth_Weapons",
-			ModalTarget = "Weapons",
-			Header = "WEAPONS",
-			Sub = "STEP ON PAD TO OPEN",
-			BoothX = -56.0,
-			PadX = -47.5,
-			Z = 412.0,
-			PavWidth = 20.0,
-			PavDepth = 12.0,
-			PavHeight = 14.0,
-			FaceDir = Vector3.new(1, 0, 0),
-		},
-		{
-			Id = "SkyShopBooth_Upgrades",
-			ModalTarget = "Upgrades",
-			Header = "UPGRADES & ARMOR",
-			Sub = "STEP ON PAD TO OPEN",
-			BoothX = -56.0,
-			PadX = -47.5,
-			Z = 454.0,
-			PavWidth = 20.0,
-			PavDepth = 12.0,
-			PavHeight = 14.0,
-			FaceDir = Vector3.new(1, 0, 0),
-		},
-		{
-			Id = "SkyShopBooth_Vehicles",
-			ModalTarget = "Vehicles",
-			Header = "VEHICLES",
-			Sub = "STEP ON PAD TO OPEN",
-			BoothX = 56.0,
-			PadX = 47.5,
-			Z = 412.0,
-			PavWidth = 22.0,
-			PavDepth = 14.0,
-			PavHeight = 14.0,
-			FaceDir = Vector3.new(-1, 0, 0),
-		},
-		{
-			Id = "SkyShopBooth_VIP",
-			ModalTarget = "VIP",
-			Header = "VIP STORE",
-			Sub = "STEP ON PAD TO OPEN",
-			BoothX = 56.0,
-			PadX = 47.5,
-			Z = 454.0,
-			PavWidth = 20.0,
-			PavDepth = 12.0,
-			PavHeight = 14.0,
-			FaceDir = Vector3.new(-1, 0, 0),
-		},
-	}
+	-- Vehicles & VIP Exotics templates
+	local supercarTemplate = findWODMeshTemplate(meshTemplates, "CarBody_Supercar")
+	local monsterTruckTemplate = findWODMeshTemplate(meshTemplates, "CarBody_MonsterTruck")
+	local alloyWheelTemplate = findWODMeshTemplate(meshTemplates, "Wheel_SportAlloy")
+	local offroadWheelTemplate = findWODMeshTemplate(meshTemplates, "Wheel_OffroadTreadTire")
+	local cyberHoverTemplate = findWODMeshTemplate(meshTemplates, "CarBody_CyberHoverInterceptor")
+	local alienMechAPCTemplate = findWODMeshTemplate(meshTemplates, "CarBody_AlienMechAPC")
 
-	local darkSteel = Color3.fromRGB(26, 31, 40)
-	local slateConcrete = Color3.fromRGB(46, 52, 62)
-	local brushedSteel = Color3.fromRGB(88, 98, 114)
-	local matteObsidian = Color3.fromRGB(14, 18, 26)
-	local gold24K = Color3.fromRGB(218, 165, 55)
+	local darkSteel = Color3.fromRGB(24, 29, 38)
+	local slateConcrete = Color3.fromRGB(44, 50, 60)
+	local brushedSteel = Color3.fromRGB(92, 104, 120)
+	local matteObsidian = Color3.fromRGB(13, 16, 24)
+	local gold24K = Color3.fromRGB(238, 186, 48)
+	local tireRubberDark = Color3.fromRGB(24, 27, 32)
 
 	local function makeSkyBoothPart(
 		parent: Instance,
@@ -2555,30 +2696,128 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 		mountCF: CFrame,
 		tag: string,
 		tpl: BasePart?,
-		fallbackKind: string
+		fallbackKind: string,
+		accentCol: Color3
 	)
-		local bracketL = makeSkyBoothPart(parent, "WeaponRackHookL_" .. tag, Vector3.new(0.14, 0.22, 0.42), mountCF * CFrame.new(-0.95, -0.18, -0.18), brushedSteel, Enum.Material.Metal)
+		local bracketL = makeSkyBoothPart(
+			parent,
+			"WeaponRackHookL_" .. tag,
+			Vector3.new(0.14, 0.24, 0.44),
+			mountCF * CFrame.new(-0.92, -0.20, -0.18),
+			brushedSteel,
+			Enum.Material.Metal
+		)
 		bracketL.Reflectance = 0.18
-		local bracketR = makeSkyBoothPart(parent, "WeaponRackHookR_" .. tag, Vector3.new(0.14, 0.22, 0.42), mountCF * CFrame.new(0.95, -0.18, -0.18), brushedSteel, Enum.Material.Metal)
+		local bracketR = makeSkyBoothPart(
+			parent,
+			"WeaponRackHookR_" .. tag,
+			Vector3.new(0.14, 0.24, 0.44),
+			mountCF * CFrame.new(0.92, -0.20, -0.18),
+			brushedSteel,
+			Enum.Material.Metal
+		)
 		bracketR.Reflectance = 0.18
+
+		local glowUnderline = makeSkyBoothPart(
+			parent,
+			"WeaponRackGlowBar_" .. tag,
+			Vector3.new(2.55, 0.06, 0.08),
+			mountCF * CFrame.new(0, -0.58, -0.06),
+			accentCol,
+			Enum.Material.Neon
+		)
+		glowUnderline.Transparency = 0.20
+
 		if tpl then
 			local wClone = tpl:Clone()
 			wClone.Name = "ArmoryWallWeapon_" .. tag
-			wClone.Size = Vector3.new(0.42, 1.32, 3.35)
-			wClone.CFrame = mountCF * CFrame.new(0, 0.08, -0.32) * CFrame.Angles(0, math.rad(90), 0)
+			wClone.Size = if fallbackKind == "Minigun"
+				then Vector3.new(0.68, 1.48, 3.65)
+				elseif fallbackKind == "RocketPod" then Vector3.new(0.84, 1.52, 3.45)
+				elseif fallbackKind == "Railgun" then Vector3.new(0.48, 1.38, 3.70)
+				elseif fallbackKind == "Shotgun" then Vector3.new(0.44, 1.32, 3.05)
+				else Vector3.new(0.42, 1.32, 3.35)
+			wClone.CFrame = mountCF * CFrame.new(0, 0.10, -0.34) * CFrame.Angles(0, math.rad(90), 0)
 			wClone.Anchored = true
 			wClone.CanCollide = false
 			wClone.CanQuery = false
 			wClone.CanTouch = false
 			wClone.CastShadow = false
+			preserveShowcaseMeshAppearance(wClone, tpl, nil)
 			wClone.Parent = parent
+		elseif fallbackKind == "Minigun" then
+			local housing = makeSkyBoothPart(
+				parent,
+				"ArmoryMinigunHousing_" .. tag,
+				Vector3.new(1.55, 0.72, 0.62),
+				mountCF * CFrame.new(-0.62, 0.08, -0.34),
+				darkSteel,
+				Enum.Material.Metal
+			)
+			housing.Reflectance = 0.20
+			for bIdx = 1, 6 do
+				local ang = (bIdx - 1) * (math.pi / 3)
+				local by = 0.08 + math.sin(ang) * 0.19
+				local bz = -0.34 + math.cos(ang) * 0.19
+				local barrel = makeSkyBoothPart(
+					parent,
+					string.format("ArmoryMinigunBarrel_%s_%d", tag, bIdx),
+					Vector3.new(2.05, 0.10, 0.10),
+					mountCF * CFrame.new(0.88, by, bz) * CFrame.Angles(0, 0, math.rad(90)),
+					brushedSteel,
+					Enum.Material.Metal
+				)
+				barrel.Shape = Enum.PartType.Cylinder
+				barrel.Reflectance = 0.24
+			end
+			local clamp = makeSkyBoothPart(
+				parent,
+				"ArmoryMinigunClamp_" .. tag,
+				Vector3.new(0.16, 0.56, 0.56),
+				mountCF * CFrame.new(1.42, 0.08, -0.34),
+				accentCol,
+				Enum.Material.Neon
+			)
+			clamp.Shape = Enum.PartType.Cylinder
+			clamp.Transparency = 0.18
+		elseif fallbackKind == "RocketPod" then
+			local podBox = makeSkyBoothPart(
+				parent,
+				"ArmoryRocketPodBody_" .. tag,
+				Vector3.new(2.85, 0.92, 0.78),
+				mountCF * CFrame.new(0.05, 0.14, -0.36),
+				Color3.fromRGB(58, 72, 56),
+				Enum.Material.Metal
+			)
+			podBox.Reflectance = 0.14
+			for rRow = -1, 1, 2 do
+				for rCol = -1, 1, 2 do
+					local tube = makeSkyBoothPart(
+						parent,
+						string.format("ArmoryRocketTube_%s_%d_%d", tag, rRow + 2, rCol + 2),
+						Vector3.new(2.96, 0.30, 0.30),
+						mountCF * CFrame.new(0.05, 0.14 + rRow * 0.20, -0.36 + rCol * 0.18),
+						matteObsidian,
+						Enum.Material.Metal
+					)
+					tube.Shape = Enum.PartType.Cylinder
+				end
+			end
+			makeSkyBoothPart(
+				parent,
+				"ArmoryRocketGrip_" .. tag,
+				Vector3.new(0.32, 0.55, 0.26),
+				mountCF * CFrame.new(-0.45, -0.45, -0.36),
+				matteObsidian,
+				Enum.Material.SmoothPlastic
+			)
 		else
-			local bodyLen = if fallbackKind == "Railgun" then 3.5 elseif fallbackKind == "Shotgun" then 2.8 else 3.1
+			local bodyLen = if fallbackKind == "Railgun" then 3.55 elseif fallbackKind == "Shotgun" then 2.85 else 3.15
 			local receiver = makeSkyBoothPart(
 				parent,
 				"ArmoryWallReceiver_" .. tag,
-				Vector3.new(bodyLen * 0.62, 0.48, 0.28),
-				mountCF * CFrame.new(-0.22, 0.10, -0.30),
+				Vector3.new(bodyLen * 0.62, 0.50, 0.30),
+				mountCF * CFrame.new(-0.22, 0.10, -0.32),
 				if fallbackKind == "Railgun" then darkSteel else brushedSteel,
 				Enum.Material.Metal
 			)
@@ -2586,50 +2825,539 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			makeSkyBoothPart(
 				parent,
 				"ArmoryWallBarrel_" .. tag,
-				Vector3.new(bodyLen * 0.46, 0.18, 0.18),
-				mountCF * CFrame.new(bodyLen * 0.42, 0.18, -0.30),
+				Vector3.new(bodyLen * 0.48, 0.18, 0.18),
+				mountCF * CFrame.new(bodyLen * 0.42, 0.18, -0.32),
 				darkSteel,
 				Enum.Material.Metal
 			)
 			makeSkyBoothPart(
 				parent,
 				"ArmoryWallStock_" .. tag,
-				Vector3.new(0.85, 0.36, 0.24),
-				mountCF * CFrame.new(-bodyLen * 0.42, -0.02, -0.30),
+				Vector3.new(0.86, 0.38, 0.24),
+				mountCF * CFrame.new(-bodyLen * 0.42, -0.02, -0.32),
 				matteObsidian,
 				Enum.Material.SmoothPlastic
 			)
 			makeSkyBoothPart(
 				parent,
-				"ArmoryWallTrim_" .. tag,
-				Vector3.new(0.95, 0.07, 0.30),
-				mountCF * CFrame.new(0.15, 0.22, -0.30),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
+				"ArmoryWallCore_" .. tag,
+				Vector3.new(1.15, 0.08, 0.32),
+				mountCF * CFrame.new(0.18, 0.22, -0.32),
+				accentCol,
+				Enum.Material.Neon
 			)
 		end
 	end
 
-	for idx, spec in ipairs(SKY_SHOP_SPECS) do
+	local function buildArmoredMannequinStand(
+		parent: Instance,
+		standCF: CFrame,
+		tag: string,
+		vestTpl: BasePart?,
+		primaryVestCol: Color3,
+		accentCol: Color3,
+		withEnergyAegis: boolean
+	)
+		local plinth = makeSkyBoothPart(
+			parent,
+			"MannequinStandPlinth_" .. tag,
+			Vector3.new(0.32, 3.2, 3.2),
+			standCF * CFrame.new(0, 0.16, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			darkSteel,
+			Enum.Material.Metal
+		)
+		plinth.Shape = Enum.PartType.Cylinder
+		plinth.Reflectance = 0.14
+
+		local plinthGlow = makeSkyBoothPart(
+			parent,
+			"MannequinStandGlow_" .. tag,
+			Vector3.new(0.08, 3.36, 3.36),
+			standCF * CFrame.new(0, 0.30, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			accentCol,
+			Enum.Material.Neon
+		)
+		plinthGlow.Shape = Enum.PartType.Cylinder
+		plinthGlow.Transparency = 0.22
+
+		local spinePost = makeSkyBoothPart(
+			parent,
+			"MannequinSpinePost_" .. tag,
+			Vector3.new(4.1, 0.38, 0.38),
+			standCF * CFrame.new(0, 2.25, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			brushedSteel,
+			Enum.Material.Metal
+		)
+		spinePost.Shape = Enum.PartType.Cylinder
+		spinePost.Reflectance = 0.22
+
+		-- Sculpted anatomical mannequin torso under-suit & neck/head bust
+		makeSkyBoothPart(
+			parent,
+			"MannequinUnderTorso_" .. tag,
+			Vector3.new(2.15, 2.45, 1.08),
+			standCF * CFrame.new(0, 4.45, 0),
+			Color3.fromRGB(30, 36, 46),
+			Enum.Material.SmoothPlastic
+		)
+		local neck = makeSkyBoothPart(
+			parent,
+			"MannequinNeck_" .. tag,
+			Vector3.new(0.55, 0.56, 0.56),
+			standCF * CFrame.new(0, 5.88, 0) * CFrame.Angles(0, 0, math.rad(90)),
+			brushedSteel,
+			Enum.Material.Metal
+		)
+		neck.Shape = Enum.PartType.Cylinder
+		local visorHead = makeSkyBoothPart(
+			parent,
+			"MannequinHelmetBust_" .. tag,
+			Vector3.new(1.06, 1.12, 1.12),
+			standCF * CFrame.new(0, 6.45, 0),
+			darkSteel,
+			Enum.Material.Metal
+		)
+		visorHead.Shape = Enum.PartType.Ball
+		visorHead.Reflectance = 0.18
+		makeSkyBoothPart(
+			parent,
+			"MannequinHelmetVisor_" .. tag,
+			Vector3.new(0.84, 0.24, 0.28),
+			standCF * CFrame.new(0, 6.48, -0.46),
+			accentCol,
+			Enum.Material.Neon
+		).Transparency = 0.14
+
+		if vestTpl then
+			local vestClone = vestTpl:Clone()
+			vestClone.Name = "MannequinArmorVestMesh_" .. tag
+			vestClone.Size = Vector3.new(2.68, 2.65, 1.56)
+			vestClone.CFrame = standCF * CFrame.new(0, 4.52, -0.04)
+			vestClone.Anchored = true
+			vestClone.CanCollide = false
+			vestClone.CanQuery = false
+			vestClone.CanTouch = false
+			vestClone.CastShadow = false
+			preserveShowcaseMeshAppearance(vestClone, vestTpl, nil)
+			vestClone.Parent = parent
+		else
+			-- Multi-part 3D ballistic armor fallback
+			local chestPlate = makeSkyBoothPart(
+				parent,
+				"FallbackVestChestPlate_" .. tag,
+				Vector3.new(2.26, 1.88, 1.34),
+				standCF * CFrame.new(0, 4.65, -0.04),
+				primaryVestCol,
+				Enum.Material.Metal
+			)
+			chestPlate.Reflectance = 0.18
+			makeSkyBoothPart(
+				parent,
+				"FallbackVestTraumaInsert_" .. tag,
+				Vector3.new(1.56, 1.22, 1.44),
+				standCF * CFrame.new(0, 4.78, -0.06),
+				darkSteel,
+				Enum.Material.DiamondPlate
+			)
+			makeSkyBoothPart(
+				parent,
+				"FallbackVestBelt_" .. tag,
+				Vector3.new(2.30, 0.28, 1.38),
+				standCF * CFrame.new(0, 3.56, -0.02),
+				matteObsidian,
+				Enum.Material.SmoothPlastic
+			)
+			local reactorBadge = makeSkyBoothPart(
+				parent,
+				"FallbackVestReactorCore_" .. tag,
+				Vector3.new(0.18, 0.68, 0.68),
+				standCF * CFrame.new(0, 4.86, -0.74) * CFrame.Angles(0, math.rad(90), 0),
+				accentCol,
+				Enum.Material.Neon
+			)
+			reactorBadge.Shape = Enum.PartType.Cylinder
+		end
+
+		for _, sx in ipairs({ -1.36, 1.36 }) do
+			local pTag = if sx < 0 then "L" else "R"
+			local pauldron = makeSkyBoothPart(
+				parent,
+				string.format("MannequinPauldron_%s_%s", tag, pTag),
+				Vector3.new(0.76, 0.68, 1.38),
+				standCF * CFrame.new(sx, 5.45, 0) * CFrame.Angles(0, 0, math.rad(-sx * 10)),
+				primaryVestCol,
+				Enum.Material.Metal
+			)
+			pauldron.Reflectance = 0.20
+		end
+
+		if withEnergyAegis then
+			local aegisBubble = makeSkyBoothPart(
+				parent,
+				"MannequinExoShieldBubble_" .. tag,
+				Vector3.new(3.95, 4.35, 3.95),
+				standCF * CFrame.new(0, 4.65, 0),
+				accentCol,
+				Enum.Material.ForceField
+			)
+			aegisBubble.Shape = Enum.PartType.Ball
+			aegisBubble.Transparency = 0.45
+		end
+	end
+
+	local function buildPavilionRoofEmblem(
+		boothModel: Model,
+		baseCF: CFrame,
+		pavH: number,
+		halfD: number,
+		spec: SkyShopBoothSpec
+	)
+		local emblemFolder = Instance.new("Model")
+		emblemFolder.Name = "SkyBoothRoofEmblem_" .. spec.ModalTarget
+		emblemFolder.Parent = boothModel
+
+		local roofAnchorCF = baseCF * CFrame.new(0, pavH + 0.98, -halfD * 0.28)
+		-- Dual architectural steel support struts lifting the sculptural 3D roof icon cleanly above the header fascia!
+		for _, sx in ipairs({ -2.4, 2.4 }) do
+			local strut = makeSkyBoothPart(
+				emblemFolder,
+				"RoofEmblemStrut_" .. (if sx < 0 then "L" else "R"),
+				Vector3.new(0.42, 3.6, 0.42),
+				roofAnchorCF * CFrame.new(sx, 1.8, 0),
+				darkSteel,
+				Enum.Material.Metal
+			)
+			strut.Reflectance = 0.16
+		end
+		local plinthBar = makeSkyBoothPart(
+			emblemFolder,
+			"RoofEmblemPedestalBar",
+			Vector3.new(7.4, 0.42, 1.45),
+			roofAnchorCF * CFrame.new(0, 3.65, 0),
+			matteObsidian,
+			Enum.Material.Metal
+		)
+		plinthBar.Reflectance = 0.14
+		emblemFolder.PrimaryPart = plinthBar
+
+		makeSkyBoothPart(
+			emblemFolder,
+			"RoofEmblemPedestalGlow",
+			Vector3.new(7.5, 0.12, 1.54),
+			roofAnchorCF * CFrame.new(0, 3.90, 0),
+			spec.Accent,
+			Enum.Material.Neon
+		).Transparency = 0.12
+
+		local iconCF = roofAnchorCF * CFrame.new(0, 6.25, 0)
+
+		if spec.ModalTarget == "Booth_Weapons" then
+			-- Giant 11.2-stud Sculptural 3D Plasma Assault Rifle Emblem facing the concourse!
+			local receiver = makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleReceiver",
+				Vector3.new(5.4, 1.35, 0.72),
+				iconCF * CFrame.new(-0.35, 0.15, 0),
+				brushedSteel,
+				Enum.Material.Metal
+			)
+			receiver.Reflectance = 0.24
+			local barrel = makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleBarrel",
+				Vector3.new(4.2, 0.46, 0.46),
+				iconCF * CFrame.new(4.1, 0.36, 0),
+				darkSteel,
+				Enum.Material.Metal
+			)
+			barrel.Shape = Enum.PartType.Cylinder
+			local muzzle = makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleMuzzle",
+				Vector3.new(0.85, 0.68, 0.68),
+				iconCF * CFrame.new(6.1, 0.36, 0),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+			muzzle.Shape = Enum.PartType.Cylinder
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleStock",
+				Vector3.new(2.55, 1.15, 0.62),
+				iconCF * CFrame.new(-4.1, -0.15, 0) * CFrame.Angles(0, 0, math.rad(8)),
+				matteObsidian,
+				Enum.Material.Metal
+			)
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleMag",
+				Vector3.new(0.88, 1.85, 0.54),
+				iconCF * CFrame.new(0.55, -1.22, 0) * CFrame.Angles(0, 0, math.rad(-18)),
+				darkSteel,
+				Enum.Material.Metal
+			)
+			local scope = makeSkyBoothPart(
+				emblemFolder,
+				"RoofRifleOpticScope",
+				Vector3.new(2.15, 0.56, 0.56),
+				iconCF * CFrame.new(-0.15, 1.15, 0),
+				matteObsidian,
+				Enum.Material.Metal
+			)
+			scope.Shape = Enum.PartType.Cylinder
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofRiflePlasmaCore",
+				Vector3.new(4.4, 0.28, 0.78),
+				iconCF * CFrame.new(0.15, 0.28, 0),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+		elseif spec.ModalTarget == "Booth_Vests" then
+			-- Giant 5.8-stud Sculptural 3D Aegis Shield & Ballistic Armor Crest!
+			local outerDisc = makeSkyBoothPart(
+				emblemFolder,
+				"RoofShieldOuterCrest",
+				Vector3.new(0.54, 5.4, 5.4),
+				iconCF * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, math.rad(90), 0),
+				brushedSteel,
+				Enum.Material.Metal
+			)
+			outerDisc.Shape = Enum.PartType.Cylinder
+			outerDisc.Reflectance = 0.26
+
+			local neonHalo = makeSkyBoothPart(
+				emblemFolder,
+				"RoofShieldEmeraldHalo",
+				Vector3.new(0.60, 4.78, 4.78),
+				iconCF * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, math.rad(90), 0),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+			neonHalo.Shape = Enum.PartType.Cylinder
+
+			local innerCore = makeSkyBoothPart(
+				emblemFolder,
+				"RoofShieldArmorCore",
+				Vector3.new(0.68, 4.05, 4.05),
+				iconCF * CFrame.new(0, 0.45, 0) * CFrame.Angles(0, math.rad(90), 0),
+				matteObsidian,
+				Enum.Material.Metal
+			)
+			innerCore.Shape = Enum.PartType.Cylinder
+
+			-- Lower shield point chevron & raised emerald ballistic cross/chevron inside crest
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofShieldBottomPoint",
+				Vector3.new(2.75, 2.75, 0.56),
+				iconCF * CFrame.new(0, -1.20, 0) * CFrame.Angles(0, 0, math.rad(45)),
+				brushedSteel,
+				Enum.Material.Metal
+			).Reflectance = 0.24
+			for _, sideSign in ipairs({ -1, 1 }) do
+				makeSkyBoothPart(
+					emblemFolder,
+					"RoofShieldChevron_" .. (if sideSign < 0 then "L" else "R"),
+					Vector3.new(1.75, 0.42, 0.78),
+					iconCF * CFrame.new(sideSign * 0.68, 0.52, 0) * CFrame.Angles(0, 0, math.rad(-sideSign * 28)),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+			end
+		elseif spec.ModalTarget == "Booth_Upgrades" then
+			-- Giant 5.4-stud 3D Engineering Gear Wheel + Twin Glowing Amber Lightning Bolts!
+			local gearRing = makeSkyBoothPart(
+				emblemFolder,
+				"RoofTechGearWheel",
+				Vector3.new(0.55, 4.35, 4.35),
+				iconCF * CFrame.new(0, 0.35, 0) * CFrame.Angles(0, math.rad(90), 0),
+				brushedSteel,
+				Enum.Material.Metal
+			)
+			gearRing.Shape = Enum.PartType.Cylinder
+			gearRing.Reflectance = 0.24
+
+			local gearCore = makeSkyBoothPart(
+				emblemFolder,
+				"RoofTechGearCore",
+				Vector3.new(0.64, 2.25, 2.25),
+				iconCF * CFrame.new(0, 0.35, 0) * CFrame.Angles(0, math.rad(90), 0),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+			gearCore.Shape = Enum.PartType.Cylinder
+
+			for toothIdx = 1, 8 do
+				local ang = (toothIdx - 1) * (math.pi * 0.25)
+				local tx = math.cos(ang) * 2.38
+				local ty = 0.35 + math.sin(ang) * 2.38
+				makeSkyBoothPart(
+					emblemFolder,
+					"RoofTechGearTooth_" .. tostring(toothIdx),
+					Vector3.new(0.76, 0.76, 0.54),
+					iconCF * CFrame.new(tx, ty, 0) * CFrame.Angles(0, 0, ang),
+					brushedSteel,
+					Enum.Material.Metal
+				).Reflectance = 0.22
+			end
+
+			-- Twin Sculpted 3D Lightning Bolts flanking the gear wheel!
+			for _, sideSign in ipairs({ -1, 1 }) do
+				local bTag = if sideSign < 0 then "L" else "R"
+				local bx = sideSign * 3.85
+				makeSkyBoothPart(
+					emblemFolder,
+					"RoofLightningUpper_" .. bTag,
+					Vector3.new(0.52, 2.35, 0.42),
+					iconCF * CFrame.new(bx + sideSign * 0.28, 1.28, 0) * CFrame.Angles(0, 0, math.rad(-sideSign * 24)),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+				makeSkyBoothPart(
+					emblemFolder,
+					"RoofLightningLower_" .. bTag,
+					Vector3.new(0.46, 2.45, 0.42),
+					iconCF * CFrame.new(bx - sideSign * 0.18, -0.45, 0) * CFrame.Angles(0, 0, math.rad(-sideSign * 24)),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+			end
+		elseif spec.ModalTarget == "Booth_Vehicles" then
+			-- Bold 3D Racing Car Silhouette & Chrome-Spoke Wheel Emblem atop the Dealership Roof!
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofCarLowerHull",
+				Vector3.new(8.6, 1.05, 2.35),
+				iconCF * CFrame.new(0, -0.45, 0),
+				spec.Accent,
+				Enum.Material.Metal
+			).Reflectance = 0.26
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofCarCabinCanopy",
+				Vector3.new(4.2, 0.92, 2.05),
+				iconCF * CFrame.new(-0.35, 0.48, 0),
+				Color3.fromRGB(28, 36, 48),
+				Enum.Material.Glass
+			).Transparency = 0.22
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofCarGTWing",
+				Vector3.new(0.28, 0.85, 2.45),
+				iconCF * CFrame.new(-4.05, 0.48, 0),
+				matteObsidian,
+				Enum.Material.Metal
+			)
+			makeSkyBoothPart(
+				emblemFolder,
+				"RoofCarHeadlightStrip",
+				Vector3.new(0.22, 0.26, 2.10),
+				iconCF * CFrame.new(4.32, -0.28, 0),
+				Color3.fromRGB(255, 244, 214),
+				Enum.Material.Neon
+			)
+			for _, wx in ipairs({ -2.65, 2.65 }) do
+				local wTag = if wx < 0 then "Rear" else "Front"
+				local tire = makeSkyBoothPart(
+					emblemFolder,
+					"RoofCarWheelTire_" .. wTag,
+					Vector3.new(2.58, 1.85, 1.85),
+					iconCF * CFrame.new(wx, -0.82, 0) * CFrame.Angles(0, math.rad(90), 0),
+					tireRubberDark,
+					Enum.Material.SmoothPlastic
+				)
+				tire.Shape = Enum.PartType.Cylinder
+				local rim = makeSkyBoothPart(
+					emblemFolder,
+					"RoofCarWheelRim_" .. wTag,
+					Vector3.new(2.68, 1.24, 1.24),
+					iconCF * CFrame.new(wx, -0.82, 0) * CFrame.Angles(0, math.rad(90), 0),
+					COL_FASCIA_WHITE,
+					Enum.Material.Metal
+				)
+				rim.Shape = Enum.PartType.Cylinder
+				rim.Reflectance = 0.30
+			end
+		else
+			-- Booth_VIP: Bold 3D 5-Point Royal Gold Crown with Violet & Gold Jewels!
+			local crownBase = makeSkyBoothPart(
+				emblemFolder,
+				"RoofVIPCrownBand",
+				Vector3.new(1.15, 5.4, 5.4),
+				iconCF * CFrame.new(0, -0.85, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				gold24K,
+				Enum.Material.Metal
+			)
+			crownBase.Shape = Enum.PartType.Cylinder
+			crownBase.Reflectance = 0.38
+
+			local violetVelvetBand = makeSkyBoothPart(
+				emblemFolder,
+				"RoofVIPCrownVioletBand",
+				Vector3.new(0.36, 5.52, 5.52),
+				iconCF * CFrame.new(0, -0.92, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				COL_BOOTH_VIP_VIOLET,
+				Enum.Material.Neon
+			)
+			violetVelvetBand.Shape = Enum.PartType.Cylinder
+
+			local numPoints = 6
+			for ptIdx = 1, numPoints do
+				local ang = (ptIdx - 1) * ((math.pi * 2) / numPoints)
+				local px = math.cos(ang) * 2.35
+				local pz = math.sin(ang) * 2.35
+				local spireCF = iconCF
+					* CFrame.new(px, 0.75, pz)
+					* CFrame.Angles(0, -ang, 0)
+					* CFrame.Angles(0, 0, math.rad(-14))
+				local spire = makeSkyBoothPart(
+					emblemFolder,
+					"RoofVIPCrownSpire_" .. tostring(ptIdx),
+					Vector3.new(0.55, 2.35, 0.95),
+					spireCF,
+					gold24K,
+					Enum.Material.Metal
+				)
+				spire.Reflectance = 0.38
+
+				local jewel = makeSkyBoothPart(
+					emblemFolder,
+					"RoofVIPCrownJewel_" .. tostring(ptIdx),
+					Vector3.new(0.76, 0.76, 0.76),
+					spireCF * CFrame.new(0, 1.32, 0),
+					if ptIdx % 2 == 0 then COL_BOOTH_VIP_VIOLET else spec.Accent,
+					Enum.Material.Neon
+				)
+				jewel.Shape = Enum.PartType.Ball
+			end
+		end
+	end
+
+	for idx, spec in ipairs(SKY_SHOP_BOOTH_LAYOUT) do
 		local groundY = SKY_LOBBY_FLOOR_TOP_Y
 		local originPos = Vector3.new(spec.BoothX, groundY, spec.Z)
 		-- baseCF.LookVector (-Z in local space) points outward toward the central atrium promenade!
 		local baseCF = CFrame.lookAt(originPos, originPos + spec.FaceDir)
+		local padPos = Vector3.new(spec.PadX, groundY + 0.025, spec.Z)
 
 		local boothModel = Instance.new("Model")
 		boothModel.Name = spec.Id
+		boothModel:SetAttribute("ModalTarget", spec.ModalTarget)
 		boothModel:SetAttribute("BoothModalTarget", spec.ModalTarget)
 		boothModel:SetAttribute("BoothTitle", spec.Header)
+		boothModel:SetAttribute("BoothSubtitle", spec.Sub)
+		boothModel:SetAttribute("PadCenter", padPos)
 		boothModel.Parent = shopFolder
 
-		local isVIP = (spec.ModalTarget == "VIP")
+		local isVIP = (spec.ModalTarget == "Booth_VIP")
 		local pavW = spec.PavWidth
 		local pavD = spec.PavDepth
 		local pavH = spec.PavHeight
 		local halfW = pavW * 0.5
 		local halfD = pavD * 0.5
 		local mainShellCol = if isVIP then matteObsidian else darkSteel
-		local panelCol = if isVIP then Color3.fromRGB(20, 25, 34) else slateConcrete
+		local panelCol = if isVIP then Color3.fromRGB(20, 22, 34) else slateConcrete
 		local trimMetalCol = if isVIP then gold24K else COL_ARCH_BRASS
 
 		-- Architectural Pavilion Plinth Deck
@@ -2641,18 +3369,17 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			mainShellCol,
 			Enum.Material.Metal
 		)
-		deck.Reflectance = if isVIP then 0.14 else 0.08
+		deck.Reflectance = if isVIP then 0.16 else 0.08
 		boothModel.PrimaryPart = deck
 
-		local deckBrassTrim = makeSkyBoothPart(
+		makeSkyBoothPart(
 			boothModel,
-			"SkyBoothDeckBrassTrim",
-			Vector3.new(pavW + 0.16, 0.10, 0.20),
+			"SkyBoothDeckAccentTrim",
+			Vector3.new(pavW + 0.16, 0.09, 0.20),
 			baseCF * CFrame.new(0, 0.20, -halfD - 0.04),
-			trimMetalCol,
-			Enum.Material.Metal
-		)
-		deckBrassTrim.Reflectance = 0.24
+			spec.Accent,
+			Enum.Material.Neon
+		).Transparency = 0.16
 
 		-- Rear Architectural Feature Wall & Recessed Slate Cladding
 		local rearWall = makeSkyBoothPart(
@@ -2674,24 +3401,33 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			Enum.Material.Slate
 		)
 
-		-- Flanking Wing Columns & Architectural Brass Reveals
+		-- Flanking Wing Columns & Color-Coded Architectural Light Pillars
 		for _, sideSign in ipairs({ -1, 1 }) do
 			local tag = if sideSign < 0 then "L" else "R"
-			local colX = sideSign * (halfW - 0.65)
+			local colX = sideSign * (halfW - 0.68)
 			local frontCol = makeSkyBoothPart(
 				boothModel,
 				"SkyBoothFrontColumn_" .. tag,
-				Vector3.new(1.3, pavH, 1.3),
+				Vector3.new(1.34, pavH, 1.34),
 				baseCF * CFrame.new(colX, pavH * 0.5 + 0.24, -halfD + 0.75),
 				mainShellCol,
 				Enum.Material.Metal
 			)
 			frontCol.Reflectance = 0.12
 
+			makeSkyBoothPart(
+				boothModel,
+				"SkyBoothColumnLightStrip_" .. tag,
+				Vector3.new(0.16, pavH - 2.2, 0.16),
+				baseCF * CFrame.new(colX, pavH * 0.5 + 0.24, -halfD + 0.04),
+				spec.Accent,
+				Enum.Material.Neon
+			).Transparency = 0.14
+
 			local colTrim = makeSkyBoothPart(
 				boothModel,
 				"SkyBoothColumnBrassBand_" .. tag,
-				Vector3.new(1.38, 0.22, 1.38),
+				Vector3.new(1.42, 0.22, 1.42),
 				baseCF * CFrame.new(colX, pavH - 1.2, -halfD + 0.75),
 				trimMetalCol,
 				Enum.Material.Metal
@@ -2701,7 +3437,7 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			local wingWall = makeSkyBoothPart(
 				boothModel,
 				"SkyBoothSideWingWall_" .. tag,
-				Vector3.new(0.65, pavH - 0.4, pavD * 0.55),
+				Vector3.new(0.65, pavH - 0.4, pavD * 0.52),
 				baseCF * CFrame.new(sideSign * (halfW - 0.34), pavH * 0.5, halfD * 0.38),
 				panelCol,
 				Enum.Material.Metal
@@ -2709,59 +3445,59 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			wingWall.Reflectance = 0.08
 		end
 
-		-- Pavilion Cantilevered Canopy Roof + Warm-Neutral Recessed Architectural Downlights
+		-- Pavilion Cantilevered Canopy Roof + Color-Matched Brow Edge + Warm-Neutral Recessed Downlights
 		local canopy = makeSkyBoothPart(
 			boothModel,
 			"SkyBoothCanopyRoof",
-			Vector3.new(pavW + 0.8, 0.85, pavD + 1.0),
+			Vector3.new(pavW + 0.9, 0.88, pavD + 1.1),
 			baseCF * CFrame.new(0, pavH + 0.55, -0.2),
 			mainShellCol,
 			Enum.Material.Metal
 		)
 		canopy.Reflectance = 0.10
 
-		local canopyTrim = makeSkyBoothPart(
+		makeSkyBoothPart(
 			boothModel,
-			"SkyBoothCanopyBrassEdge",
-			Vector3.new(pavW + 0.9, 0.16, 0.18),
-			baseCF * CFrame.new(0, pavH + 0.18, -halfD - 0.68),
-			trimMetalCol,
-			Enum.Material.Metal
-		)
-		canopyTrim.Reflectance = 0.26
+			"SkyBoothCanopyAccentEdge",
+			Vector3.new(pavW + 0.96, 0.16, 0.18),
+			baseCF * CFrame.new(0, pavH + 0.20, -halfD - 0.72),
+			spec.Accent,
+			Enum.Material.Neon
+		).Transparency = 0.12
 
-		for _, lampX in ipairs({ -pavW * 0.26, 0.0, pavW * 0.26 }) do
+		for _, lampX in ipairs({ -pavW * 0.28, 0.0, pavW * 0.28 }) do
 			local lampDiffuser = makeSkyBoothPart(
 				boothModel,
-				"SkyBoothDownlight_" .. tostring(math.round(lampX)),
-				Vector3.new(3.2, 0.08, 1.1),
+				"SkyBoothDownlight_" .. tostring(math.round(lampX * 10)),
+				Vector3.new(3.4, 0.08, 1.2),
 				baseCF * CFrame.new(lampX, pavH + 0.08, -0.5),
-				Color3.fromRGB(232, 236, 242),
+				Color3.fromRGB(236, 240, 246),
 				Enum.Material.SmoothPlastic
 			)
 			local spot = Instance.new("SpotLight")
 			spot.Face = Enum.NormalId.Bottom
-			spot.Color = Color3.fromRGB(244, 242, 236)
-			spot.Brightness = 1.45
-			spot.Range = 22
-			spot.Angle = 78
+			spot.Color = Color3.fromRGB(246, 244, 238)
+			spot.Brightness = 1.65
+			spot.Range = 24
+			spot.Angle = 80
 			spot.Shadows = false
 			spot.Parent = lampDiffuser
 		end
 
-		-- ONE single crisp SurfaceGui fascia board (ZERO BillboardGui duplicates, ZERO rainbow neon!)
-		local signPos = (baseCF * CFrame.new(0, pavH + 1.65, -halfD - 0.52)).Position
+		-- Single Crisp High-Contrast SurfaceGui Fascia Board + Giant 3D Sculptural Roof Emblem Above!
+		local signPos = (baseCF * CFrame.new(0, pavH + 1.75, -halfD - 0.54)).Position
 		local headerSign = makeSkyBoothPart(
 			boothModel,
 			"SkyBoothSingleHeaderBoard",
-			Vector3.new(math.min(16.5, pavW - 1.6), 2.85, 0.36),
+			Vector3.new(math.min(19.5, pavW - 1.4), 3.10, 0.38),
 			CFrame.lookAt(signPos, signPos + spec.FaceDir),
 			COL_FASCIA_OBSIDIAN,
 			Enum.Material.Metal
 		)
-		attachSingleBuiltInShopSurfaceHeader(headerSign, spec.Header, spec.Sub, COL_FASCIA_AMBER)
+		attachSingleBuiltInShopSurfaceHeader(headerSign, spec.Header, spec.Sub, spec.Accent)
+		buildPavilionRoofEmblem(boothModel, baseCF, pavH, halfD, spec)
 
-		-- Rich Category-Specific 3D Architectural Pavilion Interiors
+		-- Rich Category-Specific 3D Architectural Pavilion Interiors (All 5 Specialist Booths!)
 		local spinParts: { SpinningBoothPropPart } = {}
 		local spinBaseCF = baseCF * CFrame.new(0, 4.55, -0.65)
 		local tiltZ = 0.0
@@ -2777,95 +3513,150 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			table.insert(spinParts, { Part = part, RelOffset = relCF })
 		end
 
-		if spec.ModalTarget == "Weapons" then
-			-- Backlit slate weapon display wall mounting 3 distinct 3D gun models
+		if spec.ModalTarget == "Booth_Weapons" then
+			-- 1) Illuminated 3D Armory Gun-Wall displaying ALL 5 sculpted 3D weapons + tactical ammo cases + spinning showcase weapon!
 			local rackBackboard = makeSkyBoothPart(
 				boothModel,
 				"ArmoryBacklitWeaponBoard",
-				Vector3.new(15.2, 6.4, 0.32),
-				baseCF * CFrame.new(0, 6.8, halfD - 1.18),
-				Color3.fromRGB(22, 27, 36),
+				Vector3.new(17.4, 7.6, 0.34),
+				baseCF * CFrame.new(0, 7.3, halfD - 1.20),
+				Color3.fromRGB(16, 22, 32),
 				Enum.Material.Slate
 			)
-			makeSkyBoothPart(
-				boothModel,
-				"ArmoryBoardBrassFrameTop",
-				Vector3.new(15.4, 0.14, 0.38),
-				 rackBackboard.CFrame * CFrame.new(0, 3.24, 0),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
-			)
-			makeSkyBoothPart(
-				boothModel,
-				"ArmoryBoardBrassFrameBot",
-				Vector3.new(15.4, 0.14, 0.38),
-				rackBackboard.CFrame * CFrame.new(0, -3.24, 0),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
-			)
-			mountWallWeaponDisplay(boothModel, baseCF * CFrame.new(-4.8, 6.8, halfD - 1.25), "LeftRifle", fpsRifleTemplate or pulseTemplate, "Rifle")
-			mountWallWeaponDisplay(boothModel, baseCF * CFrame.new(0.0, 7.6, halfD - 1.25), "CenterRail", railgunTemplate or plasmaTemplate, "Railgun")
-			mountWallWeaponDisplay(boothModel, baseCF * CFrame.new(4.8, 6.8, halfD - 1.25), "RightShotgun", fpsShotgunTemplate, "Shotgun")
+			for _, borderY in ipairs({ -3.84, 3.84 }) do
+				makeSkyBoothPart(
+					boothModel,
+					"ArmoryBoardCyanFrame_" .. (if borderY < 0 then "Bot" else "Top"),
+					Vector3.new(17.6, 0.12, 0.40),
+					rackBackboard.CFrame * CFrame.new(0, borderY, 0),
+					spec.Accent,
+					Enum.Material.Neon
+				).Transparency = 0.14
+			end
 
-			-- Architectural glass-and-steel display counter + ordnance crates
+			-- Top Row (2 Rifles/Shotguns) + Bottom/Hero Row (Minigun, Tesla Railgun, Rocket Pod Launcher) = 5 Distinct 3D Weapons!
+			mountWallWeaponDisplay(
+				boothModel,
+				baseCF * CFrame.new(-4.8, 9.0, halfD - 1.28),
+				"AssaultRifle",
+				fpsRifleTemplate or pulseTemplate,
+				"Rifle",
+				spec.Accent
+			)
+			mountWallWeaponDisplay(
+				boothModel,
+				baseCF * CFrame.new(4.8, 9.0, halfD - 1.28),
+				"PlasmaShotgun",
+				fpsShotgunTemplate,
+				"Shotgun",
+				spec.Accent
+			)
+			mountWallWeaponDisplay(
+				boothModel,
+				baseCF * CFrame.new(-5.6, 5.9, halfD - 1.28),
+				"RotaryMinigun",
+				minigunTemplate or plasmaTemplate,
+				"Minigun",
+				spec.Accent
+			)
+			mountWallWeaponDisplay(
+				boothModel,
+				baseCF * CFrame.new(0.0, 7.45, halfD - 1.28),
+				"TeslaRailgun",
+				railgunTemplate,
+				"Railgun",
+				spec.Accent
+			)
+			mountWallWeaponDisplay(
+				boothModel,
+				baseCF * CFrame.new(5.6, 5.9, halfD - 1.28),
+				"RocketPodLauncher",
+				rocketPodTemplate,
+				"RocketPod",
+				spec.Accent
+			)
+
+			-- Armored Glass-and-Steel Display Counter + Flanking Stacked Tactical Ammo Cases
 			makeSkyBoothPart(
 				boothModel,
 				"ArmoryCounterBase",
-				Vector3.new(13.6, 2.2, 2.2),
-				baseCF * CFrame.new(0, 1.34, 1.2),
+				Vector3.new(11.6, 2.1, 2.1),
+				baseCF * CFrame.new(0, 1.29, 1.8),
 				darkSteel,
 				Enum.Material.Metal
 			)
 			local glassCase = makeSkyBoothPart(
 				boothModel,
 				"ArmoryGlassDisplayCounter",
-				Vector3.new(13.6, 1.05, 2.2),
-				baseCF * CFrame.new(0, 2.98, 1.2),
-				Color3.fromRGB(185, 206, 224),
+				Vector3.new(11.6, 0.96, 2.1),
+				baseCF * CFrame.new(0, 2.84, 1.8),
+				Color3.fromRGB(168, 224, 244),
 				Enum.Material.Glass
 			)
-			glassCase.Transparency = 0.58
-			makeSkyBoothPart(
-				boothModel,
-				"ArmoryCounterBrassRail",
-				Vector3.new(13.8, 0.12, 2.3),
-				baseCF * CFrame.new(0, 3.55, 1.2),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
-			)
+			glassCase.Transparency = 0.56
 
-			-- Central pedestal + spinning centerpiece rifle
+			for _, crateSide in ipairs({ -1, 1 }) do
+				local cTag = if crateSide < 0 then "L" else "R"
+				local crateBaseCF = baseCF * CFrame.new(crateSide * 7.4, 0.24, 1.2) * CFrame.Angles(0, math.rad(-crateSide * 14), 0)
+				makeSkyBoothPart(
+					boothModel,
+					"ArmoryAmmoCrateLower_" .. cTag,
+					Vector3.new(2.55, 1.15, 1.65),
+					crateBaseCF * CFrame.new(0, 0.58, 0),
+					Color3.fromRGB(48, 62, 72),
+					Enum.Material.Metal
+				).Reflectance = 0.12
+				makeSkyBoothPart(
+					boothModel,
+					"ArmoryAmmoCrateLatch_" .. cTag,
+					Vector3.new(2.59, 0.12, 0.36),
+					crateBaseCF * CFrame.new(0, 0.95, -0.68),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+				makeSkyBoothPart(
+					boothModel,
+					"ArmoryAmmoCrateUpper_" .. cTag,
+					Vector3.new(2.10, 0.92, 1.42),
+					crateBaseCF * CFrame.new(0, 1.62, 0.06) * CFrame.Angles(0, math.rad(crateSide * 8), 0),
+					darkSteel,
+					Enum.Material.Metal
+				)
+			end
+
+			-- Central Cyan-Lit Pedestal + Spinning Showcase Heavy Weapon
 			local ped = makeSkyBoothPart(
 				boothModel,
 				"ArmoryCenterPedestal",
-				Vector3.new(2.8, 3.4, 3.4),
-				baseCF * CFrame.new(0, 1.64, -2.2) * CFrame.Angles(0, 0, math.rad(90)),
+				Vector3.new(2.6, 3.6, 3.6),
+				baseCF * CFrame.new(0, 1.54, -2.35) * CFrame.Angles(0, 0, math.rad(90)),
 				darkSteel,
 				Enum.Material.Metal
 			)
 			ped.Shape = Enum.PartType.Cylinder
-			local pedBrass = makeSkyBoothPart(
+			local pedNeon = makeSkyBoothPart(
 				boothModel,
-				"ArmoryCenterPedestalBrass",
-				Vector3.new(0.12, 3.56, 3.56),
-				baseCF * CFrame.new(0, 3.06, -2.2) * CFrame.Angles(0, 0, math.rad(90)),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
+				"ArmoryCenterPedestalCyan",
+				Vector3.new(0.10, 3.74, 3.74),
+				baseCF * CFrame.new(0, 2.86, -2.35) * CFrame.Angles(0, 0, math.rad(90)),
+				spec.Accent,
+				Enum.Material.Neon
 			)
-			pedBrass.Shape = Enum.PartType.Cylinder
+			pedNeon.Shape = Enum.PartType.Cylinder
 
-			spinBaseCF = baseCF * CFrame.new(0, 4.35, -2.2)
+			spinBaseCF = baseCF * CFrame.new(0, 4.35, -2.35)
 			tiltZ = math.rad(-8)
-			local centerTpl = fpsRifleTemplate or pulseTemplate or railgunTemplate
+			local centerTpl = minigunTemplate or railgunTemplate or fpsRifleTemplate
 			if centerTpl then
 				local clone = centerTpl:Clone()
 				clone.Name = "SkyShowcaseWeapon"
-				clone.Size = Vector3.new(0.54, 1.62, 3.75)
+				clone.Size = Vector3.new(0.66, 1.62, 3.95)
+				preserveShowcaseMeshAppearance(clone, centerTpl, nil)
 				addDisplayPart(clone, CFrame.identity)
 			else
 				local rec = Instance.new("Part")
 				rec.Name = "SkyShowcaseRifleReceiver"
-				rec.Size = Vector3.new(0.34, 0.62, 2.75)
+				rec.Size = Vector3.new(0.38, 0.66, 2.95)
 				rec.Color = brushedSteel
 				rec.Material = Enum.Material.Metal
 				rec.Reflectance = 0.22
@@ -2873,173 +3664,340 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 
 				local brl = Instance.new("Part")
 				brl.Name = "SkyShowcaseRifleBarrel"
-				brl.Size = Vector3.new(0.18, 0.22, 1.45)
+				brl.Size = Vector3.new(0.20, 0.22, 1.55)
 				brl.Color = darkSteel
 				brl.Material = Enum.Material.Metal
-				addDisplayPart(brl, CFrame.new(0, 0.10, -1.75))
+				addDisplayPart(brl, CFrame.new(0, 0.10, -1.85))
 
-				local sight = Instance.new("Part")
-				sight.Name = "SkyShowcaseRifleOptic"
-				sight.Size = Vector3.new(0.24, 0.26, 0.78)
-				sight.Color = COL_ARCH_BRASS
-				sight.Material = Enum.Material.Metal
-				addDisplayPart(sight, CFrame.new(0, 0.42, -0.15))
-			end
-		elseif spec.ModalTarget == "Upgrades" then
-			-- 3D Tactical Armor Vest Display Stand (Left) + Engineering Workbench Modules (Right) + Spinning Exo-Armor Centerpiece
-			for _, standX in ipairs({ -5.2, 5.2 }) do
-				if standX < 0 then
-					-- Tactical Armor Vest Mannequin Stand
-					makeSkyBoothPart(
-						boothModel,
-						"TechArmorStandBase",
-						Vector3.new(3.2, 0.36, 2.6),
-						baseCF * CFrame.new(standX, 0.42, 1.8),
-						darkSteel,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechArmorStandPost",
-						Vector3.new(0.36, 4.4, 0.36),
-						baseCF * CFrame.new(standX, 2.7, 1.8),
-						brushedSteel,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechVestTorsoRig",
-						Vector3.new(2.35, 2.55, 1.18),
-						baseCF * CFrame.new(standX, 4.85, 1.8),
-						slateConcrete,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechVestChestPlate",
-						Vector3.new(1.92, 1.65, 1.32),
-						baseCF * CFrame.new(standX, 5.05, 1.76),
-						darkSteel,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechVestBrassBuckle",
-						Vector3.new(1.98, 0.22, 1.36),
-						baseCF * CFrame.new(standX, 4.12, 1.76),
-						COL_ARCH_BRASS,
-						Enum.Material.Metal
-					)
-					for _, px in ipairs({ -1.32, 1.32 }) do
-						makeSkyBoothPart(
-							boothModel,
-							"TechVestPauldron_" .. tostring(math.round(px * 10)),
-							Vector3.new(0.72, 0.66, 1.34),
-							baseCF * CFrame.new(standX + px, 5.88, 1.8),
-							brushedSteel,
-							Enum.Material.Metal
-						)
-					end
-				else
-					-- Engineering Workbench & Diagnostic Telemetry Console
-					makeSkyBoothPart(
-						boothModel,
-						"TechEngineeringWorkbench",
-						Vector3.new(6.2, 3.1, 2.6),
-						baseCF * CFrame.new(standX, 1.79, 1.8),
-						darkSteel,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechWorkbenchSteelTop",
-						Vector3.new(6.4, 0.22, 2.8),
-						baseCF * CFrame.new(standX, 3.45, 1.8),
-						brushedSteel,
-						Enum.Material.Metal
-					)
-					makeSkyBoothPart(
-						boothModel,
-						"TechDiagnosticMonitor",
-						Vector3.new(3.4, 2.1, 0.22),
-						baseCF * CFrame.new(standX, 5.1, 2.65),
-						COL_FASCIA_OBSIDIAN,
-						Enum.Material.Metal
-					)
-					for modIdx = -1, 1 do
-						local cyl = makeSkyBoothPart(
-							boothModel,
-							"TechCalibrationCell_" .. tostring(modIdx + 2),
-							Vector3.new(1.15, 0.72, 0.72),
-							baseCF * CFrame.new(standX + modIdx * 1.65, 4.12, 1.65) * CFrame.Angles(0, 0, math.rad(90)),
-							if modIdx == 0 then COL_ARCH_BRASS else slateConcrete,
-							Enum.Material.Metal
-						)
-						cyl.Shape = Enum.PartType.Cylinder
-					end
-				end
+				local core = Instance.new("Part")
+				core.Name = "SkyShowcaseRifleCyanCore"
+				core.Size = Vector3.new(0.42, 0.14, 1.65)
+				core.Color = spec.Accent
+				core.Material = Enum.Material.Neon
+				addDisplayPart(core, CFrame.new(0, 0.16, -0.25))
 			end
 
-			local ped = makeSkyBoothPart(
+		elseif spec.ModalTarget == "Booth_Vests" then
+			-- 2) Dedicated Body Armor & Exo-Shield Pavilion: 3 Armored Mannequin Torso Stands + Shelter_DomeGenerator Shield Pedestal!
+			buildArmoredMannequinStand(
 				boothModel,
-				"TechCenterPedestal",
-				Vector3.new(2.8, 3.4, 3.4),
-				baseCF * CFrame.new(0, 1.64, -1.8) * CFrame.Angles(0, 0, math.rad(90)),
+				baseCF * CFrame.new(-5.8, 0.24, 1.35) * CFrame.Angles(0, math.rad(16), 0),
+				"LeftKevlar",
+				kevlarVestTemplate,
+				Color3.fromRGB(56, 78, 72),
+				spec.Accent,
+				false
+			)
+			buildArmoredMannequinStand(
+				boothModel,
+				baseCF * CFrame.new(0.0, 0.64, 2.25),
+				"CenterExoHero",
+				exoVestTemplate or kevlarVestTemplate,
+				Color3.fromRGB(36, 54, 62),
+				spec.Accent,
+				true
+			)
+			buildArmoredMannequinStand(
+				boothModel,
+				baseCF * CFrame.new(5.8, 0.24, 1.35) * CFrame.Angles(0, math.rad(-16), 0),
+				"RightReactor",
+				exoVestTemplate or kevlarVestTemplate,
+				Color3.fromRGB(48, 66, 82),
+				Color3.fromRGB(56, 224, 198),
+				false
+			)
+
+			-- Front Shelter_DomeGenerator Energy Shield Pedestal + Spinning Exo-Shield Armor Core!
+			local shieldPedCF = baseCF * CFrame.new(0, 0.24, -2.55)
+			local shieldPlinth = makeSkyBoothPart(
+				boothModel,
+				"ArmorShieldGeneratorPlinth",
+				Vector3.new(1.15, 4.1, 4.1),
+				shieldPedCF * CFrame.new(0, 0.58, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				darkSteel,
 				Enum.Material.Metal
 			)
-			ped.Shape = Enum.PartType.Cylinder
-			local pedBrass = makeSkyBoothPart(
+			shieldPlinth.Shape = Enum.PartType.Cylinder
+
+			local shieldRing = makeSkyBoothPart(
 				boothModel,
-				"TechCenterPedestalBrass",
-				Vector3.new(0.12, 3.56, 3.56),
-				baseCF * CFrame.new(0, 3.06, -1.8) * CFrame.Angles(0, 0, math.rad(90)),
-				COL_ARCH_BRASS,
+				"ArmorShieldGeneratorRing",
+				Vector3.new(0.10, 4.28, 4.28),
+				shieldPedCF * CFrame.new(0, 1.18, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+			shieldRing.Shape = Enum.PartType.Cylinder
+
+			if domeGenTemplate then
+				local domeGenClone = domeGenTemplate:Clone()
+				domeGenClone.Name = "Booth_Shelter_DomeGenerator"
+				domeGenClone.Size = Vector3.new(1.85, 2.75, 1.85)
+				domeGenClone.CFrame = shieldPedCF * CFrame.new(0, 2.52, 0)
+				domeGenClone.Anchored = true
+				domeGenClone.CanCollide = false
+				domeGenClone.CanQuery = false
+				domeGenClone.CanTouch = false
+				domeGenClone.CastShadow = false
+				preserveShowcaseMeshAppearance(domeGenClone, domeGenTemplate, nil)
+				domeGenClone.Parent = boothModel
+			else
+				local genCol = makeSkyBoothPart(
+					boothModel,
+					"Booth_Shelter_DomeGenerator",
+					Vector3.new(2.55, 1.45, 1.45),
+					shieldPedCF * CFrame.new(0, 2.45, 0) * CFrame.Angles(0, 0, math.rad(90)),
+					brushedSteel,
+					Enum.Material.Metal
+				)
+				genCol.Shape = Enum.PartType.Cylinder
+				for coilIdx = 1, 3 do
+					local coil = makeSkyBoothPart(
+						boothModel,
+						"FallbackDomeCoil_" .. tostring(coilIdx),
+						Vector3.new(0.10, 1.78, 1.78),
+						shieldPedCF * CFrame.new(0, 1.75 + (coilIdx - 1) * 0.62, 0) * CFrame.Angles(0, 0, math.rad(90)),
+						spec.Accent,
+						Enum.Material.Neon
+					)
+					coil.Shape = Enum.PartType.Cylinder
+				end
+			end
+
+			local domeProjection = makeSkyBoothPart(
+				boothModel,
+				"ArmorDomeHologramBubble",
+				Vector3.new(3.85, 3.35, 3.85),
+				shieldPedCF * CFrame.new(0, 2.95, 0),
+				spec.Accent,
+				Enum.Material.ForceField
+			)
+			domeProjection.Shape = Enum.PartType.Ball
+			domeProjection.Transparency = 0.42
+
+			-- Rotating floating Exo-Shield Vest above the Dome Generator!
+			spinBaseCF = shieldPedCF * CFrame.new(0, 5.25, 0)
+			if exoVestTemplate or kevlarVestTemplate then
+				local chosenVest = (exoVestTemplate or kevlarVestTemplate) :: BasePart
+				local spinVest = chosenVest:Clone()
+				spinVest.Name = "SkyShowcaseArmorVest"
+				spinVest.Size = Vector3.new(2.15, 2.15, 1.28)
+				preserveShowcaseMeshAppearance(spinVest, chosenVest, nil)
+				addDisplayPart(spinVest, CFrame.identity)
+			else
+				local spinChest = Instance.new("Part")
+				spinChest.Name = "SkyShowcaseArmorVest"
+				spinChest.Size = Vector3.new(1.92, 1.96, 0.98)
+				spinChest.Color = Color3.fromRGB(40, 62, 58)
+				spinChest.Material = Enum.Material.Metal
+				spinChest.Reflectance = 0.22
+				addDisplayPart(spinChest, CFrame.identity)
+			end
+			local aegisGyro = Instance.new("Part")
+			aegisGyro.Name = "SkyShowcaseArmorGyroRing"
+			aegisGyro.Shape = Enum.PartType.Cylinder
+			aegisGyro.Size = Vector3.new(0.08, 2.95, 2.95)
+			aegisGyro.Color = spec.Accent
+			aegisGyro.Material = Enum.Material.Neon
+			aegisGyro.Transparency = 0.22
+			addDisplayPart(aegisGyro, CFrame.Angles(math.rad(24), 0, math.rad(90)))
+
+		elseif spec.ModalTarget == "Booth_Upgrades" then
+			-- 3) Engineering Tech Lab Pavilion: Spinning Alien_EnergyCorePickup inside Twin Diagnostic Mechanical Arms + Power-Conduit Pillars + Tool Chests!
+			-- Glowing Vertical Power-Conduit Pillars flanking the rear feature wall
+			for _, sideSign in ipairs({ -1, 1 }) do
+				local pTag = if sideSign < 0 then "L" else "R"
+				local px = sideSign * 7.3
+				local pz = 2.6
+				makeSkyBoothPart(
+					boothModel,
+					"TechConduitBase_" .. pTag,
+					Vector3.new(2.1, 1.2, 2.1),
+					baseCF * CFrame.new(px, 0.84, pz),
+					darkSteel,
+					Enum.Material.Metal
+				)
+				local glassTube = makeSkyBoothPart(
+					boothModel,
+					"TechConduitGlassTube_" .. pTag,
+					Vector3.new(8.8, 1.56, 1.56),
+					baseCF * CFrame.new(px, 5.84, pz) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(255, 214, 142),
+					Enum.Material.Glass
+				)
+				glassTube.Shape = Enum.PartType.Cylinder
+				glassTube.Transparency = 0.52
+
+				local plasmaRod = makeSkyBoothPart(
+					boothModel,
+					"TechConduitAmberCore_" .. pTag,
+					Vector3.new(8.6, 0.68, 0.68),
+					baseCF * CFrame.new(px, 5.84, pz) * CFrame.Angles(0, 0, math.rad(90)),
+					spec.Accent,
+					Enum.Material.Neon
+				)
+				plasmaRod.Shape = Enum.PartType.Cylinder
+
+				for rIdx = 1, 4 do
+					local coolingRing = makeSkyBoothPart(
+						boothModel,
+						string.format("TechConduitCollar_%s_%d", pTag, rIdx),
+						Vector3.new(0.22, 1.84, 1.84),
+						baseCF * CFrame.new(px, 2.3 + (rIdx - 1) * 2.25, pz) * CFrame.Angles(0, 0, math.rad(90)),
+						brushedSteel,
+						Enum.Material.Metal
+					)
+					coolingRing.Shape = Enum.PartType.Cylinder
+					coolingRing.Reflectance = 0.22
+				end
+			end
+
+			-- Mechanics' Rolling Heavy Tool Chests & Engineering Diagnostic Console
+			for _, chestSide in ipairs({ -1, 1 }) do
+				local cTag = if chestSide < 0 then "L" else "R"
+				local chestCF = baseCF * CFrame.new(chestSide * 5.8, 0.24, -0.65) * CFrame.Angles(0, math.rad(-chestSide * 18), 0)
+				makeSkyBoothPart(
+					boothModel,
+					"TechToolChestCabinet_" .. cTag,
+					Vector3.new(3.4, 2.75, 1.85),
+					chestCF * CFrame.new(0, 1.38, 0),
+					Color3.fromRGB(164, 48, 36),
+					Enum.Material.Metal
+				).Reflectance = 0.18
+				makeSkyBoothPart(
+					boothModel,
+					"TechToolChestTopMat_" .. cTag,
+					Vector3.new(3.48, 0.16, 1.92),
+					chestCF * CFrame.new(0, 2.84, 0),
+					matteObsidian,
+					Enum.Material.SmoothPlastic
+				)
+				for dIdx = 1, 4 do
+					makeSkyBoothPart(
+						boothModel,
+						string.format("TechToolChestDrawerPull_%s_%d", cTag, dIdx),
+						Vector3.new(2.75, 0.10, 0.12),
+						chestCF * CFrame.new(0, 0.56 + (dIdx - 1) * 0.58, -0.96),
+						brushedSteel,
+						Enum.Material.Metal
+					).Reflectance = 0.28
+				end
+			end
+
+			-- Central Reactor Containment Plinth + Twin Articulated Diagnostic Mechanical Arms!
+			local reactorCenterCF = baseCF * CFrame.new(0, 0.24, -1.55)
+			local reactorPlinth = makeSkyBoothPart(
+				boothModel,
+				"TechReactorContainmentBase",
+				Vector3.new(2.2, 4.4, 4.4),
+				reactorCenterCF * CFrame.new(0, 1.10, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				darkSteel,
 				Enum.Material.Metal
 			)
-			pedBrass.Shape = Enum.PartType.Cylinder
+			reactorPlinth.Shape = Enum.PartType.Cylinder
+			local reactorRim = makeSkyBoothPart(
+				boothModel,
+				"TechReactorAmberRim",
+				Vector3.new(0.12, 4.58, 4.58),
+				reactorCenterCF * CFrame.new(0, 2.22, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				spec.Accent,
+				Enum.Material.Neon
+			)
+			reactorRim.Shape = Enum.PartType.Cylinder
 
-			spinBaseCF = baseCF * CFrame.new(0, 4.55, -1.8)
-			local chestPlate = Instance.new("Part")
-			chestPlate.Name = "SkyShowcaseArmorChest"
-			chestPlate.Size = Vector3.new(1.90, 2.05, 0.96)
-			chestPlate.Color = slateConcrete
-			chestPlate.Material = Enum.Material.Metal
-			chestPlate.Reflectance = 0.18
-			addDisplayPart(chestPlate, CFrame.identity)
+			for _, armSign in ipairs({ -1, 1 }) do
+				local aTag = if armSign < 0 then "L" else "R"
+				local shoulderPos = reactorCenterCF * CFrame.new(armSign * 2.85, 1.85, 0.25)
+				makeSkyBoothPart(
+					boothModel,
+					"TechDiagnosticArmBase_" .. aTag,
+					Vector3.new(0.95, 1.45, 0.95),
+					shoulderPos,
+					brushedSteel,
+					Enum.Material.Metal
+				).Reflectance = 0.20
 
-			for _, shoulderX in ipairs({ -1.04, 1.04 }) do
-				local pauldron = Instance.new("Part")
-				pauldron.Name = "SkyShowcasePauldron"
-				pauldron.Size = Vector3.new(0.62, 0.52, 1.08)
-				pauldron.Color = brushedSteel
-				pauldron.Material = Enum.Material.Metal
-				pauldron.Reflectance = 0.22
-				addDisplayPart(pauldron, CFrame.new(shoulderX, 0.84, 0))
+				local upperArmCF = shoulderPos
+					* CFrame.new(-armSign * 0.35, 1.55, -0.05)
+					* CFrame.Angles(0, 0, math.rad(armSign * 18))
+				makeSkyBoothPart(
+					boothModel,
+					"TechDiagnosticUpperBoom_" .. aTag,
+					Vector3.new(0.42, 2.75, 0.48),
+					upperArmCF,
+					spec.Accent,
+					Enum.Material.Metal
+				).Reflectance = 0.20
+
+				local elbowPos = shoulderPos * CFrame.new(-armSign * 0.72, 2.85, -0.05)
+				local elbowJoint = makeSkyBoothPart(
+					boothModel,
+					"TechDiagnosticElbowServo_" .. aTag,
+					Vector3.new(0.68, 0.74, 0.74),
+					elbowPos * CFrame.Angles(0, math.rad(90), 0),
+					darkSteel,
+					Enum.Material.Metal
+				)
+				elbowJoint.Shape = Enum.PartType.Cylinder
+
+				local forearmCF = elbowPos
+					* CFrame.new(armSign * 0.62, 0.58, -0.05)
+					* CFrame.Angles(0, 0, math.rad(-armSign * 52))
+				makeSkyBoothPart(
+					boothModel,
+					"TechDiagnosticForearm_" .. aTag,
+					Vector3.new(0.34, 1.85, 0.36),
+					forearmCF,
+					brushedSteel,
+					Enum.Material.Metal
+				).Reflectance = 0.24
+
+				makeSkyBoothPart(
+					boothModel,
+					"TechDiagnosticLaserEmitter_" .. aTag,
+					Vector3.new(0.24, 0.24, 0.44),
+					reactorCenterCF * CFrame.new(armSign * 1.42, 4.95, 0.15),
+					spec.Accent,
+					Enum.Material.Neon
+				)
 			end
 
-			local corePart: BasePart
+			-- Spinning Central 3D Alien_EnergyCorePickup Power Reactor + Twin Gyro Rings!
+			spinBaseCF = reactorCenterCF * CFrame.new(0, 4.95, 0.15)
 			if energyCoreTemplate then
-				corePart = energyCoreTemplate:Clone()
-				corePart.Size = Vector3.new(0.86, 0.86, 0.46)
+				local coreClone = energyCoreTemplate:Clone()
+				coreClone.Name = "SkyShowcaseEnergyCoreReactor"
+				coreClone.Size = Vector3.new(1.95, 1.95, 1.10)
+				preserveShowcaseMeshAppearance(coreClone, energyCoreTemplate, nil)
+				addDisplayPart(coreClone, CFrame.identity)
 			else
-				local p = Instance.new("Part")
-				p.Shape = Enum.PartType.Cylinder
-				p.Size = Vector3.new(0.24, 0.82, 0.82)
-				p.Color = COL_ARCH_BRASS
-				p.Material = Enum.Material.Metal
-				p.Reflectance = 0.28
-				corePart = p
+				local coreBall = Instance.new("Part")
+				coreBall.Name = "SkyShowcaseEnergyCoreReactor"
+				coreBall.Shape = Enum.PartType.Ball
+				coreBall.Size = Vector3.new(1.55, 1.55, 1.55)
+				coreBall.Color = spec.Accent
+				coreBall.Material = Enum.Material.Neon
+				addDisplayPart(coreBall, CFrame.identity)
 			end
-			corePart.Name = "SkyShowcaseVestReactor"
-			addDisplayPart(corePart, CFrame.new(0, 0.16, -0.48) * CFrame.Angles(0, math.rad(90), 0))
-		elseif spec.ModalTarget == "Vehicles" then
-			-- Circular Brushed-Steel Showroom Turntable + Actual 3D Contoured Sports/Rally Vehicle (Anchored, Tagged ShowroomDisplay!)
-			local turntableCenterCF = baseCF * CFrame.new(0, 0.24, -0.45)
+
+			for gyroIdx, gyroTilt in ipairs({ 32, -32 }) do
+				local gyro = Instance.new("Part")
+				gyro.Name = "SkyShowcaseReactorGyro_" .. tostring(gyroIdx)
+				gyro.Shape = Enum.PartType.Cylinder
+				gyro.Size = Vector3.new(0.09, 2.75 + gyroIdx * 0.35, 2.75 + gyroIdx * 0.35)
+				gyro.Color = if gyroIdx == 1 then spec.Accent else COL_FASCIA_WHITE
+				gyro.Material = Enum.Material.Neon
+				gyro.Transparency = 0.18
+				addDisplayPart(gyro, CFrame.Angles(math.rad(gyroTilt), 0, math.rad(90)))
+			end
+
+		elseif spec.ModalTarget == "Booth_Vehicles" then
+			-- 4) Spacious Auto Dealership Showroom: Angled Spotlighted Turntable + Full-Size 3D CarBody_Supercar + 4 Grounded 3D Wheel_SportAlloy + Alloy Wheel Display Rack!
+			local turntableCenterCF = baseCF * CFrame.new(-1.8, 0.24, -0.35)
 			local turntableBase = makeSkyBoothPart(
 				boothModel,
 				"GarageShowroomTurntableBase",
-				Vector3.new(0.46, 13.6, 13.6),
+				Vector3.new(0.46, 15.6, 15.6),
 				turntableCenterCF * CFrame.new(0, 0.23, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				darkSteel,
 				Enum.Material.Metal
@@ -3051,7 +4009,7 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			local turntableTop = makeSkyBoothPart(
 				boothModel,
 				"GarageShowroomTurntableSurface",
-				Vector3.new(0.10, 12.8, 12.8),
+				Vector3.new(0.10, 14.8, 14.8),
 				turntableCenterCF * CFrame.new(0, 0.49, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				brushedSteel,
 				Enum.Material.Metal
@@ -3059,77 +4017,322 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			turntableTop.Shape = Enum.PartType.Cylinder
 			turntableTop.Reflectance = 0.20
 
-			local turntableBrassRim = makeSkyBoothPart(
+			local turntableNeonRim = makeSkyBoothPart(
 				boothModel,
-				"GarageShowroomTurntableBrassRim",
-				Vector3.new(0.12, 13.82, 13.82),
-				turntableCenterCF * CFrame.new(0, 0.24, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				COL_ARCH_BRASS,
-				Enum.Material.Metal
+				"GarageShowroomTurntableCrimsonRim",
+				Vector3.new(0.12, 15.82, 15.82),
+				turntableCenterCF * CFrame.new(0, 0.28, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				spec.Accent,
+				Enum.Material.Neon
 			)
-			turntableBrassRim.Shape = Enum.PartType.Cylinder
-			turntableBrassRim.Reflectance = 0.26
+			turntableNeonRim.Shape = Enum.PartType.Cylinder
+			turntableNeonRim.Transparency = 0.18
 
-			local showcaseArchetype = "Rally"
-			local rideClearance = 1.65
-			pcall(function()
-				rideClearance = VehicleCatalog.GetRideClearance(showcaseArchetype, 1.0)
-			end)
 			local turntableTopWorldY = groundY + 0.24 + 0.54
-			local carOriginCF = (baseCF * CFrame.new(0, 0, -0.45))
-				* CFrame.new(0, (turntableTopWorldY - groundY) + rideClearance + 0.06, 0)
-				* CFrame.Angles(0, math.rad(28), 0)
+			local carFloorCF = CFrame.new(turntableCenterCF.Position.X, turntableTopWorldY, turntableCenterCF.Position.Z)
+				* (baseCF - baseCF.Position)
+				* CFrame.Angles(0, math.rad(30), 0)
 
-			local okCar, showroomCar = pcall(function()
-				return VehicleCatalog.BuildVehicle(showcaseArchetype, {
-					PaintIndex = 3,
-					Finish = "Metallic",
-					RimIndex = 3,
-					UnderglowIndex = 0,
-					IsShowcaseDisplay = true,
-					CFrame = carOriginCF,
-				})
-			end)
-			if okCar and showroomCar and showroomCar:IsA("Model") then
+			local chosenBodyTpl = supercarTemplate or monsterTruckTemplate
+			if chosenBodyTpl then
+				local showroomCar = Instance.new("Model")
 				showroomCar.Name = "GarageShowroomVehicle"
 				showroomCar:SetAttribute("IsShowcaseDisplay", true)
 				showroomCar:SetAttribute("IsShowroom", true)
-				CollectionService:RemoveTag(showroomCar, "Vehicle")
 				CollectionService:AddTag(showroomCar, "ShowroomDisplay")
 				CollectionService:AddTag(showroomCar, "ShowcaseDisplayCar")
-				for _, desc in ipairs(showroomCar:GetDescendants()) do
-					if desc:IsA("BasePart") then
-						desc.Anchored = true
-						desc.CanCollide = false
-						desc.CanQuery = false
-						desc.CanTouch = false
-						if desc:IsA("VehicleSeat") or desc:IsA("Seat") then
-							desc.Disabled = true
+				showroomCar.Parent = boothModel
+
+				local isMonster = (chosenBodyTpl == monsterTruckTemplate and supercarTemplate == nil)
+				local meshSize = if isMonster
+					then Vector3.new(9.20, 8.65, 15.00)
+					else Vector3.new(8.15, 4.65, 14.90)
+				local wheelRadius = if isMonster then 2.35 else 1.48
+				local wheelDia = wheelRadius * 2.0
+				local tireThick = if isMonster then 1.32 else 1.08
+
+				local bodyMesh = chosenBodyTpl:Clone()
+				bodyMesh.Name = "WODSculptedBodyMesh"
+				bodyMesh.Size = meshSize
+				bodyMesh.CFrame = carFloorCF * CFrame.new(0, meshSize.Y * 0.5, 0)
+				bodyMesh.Anchored = true
+				bodyMesh.CanCollide = false
+				bodyMesh.CanQuery = false
+				bodyMesh.CanTouch = false
+				bodyMesh.CastShadow = true
+				preserveShowcaseMeshAppearance(bodyMesh, chosenBodyTpl, nil)
+				bodyMesh.Parent = showroomCar
+				showroomCar.PrimaryPart = bodyMesh
+
+				local axleZ = if isMonster then (meshSize.Z * 0.312) else (meshSize.Z * 0.325)
+				local wheelX = meshSize.X * 0.5 + 0.04 - tireThick * 0.5
+				for _, axle in ipairs({
+					{ Tag = "F", Z = -axleZ },
+					{ Tag = "R", Z = axleZ },
+				}) do
+					for _, sx in ipairs({ -1, 1 }) do
+						local sideTag = if sx < 0 then "L" else "R"
+						local wCF = carFloorCF * CFrame.new(sx * wheelX, wheelRadius, axle.Z)
+						if isMonster and offroadWheelTemplate then
+							local offWheel = offroadWheelTemplate:Clone()
+							offWheel.Name = "Wheel" .. axle.Tag .. sideTag
+							offWheel.Size = Vector3.new(wheelDia, wheelDia, tireThick)
+							offWheel.CFrame = wCF * CFrame.Angles(0, math.rad(90 * sx), 0)
+							offWheel.Anchored = true
+							offWheel.CanCollide = false
+							offWheel.CanQuery = false
+							offWheel.CanTouch = false
+							preserveShowcaseMeshAppearance(offWheel, offroadWheelTemplate, nil)
+							offWheel.Parent = showroomCar
+						else
+							local tirePart = makeSkyBoothPart(
+								showroomCar,
+								"Wheel" .. axle.Tag .. sideTag,
+								Vector3.new(tireThick * 0.94, wheelDia, wheelDia),
+								wCF,
+								tireRubberDark,
+								Enum.Material.SmoothPlastic
+							)
+							tirePart.Shape = Enum.PartType.Cylinder
+							if alloyWheelTemplate then
+								local rimDia = wheelDia * 0.76
+								local alloyRim = alloyWheelTemplate:Clone()
+								alloyRim.Name = "AlloyRim_" .. axle.Tag .. sideTag
+								alloyRim.Size = Vector3.new(rimDia, rimDia, tireThick * 1.02)
+								alloyRim.CFrame = carFloorCF
+									* CFrame.new(sx * (wheelX + 0.02), wheelRadius, axle.Z)
+									* CFrame.Angles(0, math.rad(90 * sx), 0)
+								alloyRim.Anchored = true
+								alloyRim.CanCollide = false
+								alloyRim.CanQuery = false
+								alloyRim.CanTouch = false
+								alloyRim.Material = Enum.Material.Metal
+								alloyRim.Reflectance = 0.24
+								preserveShowcaseMeshAppearance(alloyRim, alloyWheelTemplate, Color3.fromRGB(222, 228, 238))
+								alloyRim.Parent = showroomCar
+							else
+								local fallbackRim = makeSkyBoothPart(
+									showroomCar,
+									"AlloyRim_" .. axle.Tag .. sideTag,
+									Vector3.new(tireThick * 1.02, wheelDia * 0.68, wheelDia * 0.68),
+									wCF,
+									Color3.fromRGB(214, 222, 234),
+									Enum.Material.Metal
+								)
+								fallbackRim.Shape = Enum.PartType.Cylinder
+								fallbackRim.Reflectance = 0.26
+							end
 						end
-					elseif desc:IsA("ProximityPrompt") then
-						desc:Destroy()
 					end
 				end
-				showroomCar.Parent = boothModel
+			else
+				-- Headless / No-Template Fallback: Build full contoured Sports Hypercar via VehicleCatalog (with sculpted fallback if needed)
+				local showcaseArchetype = "Sports"
+				local rideClearance = 1.65
+				pcall(function()
+					rideClearance = VehicleCatalog.GetRideClearance(showcaseArchetype, 1.0)
+				end)
+				local carOriginCF = carFloorCF * CFrame.new(0, rideClearance + 0.04, 0)
+				local okCar, builtCar = pcall(function()
+					return VehicleCatalog.BuildVehicle(showcaseArchetype, {
+						PaintIndex = 1,
+						Finish = "Metallic",
+						RimIndex = 1,
+						UnderglowIndex = 5,
+						IsShowcaseDisplay = true,
+						CFrame = carOriginCF,
+					})
+				end)
+				if okCar and builtCar and builtCar:IsA("Model") then
+					builtCar.Name = "GarageShowroomVehicle"
+					builtCar:SetAttribute("IsShowcaseDisplay", true)
+					builtCar:SetAttribute("IsShowroom", true)
+					CollectionService:RemoveTag(builtCar, "Vehicle")
+					CollectionService:AddTag(builtCar, "ShowroomDisplay")
+					CollectionService:AddTag(builtCar, "ShowcaseDisplayCar")
+					for _, desc in ipairs(builtCar:GetDescendants()) do
+						if desc:IsA("BasePart") then
+							desc.Anchored = true
+							desc.CanCollide = false
+							desc.CanQuery = false
+							desc.CanTouch = false
+							if desc:IsA("VehicleSeat") or desc:IsA("Seat") then
+								desc.Disabled = true
+							end
+						elseif desc:IsA("ProximityPrompt") then
+							desc:Destroy()
+						end
+					end
+					builtCar.Parent = boothModel
+				else
+					local fallbackCar = Instance.new("Model")
+					fallbackCar.Name = "GarageShowroomVehicle"
+					fallbackCar:SetAttribute("IsShowcaseDisplay", true)
+					fallbackCar:SetAttribute("IsShowroom", true)
+					CollectionService:AddTag(fallbackCar, "ShowroomDisplay")
+					CollectionService:AddTag(fallbackCar, "ShowcaseDisplayCar")
+					fallbackCar.Parent = boothModel
+
+					local hull = makeSkyBoothPart(
+						fallbackCar,
+						"FallbackSupercarBody",
+						Vector3.new(7.4, 1.55, 14.2),
+						carFloorCF * CFrame.new(0, 1.75, 0),
+						spec.Accent,
+						Enum.Material.Metal
+					)
+					hull.Reflectance = 0.24
+					fallbackCar.PrimaryPart = hull
+					makeSkyBoothPart(
+						fallbackCar,
+						"FallbackSupercarCanopy",
+						Vector3.new(5.8, 1.25, 6.4),
+						carFloorCF * CFrame.new(0, 2.95, -0.35),
+						Color3.fromRGB(22, 28, 38),
+						Enum.Material.Glass
+					).Transparency = 0.20
+					makeSkyBoothPart(
+						fallbackCar,
+						"FallbackSupercarWing",
+						Vector3.new(7.2, 0.22, 1.35),
+						carFloorCF * CFrame.new(0, 3.15, 6.35),
+						matteObsidian,
+						Enum.Material.Metal
+					)
+					for _, wz in ipairs({ -4.55, 4.55 }) do
+						for _, wx in ipairs({ -3.55, 3.55 }) do
+							local wPart = makeSkyBoothPart(
+								fallbackCar,
+								string.format("FallbackWheel_%d_%d", math.round(wx), math.round(wz)),
+								Vector3.new(1.05, 2.85, 2.85),
+								carFloorCF * CFrame.new(wx, 1.42, wz),
+								tireRubberDark,
+								Enum.Material.SmoothPlastic
+							)
+							wPart.Shape = Enum.PartType.Cylinder
+						end
+					end
+				end
 			end
+
+			-- Two-Tier 3D Alloy & Off-Road Wheel Display Rack + Custom Paint Speedform Swatches!
+			local rackCF = baseCF * CFrame.new(9.8, 0.24, 1.65) * CFrame.Angles(0, math.rad(-24), 0)
+			for _, postX in ipairs({ -2.75, 2.75 }) do
+				makeSkyBoothPart(
+					boothModel,
+					"WheelRackPost_" .. (if postX < 0 then "L" else "R"),
+					Vector3.new(0.32, 6.6, 0.32),
+					rackCF * CFrame.new(postX, 3.3, 0),
+					brushedSteel,
+					Enum.Material.Metal
+				).Reflectance = 0.18
+			end
+			for shelfIdx, shelfY in ipairs({ 1.65, 4.45 }) do
+				makeSkyBoothPart(
+					boothModel,
+					"WheelRackBeam_" .. tostring(shelfIdx),
+					Vector3.new(5.8, 0.22, 1.35),
+					rackCF * CFrame.new(0, shelfY, 0),
+					darkSteel,
+					Enum.Material.Metal
+				)
+				for slotIdx, slotX in ipairs({ -1.55, 1.55 }) do
+					local wCenterCF = rackCF * CFrame.new(slotX, shelfY + 1.25, 0)
+					local rimColors = {
+						gold24K,
+						COL_BOOTH_WEAPONS,
+						spec.Accent,
+						COL_FASCIA_WHITE,
+					}
+					local chosenRimCol = rimColors[(shelfIdx - 1) * 2 + slotIdx] or gold24K
+					if shelfIdx == 2 and slotIdx == 2 and offroadWheelTemplate then
+						local offRackWheel = offroadWheelTemplate:Clone()
+						offRackWheel.Name = string.format("RackDisplayOffroadWheel_%d_%d", shelfIdx, slotIdx)
+						offRackWheel.Size = Vector3.new(2.25, 2.25, 0.92)
+						offRackWheel.CFrame = wCenterCF
+						offRackWheel.Anchored = true
+						offRackWheel.CanCollide = false
+						offRackWheel.CanQuery = false
+						offRackWheel.CanTouch = false
+						preserveShowcaseMeshAppearance(offRackWheel, offroadWheelTemplate, nil)
+						offRackWheel.Parent = boothModel
+					elseif alloyWheelTemplate then
+						local rackRim = alloyWheelTemplate:Clone()
+						rackRim.Name = string.format("RackDisplayAlloyWheel_%d_%d", shelfIdx, slotIdx)
+						rackRim.Size = Vector3.new(2.10, 2.10, 0.86)
+						rackRim.CFrame = wCenterCF
+						rackRim.Anchored = true
+						rackRim.CanCollide = false
+						rackRim.CanQuery = false
+						rackRim.CanTouch = false
+						rackRim.Material = Enum.Material.Metal
+						rackRim.Reflectance = 0.28
+						preserveShowcaseMeshAppearance(rackRim, alloyWheelTemplate, chosenRimCol)
+						rackRim.Parent = boothModel
+					else
+						local fbWheel = makeSkyBoothPart(
+							boothModel,
+							string.format("RackFallbackWheel_%d_%d", shelfIdx, slotIdx),
+							Vector3.new(0.78, 2.10, 2.10),
+							wCenterCF * CFrame.Angles(0, math.rad(90), 0),
+							chosenRimCol,
+							Enum.Material.Metal
+						)
+						fbWheel.Shape = Enum.PartType.Cylinder
+						fbWheel.Reflectance = 0.26
+					end
+				end
+			end
+
+			-- 5 Glossy Automotive Custom Paint Speedform Swatches on the Rear Dealership Wall
+			local swatchColors = {
+				Color3.fromRGB(239, 68, 68),
+				Color3.fromRGB(59, 130, 246),
+				Color3.fromRGB(250, 204, 21),
+				Color3.fromRGB(16, 185, 129),
+				Color3.fromRGB(168, 85, 247),
+			}
+			for swIdx, swCol in ipairs(swatchColors) do
+				local swX = -8.4 + (swIdx - 1) * 3.1
+				local swatch = makeSkyBoothPart(
+					boothModel,
+					"DealershipPaintSwatch_" .. tostring(swIdx),
+					Vector3.new(2.15, 3.35, 0.42),
+					baseCF * CFrame.new(swX, 9.2, halfD - 1.22),
+					swCol,
+					Enum.Material.Metal
+				)
+				swatch.Reflectance = 0.30
+			end
+
 		else
-			-- VIP LOUNGE: Obsidian & Brushed-24K-Gold Pavilion with Golden Crest on Rear Feature Wall & Spinning Apex Weapon!
-			local crestCenterCF = baseCF * CFrame.new(0, 8.2, halfD - 1.12)
+			-- 5) Booth_VIP: Luxury Obsidian, Royal Gold & Violet Pavilion with 3D CarBody_CyberHoverInterceptor / CarBody_AlienMechAPC Exotic Trophy + Velvet-Gold Stanchions!
+			local crestCenterCF = baseCF * CFrame.new(0, 9.2, halfD - 1.12)
+			local violetHalo = makeSkyBoothPart(
+				boothModel,
+				"VIPVioletCrestHalo",
+				Vector3.new(0.18, 4.45, 4.45),
+				crestCenterCF * CFrame.Angles(0, math.rad(90), 0),
+				COL_BOOTH_VIP_VIOLET,
+				Enum.Material.Neon
+			)
+			violetHalo.Shape = Enum.PartType.Cylinder
+
 			local crestShield = makeSkyBoothPart(
 				boothModel,
 				"VIPGoldenCrestMedallion",
-				Vector3.new(0.24, 3.8, 3.8),
+				Vector3.new(0.26, 3.85, 3.85),
 				crestCenterCF * CFrame.Angles(0, math.rad(90), 0),
 				gold24K,
 				Enum.Material.Metal
 			)
 			crestShield.Shape = Enum.PartType.Cylinder
-			crestShield.Reflectance = 0.34
+			crestShield.Reflectance = 0.36
 
 			local crestCore = makeSkyBoothPart(
 				boothModel,
 				"VIPGoldenCrestObsidianCore",
-				Vector3.new(0.28, 2.9, 2.9),
+				Vector3.new(0.30, 2.90, 2.90),
 				crestCenterCF * CFrame.Angles(0, math.rad(90), 0),
 				matteObsidian,
 				Enum.Material.Metal
@@ -3139,83 +4342,258 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			makeSkyBoothPart(
 				boothModel,
 				"VIPGoldenCrestDiamond",
-				Vector3.new(1.45, 1.45, 0.34),
+				Vector3.new(1.45, 1.45, 0.36),
 				crestCenterCF * CFrame.Angles(0, 0, math.rad(45)),
 				gold24K,
 				Enum.Material.Metal
-			).Reflectance = 0.36
+			).Reflectance = 0.38
 
 			for _, wingSign in ipairs({ -1, 1 }) do
 				for tier = 1, 3 do
 					local wBar = makeSkyBoothPart(
 						boothModel,
 						string.format("VIPCrestWing_%d_%d", if wingSign < 0 then 1 else 2, tier),
-						Vector3.new(2.8 - tier * 0.45, 0.24, 0.22),
-						crestCenterCF * CFrame.new(wingSign * (3.1 + tier * 0.22), 0.65 - tier * 0.42, 0) * CFrame.Angles(0, 0, math.rad(wingSign * 10)),
+						Vector3.new(3.1 - tier * 0.48, 0.26, 0.22),
+						crestCenterCF * CFrame.new(wingSign * (3.35 + tier * 0.24), 0.65 - tier * 0.44, 0) * CFrame.Angles(0, 0, math.rad(wingSign * 10)),
 						gold24K,
 						Enum.Material.Metal
 					)
-					wBar.Reflectance = 0.32
+					wBar.Reflectance = 0.34
 				end
 			end
 
-			local vipPed = makeSkyBoothPart(
+			-- Gold-Trimmed Obsidian Exotic Showcase Pedestal + Royal-Violet Underglow Ring
+			local exoticPedCF = baseCF * CFrame.new(-1.35, 0.24, -0.25)
+			local pedLower = makeSkyBoothPart(
 				boothModel,
 				"VIPObsidianPedestal",
-				Vector3.new(3.0, 3.8, 3.8),
-				baseCF * CFrame.new(0, 1.74, -1.6) * CFrame.Angles(0, 0, math.rad(90)),
+				Vector3.new(0.76, 13.8, 13.8),
+				exoticPedCF * CFrame.new(0, 0.38, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				matteObsidian,
 				Enum.Material.Metal
 			)
-			vipPed.Shape = Enum.PartType.Cylinder
-			vipPed.Reflectance = 0.16
+			pedLower.Shape = Enum.PartType.Cylinder
+			pedLower.Reflectance = 0.18
 
-			local vipGoldCrown = makeSkyBoothPart(
+			local pedGoldRing = makeSkyBoothPart(
 				boothModel,
 				"VIPPedestal24KGoldCrown",
-				Vector3.new(0.16, 4.02, 4.02),
-				baseCF * CFrame.new(0, 3.28, -1.6) * CFrame.Angles(0, 0, math.rad(90)),
+				Vector3.new(0.16, 14.05, 14.05),
+				exoticPedCF * CFrame.new(0, 0.72, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				gold24K,
 				Enum.Material.Metal
 			)
-			vipGoldCrown.Shape = Enum.PartType.Cylinder
-			vipGoldCrown.Reflectance = 0.34
+			pedGoldRing.Shape = Enum.PartType.Cylinder
+			pedGoldRing.Reflectance = 0.36
 
-			spinBaseCF = baseCF * CFrame.new(0, 4.75, -1.6)
+			local pedVioletGlow = makeSkyBoothPart(
+				boothModel,
+				"VIPPedestalVioletHalo",
+				Vector3.new(0.12, 14.24, 14.24),
+				exoticPedCF * CFrame.new(0, 0.18, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				COL_BOOTH_VIP_VIOLET,
+				Enum.Material.Neon
+			)
+			pedVioletGlow.Shape = Enum.PartType.Cylinder
+			pedVioletGlow.Transparency = 0.18
+
+			-- 3D CarBody_CyberHoverInterceptor or CarBody_AlienMechAPC Exotic Trophy Display!
+			local exoticDeckWorldY = groundY + 0.24 + 0.80
+			local exoticBaseCF = CFrame.new(exoticPedCF.Position.X, exoticDeckWorldY, exoticPedCF.Position.Z)
+				* (baseCF - baseCF.Position)
+				* CFrame.Angles(0, math.rad(26), 0)
+
+			local exoticModel = Instance.new("Model")
+			exoticModel.Name = "VIPExoticShowcaseVehicle"
+			exoticModel:SetAttribute("IsShowcaseDisplay", true)
+			exoticModel:SetAttribute("IsShowroom", true)
+			CollectionService:AddTag(exoticModel, "ShowroomDisplay")
+			CollectionService:AddTag(exoticModel, "ShowcaseDisplayCar")
+			exoticModel.Parent = boothModel
+
+			local chosenExoticTpl = cyberHoverTemplate or alienMechAPCTemplate
+			if chosenExoticTpl then
+				local isHover = (chosenExoticTpl == cyberHoverTemplate)
+				local exSize = if isHover
+					then Vector3.new(7.45, 4.25, 13.30)
+					else Vector3.new(7.90, 6.85, 14.60)
+				local hoverLift = if isHover then 0.62 else 0.0
+				local exBody = chosenExoticTpl:Clone()
+				exBody.Name = if isHover then "CarBody_CyberHoverInterceptor" else "CarBody_AlienMechAPC"
+				exBody.Size = exSize
+				exBody.CFrame = exoticBaseCF * CFrame.new(0, hoverLift + exSize.Y * 0.5, 0)
+				exBody.Anchored = true
+				exBody.CanCollide = false
+				exBody.CanQuery = false
+				exBody.CanTouch = false
+				exBody.CastShadow = true
+				preserveShowcaseMeshAppearance(exBody, chosenExoticTpl, nil)
+				exBody.Parent = exoticModel
+				exoticModel.PrimaryPart = exBody
+
+				if isHover then
+					for _, tz in ipairs({ -4.15, 4.15 }) do
+						for _, tx in ipairs({ -3.35, 3.35 }) do
+							local podGlow = makeSkyBoothPart(
+								exoticModel,
+								string.format("HoverThrusterGlow_%d_%d", math.round(tx), math.round(tz)),
+								Vector3.new(0.24, 1.85, 1.85),
+								exoticBaseCF * CFrame.new(tx, 0.34, tz) * CFrame.Angles(0, 0, math.rad(90)),
+								COL_BOOTH_VIP_VIOLET,
+								Enum.Material.Neon
+							)
+							podGlow.Shape = Enum.PartType.Cylinder
+							podGlow.Transparency = 0.16
+						end
+					end
+				elseif offroadWheelTemplate then
+					local wDia = 3.15
+					for _, tz in ipairs({ -4.55, 4.55 }) do
+						for _, tx in ipairs({ -3.75, 3.75 }) do
+							local sx = if tx < 0 then -1 else 1
+							local mechWheel = offroadWheelTemplate:Clone()
+							mechWheel.Name = string.format("MechAPCWheel_%d_%d", sx + 2, math.round(tz))
+							mechWheel.Size = Vector3.new(wDia, wDia, 1.24)
+							mechWheel.CFrame = exoticBaseCF
+								* CFrame.new(tx, wDia * 0.5, tz)
+								* CFrame.Angles(0, math.rad(90 * sx), 0)
+							mechWheel.Anchored = true
+							mechWheel.CanCollide = false
+							mechWheel.CanQuery = false
+							mechWheel.CanTouch = false
+							preserveShowcaseMeshAppearance(mechWheel, offroadWheelTemplate, nil)
+							mechWheel.Parent = exoticModel
+						end
+					end
+				end
+			else
+				-- Sleek 3D Golden-Obsidian-Violet Cyber Hover Interceptor Fallback
+				local hoverHull = makeSkyBoothPart(
+					exoticModel,
+					"FallbackCyberHoverHull",
+					Vector3.new(6.95, 1.42, 12.8),
+					exoticBaseCF * CFrame.new(0, 1.65, 0),
+					matteObsidian,
+					Enum.Material.Metal
+				)
+				hoverHull.Reflectance = 0.24
+				exoticModel.PrimaryPart = hoverHull
+
+				makeSkyBoothPart(
+					exoticModel,
+					"FallbackCyberHoverGoldSpine",
+					Vector3.new(1.85, 0.34, 12.95),
+					exoticBaseCF * CFrame.new(0, 2.38, 0),
+					gold24K,
+					Enum.Material.Metal
+				).Reflectance = 0.38
+
+				makeSkyBoothPart(
+					exoticModel,
+					"FallbackCyberHoverCanopy",
+					Vector3.new(4.5, 1.15, 5.8),
+					exoticBaseCF * CFrame.new(0, 2.75, -0.45),
+					COL_BOOTH_VIP_VIOLET,
+					Enum.Material.Glass
+				).Transparency = 0.24
+
+				for _, tz in ipairs({ -4.0, 4.0 }) do
+					for _, tx in ipairs({ -3.35, 3.35 }) do
+						local thruster = makeSkyBoothPart(
+							exoticModel,
+							string.format("FallbackHoverPod_%d_%d", math.round(tx), math.round(tz)),
+							Vector3.new(0.28, 1.95, 1.95),
+							exoticBaseCF * CFrame.new(tx, 0.42, tz) * CFrame.Angles(0, 0, math.rad(90)),
+							COL_BOOTH_VIP_VIOLET,
+							Enum.Material.Neon
+						)
+						thruster.Shape = Enum.PartType.Cylinder
+					end
+				end
+			end
+
+			-- Velvet-Violet & 24K-Gold Stanchion Posts framing the VIP Exotic Dais
+			local stanchionCoords = {
+				Vector3.new(-8.6, 0, -4.6),
+				Vector3.new(-8.6, 0, 1.8),
+				Vector3.new(6.4, 0, -4.6),
+				Vector3.new(6.4, 0, 1.8),
+			}
+			for stIdx, stPos in ipairs(stanchionCoords) do
+				local pCF = baseCF * CFrame.new(stPos.X, 0.24, stPos.Z)
+				local baseDisc = makeSkyBoothPart(
+					boothModel,
+					"VIPStanchionBase_" .. tostring(stIdx),
+					Vector3.new(0.16, 1.15, 1.15),
+					pCF * CFrame.new(0, 0.08, 0) * CFrame.Angles(0, 0, math.rad(90)),
+					gold24K,
+					Enum.Material.Metal
+				)
+				baseDisc.Shape = Enum.PartType.Cylinder
+				baseDisc.Reflectance = 0.36
+
+				local pole = makeSkyBoothPart(
+					boothModel,
+					"VIPStanchionPole_" .. tostring(stIdx),
+					Vector3.new(2.85, 0.22, 0.22),
+					pCF * CFrame.new(0, 1.52, 0) * CFrame.Angles(0, 0, math.rad(90)),
+					gold24K,
+					Enum.Material.Metal
+				)
+				pole.Shape = Enum.PartType.Cylinder
+				pole.Reflectance = 0.36
+
+				local finial = makeSkyBoothPart(
+					boothModel,
+					"VIPStanchionFinial_" .. tostring(stIdx),
+					Vector3.new(0.44, 0.44, 0.44),
+					pCF * CFrame.new(0, 3.04, 0),
+					gold24K,
+					Enum.Material.Metal
+				)
+				finial.Shape = Enum.PartType.Ball
+				finial.Reflectance = 0.38
+			end
+			for ropeIdx, ropeX in ipairs({ -8.6, 6.4 }) do
+				local rope = makeSkyBoothPart(
+					boothModel,
+					"VIPVelvetRope_" .. tostring(ropeIdx),
+					Vector3.new(6.35, 0.20, 0.20),
+					baseCF * CFrame.new(ropeX, 2.65, -1.4) * CFrame.Angles(0, math.rad(90), 0),
+					COL_BOOTH_VIP_VIOLET,
+					Enum.Material.Fabric
+				)
+				rope.Shape = Enum.PartType.Cylinder
+			end
+
+			-- Flanking Secondary VIP Exotic Weapon Trophy Pedestal
+			local sideTrophyCF = baseCF * CFrame.new(8.6, 0.24, 2.2)
+			local sidePed = makeSkyBoothPart(
+				boothModel,
+				"VIPWeaponTrophyPedestal",
+				Vector3.new(2.7, 2.8, 2.8),
+				sideTrophyCF * CFrame.new(0, 1.35, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				matteObsidian,
+				Enum.Material.Metal
+			)
+			sidePed.Shape = Enum.PartType.Cylinder
+			spinBaseCF = sideTrophyCF * CFrame.new(0, 4.15, 0)
 			tiltZ = math.rad(-9)
-			local apexOrb = Instance.new("Part")
-			apexOrb.Name = "SkyShowcaseVIPGoldenCrestCore"
-			apexOrb.Shape = Enum.PartType.Ball
-			apexOrb.Size = Vector3.new(1.05, 1.05, 1.05)
-			apexOrb.Color = gold24K
-			apexOrb.Material = Enum.Material.Metal
-			apexOrb.Reflectance = 0.38
-			addDisplayPart(apexOrb, CFrame.new(0, -0.35, 0))
-
-			local gyroGold = Instance.new("Part")
-			gyroGold.Name = "SkyShowcaseVIPGoldGyro"
-			gyroGold.Shape = Enum.PartType.Cylinder
-			gyroGold.Size = Vector3.new(0.10, 2.55, 2.55)
-			gyroGold.Color = gold24K
-			gyroGold.Material = Enum.Material.Metal
-			gyroGold.Reflectance = 0.34
-			addDisplayPart(gyroGold, CFrame.new(0, -0.35, 0) * CFrame.Angles(math.rad(28), 0, math.rad(90)))
-
-			local apexTpl = railgunTemplate or plasmaTemplate or fpsRifleTemplate
+			local apexTpl = singularityTemplate or railgunTemplate or plasmaTemplate
 			if apexTpl then
 				local rg = apexTpl:Clone()
 				rg.Name = "SkyShowcaseVIPApexWeapon"
-				rg.Size = Vector3.new(0.52, 1.48, 3.85)
-				rg.Color = gold24K
-				addDisplayPart(rg, CFrame.new(0, 0.55, 0))
+				rg.Size = Vector3.new(0.54, 1.48, 3.65)
+				preserveShowcaseMeshAppearance(rg, apexTpl, gold24K)
+				addDisplayPart(rg, CFrame.identity)
 			else
 				local apexBarrel = Instance.new("Part")
 				apexBarrel.Name = "SkyShowcaseVIPApexWeapon"
-				apexBarrel.Size = Vector3.new(0.36, 0.58, 3.55)
+				apexBarrel.Size = Vector3.new(0.38, 0.58, 3.45)
 				apexBarrel.Color = gold24K
 				apexBarrel.Material = Enum.Material.Metal
 				apexBarrel.Reflectance = 0.36
-				addDisplayPart(apexBarrel, CFrame.new(0, 0.55, 0))
+				addDisplayPart(apexBarrel, CFrame.identity)
 			end
 		end
 
@@ -3223,41 +4601,42 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			table.insert(skySpinningBoothItems, {
 				Parts = spinParts,
 				BaseCF = spinBaseCF,
-				PhaseOffset = idx * 1.45,
+				PhaseOffset = idx * 1.35,
 				TiltZRad = tiltZ,
 			})
 		end
 
-		-- Walk-in floor pad at X = -47.5 (Left) / X = +47.5 (Right): subtle brushed-steel outer ring + soft warm-amber inner rim (Transparency = 0.28)
-		local padPos = Vector3.new(spec.PadX, groundY + 0.025, spec.Z)
+		-- Color-Coded Walk-In Floor Pad Ring (SHOP_PAD_TRIGGER_RADIUS = 5.35; sets ModalTarget = "Booth_*" on BOTH boothModel & BoothFloorSteelOuterRing!)
 		local steelOuterRing = makeSkyBoothPart(
 			boothModel,
 			"BoothFloorSteelOuterRing",
-			Vector3.new(0.06, 6.90, 6.90),
+			Vector3.new(0.06, 9.80, 9.80),
 			CFrame.new(padPos) * CFrame.Angles(0, 0, math.rad(90)),
 			brushedSteel,
 			Enum.Material.Metal
 		)
 		steelOuterRing.Shape = Enum.PartType.Cylinder
-		steelOuterRing.Reflectance = 0.16
+		steelOuterRing.Reflectance = 0.18
+		steelOuterRing:SetAttribute("ModalTarget", spec.ModalTarget)
+		steelOuterRing:SetAttribute("BoothModalTarget", spec.ModalTarget)
 
-		local amberInnerRim = makeSkyBoothPart(
+		local neonInnerRim = makeSkyBoothPart(
 			boothModel,
 			"BoothFloorNeonRing",
-			Vector3.new(0.075, 6.18, 6.18),
+			Vector3.new(0.075, 9.04, 9.04),
 			CFrame.new(padPos + Vector3.new(0, 0.006, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			COL_FASCIA_AMBER,
+			spec.Accent,
 			Enum.Material.Neon
 		)
-		amberInnerRim.Shape = Enum.PartType.Cylinder
-		amberInnerRim.Transparency = 0.28
+		neonInnerRim.Shape = Enum.PartType.Cylinder
+		neonInnerRim.Transparency = 0.24
 
 		local padInner = makeSkyBoothPart(
 			boothModel,
 			"BoothFloorPadInner",
-			Vector3.new(0.09, 5.64, 5.64),
+			Vector3.new(0.09, 8.20, 8.20),
 			CFrame.new(padPos + Vector3.new(0, 0.014, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			Color3.fromRGB(22, 27, 36),
+			Color3.fromRGB(18, 24, 34),
 			Enum.Material.Slate
 		)
 		padInner.Shape = Enum.PartType.Cylinder
@@ -3266,8 +4645,8 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			boothModel,
 			"BoothPromptAnchor",
 			Vector3.new(0.9, 0.9, 0.9),
-			CFrame.new(spec.PadX + (if spec.BoothX < 0 then -1.6 else 1.6), groundY + 3.6, spec.Z),
-			COL_FASCIA_AMBER,
+			CFrame.new(spec.PadX + (if spec.BoothX < 0 then -1.4 else 1.4), groundY + 3.6, spec.Z),
+			spec.Accent,
 			Enum.Material.SmoothPlastic
 		)
 		promptHost.Transparency = 1
@@ -3297,9 +4676,9 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 		local shopSensor = makeSkyBoothPart(
 			boothModel,
 			"ShopBoothSensorZone",
-			Vector3.new(7.5, 10.6, 10.6),
+			Vector3.new(7.5, 11.2, 11.2),
 			CFrame.new(padPos + Vector3.new(0, 3.8, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-			COL_FASCIA_AMBER,
+			spec.Accent,
 			Enum.Material.SmoothPlastic
 		)
 		shopSensor.Shape = Enum.PartType.Cylinder
@@ -3322,8 +4701,8 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 			Header = spec.Header,
 			PadCenter = padPos,
 			GroundY = groundY,
-			NeonRing = amberInnerRim,
-			AccentColor = COL_FASCIA_AMBER,
+			NeonRing = neonInnerRim,
+			AccentColor = spec.Accent,
 		}
 		table.insert(skyShopBoothPads, padRec)
 		table.insert(activeShopBoothPads, padRec)
@@ -3331,6 +4710,10 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 end
 
 local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
+	local existingGantry = lobbyModel:FindFirstChild("SquadConcourseMasterGantry")
+	if existingGantry then
+		existingGantry:Destroy()
+	end
 	table.clear(activeSquadBooths)
 
 	local SQUAD_BOOTH_SPECS = {
@@ -3364,6 +4747,108 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		p.CastShadow = false
 		return p
 	end
+
+	-- Master Overhead North Deploy Gantry Banner ("PLAY - DEPLOY TO CITY") spanning above SquadDeployBooth_1..3!
+	local gantryModel = Instance.new("Model")
+	gantryModel.Name = "SquadConcourseMasterGantry"
+	gantryModel.Parent = lobbyModel
+
+	local gantryY = groundY + 21.6
+	local gantryZ = SKY_LOBBY_SQUAD_Z + halfZ + 0.25
+	local masterBoardPos = Vector3.new(0.0, gantryY, gantryZ)
+	local masterBoard = makeSquadPart(
+		gantryModel,
+		"MasterPlayDeployBannerBoard",
+		Vector3.new(52.0, 4.4, 0.52),
+		CFrame.lookAt(masterBoardPos, masterBoardPos + Vector3.new(0, 0, 1)),
+		COL_FASCIA_OBSIDIAN,
+		Enum.Material.Metal
+	)
+	gantryModel.PrimaryPart = masterBoard
+
+	makeSquadPart(
+		gantryModel,
+		"MasterGantryEmeraldTopBar",
+		Vector3.new(52.6, 0.24, 0.62),
+		CFrame.new(0.0, gantryY + 2.30, gantryZ),
+		SQUAD_EMERALD,
+		Enum.Material.Neon
+	)
+	for _, hangerX in ipairs({ -22.0, 0.0, 22.0 }) do
+		makeSquadPart(
+			gantryModel,
+			"MasterGantryCeilingHanger_" .. tostring(math.round(hangerX)),
+			Vector3.new(0.65, SKY_LOBBY_CEILING_Y - (gantryY + 2.2), 0.65),
+			CFrame.new(hangerX, ((gantryY + 2.2) + SKY_LOBBY_CEILING_Y) * 0.5, gantryZ),
+			darkSteel,
+			Enum.Material.Metal
+		)
+	end
+	for _, podX in ipairs({ -32.0, 0.0, 32.0 }) do
+		for _, sideSign in ipairs({ -1, 1 }) do
+			makeSquadPart(
+				gantryModel,
+				string.format("MasterPodDownArrow_%d_%s", math.round(podX), if sideSign < 0 then "L" else "R"),
+				Vector3.new(1.55, 0.26, 0.28),
+				CFrame.new(podX + sideSign * 0.58, groundY + pillarHeight + 4.35, gantryZ)
+					* CFrame.Angles(0, 0, math.rad(sideSign * 32)),
+				SQUAD_EMERALD,
+				Enum.Material.Neon
+			)
+		end
+	end
+
+	local masterGui = Instance.new("SurfaceGui")
+	masterGui.Name = "MasterPlayDeployGui"
+	masterGui.Face = Enum.NormalId.Front
+	masterGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	masterGui.PixelsPerStud = 42
+	masterGui.MaxDistance = 260
+	masterGui.LightInfluence = 0
+	masterGui.AlwaysOnTop = false
+	masterGui.Parent = masterBoard
+
+	local masterBg = Instance.new("Frame")
+	masterBg.Size = UDim2.fromScale(1, 1)
+	masterBg.BackgroundColor3 = COL_FASCIA_OBSIDIAN
+	masterBg.BorderSizePixel = 0
+	masterBg.Parent = masterGui
+
+	local masterStroke = Instance.new("UIStroke")
+	masterStroke.Color = SQUAD_EMERALD
+	masterStroke.Thickness = 4
+	masterStroke.Parent = masterBg
+
+	local masterHeadline = Instance.new("TextLabel")
+	masterHeadline.Name = "MasterPlayHeadline"
+	masterHeadline.Size = UDim2.fromScale(0.94, 0.54)
+	masterHeadline.Position = UDim2.fromScale(0.03, 0.05)
+	masterHeadline.BackgroundTransparency = 1
+	masterHeadline.Font = Enum.Font.GothamBlack
+	masterHeadline.Text = "PLAY - DEPLOY TO CITY"
+	masterHeadline.TextColor3 = Color3.fromRGB(110, 255, 198)
+	masterHeadline.TextScaled = true
+	masterHeadline.Parent = masterBg
+
+	local masterSubPill = Instance.new("Frame")
+	masterSubPill.Size = UDim2.fromScale(0.84, 0.30)
+	masterSubPill.Position = UDim2.fromScale(0.08, 0.62)
+	masterSubPill.BackgroundColor3 = SQUAD_EMERALD
+	masterSubPill.BorderSizePixel = 0
+	masterSubPill.Parent = masterBg
+	local masterCorner = Instance.new("UICorner")
+	masterCorner.CornerRadius = UDim.new(0.32, 0)
+	masterCorner.Parent = masterSubPill
+
+	local masterSubLbl = Instance.new("TextLabel")
+	masterSubLbl.Size = UDim2.fromScale(0.94, 0.86)
+	masterSubLbl.Position = UDim2.fromScale(0.03, 0.07)
+	masterSubLbl.BackgroundTransparency = 1
+	masterSubLbl.Font = Enum.Font.GothamBlack
+	masterSubLbl.Text = "STEP INTO SQUAD POD 1, 2, OR 3 (1-4 PLAYERS)"
+	masterSubLbl.TextColor3 = COL_FASCIA_OBSIDIAN
+	masterSubLbl.TextScaled = true
+	masterSubLbl.Parent = masterSubPill
 
 	for _, spec in ipairs(SQUAD_BOOTH_SPECS) do
 		local baseCF = CFrame.new(spec.X, groundY, spec.Z)
@@ -3429,7 +4914,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			Enum.Material.Neon
 		)
 		joinRing.Shape = Enum.PartType.Cylinder
-		joinRing.Transparency = 0.24
+		joinRing.Transparency = 0.20
 
 		local joinRingInner = makeSquadPart(
 			boothModel,
@@ -3468,7 +4953,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 					spec.Accent,
 					Enum.Material.Neon
 				)
-				chevGlow.Transparency = 0.14 + (stepIdx - 1) * 0.07
+				chevGlow.Transparency = 0.12 + (stepIdx - 1) * 0.07
 				table.insert(stepParts, chevGlow)
 			end
 			table.insert(approachChevrons, stepParts)
@@ -3540,7 +5025,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			})
 		end
 
-		-- Sleek 13.5 x 9.5 x 13.5 Brushed-Titanium Drop-Bay Boarding Portal Frame
+		-- Sleek 13.5 x 9.5 x 13.5 Brushed-Titanium Drop-Bay Boarding Portal Frame with High-Contrast Emerald Vertical Beacons
 		local cornerCoords = {
 			{ Tag = "FL", X = -halfX, Z = halfZ },
 			{ Tag = "FR", X = halfX, Z = halfZ },
@@ -3571,12 +5056,12 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			local statusRib = makeSquadPart(
 				boothModel,
 				"SquadPillarStatus_" .. c.Tag,
-				Vector3.new(0.12, pillarHeight - 1.4, 0.12),
+				Vector3.new(0.14, pillarHeight - 1.2, 0.14),
 				baseCF * CFrame.new(c.X * 0.94, pillarHeight * 0.5 + 0.04, c.Z * 0.94),
-				COL_FASCIA_AMBER,
+				SQUAD_EMERALD,
 				Enum.Material.Neon
 			)
-			statusRib.Transparency = 0.34
+			statusRib.Transparency = 0.24
 			table.insert(perimeterStrips, statusRib)
 		end
 
@@ -3622,7 +5107,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 			spec.Accent,
 			Enum.Material.Neon
 		)
-		portalEnergyField.Transparency = 0.84
+		portalEnergyField.Transparency = 0.82
 		portalEnergyField.CanCollide = false
 
 		-- Invisible hardware .Touched sensor zone covering the chamber + front step-in threshold
@@ -3650,18 +5135,18 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 
 		local portalLight = Instance.new("PointLight")
 		portalLight.Name = "SquadPortalGlow"
-		portalLight.Color = Color3.fromRGB(244, 242, 236)
-		portalLight.Brightness = 0.95
-		portalLight.Range = 20
+		portalLight.Color = Color3.fromRGB(224, 250, 238)
+		portalLight.Brightness = 1.05
+		portalLight.Range = 22
 		portalLight.Shadows = false
 		portalLight.Parent = holoRoof
 
-		-- ONE single crisp high-contrast overhead SurfaceGui LED board (#0B0E14 background, pure white title, amber/emerald status pill)
-		local signWorldPos = (baseCF * CFrame.new(0, pillarHeight + 1.65, halfZ + 0.18)).Position
+		-- High-Contrast Emerald Overhead SurfaceGui Portal Sign ("PLAY - DEPLOY TO CITY" / "SQUAD POD 1..3 (1-4 PLAYERS)")
+		local signWorldPos = (baseCF * CFrame.new(0, pillarHeight + 1.85, halfZ + 0.18)).Position
 		local signBoard = makeSquadPart(
 			boothModel,
 			"SquadOverheadSignBoard",
-			Vector3.new(13.0, 2.95, 0.36),
+			Vector3.new(13.8, 3.35, 0.38),
 			CFrame.lookAt(signWorldPos, signWorldPos + Vector3.new(0, 0, 1)),
 			COL_FASCIA_OBSIDIAN,
 			Enum.Material.Metal
@@ -3672,7 +5157,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		sg.Face = Enum.NormalId.Front
 		sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
 		sg.PixelsPerStud = 48
-		sg.MaxDistance = 215
+		sg.MaxDistance = 240
 		sg.LightInfluence = 0
 		sg.AlwaysOnTop = false
 		sg.Parent = signBoard
@@ -3686,46 +5171,46 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		card.Parent = sg
 
 		local cStroke = Instance.new("UIStroke")
-		cStroke.Color = COL_FASCIA_BORDER
-		cStroke.Thickness = 2
+		cStroke.Color = SQUAD_EMERALD
+		cStroke.Thickness = 3
 		cStroke.Parent = card
 
 		local topSpine = Instance.new("Frame")
-		topSpine.Name = "WarmGoldTopSpine"
-		topSpine.Size = UDim2.new(1, 0, 0, 4)
-		topSpine.BackgroundColor3 = COL_FASCIA_AMBER
+		topSpine.Name = "EmeraldTopSpine"
+		topSpine.Size = UDim2.new(1, 0, 0, 5)
+		topSpine.BackgroundColor3 = SQUAD_EMERALD
 		topSpine.BorderSizePixel = 0
 		topSpine.Parent = card
 
 		local topTitle = Instance.new("TextLabel")
 		topTitle.Name = "SquadTopTitleLabel"
-		topTitle.Size = UDim2.fromScale(0.92, 0.48)
+		topTitle.Size = UDim2.fromScale(0.92, 0.46)
 		topTitle.Position = UDim2.fromScale(0.04, 0.08)
 		topTitle.BackgroundTransparency = 1
 		topTitle.Font = Enum.Font.GothamBlack
-		topTitle.Text = string.format("SQUAD POD #%d", spec.Index)
-		topTitle.TextColor3 = COL_FASCIA_WHITE
+		topTitle.Text = "PLAY - DEPLOY TO CITY"
+		topTitle.TextColor3 = Color3.fromRGB(110, 255, 198)
 		topTitle.TextScaled = true
 		topTitle.Parent = card
 
 		local statusPill = Instance.new("Frame")
 		statusPill.Name = "SquadStatusPill"
-		statusPill.Size = UDim2.fromScale(0.88, 0.34)
-		statusPill.Position = UDim2.fromScale(0.06, 0.58)
+		statusPill.Size = UDim2.fromScale(0.90, 0.36)
+		statusPill.Position = UDim2.fromScale(0.05, 0.56)
 		statusPill.BackgroundColor3 = SQUAD_EMERALD
 		statusPill.BorderSizePixel = 0
 		statusPill.Parent = card
 		local pCorner = Instance.new("UICorner")
-		pCorner.CornerRadius = UDim.new(0.26, 0)
+		pCorner.CornerRadius = UDim.new(0.28, 0)
 		pCorner.Parent = statusPill
 
 		local statusLbl = Instance.new("TextLabel")
 		statusLbl.Name = "StatusPillLabel"
-		statusLbl.Size = UDim2.fromScale(0.94, 0.84)
-		statusLbl.Position = UDim2.fromScale(0.03, 0.08)
+		statusLbl.Size = UDim2.fromScale(0.94, 0.86)
+		statusLbl.Position = UDim2.fromScale(0.03, 0.07)
 		statusLbl.BackgroundTransparency = 1
 		statusLbl.Font = Enum.Font.GothamBlack
-		statusLbl.Text = "WALK IN TO CREATE SQUAD (1-4)"
+		statusLbl.Text = string.format("SQUAD POD %d (1-4 PLAYERS)", spec.Index)
 		statusLbl.TextColor3 = COL_FASCIA_OBSIDIAN
 		statusLbl.TextScaled = true
 		statusLbl.Parent = statusPill
@@ -3752,8 +5237,8 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		local deployPrompt = Instance.new("ProximityPrompt")
 		deployPrompt.Name = "SquadDeployBoothPrompt"
 		deployPrompt.Enabled = false
-		deployPrompt.ObjectText = string.format("SQUAD POD #%d (0/4)", spec.Index)
-		deployPrompt.ActionText = "START NOW"
+		deployPrompt.ObjectText = string.format("SQUAD POD %d (0/4)", spec.Index)
+		deployPrompt.ActionText = "DEPLOY TO CITY"
 		deployPrompt.KeyboardKeyCode = Enum.KeyCode.E
 		deployPrompt.GamepadKeyCode = Enum.KeyCode.ButtonX
 		deployPrompt.MaxActivationDistance = 7.0
@@ -3765,7 +5250,7 @@ local function buildSkyCommandLobbySquadChambers(lobbyModel: Model)
 		local boothIdx = spec.Index
 		deployPrompt.Triggered:Connect(function(player: Player)
 			local targetBooth = activeSquadBooths[boothIdx]
-			if targetBooth and targetBooth.State == "Countdown" and targetBooth.HostUserId == player.UserId then
+			if targetBooth and (targetBooth.HostUserId == player.UserId or #targetBooth.Occupants <= 1) then
 				if deploySquadBoothRef then
 					deploySquadBoothRef(boothIdx)
 				end
@@ -3819,15 +5304,17 @@ local function buildCommandLobbyBase(): Model
 	table.clear(skyHoloThreatSpinParts)
 	table.clear(skyFloorGuidePulseParts)
 
-	-- Disciplined High-Contrast Architectural Palette (ZERO rainbow neon lines!)
 	local slateFloorCol = Color3.fromRGB(46, 52, 62)
 	local darkSteelInlayCol = Color3.fromRGB(30, 35, 44)
-	local warmBrassCol = COL_ARCH_BRASS -- Color3.fromRGB(218, 158, 52), Material = Metal
+	local warmBrassCol = COL_ARCH_BRASS
 	local roofGunmetalCol = Color3.fromRGB(26, 31, 40)
 	local skylightDiffuserCol = Color3.fromRGB(224, 232, 242)
 	local wallSlateCol = Color3.fromRGB(38, 44, 54)
 	local columnSteelCol = Color3.fromRGB(28, 33, 42)
 	local brushedRailCol = Color3.fromRGB(96, 108, 124)
+
+	local lobbyZCenter = SKY_LOBBY_CENTER.Z -- 440.0
+	local rotundaZ = SKY_LOBBY_ROTUNDA_Z -- 434.0
 
 	local function makeDecorPart(
 		parent: Instance,
@@ -3845,35 +5332,35 @@ local function buildCommandLobbyBase(): Model
 		return p
 	end
 
-	-- 1) Soaring 156 x 136 Orbital Concourse Floor (X in [-78, +78], Z in [366, 502], GroundY = 320.4)
+	-- 1) Spacious 188 x 148 Orbital Concourse Floor (X in [-94, +94], Z in [366, 514], GroundY = 320.4)
 	local hangarFloor = makeAnchoredPart(
 		lobbyModel,
 		"HangarDeckFloor",
-		Vector3.new(156, 2.4, 136),
-		CFrame.new(0, 319.2, 434.0),
+		Vector3.new(SKY_LOBBY_WIDTH, 2.4, SKY_LOBBY_DEPTH),
+		CFrame.new(0, 319.2, lobbyZCenter),
 		slateFloorCol,
 		Enum.Material.Concrete
 	)
 	hangarFloor.CanCollide = true
 	lobbyModel.PrimaryPart = hangarFloor
 
-	-- Brushed dark-steel structural border inlays & warm architectural brass trim accents (ZERO rainbow neon!)
-	for _, gx in ipairs({ -48.0, -24.0, 0.0, 24.0, 48.0 }) do
+	-- Brushed dark-steel structural border inlays & warm architectural brass trim accents
+	for _, gx in ipairs({ -72.0, -48.0, -24.0, 0.0, 24.0, 48.0, 72.0 }) do
 		local zSeam = makeDecorPart(
 			lobbyModel,
 			"FloorSteelInlayZ_" .. tostring(math.round(gx)),
-			Vector3.new(0.45, 0.02, 128.0),
-			CFrame.new(gx, SKY_LOBBY_FLOOR_TOP_Y + 0.006, 434.0),
+			Vector3.new(0.45, 0.02, SKY_LOBBY_DEPTH - 8.0),
+			CFrame.new(gx, SKY_LOBBY_FLOOR_TOP_Y + 0.006, lobbyZCenter),
 			darkSteelInlayCol,
 			Enum.Material.Metal
 		)
 		zSeam.Reflectance = 0.08
 	end
-	for _, gz in ipairs({ 384.0, 408.0, 434.0, 460.0, 484.0 }) do
+	for _, gz in ipairs({ 384.0, 410.0, 434.0, 460.0, 486.0, 504.0 }) do
 		local xSeam = makeDecorPart(
 			lobbyModel,
 			"FloorSteelInlayX_" .. tostring(math.round(gz)),
-			Vector3.new(146.0, 0.02, 0.45),
+			Vector3.new(SKY_LOBBY_WIDTH - 10.0, 0.02, 0.45),
 			CFrame.new(0.0, SKY_LOBBY_FLOOR_TOP_Y + 0.006, gz),
 			darkSteelInlayCol,
 			Enum.Material.Metal
@@ -3882,22 +5369,22 @@ local function buildCommandLobbyBase(): Model
 	end
 
 	-- Grand Promenade Brass Border Frame around the central concourse
-	for _, sx in ipairs({ -36.0, 36.0 }) do
+	for _, sx in ipairs({ -38.0, 38.0 }) do
 		local brassRun = makeDecorPart(
 			lobbyModel,
 			"PromenadeBrassTrimZ_" .. tostring(math.round(sx)),
-			Vector3.new(0.20, 0.025, 104.0),
-			CFrame.new(sx, SKY_LOBBY_FLOOR_TOP_Y + 0.009, 436.0),
+			Vector3.new(0.20, 0.025, 112.0),
+			CFrame.new(sx, SKY_LOBBY_FLOOR_TOP_Y + 0.009, 440.0),
 			warmBrassCol,
 			Enum.Material.Metal
 		)
 		brassRun.Reflectance = 0.22
 	end
-	for _, sz in ipairs({ 384.0, 488.0 }) do
+	for _, sz in ipairs({ 384.0, 496.0 }) do
 		local brassCross = makeDecorPart(
 			lobbyModel,
 			"PromenadeBrassTrimX_" .. tostring(math.round(sz)),
-			Vector3.new(72.2, 0.025, 0.20),
+			Vector3.new(76.2, 0.025, 0.20),
 			CFrame.new(0.0, SKY_LOBBY_FLOOR_TOP_Y + 0.009, sz),
 			warmBrassCol,
 			Enum.Material.Metal
@@ -3909,7 +5396,7 @@ local function buildCommandLobbyBase(): Model
 	local spawnOuterBrass = makeDecorPart(
 		lobbyModel,
 		"SpawnArrivalMedallionRing",
-		Vector3.new(0.03, 14.4, 14.4),
+		Vector3.new(0.03, 15.2, 15.2),
 		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 0.010, SKY_LOBBY_SPAWN_Z) * CFrame.Angles(0, 0, math.rad(90)),
 		warmBrassCol,
 		Enum.Material.Metal
@@ -3920,7 +5407,7 @@ local function buildCommandLobbyBase(): Model
 	local spawnInnerSteel = makeDecorPart(
 		lobbyModel,
 		"SpawnArrivalMedallionInner",
-		Vector3.new(0.036, 13.5, 13.5),
+		Vector3.new(0.036, 14.2, 14.2),
 		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 0.013, SKY_LOBBY_SPAWN_Z) * CFrame.Angles(0, 0, math.rad(90)),
 		darkSteelInlayCol,
 		Enum.Material.Metal
@@ -3928,7 +5415,7 @@ local function buildCommandLobbyBase(): Model
 	spawnInnerSteel.Shape = Enum.PartType.Cylinder
 	spawnInnerSteel.Reflectance = 0.10
 
-	-- 1B) Color-Coded Concourse Floor Wayfinding Guide Strips (Flush CanCollide=false channels: Emerald -> Squad Pods, Amber -> Shop Booths)
+	-- 1B) Color-Matched Concourse Floor Wayfinding Guide Strips (CanCollide=false: Emerald -> PLAY/DEPLOY Squad Pods, Color-Coded Side Lanes -> All 5 Specialist Booths!)
 	local floorGuidesFolder = Instance.new("Folder")
 	floorGuidesFolder.Name = "ConcourseFloorWayfindingStrips"
 	floorGuidesFolder.Parent = lobbyModel
@@ -3944,7 +5431,7 @@ local function buildCommandLobbyBase(): Model
 		local tray = makeDecorPart(
 			floorGuidesFolder,
 			"FloorGuideSteelChannel_" .. tag,
-			Vector3.new(lenX + 0.34, 0.024, lenZ + 0.34),
+			Vector3.new(lenX + 0.36, 0.024, lenZ + 0.36),
 			CFrame.new(centerX, SKY_LOBBY_FLOOR_TOP_Y + 0.012, centerZ),
 			darkSteelInlayCol,
 			Enum.Material.Metal
@@ -3959,7 +5446,7 @@ local function buildCommandLobbyBase(): Model
 			glowColor,
 			Enum.Material.Neon
 		)
-		strip.Transparency = 0.24
+		strip.Transparency = 0.22
 		table.insert(skyFloorGuidePulseParts, strip)
 	end
 
@@ -3969,75 +5456,120 @@ local function buildCommandLobbyBase(): Model
 			local wing = makeDecorPart(
 				floorGuidesFolder,
 				string.format("FloorGuideChevron_%s_%s", tag, if sideSign < 0 then "L" else "R"),
-				Vector3.new(0.86, 0.032, 0.18),
-				baseCF * CFrame.new(sideSign * 0.38, 0, 0) * CFrame.Angles(0, math.rad(-sideSign * 28), 0),
+				Vector3.new(0.96, 0.032, 0.20),
+				baseCF * CFrame.new(sideSign * 0.42, 0, 0) * CFrame.Angles(0, math.rad(-sideSign * 28), 0),
 				glowColor,
 				Enum.Material.Neon
 			)
-			wing.Transparency = 0.18
+			wing.Transparency = 0.16
 			table.insert(skyFloorGuidePulseParts, wing)
 		end
 	end
 
-	-- Emerald Squad Deploy Guide Lanes from Spawn Medallion (Z=472.5) around Central Table (|X|=14.0) straight to Squad Pods 1..3!
-	addFloorGuideRun("SquadSpawnHeader", 0.0, 472.5, 28.4, 0.36, SQUAD_EMERALD)
+	-- Flush Emerald Floor Directional Callout Tile right ahead of Spawn Arrival Medallion
+	local playFloorTile = makeDecorPart(
+		floorGuidesFolder,
+		"SpawnPlayWayfindingFloorTile",
+		Vector3.new(13.6, 0.028, 2.55),
+		CFrame.new(0.0, SKY_LOBBY_FLOOR_TOP_Y + 0.019, 469.2),
+		COL_FASCIA_OBSIDIAN,
+		Enum.Material.Metal
+	)
+	local playTileGui = Instance.new("SurfaceGui")
+	playTileGui.Name = "PlayFloorTileGui"
+	playTileGui.Face = Enum.NormalId.Top
+	playTileGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	playTileGui.PixelsPerStud = 36
+	playTileGui.MaxDistance = 120
+	playTileGui.LightInfluence = 0
+	playTileGui.Parent = playFloorTile
+
+	local playTileFrame = Instance.new("Frame")
+	playTileFrame.Size = UDim2.fromScale(1, 1)
+	playTileFrame.BackgroundColor3 = COL_FASCIA_OBSIDIAN
+	playTileFrame.BorderSizePixel = 0
+	playTileFrame.Parent = playTileGui
+	local playTileStroke = Instance.new("UIStroke")
+	playTileStroke.Color = SQUAD_EMERALD
+	playTileStroke.Thickness = 3
+	playTileStroke.Parent = playTileFrame
+
+	local playTileText = Instance.new("TextLabel")
+	playTileText.Size = UDim2.fromScale(0.94, 0.84)
+	playTileText.Position = UDim2.fromScale(0.03, 0.08)
+	playTileText.BackgroundTransparency = 1
+	playTileText.Font = Enum.Font.GothamBlack
+	playTileText.Text = "^  PLAY - WALK FORWARD TO SQUAD PODS  ^"
+	playTileText.TextColor3 = Color3.fromRGB(110, 255, 198)
+	playTileText.TextScaled = true
+	playTileText.Rotation = 180
+	playTileText.Parent = playTileFrame
+
+	-- Emerald Squad Deploy Main Highway Lanes from Spawn Medallion (Z=472.2) around Central Table (|X|=14.5) straight to Squad Pods 1..3!
+	addFloorGuideRun("SquadSpawnHeader", 0.0, 472.2, 29.4, 0.40, SQUAD_EMERALD)
 	for _, sideSign in ipairs({ -1, 1 }) do
 		local sTag = if sideSign < 0 then "W" else "E"
-		local laneX = sideSign * 14.0
-		addFloorGuideRun("SquadMainLane_" .. sTag, laneX, 434.0, 0.36, 77.0, SQUAD_EMERALD)
+		local laneX = sideSign * 14.5
+		addFloorGuideRun("SquadMainLane_" .. sTag, laneX, 433.85, 0.40, 76.7, SQUAD_EMERALD)
 		for cIdx, cz in ipairs({ 463.0, 446.0, 422.0, 405.0 }) do
 			addFloorMicroChevron(string.format("SquadLane_%s_%d", sTag, cIdx), laneX, cz, 0, SQUAD_EMERALD)
 		end
 	end
-	addFloorGuideRun("SquadNorthCrossHeader", 0.0, 395.5, 64.4, 0.36, SQUAD_EMERALD)
+	addFloorGuideRun("SquadNorthCrossHeader", 0.0, 395.5, 64.4, 0.40, SQUAD_EMERALD)
 	for podIdx, podX in ipairs({ -32.0, 0.0, 32.0 }) do
-		addFloorGuideRun("SquadPodSpur_" .. tostring(podIdx), podX, 392.4, 0.42, 6.2, SQUAD_EMERALD)
-		addFloorMicroChevron("SquadPodSpurChev_" .. tostring(podIdx), podX, 391.8, 0, SQUAD_EMERALD)
+		addFloorGuideRun("SquadPodSpur_" .. tostring(podIdx), podX, 392.4, 0.44, 6.2, SQUAD_EMERALD)
+		addFloorMicroChevron("SquadPodSpurChev_" .. tostring(podIdx), podX, 391.6, 0, SQUAD_EMERALD)
 	end
 
-	-- Warm-Amber Gear & Vehicle Shop Guide Lanes from Spawn Concourse (Z=470.5) out along |X|=35.5 to all 4 Shop Booth Rings!
-	for _, sideSign in ipairs({ -1, 1 }) do
-		local sTag = if sideSign < 0 then "West" else "East"
-		local outerX = sideSign * 35.5
-		addFloorGuideRun("ShopSpawnFeed_" .. sTag, sideSign * 24.75, 470.5, 21.5, 0.32, COL_FASCIA_AMBER)
-		addFloorGuideRun("ShopWingSpine_" .. sTag, outerX, 441.25, 0.34, 58.5, COL_FASCIA_AMBER)
-		for bIdx, shopZ in ipairs({ 454.0, 412.0 }) do
-			addFloorGuideRun(
-				string.format("ShopPadBranch_%s_%d", sTag, bIdx),
-				sideSign * 39.4,
-				shopZ,
-				7.8,
-				0.36,
-				COL_FASCIA_AMBER
-			)
-			addFloorMicroChevron(
-				string.format("ShopPadChev_%s_%d", sTag, bIdx),
-				sideSign * 41.2,
-				shopZ,
-				if sideSign < 0 then 90 else -90,
-				COL_FASCIA_AMBER
-			)
-		end
+	-- West Wing Color-Coded Side Lanes -> Weapons (Cyan Z=406), Body Armor (Emerald Z=442), Tech Upgrades (Amber Z=478)
+	local westSpineX = -46.5
+	addFloorGuideRun("WestSpawnConnector", -30.5, 478.0, 32.0, 0.36, COL_BOOTH_UPGRADES)
+	addFloorGuideRun("WestSegment_UpgradesToVests", westSpineX, 460.0, 0.38, 36.0, COL_BOOTH_VESTS)
+	addFloorGuideRun("WestSegment_VestsToWeapons", westSpineX, 424.0, 0.38, 36.0, COL_BOOTH_WEAPONS)
+	for _, wSpur in ipairs({
+		{ Tag = "Weapons", Z = 406.0, Col = COL_BOOTH_WEAPONS },
+		{ Tag = "Vests", Z = 442.0, Col = COL_BOOTH_VESTS },
+		{ Tag = "Upgrades", Z = 478.0, Col = COL_BOOTH_UPGRADES },
+	}) do
+		addFloorGuideRun("WestBoothBranch_" .. wSpur.Tag, -51.4, wSpur.Z, 9.8, 0.40, wSpur.Col)
+		addFloorMicroChevron("WestBoothChevA_" .. wSpur.Tag, -50.2, wSpur.Z, 90, wSpur.Col)
+		addFloorMicroChevron("WestBoothChevB_" .. wSpur.Tag, -54.4, wSpur.Z, 90, wSpur.Col)
 	end
 
-	-- 2) Double-Height Ceiling (Y = 354.4, 34 studs overhead!) with Sculpted 3D Steel Roof Trusses & 4 Daylight Skylight Bays
+	-- East Wing Color-Coded Side Lanes -> Vehicles (Crimson Z=415), VIP & Exotics (Royal Gold Z=467)
+	local eastSpineX = 44.5
+	addFloorGuideRun("EastSpawnConnector", 29.5, 476.0, 30.0, 0.36, COL_BOOTH_VIP_GOLD)
+	addFloorGuideRun("EastSegment_SpawnToVIP", eastSpineX, 471.5, 0.38, 9.0, COL_BOOTH_VIP_GOLD)
+	addFloorGuideRun("EastSegment_VIPToVehicles", eastSpineX, 441.0, 0.38, 52.0, COL_BOOTH_VEHICLES)
+	for _, eSpur in ipairs({
+		{ Tag = "Vehicles", Z = 415.0, EndX = 53.6, Col = COL_BOOTH_VEHICLES },
+		{ Tag = "VIP", Z = 467.0, EndX = 54.1, Col = COL_BOOTH_VIP_GOLD },
+	}) do
+		local spanLen = eSpur.EndX - eastSpineX
+		local midX = (eastSpineX + eSpur.EndX) * 0.5
+		addFloorGuideRun("EastBoothBranch_" .. eSpur.Tag, midX, eSpur.Z, spanLen, 0.40, eSpur.Col)
+		addFloorMicroChevron("EastBoothChevA_" .. eSpur.Tag, eastSpineX + 3.2, eSpur.Z, -90, eSpur.Col)
+		addFloorMicroChevron("EastBoothChevB_" .. eSpur.Tag, eastSpineX + 7.2, eSpur.Z, -90, eSpur.Col)
+	end
+
+	-- 2) Double-Height Ceiling (Y = 356.4, 36 studs overhead!) with Sculpted 3D Steel Roof Trusses & 4 Wide Daylight Skylight Bays
 	local ceiling = makeAnchoredPart(
 		lobbyModel,
 		"HangarCeiling",
-		Vector3.new(156, 2.0, 136),
-		CFrame.new(0, SKY_LOBBY_CEILING_Y + 1.0, 434.0),
+		Vector3.new(SKY_LOBBY_WIDTH, 2.0, SKY_LOBBY_DEPTH),
+		CFrame.new(0, SKY_LOBBY_CEILING_Y + 1.0, lobbyZCenter),
 		roofGunmetalCol,
 		Enum.Material.Metal
 	)
 	ceiling.Reflectance = 0.06
 	ceiling.CanCollide = true
 
-	-- 5 Sculpted 3D Structural Steel Hangar Arch Ribs & Roof Trusses spanning X in [-76, +76]
-	for tIdx, tz in ipairs({ 372.0, 403.0, 434.0, 465.0, 496.0 }) do
+	-- 5 Sculpted 3D Structural Steel Hangar Arch Ribs & Roof Trusses spanning X in [-92, +92]
+	for tIdx, tz in ipairs({ 372.0, 406.0, 440.0, 474.0, 508.0 }) do
 		local topChord = makeDecorPart(
 			lobbyModel,
 			"RoofTrussTopChord_" .. tostring(tIdx),
-			Vector3.new(152.0, 0.75, 1.8),
+			Vector3.new(184.0, 0.75, 1.8),
 			CFrame.new(0, SKY_LOBBY_CEILING_Y - 0.38, tz),
 			roofGunmetalCol,
 			Enum.Material.Metal
@@ -4047,14 +5579,13 @@ local function buildCommandLobbyBase(): Model
 		local botChord = makeDecorPart(
 			lobbyModel,
 			"RoofTrussBottomChord_" .. tostring(tIdx),
-			Vector3.new(152.0, 0.65, 1.4),
+			Vector3.new(184.0, 0.65, 1.4),
 			CFrame.new(0, SKY_LOBBY_CEILING_Y - 3.10, tz),
 			roofGunmetalCol,
 			Enum.Material.Metal
 		)
 		botChord.Reflectance = 0.12
 
-		-- Sculpted 3D Hangar Portal Arch Rib Haunches, Knee Braces & Brass Crown Keystone (22+ studs overhead!)
 		local crownKeystone = makeDecorPart(
 			lobbyModel,
 			"HangarArchCrownKeystone_" .. tostring(tIdx),
@@ -4078,8 +5609,8 @@ local function buildCommandLobbyBase(): Model
 			local upperArchRib = makeDecorPart(
 				lobbyModel,
 				string.format("HangarArchUpperRib_%d_%s", tIdx, aTag),
-				Vector3.new(20.5, 1.15, 1.75),
-				CFrame.new(archSign * 54.5, SKY_LOBBY_CEILING_Y - 4.65, tz)
+				Vector3.new(24.0, 1.15, 1.75),
+				CFrame.new(archSign * 68.5, SKY_LOBBY_CEILING_Y - 4.65, tz)
 					* CFrame.Angles(0, 0, math.rad(-archSign * 11.5)),
 				roofGunmetalCol,
 				Enum.Material.Metal
@@ -4089,8 +5620,8 @@ local function buildCommandLobbyBase(): Model
 			local lowerKneeHaunch = makeDecorPart(
 				lobbyModel,
 				string.format("HangarArchKneeHaunch_%d_%s", tIdx, aTag),
-				Vector3.new(14.6, 1.35, 1.95),
-				CFrame.new(archSign * 69.2, SKY_LOBBY_CEILING_Y - 8.75, tz)
+				Vector3.new(15.2, 1.35, 1.95),
+				CFrame.new(archSign * 85.0, SKY_LOBBY_CEILING_Y - 8.85, tz)
 					* CFrame.Angles(0, 0, math.rad(-archSign * 32.0)),
 				darkSteelInlayCol,
 				Enum.Material.Metal
@@ -4101,26 +5632,26 @@ local function buildCommandLobbyBase(): Model
 				lobbyModel,
 				string.format("HangarArchBrassGusset_%d_%s", tIdx, aTag),
 				Vector3.new(2.4, 0.24, 2.05),
-				CFrame.new(archSign * 63.8, SKY_LOBBY_CEILING_Y - 6.45, tz)
+				CFrame.new(archSign * 79.4, SKY_LOBBY_CEILING_Y - 6.45, tz)
 					* CFrame.Angles(0, 0, math.rad(-archSign * 21.0)),
 				warmBrassCol,
 				Enum.Material.Metal
 			).Reflectance = 0.24
 		end
 
-		for wx = -66, 66, 22 do
+		for wx = -88, 88, 22 do
 			makeDecorPart(
 				lobbyModel,
-				string.format("RoofTrussPost_%d_%d", tIdx, wx + 80),
+				string.format("RoofTrussPost_%d_%d", tIdx, wx + 100),
 				Vector3.new(0.65, 2.2, 1.1),
 				CFrame.new(wx, SKY_LOBBY_CEILING_Y - 1.75, tz),
 				roofGunmetalCol,
 				Enum.Material.Metal
 			)
-			if wx < 66 then
+			if wx < 88 then
 				local diag = makeDecorPart(
 					lobbyModel,
-					string.format("RoofTrussDiag_%d_%d", tIdx, wx + 80),
+					string.format("RoofTrussDiag_%d_%d", tIdx, wx + 100),
 					Vector3.new(22.2, 0.38, 0.85),
 					CFrame.new(wx + 11.0, SKY_LOBBY_CEILING_Y - 1.75, tz)
 						* CFrame.Angles(0, 0, math.rad(if (wx / 22) % 2 == 0 then 6.2 else -6.2)),
@@ -4133,23 +5664,23 @@ local function buildCommandLobbyBase(): Model
 	end
 
 	-- Longitudinal Roof Purlins dividing the skylight bays cleanly
-	for pIdx, px in ipairs({ -52.0, -24.0, 0.0, 24.0, 52.0 }) do
+	for pIdx, px in ipairs({ -66.0, -33.0, 0.0, 33.0, 66.0 }) do
 		makeDecorPart(
 			lobbyModel,
 			"RoofLongitudinalPurlin_" .. tostring(pIdx),
-			Vector3.new(1.25, 1.6, 132.0),
-			CFrame.new(px, SKY_LOBBY_CEILING_Y - 0.82, 434.0),
+			Vector3.new(1.25, 1.6, SKY_LOBBY_DEPTH - 4.0),
+			CFrame.new(px, SKY_LOBBY_CEILING_Y - 0.82, lobbyZCenter),
 			roofGunmetalCol,
 			Enum.Material.Metal
 		)
 	end
 
-	-- 4 Recessed Daylight Architectural Skylight Bays + Suspended 3D Ceiling Light Bays + Balanced Warm-Neutral PointLights
-	for bayIdx, bayZ in ipairs({ 387.5, 418.5, 449.5, 480.5 }) do
+	-- 4 Wide Recessed Daylight Architectural Skylight Bays + Suspended 3D Ceiling Light Bays + Balanced Warm-Neutral PointLights
+	for bayIdx, bayZ in ipairs({ 389.0, 423.0, 457.0, 491.0 }) do
 		makeDecorPart(
 			lobbyModel,
 			"DaylightSkylightDiffuser_" .. tostring(bayIdx),
-			Vector3.new(100.0, 0.16, 23.0),
+			Vector3.new(126.0, 0.16, 25.0),
 			CFrame.new(0, SKY_LOBBY_CEILING_Y - 0.10, bayZ),
 			skylightDiffuserCol,
 			Enum.Material.SmoothPlastic
@@ -4158,18 +5689,18 @@ local function buildCommandLobbyBase(): Model
 			makeDecorPart(
 				lobbyModel,
 				string.format("SkylightBaffle_%d_%d", bayIdx, louverIdx + 3),
-				Vector3.new(99.6, 0.55, 0.35),
-				CFrame.new(0, SKY_LOBBY_CEILING_Y - 0.42, bayZ + louverIdx * 4.6),
+				Vector3.new(125.6, 0.55, 0.35),
+				CFrame.new(0, SKY_LOBBY_CEILING_Y - 0.42, bayZ + louverIdx * 5.0),
 				roofGunmetalCol,
 				Enum.Material.Metal
 			)
 		end
 
-		for lxIdx, lx in ipairs({ -30.0, 0.0, 30.0 }) do
+		for lxIdx, lx in ipairs({ -44.0, 0.0, 44.0 }) do
 			local fixtureHousing = makeDecorPart(
 				lobbyModel,
 				string.format("CeilingLightBayHousing_%d_%d", bayIdx, lxIdx),
-				Vector3.new(14.5, 0.48, 2.2),
+				Vector3.new(16.5, 0.48, 2.2),
 				CFrame.new(lx, SKY_LOBBY_CEILING_Y - 3.35, bayZ),
 				darkSteelInlayCol,
 				Enum.Material.Metal
@@ -4179,7 +5710,7 @@ local function buildCommandLobbyBase(): Model
 			local ledStrip = makeDecorPart(
 				lobbyModel,
 				string.format("CeilingLightBayEmitter_%d_%d", bayIdx, lxIdx),
-				Vector3.new(13.6, 0.12, 1.35),
+				Vector3.new(15.6, 0.12, 1.35),
 				CFrame.new(lx, SKY_LOBBY_CEILING_Y - 3.62, bayZ),
 				Color3.fromRGB(238, 244, 252),
 				Enum.Material.Neon
@@ -4200,33 +5731,33 @@ local function buildCommandLobbyBase(): Model
 				local pl = Instance.new("PointLight")
 				pl.Name = "AtriumSkylightLight"
 				pl.Color = Color3.fromRGB(242, 245, 250)
-				pl.Brightness = 1.15
-				pl.Range = 54
+				pl.Brightness = 1.20
+				pl.Range = 58
 				pl.Shadows = false
 				pl.Parent = lightHost
 			end
 		end
 	end
 
-	-- 3) Perimeter Walls (Left X = -77.2, Right X = +77.2, South Z = 501.2) + Sculpted Structural Columns
-	local wallCenterY = (SKY_LOBBY_FLOOR_TOP_Y + SKY_LOBBY_CEILING_Y) * 0.5 -- 337.4
-	local wallHeight = SKY_LOBBY_CEILING_Y - SKY_LOBBY_FLOOR_TOP_Y -- 34.0
+	-- 3) Expanded Perimeter Walls (Left X = -93.2, Right X = +93.2, South Z = 513.2) + Sculpted Structural Columns
+	local wallCenterY = (SKY_LOBBY_FLOOR_TOP_Y + SKY_LOBBY_CEILING_Y) * 0.5 -- 338.4
+	local wallHeight = SKY_LOBBY_CEILING_Y - SKY_LOBBY_FLOOR_TOP_Y -- 36.0
 
 	for _, sideSign in ipairs({ -1, 1 }) do
 		local sideTag = if sideSign < 0 then "Left" else "Right"
-		local wallX = sideSign * 77.2
+		local wallX = sideSign * 93.2
 		local wall = makeAnchoredPart(
 			lobbyModel,
 			"HangarWall" .. sideTag,
-			Vector3.new(1.6, wallHeight, 136.0),
-			CFrame.new(wallX, wallCenterY, 434.0),
+			Vector3.new(1.6, wallHeight, SKY_LOBBY_DEPTH),
+			CFrame.new(wallX, wallCenterY, lobbyZCenter),
 			wallSlateCol,
 			Enum.Material.Slate
 		)
 		wall.CanCollide = true
 
-		local colX = sideSign * 75.7
-		for cIdx, cz in ipairs({ 372.0, 393.0, 434.0, 475.0, 496.0 }) do
+		local colX = sideSign * 91.7
+		for cIdx, cz in ipairs({ 372.0, 394.0, 424.0, 460.0, 490.0, 508.0 }) do
 			local col = makeDecorPart(
 				lobbyModel,
 				string.format("AtriumSideColumn%s_%d", sideTag, cIdx),
@@ -4241,21 +5772,24 @@ local function buildCommandLobbyBase(): Model
 				lobbyModel,
 				string.format("AtriumSideColumnBrass%s_%d", sideTag, cIdx),
 				Vector3.new(1.72, 0.28, 2.32),
-				CFrame.new(colX, SKY_LOBBY_FLOOR_TOP_Y + 14.5, cz),
+				CFrame.new(colX, SKY_LOBBY_FLOOR_TOP_Y + 15.5, cz),
 				warmBrassCol,
 				Enum.Material.Metal
 			)
 			cap.Reflectance = 0.24
 		end
 
-		-- Recessed Armored Sky-Observation Perimeter Window Bays in the open North/South wing alcoves (Z = 382.5 & Z = 485.5, clear of Shop Booths!)
-		for wBayIdx, wBayZ in ipairs({ 382.5, 485.5 }) do
-			local bayX = sideSign * 76.15
+		-- Recessed Armored Sky-Observation Perimeter Window Bays in the open wing alcoves (clear of all 5 Specialist Pavilions!)
+		local windowZList = if sideSign < 0
+			then { 383.0, 499.5 }
+			else { 383.0, 441.5, 497.0 }
+		for wBayIdx, wBayZ in ipairs(windowZList) do
+			local bayX = sideSign * 92.15
 			local skyGlass = makeDecorPart(
 				lobbyModel,
 				string.format("SideArmoredObservationGlass%s_%d", sideTag, wBayIdx),
 				Vector3.new(0.32, 18.5, 16.4),
-				CFrame.new(bayX, SKY_LOBBY_FLOOR_TOP_Y + 13.0, wBayZ),
+				CFrame.new(bayX, SKY_LOBBY_FLOOR_TOP_Y + 13.5, wBayZ),
 				Color3.fromRGB(148, 184, 214),
 				Enum.Material.Glass
 			)
@@ -4266,7 +5800,7 @@ local function buildCommandLobbyBase(): Model
 				lobbyModel,
 				string.format("SideObservationArmoredSill%s_%d", sideTag, wBayIdx),
 				Vector3.new(1.15, 0.72, 17.6),
-				CFrame.new(sideSign * 75.85, SKY_LOBBY_FLOOR_TOP_Y + 3.45, wBayZ),
+				CFrame.new(sideSign * 91.85, SKY_LOBBY_FLOOR_TOP_Y + 3.95, wBayZ),
 				roofGunmetalCol,
 				Enum.Material.Metal
 			).Reflectance = 0.12
@@ -4275,7 +5809,7 @@ local function buildCommandLobbyBase(): Model
 				lobbyModel,
 				string.format("SideObservationArmoredHeader%s_%d", sideTag, wBayIdx),
 				Vector3.new(1.15, 0.85, 17.6),
-				CFrame.new(sideSign * 75.85, SKY_LOBBY_FLOOR_TOP_Y + 22.55, wBayZ),
+				CFrame.new(sideSign * 91.85, SKY_LOBBY_FLOOR_TOP_Y + 23.05, wBayZ),
 				roofGunmetalCol,
 				Enum.Material.Metal
 			).Reflectance = 0.12
@@ -4285,7 +5819,7 @@ local function buildCommandLobbyBase(): Model
 					lobbyModel,
 					string.format("SideObservationMullion%s_%d_%d", sideTag, wBayIdx, mSub + 2),
 					Vector3.new(0.88, 19.2, 0.52),
-					CFrame.new(sideSign * 75.92, SKY_LOBBY_FLOOR_TOP_Y + 13.0, wBayZ + mSub * 5.4),
+					CFrame.new(sideSign * 91.92, SKY_LOBBY_FLOOR_TOP_Y + 13.5, wBayZ + mSub * 5.4),
 					darkSteelInlayCol,
 					Enum.Material.Metal
 				).Reflectance = 0.14
@@ -4296,50 +5830,50 @@ local function buildCommandLobbyBase(): Model
 	local southWall = makeAnchoredPart(
 		lobbyModel,
 		"HangarWallSouthBack",
-		Vector3.new(156.0, wallHeight, 1.6),
-		CFrame.new(0, wallCenterY, 501.2),
+		Vector3.new(SKY_LOBBY_WIDTH, wallHeight, 1.6),
+		CFrame.new(0, wallCenterY, 513.2),
 		wallSlateCol,
 		Enum.Material.Slate
 	)
 	southWall.CanCollide = true
 
-	for cIdx, cx in ipairs({ -66.0, -44.0, -22.0, 0.0, 22.0, 44.0, 66.0 }) do
+	for cIdx, cx in ipairs({ -82.0, -55.0, -27.5, 0.0, 27.5, 55.0, 82.0 }) do
 		local sCol = makeDecorPart(
 			lobbyModel,
 			"AtriumSouthColumn_" .. tostring(cIdx),
 			Vector3.new(2.2, wallHeight, 1.6),
-			CFrame.new(cx, wallCenterY, 499.7),
+			CFrame.new(cx, wallCenterY, 511.7),
 			columnSteelCol,
 			Enum.Material.Metal
 		)
 		sCol.Reflectance = 0.10
 	end
 
-	-- Raised Tactical Command Wall Screens along the South Wall (Matte #0B0E14, #2A3446 border, #F59E0B amber accent)
+	-- Raised Tactical Command Wall Screens along the South Wall
 	local SOUTH_WALL_SCREENS = {
-		{ X = -33.0, Title = "SECTOR TELEMETRY", Sub = "ORBITAL DEFENSE GRID: ONLINE  |  8 DISTRICTS MONITORED" },
-		{ X = 0.0, Title = "ORBITAL DEFENSE CONCOURSE", Sub = "GEAR UP AT CONCOURSE PAVILIONS  |  BOARD SQUAD GATES NORTH" },
-		{ X = 33.0, Title = "DROP-BAY STATUS", Sub = "GATES 1-3 READY  |  LEO CITY EVACUATION PERIMETERS ACTIVE" },
+		{ X = -42.0, Title = "5 SPECIALIST PAVILIONS", Sub = "WEAPONS  |  BODY ARMOR  |  TECH UPGRADES", Accent = COL_BOOTH_WEAPONS },
+		{ X = 0.0, Title = "ORBITAL DEFENSE CONCOURSE", Sub = "GEAR UP AT SIDE BOOTHS  |  WALK NORTH TO PLAY & DEPLOY!", Accent = SQUAD_EMERALD },
+		{ X = 42.0, Title = "SHOWROOM & VIP LOUNGE", Sub = "VEHICLES & CUSTOM PAINT  |  VIP & ROBUX EXOTICS", Accent = COL_BOOTH_VIP_GOLD },
 	}
 	for sIdx, sSpec in ipairs(SOUTH_WALL_SCREENS) do
-		local screenPos = Vector3.new(sSpec.X, SKY_LOBBY_FLOOR_TOP_Y + 18.5, 499.9)
+		local screenPos = Vector3.new(sSpec.X, SKY_LOBBY_FLOOR_TOP_Y + 19.5, 511.9)
 		local screenPart = makeDecorPart(
 			lobbyModel,
 			"SouthTacticalWallScreen_" .. tostring(sIdx),
-			Vector3.new(18.5, 6.2, 0.36),
+			Vector3.new(21.5, 6.4, 0.36),
 			CFrame.lookAt(screenPos, screenPos + Vector3.new(0, 0, -1)),
 			COL_FASCIA_OBSIDIAN,
 			Enum.Material.Metal
 		)
-		attachSingleBuiltInShopSurfaceHeader(screenPart, sSpec.Title, sSpec.Sub, COL_FASCIA_AMBER)
+		attachSingleBuiltInShopSurfaceHeader(screenPart, sSpec.Title, sSpec.Sub, sSpec.Accent)
 	end
 
-	-- 4) North Panoramic Observation Curtain Wall (Z = 366.8): 152 wide x 32 tall clear architectural glass (Transparency = 0.78)
+	-- 4) North Panoramic Observation Curtain Wall (Z = 366.8): 184 wide x 34 tall clear architectural glass (Transparency = 0.78)
 	local northGlass = makeAnchoredPart(
 		lobbyModel,
 		"NorthPanoramicObservationGlass",
-		Vector3.new(152.0, 32.0, 0.8),
-		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 16.8, 366.8),
+		Vector3.new(184.0, 34.0, 0.8),
+		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 17.8, 366.8),
 		Color3.fromRGB(165, 195, 220),
 		Enum.Material.Glass
 	)
@@ -4351,7 +5885,7 @@ local function buildCommandLobbyBase(): Model
 	makeDecorPart(
 		lobbyModel,
 		"NorthWindowBottomSill",
-		Vector3.new(154.0, 0.85, 1.8),
+		Vector3.new(186.0, 0.85, 1.8),
 		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 0.42, 366.8),
 		roofGunmetalCol,
 		Enum.Material.Metal
@@ -4359,7 +5893,7 @@ local function buildCommandLobbyBase(): Model
 	makeDecorPart(
 		lobbyModel,
 		"NorthWindowTopHeader",
-		Vector3.new(154.0, 1.6, 1.8),
+		Vector3.new(186.0, 1.6, 1.8),
 		CFrame.new(0, SKY_LOBBY_CEILING_Y - 0.8, 366.8),
 		roofGunmetalCol,
 		Enum.Material.Metal
@@ -4367,18 +5901,17 @@ local function buildCommandLobbyBase(): Model
 	makeDecorPart(
 		lobbyModel,
 		"NorthWindowUpperTransom",
-		Vector3.new(152.0, 0.55, 1.3),
-		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 24.5, 366.8),
+		Vector3.new(184.0, 0.55, 1.3),
+		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 26.0, 366.8),
 		roofGunmetalCol,
 		Enum.Material.Metal
 	)
 
-	-- Dark steel structural I-beam mullions & chamfered armored blast-pillar buttresses every 22 studs framing the panoramic Leo City view
-	for mIdx, mx in ipairs({ -76.0, -66.0, -44.0, -22.0, 0.0, 22.0, 44.0, 66.0, 76.0 }) do
+	for mIdx, mx in ipairs({ -92.0, -82.0, -64.0, -44.0, -22.0, 0.0, 22.0, 44.0, 64.0, 82.0, 92.0 }) do
 		local web = makeDecorPart(
 			lobbyModel,
 			"NorthWindowIBeamWeb_" .. tostring(mIdx),
-			Vector3.new(0.42, 33.2, 1.65),
+			Vector3.new(0.42, 35.2, 1.65),
 			CFrame.new(mx, wallCenterY, 366.8),
 			roofGunmetalCol,
 			Enum.Material.Metal
@@ -4388,7 +5921,7 @@ local function buildCommandLobbyBase(): Model
 			local flange = makeDecorPart(
 				lobbyModel,
 				string.format("NorthWindowIBeamFlange_%d_%s", mIdx, if fz < 0 then "N" else "S"),
-				Vector3.new(1.05, 33.2, 0.22),
+				Vector3.new(1.05, 35.2, 0.22),
 				CFrame.new(mx, wallCenterY, 366.8 + fz),
 				darkSteelInlayCol,
 				Enum.Material.Metal
@@ -4396,7 +5929,6 @@ local function buildCommandLobbyBase(): Model
 			flange.Reflectance = 0.14
 		end
 
-		-- Chamfered armored observation pillar base buttress & upper blast gusset + brass horizon collar
 		makeDecorPart(
 			lobbyModel,
 			"NorthWindowArmoredButtress_" .. tostring(mIdx),
@@ -4429,7 +5961,7 @@ local function buildCommandLobbyBase(): Model
 	makeDecorPart(
 		lobbyModel,
 		"NorthObservationGuardrailTop",
-		Vector3.new(148.0, 0.22, 0.28),
+		Vector3.new(180.0, 0.22, 0.28),
 		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 3.25, 368.6),
 		brushedRailCol,
 		Enum.Material.Metal
@@ -4437,15 +5969,15 @@ local function buildCommandLobbyBase(): Model
 	makeDecorPart(
 		lobbyModel,
 		"NorthObservationGuardrailMid",
-		Vector3.new(148.0, 0.12, 0.16),
+		Vector3.new(180.0, 0.12, 0.16),
 		CFrame.new(0, SKY_LOBBY_FLOOR_TOP_Y + 1.85, 368.6),
 		warmBrassCol,
 		Enum.Material.Metal
 	).Reflectance = 0.22
-	for pIdx = -6, 6 do
+	for pIdx = -8, 8 do
 		makeDecorPart(
 			lobbyModel,
-			"NorthGuardrailPost_" .. tostring(pIdx + 7),
+			"NorthGuardrailPost_" .. tostring(pIdx + 9),
 			Vector3.new(0.22, 3.25, 0.22),
 			CFrame.new(pIdx * 11.0, SKY_LOBBY_FLOOR_TOP_Y + 1.62, 368.6),
 			darkSteelInlayCol,
@@ -4454,12 +5986,11 @@ local function buildCommandLobbyBase(): Model
 	end
 
 	-- 5) Central Low-Profile 3D Holographic Leo's City Tactical Projection Table at (0, 320.4, 434.0)
-	--    Low 2.45-stud waist-high table keeps spawn -> Squad Pod #2 sightline & 36-stud promenade 100% open!
 	local rotundaModel = Instance.new("Model")
 	rotundaModel.Name = "CentralTacticalRotunda"
 	rotundaModel.Parent = lobbyModel
 
-	local rotundaCenter = Vector3.new(0.0, SKY_LOBBY_FLOOR_TOP_Y, 434.0)
+	local rotundaCenter = Vector3.new(0.0, SKY_LOBBY_FLOOR_TOP_Y, rotundaZ)
 
 	local promenadeBrassRing = makeDecorPart(
 		rotundaModel,
@@ -4527,17 +6058,16 @@ local function buildCommandLobbyBase(): Model
 	)
 	tableMapPlate.Shape = Enum.PartType.Cylinder
 
-	-- 8 Angled Holographic Projector Emitter Pods around the Table Rim
 	local holoCyan = Color3.fromRGB(78, 214, 255)
 	local holoThreatAmber = Color3.fromRGB(255, 138, 42)
 	local holoThreatCrimson = Color3.fromRGB(255, 72, 88)
 	for emIdx = 1, 8 do
 		local ang = (emIdx - 1) * (math.pi * 0.25)
 		local ex = math.cos(ang) * 6.35
-		local ez = 434.0 + math.sin(ang) * 6.35
+		local ez = rotundaZ + math.sin(ang) * 6.35
 		local emitterCF = CFrame.lookAt(
 			Vector3.new(ex, SKY_LOBBY_FLOOR_TOP_Y + 2.50, ez),
-			Vector3.new(0, SKY_LOBBY_FLOOR_TOP_Y + 3.15, 434.0)
+			Vector3.new(0, SKY_LOBBY_FLOOR_TOP_Y + 3.15, rotundaZ)
 		)
 		makeDecorPart(
 			rotundaModel,
@@ -4557,7 +6087,6 @@ local function buildCommandLobbyBase(): Model
 		).Transparency = 0.16
 	end
 
-	-- Miniature Glowing 3D Holographic Skyline of Leo's City + 5 Safe Shelter Domes
 	local mapTopY = SKY_LOBBY_FLOOR_TOP_Y + 2.50
 	local iceWhiteGlass = Color3.fromRGB(162, 224, 255)
 	local warmAmberGlass = Color3.fromRGB(245, 184, 72)
@@ -4566,25 +6095,25 @@ local function buildCommandLobbyBase(): Model
 		rotundaModel,
 		"HoloCityBaseProjectionDisc",
 		Vector3.new(0.04, 11.4, 11.4),
-		CFrame.new(0, mapTopY + 0.02, 434.0) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(0, mapTopY + 0.02, rotundaZ) * CFrame.Angles(0, 0, math.rad(90)),
 		holoCyan,
 		Enum.Material.ForceField
 	)
 	holoGridDisc.Shape = Enum.PartType.Cylinder
 	holoGridDisc.Transparency = 0.52
 
-	makeDecorPart(rotundaModel, "MiniGrandAvenueNS", Vector3.new(0.55, 0.03, 10.8), CFrame.new(0, mapTopY + 0.025, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.45
-	makeDecorPart(rotundaModel, "MiniGrandAvenueEW", Vector3.new(10.8, 0.03, 0.55), CFrame.new(0, mapTopY + 0.025, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.45
+	makeDecorPart(rotundaModel, "MiniGrandAvenueNS", Vector3.new(0.55, 0.03, 10.8), CFrame.new(0, mapTopY + 0.025, rotundaZ), holoCyan, Enum.Material.Neon).Transparency = 0.45
+	makeDecorPart(rotundaModel, "MiniGrandAvenueEW", Vector3.new(10.8, 0.03, 0.55), CFrame.new(0, mapTopY + 0.025, rotundaZ), holoCyan, Enum.Material.Neon).Transparency = 0.45
 	for _, gridOff in ipairs({ -2.6, 2.6 }) do
-		makeDecorPart(rotundaModel, "MiniSubAveNS_" .. tostring(math.round(gridOff * 10)), Vector3.new(0.18, 0.025, 9.8), CFrame.new(gridOff, mapTopY + 0.022, 434.0), holoCyan, Enum.Material.Neon).Transparency = 0.58
-		makeDecorPart(rotundaModel, "MiniSubAveEW_" .. tostring(math.round(gridOff * 10)), Vector3.new(9.8, 0.025, 0.18), CFrame.new(0, mapTopY + 0.022, 434.0 + gridOff), holoCyan, Enum.Material.Neon).Transparency = 0.58
+		makeDecorPart(rotundaModel, "MiniSubAveNS_" .. tostring(math.round(gridOff * 10)), Vector3.new(0.18, 0.025, 9.8), CFrame.new(gridOff, mapTopY + 0.022, rotundaZ), holoCyan, Enum.Material.Neon).Transparency = 0.58
+		makeDecorPart(rotundaModel, "MiniSubAveEW_" .. tostring(math.round(gridOff * 10)), Vector3.new(9.8, 0.025, 0.18), CFrame.new(0, mapTopY + 0.022, rotundaZ + gridOff), holoCyan, Enum.Material.Neon).Transparency = 0.58
 	end
 
 	local miniShelterRing = makeDecorPart(
 		rotundaModel,
 		"MiniHQSafeShelterRing",
 		Vector3.new(0.05, 2.1, 2.1),
-		CFrame.new(0, mapTopY + 0.035, 434.5) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(0, mapTopY + 0.035, rotundaZ + 0.5) * CFrame.Angles(0, 0, math.rad(90)),
 		SQUAD_EMERALD,
 		Enum.Material.Neon
 	)
@@ -4602,7 +6131,7 @@ local function buildCommandLobbyBase(): Model
 			rotundaModel,
 			"MiniSafeShelterDome_" .. tostring(sIdx),
 			Vector3.new(0.76, 0.56, 0.76),
-			CFrame.new(sCoord.X, mapTopY + 0.18, 434.0 + sCoord.Z),
+			CFrame.new(sCoord.X, mapTopY + 0.18, rotundaZ + sCoord.Z),
 			SQUAD_EMERALD,
 			Enum.Material.ForceField
 		)
@@ -4629,15 +6158,14 @@ local function buildCommandLobbyBase(): Model
 			rotundaModel,
 			"MiniSkylineTower_" .. tostring(tIdx),
 			Vector3.new(tw.W, tw.H, tw.D),
-			CFrame.new(tw.X, mapTopY + tw.H * 0.5, 434.0 + tw.Z),
+			CFrame.new(tw.X, mapTopY + tw.H * 0.5, rotundaZ + tw.Z),
 			tw.Col,
 			Enum.Material.ForceField
 		)
 		tower.Transparency = 0.28
 	end
 
-	-- Hovering Holographic Saucer Threat Ring above the Miniature Leo's City Skyline!
-	skyHoloThreatBaseCF = CFrame.new(0, mapTopY + 3.05, 434.0)
+	skyHoloThreatBaseCF = CFrame.new(0, mapTopY + 3.05, rotundaZ)
 	local function addHoloThreatSpinPart(
 		name: string,
 		size: Vector3,
@@ -4719,10 +6247,10 @@ local function buildCommandLobbyBase(): Model
 
 	-- 6) 4 Modern Stone-and-Wood Indoor Plaza Planter Benches (ONLY PartType.Ball/Cylinder foliage -- ZERO Block foliage!)
 	local PLANTER_BENCH_COORDS = {
-		{ X = -26.0, Z = 462.0 },
-		{ X = 26.0, Z = 462.0 },
-		{ X = -26.0, Z = 406.0 },
-		{ X = 26.0, Z = 406.0 },
+		{ X = -30.0, Z = 462.0 },
+		{ X = 30.0, Z = 462.0 },
+		{ X = -30.0, Z = 406.0 },
+		{ X = 30.0, Z = 406.0 },
 	}
 	local planterStoneCol = Color3.fromRGB(58, 64, 74)
 	local benchWoodCol = Color3.fromRGB(132, 92, 58)
@@ -4765,7 +6293,6 @@ local function buildCommandLobbyBase(): Model
 			Enum.Material.Ground
 		)
 
-		-- Wrap-around warm wood seating benches on North & South faces of the planter
 		for _, bz in ipairs({ -3.95, 3.95 }) do
 			local benchSeat = makeAnchoredPart(
 				planterModel,
@@ -4789,7 +6316,6 @@ local function buildCommandLobbyBase(): Model
 			end
 		end
 
-		-- Sculpted Indoor Tree: Cylinder trunk + 4 overlapping PartType.Ball foliage spheres (ZERO Block foliage!)
 		local trunk = makeDecorPart(
 			planterModel,
 			"PlanterTreeTrunk",
@@ -6218,9 +7744,9 @@ local function teleportPlayerOutsideSquadBooth(
 	if not keepCurrentFacing then
 		local dist = math.max(8.4, outDistance)
 		targetPos = Vector3.new(
-			math.clamp(booth.Center.X, -72.0, 72.0),
+			math.clamp(booth.Center.X, -88.0, 88.0),
 			booth.GroundY + 3.15,
-			math.clamp(booth.Center.Z + dist, 372.0, 496.0)
+			math.clamp(booth.Center.Z + dist, 372.0, 508.0)
 		)
 		char:PivotTo(CFrame.lookAt(targetPos, targetPos + Vector3.new(0, 0, 24.0)))
 	else
@@ -6229,15 +7755,15 @@ local function teleportPlayerOutsideSquadBooth(
 		if math.abs(dx) > math.abs(dz) * 1.35 then
 			local outX = booth.Center.X + (if dx >= 0 then 8.6 else -8.6)
 			targetPos = Vector3.new(
-				math.clamp(outX, -72.0, 72.0),
+				math.clamp(outX, -88.0, 88.0),
 				booth.GroundY + 3.15,
-				math.clamp(hrp.Position.Z, 371.0, 496.0)
+				math.clamp(hrp.Position.Z, 371.0, 508.0)
 			)
 		else
 			targetPos = Vector3.new(
-				math.clamp(hrp.Position.X, -72.0, 72.0),
+				math.clamp(hrp.Position.X, -88.0, 88.0),
 				booth.GroundY + 3.15,
-				math.clamp(booth.Center.Z + math.max(8.4, outDistance), 372.0, 496.0)
+				math.clamp(booth.Center.Z + math.max(8.4, outDistance), 372.0, 508.0)
 			)
 		end
 		local rotOnly = hrp.CFrame - hrp.CFrame.Position
@@ -6639,13 +8165,50 @@ local function findPlayerActiveSquadBooth(player: Player): (number?, SquadMatchm
 	return nil, nil
 end
 
+local CANONICAL_SHOP_PAD_KEY: { [string]: string } = {
+	Booth_Weapons = "Weapons",
+	Weapons = "Weapons",
+	SkyShopBooth_Weapons = "Weapons",
+	Booth_Vests = "Vests",
+	Vests = "Vests",
+	SkyShopBooth_Vests = "Vests",
+	Booth_Upgrades = "Upgrades",
+	Upgrades = "Upgrades",
+	SkyShopBooth_Upgrades = "Upgrades",
+	Booth_Vehicles = "Vehicles",
+	Vehicles = "Vehicles",
+	SkyShopBooth_Vehicles = "Vehicles",
+	Booth_VIP = "VIP",
+	VIP = "VIP",
+	SkyShopBooth_VIP = "VIP",
+}
+
+local function matchesRequestedShopPadTarget(pad: ShopBoothPadRecord, requestedTarget: string): boolean
+	if requestedTarget == "" then
+		return true
+	end
+	if pad.ModalTarget == requestedTarget or pad.Id == requestedTarget then
+		return true
+	end
+	local reqCanon = CANONICAL_SHOP_PAD_KEY[requestedTarget]
+	if reqCanon == nil then
+		return false
+	end
+	local padCanon = CANONICAL_SHOP_PAD_KEY[pad.ModalTarget] or CANONICAL_SHOP_PAD_KEY[pad.Id]
+	return padCanon == reqCanon
+end
+
+local function deploySquadBoothGroup(booth: SquadMatchmakingBoothRuntime)
+	deploySquadBooth(booth.BoothIndex)
+end
+
 SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoothId: any, arg2: any, arg3: any)
 	if typeof(player) ~= "Instance" or not player:IsA("Player") or player.Parent ~= Players then
 		return
 	end
 
-	-- A) Structured Squad Booth Party Actions ("EnterBooth", "TouchShopPad", "ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow", "InstantSoloDeploy")
-	if type(actionOrBoothId) == "string" then
+	-- A) Structured Squad Booth Party Actions ("EnterBooth", "TouchShopPad", "ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow")
+	if type(actionOrBoothId) == "string" and actionOrBoothId ~= "" and actionOrBoothId ~= "InstantSoloDeploy" and actionOrBoothId ~= "InstantDeploy" then
 		local action = actionOrBoothId
 
 		if action == "EnterBooth" then
@@ -6671,13 +8234,25 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			local pos = hrp.Position
 			local inLobby = (player:GetAttribute("InCommandLobby") == true)
 			local requestedTarget = if type(arg2) == "string" then arg2 else ""
-			local alreadyOpenedLocally = (arg3 == true)
+			if requestedTarget ~= "" and CANONICAL_SHOP_PAD_KEY[requestedTarget] == nil then
+				local matchedById = false
+				for _, pad in ipairs(activeShopBoothPads) do
+					if pad.Id == requestedTarget or pad.ModalTarget == requestedTarget then
+						matchedById = true
+						break
+					end
+				end
+				if not matchedById then
+					return
+				end
+			end
+			local alreadyOpenedExactScopeLocally = (arg3 == true)
 
 			for _, pad in ipairs(activeShopBoothPads) do
 				if pad.GroundY > 200 and not inLobby then
 					continue
 				end
-				if requestedTarget ~= "" and pad.ModalTarget ~= requestedTarget and pad.Id ~= requestedTarget then
+				if not matchesRequestedShopPadTarget(pad, requestedTarget) then
 					continue
 				end
 				local dx = pos.X - pad.PadCenter.X
@@ -6687,7 +8262,7 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 					clientEnteredBoothHoldUntil[player.UserId] = nil
 					removePlayerFromAllSquadBooths(player)
 					playerActiveShopPad[player.UserId] = pad.ModalTarget
-					if not alreadyOpenedLocally then
+					if not (alreadyOpenedExactScopeLocally and requestedTarget == pad.ModalTarget) then
 						Remotes.OpenSpeedShop:FireClient(player, pad.ModalTarget)
 					end
 					break
@@ -6750,21 +8325,17 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 				teleportPlayerOutsideSquadBooth(player, targetBooth, 8.4, false)
 			end
 			return
-		elseif action == "InstantSoloDeploy" then
-			removePlayerFromAllSquadBooths(player)
-			local char = player.Character
-			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-			local inLobby = (player:GetAttribute("InCommandLobby") == true)
-				or (hrp ~= nil and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0)
-			if inLobby then
-				deploySquadMembers({ player }, 1)
-			end
-			return
 		elseif action == "StartNow" or action == "DeployNow" then
 			local bIdx, booth = findPlayerActiveSquadBooth(player)
 			if booth and bIdx then
+				if booth.HostUserId == 0 then
+					booth.HostUserId = player.UserId
+				end
 				if booth.HostUserId == player.UserId or #booth.Occupants <= 1 then
-					deploySquadBooth(bIdx)
+					if booth.State == "Configuring" then
+						configureSquadBoothParty(booth, 1)
+					end
+					deploySquadBoothGroup(booth)
 				end
 				return
 			end
@@ -6777,15 +8348,20 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 				deploySquadMembers({ player }, math.max(1, reqId))
 			end
 			return
+		else
+			return
 		end
 	end
 
 	-- B) Backwards Compatibility for Direct Numeric Booth Deploy Calls: SquadDeployNow:FireServer(1) / (boothId)
 	if type(actionOrBoothId) == "number" then
 		local reqIdx = math.clamp(math.floor(actionOrBoothId), 1, math.max(1, #activeSquadBooths))
-		local curIdx, _ = findPlayerActiveSquadBooth(player)
-		if curIdx then
-			deploySquadBooth(curIdx)
+		local curIdx, curBooth = findPlayerActiveSquadBooth(player)
+		if curIdx and curBooth then
+			if curBooth.State == "Configuring" then
+				configureSquadBoothParty(curBooth, 1)
+			end
+			deploySquadBoothGroup(curBooth)
 			return
 		end
 		local reqBooth = activeSquadBooths[reqIdx]
@@ -6800,29 +8376,50 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			if not inList and #reqBooth.Occupants < 4 then
 				table.insert(reqBooth.Occupants, player)
 			end
-			deploySquadBooth(reqIdx)
+			deploySquadBoothGroup(reqBooth)
 			return
 		end
 		deploySquadMembers({ player }, reqIdx)
 		return
 	end
 
-	-- C) Legacy No-Arg Call: SquadDeployNow:FireServer()
+	-- C) Empty-Arg / PS5 Square ButtonX / InstantSoloDeploy / InstantDeploy Fallback:
+	--    Handles nil, "", "InstantSoloDeploy", and "InstantDeploy" cleanly so PS5 / Tablet / PC players NEVER get stuck!
 	local bIdx, booth = findPlayerActiveSquadBooth(player)
+	if not booth then
+		local attrBoothId = math.floor(tonumber(player:GetAttribute("InSquadBoothId")) or 0)
+		if attrBoothId >= 1 and activeSquadBooths[attrBoothId] then
+			if tryEnrollPlayerInSquadBooth(player, activeSquadBooths[attrBoothId], true) then
+				bIdx = attrBoothId
+				booth = activeSquadBooths[attrBoothId]
+			end
+		end
+	end
+
 	if booth and bIdx then
-		-- While Host is actively selecting 1/2/3/4 players in "Configuring", do not prematurely skip selection on [E]/ButtonX!
-		if booth.State == "Countdown" and (booth.HostUserId == player.UserId or #booth.Occupants <= 1) then
-			deploySquadBooth(bIdx)
+		if booth.HostUserId == 0 then
+			booth.HostUserId = player.UserId
+		end
+		local isLeader = (booth.HostUserId == player.UserId) or (#booth.Occupants <= 1)
+		if booth.State == "Configuring" and isLeader then
+			configureSquadBoothParty(booth, 1)
+			deploySquadBoothGroup(booth)
+		elseif booth.State == "Countdown" and isLeader then
+			deploySquadBoothGroup(booth)
+		elseif not isLeader and (actionOrBoothId == "InstantSoloDeploy" or actionOrBoothId == "InstantDeploy") then
+			removePlayerFromAllSquadBooths(player)
+			deploySquadMembers({ player }, bIdx)
 		end
 		return
 	end
 
-	-- Quick Play from anywhere inside Sky Command Lobby (outside booths)
+	-- Player is in the Sky Command Lobby outside any Squad Pod: deploy solo immediately!
 	local char = player.Character
 	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
 	local inLobby = (player:GetAttribute("InCommandLobby") == true)
 		or (hrp ~= nil and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0)
 	if inLobby then
+		removePlayerFromAllSquadBooths(player)
 		deploySquadMembers({ player }, 1)
 	end
 end)
@@ -6956,10 +8553,10 @@ local function setupPlayer(player: Player)
 				end
 				unseatPlayerCleanly(player)
 				local outsideSkyHangar = (hrp.Position.Y < 318.0)
-					or (hrp.Position.Y > 353.5)
-					or (math.abs(hrp.Position.X) > 76.2)
+					or (hrp.Position.Y > 355.5)
+					or (math.abs(hrp.Position.X) > 91.8)
 					or (hrp.Position.Z < 367.5)
-					or (hrp.Position.Z > 500.5)
+					or (hrp.Position.Z > 512.0)
 				if forcePivot or outsideSkyHangar then
 					local lobbyCF = resolveLobbyOnFootSpawnCFrame(player, character)
 					character:PivotTo(lobbyCF)

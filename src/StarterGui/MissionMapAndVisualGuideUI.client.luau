@@ -1666,7 +1666,7 @@ mapBackdrop:GetPropertyChangedSignal("Visible"):Connect(function()
 	end
 end)
 
-mapBackdrop.MouseButton1Click:Connect(function()
+mapBackdrop.Activated:Connect(function()
 	setMapOpen(false)
 end)
 
@@ -1759,10 +1759,12 @@ do
 	mapCloseBtn.Text = "X"
 	mapCloseBtn.TextSize = 14
 	mapCloseBtn.TextColor3 = COL_TEXT
+	mapCloseBtn.Active = true
+	mapCloseBtn.Selectable = true
 	mapCloseBtn.Parent = mapHeader
 	addCorner(mapCloseBtn, 7)
 	addStroke(mapCloseBtn, COL_STEEL, 1, 0.20)
-	mapCloseBtn.MouseButton1Click:Connect(function()
+	mapCloseBtn.Activated:Connect(function()
 		setMapOpen(false)
 	end)
 end
@@ -2904,6 +2906,8 @@ do
 	exoticShowroomPinBtn.BackgroundColor3 = Color3.fromRGB(10, 34, 52)
 	exoticShowroomPinBtn.BorderSizePixel = 0
 	exoticShowroomPinBtn.AutoButtonColor = true
+	exoticShowroomPinBtn.Active = true
+	exoticShowroomPinBtn.Selectable = true
 	exoticShowroomPinBtn.Text = ""
 	exoticShowroomPinBtn.ZIndex = 10
 	exoticShowroomPinBtn.Parent = mapCanvas
@@ -2983,6 +2987,8 @@ sideMissionMapPinBtn.AnchorPoint = Vector2.new(0.5, 0.5)
 sideMissionMapPinBtn.BackgroundColor3 = Color3.fromRGB(38, 24, 52)
 sideMissionMapPinBtn.BorderSizePixel = 0
 sideMissionMapPinBtn.AutoButtonColor = true
+sideMissionMapPinBtn.Active = true
+sideMissionMapPinBtn.Selectable = true
 sideMissionMapPinBtn.Text = ""
 sideMissionMapPinBtn.Visible = false
 sideMissionMapPinBtn.ZIndex = 12
@@ -3336,6 +3342,8 @@ selectMissionBtn.Font = Enum.Font.GothamBlack
 selectMissionBtn.Text = "GPS ON"
 selectMissionBtn.TextSize = 11
 selectMissionBtn.TextColor3 = COL_TEXT
+selectMissionBtn.Active = true
+selectMissionBtn.Selectable = true
 selectMissionBtn.Parent = rightPanel
 addCorner(selectMissionBtn, 8)
 addStroke(selectMissionBtn, COL_STEEL, 1, 0.20)
@@ -3350,6 +3358,8 @@ teleportMissionBtn.Font = Enum.Font.GothamBlack
 teleportMissionBtn.Text = "DEPLOY  >"
 teleportMissionBtn.TextSize = 16
 teleportMissionBtn.TextColor3 = COL_SLATE
+teleportMissionBtn.Active = true
+teleportMissionBtn.Selectable = true
 teleportMissionBtn.Parent = rightPanel
 addCorner(teleportMissionBtn, 8)
 addStroke(teleportMissionBtn, Color3.fromRGB(251, 191, 36), 1, 0.16)
@@ -3365,6 +3375,8 @@ sideMissionQuickCard.Text = "  SIDE: EGG NEST (+$3.5K +15 CORES)  [GO >]"
 sideMissionQuickCard.TextSize = 10
 sideMissionQuickCard.TextTruncate = Enum.TextTruncate.AtEnd
 sideMissionQuickCard.TextColor3 = COL_GOLD_SIDE
+sideMissionQuickCard.Active = true
+sideMissionQuickCard.Selectable = true
 sideMissionQuickCard.Visible = false
 sideMissionQuickCard.Parent = rightPanel
 styleTacticalPanel(sideMissionQuickCard, SEMANTIC.Gold, {
@@ -3687,6 +3699,8 @@ for _, m in ipairs(MISSIONS) do
 	pinBtn.TextColor3 = Color3.new(1, 1, 1)
 	pinBtn.TextStrokeColor3 = Color3.fromRGB(10, 14, 22)
 	pinBtn.TextStrokeTransparency = 0.25
+	pinBtn.Active = true
+	pinBtn.Selectable = true
 	pinBtn.ZIndex = 8
 	pinBtn.Parent = mapCanvas
 	addCorner(pinBtn, 16)
@@ -3779,6 +3793,8 @@ for _, m in ipairs(MISSIONS) do
 	rowBtn.Size = UDim2.new(1, -6, 0, 27)
 	rowBtn.BackgroundColor3 = COL_CARD
 	rowBtn.BorderSizePixel = 0
+	rowBtn.Active = true
+	rowBtn.Selectable = true
 	rowBtn.Text = ""
 	rowBtn.Parent = pinListScroll
 	addCorner(rowBtn, 6)
@@ -3820,10 +3836,10 @@ for _, m in ipairs(MISSIONS) do
 		rowStepTag = rowStepTag,
 	}
 
-	pinBtn.MouseButton1Click:Connect(function()
+	pinBtn.Activated:Connect(function()
 		selectMissionInUI(m)
 	end)
-	rowBtn.MouseButton1Click:Connect(function()
+	rowBtn.Activated:Connect(function()
 		selectMissionInUI(m)
 	end)
 end
@@ -3967,10 +3983,10 @@ local function trackAndFastTravelToSideMission()
 	setMapOpen(false)
 end
 
-sideMissionMapPinBtn.MouseButton1Click:Connect(trackAndFastTravelToSideMission)
-sideMissionQuickCard.MouseButton1Click:Connect(trackAndFastTravelToSideMission)
+sideMissionMapPinBtn.Activated:Connect(trackAndFastTravelToSideMission)
+sideMissionQuickCard.Activated:Connect(trackAndFastTravelToSideMission)
 
-exoticShowroomPinBtn.MouseButton1Click:Connect(function()
+exoticShowroomPinBtn.Activated:Connect(function()
 	isTrackingSideMission = false
 	requestedGarageGuideGoal = EXOTIC_SHOWROOM_POS
 	setGpsEnabled(true)
@@ -3983,7 +3999,7 @@ exoticShowroomPinBtn.MouseButton1Click:Connect(function()
 	setMapOpen(false)
 end)
 
-selectMissionBtn.MouseButton1Click:Connect(function()
+selectMissionBtn.Activated:Connect(function()
 	local m = selectedMission
 	local activeNum = getActiveMissionNumber()
 	if m.number == activeNum then
@@ -3998,7 +4014,7 @@ selectMissionBtn.MouseButton1Click:Connect(function()
 	setMapOpen(false)
 end)
 
-teleportMissionBtn.MouseButton1Click:Connect(function()
+teleportMissionBtn.Activated:Connect(function()
 	local m = selectedMission
 	requestedGarageGuideGoal = nil
 	setGpsEnabled(true)

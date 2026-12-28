@@ -543,8 +543,8 @@ def build_speed_shop_preview(
             MAT_METAL,
             yaw_deg,
             children_xml=[
-                make_surface_sign_xml(ref, "GREEN SAFE BAY  •  GARAGE, UPGRADES & BANK", (64, 238, 168), FACE_FRONT, indent + 2),
-                make_surface_sign_xml(ref, "GREEN SAFE BAY  •  GARAGE, UPGRADES & BANK", (64, 238, 168), FACE_BACK, indent + 2),
+                make_surface_sign_xml(ref, "GREEN SAFE BAY  |  GARAGE, UPGRADES & BANK", (64, 238, 168), FACE_FRONT, indent + 2),
+                make_surface_sign_xml(ref, "GREEN SAFE BAY  |  GARAGE, UPGRADES & BANK", (64, 238, 168), FACE_BACK, indent + 2),
             ],
             indent=indent + 1,
         ),
@@ -622,8 +622,8 @@ def build_mechanic_bay_preview(
             MAT_METAL,
             yaw_deg,
             children_xml=[
-                make_surface_sign_xml(ref, "GREEN SAFE BAY  •  BANK CASH & REPAIR", (58, 232, 128), FACE_FRONT, indent + 2),
-                make_surface_sign_xml(ref, "GREEN SAFE BAY  •  BANK CASH & REPAIR", (58, 232, 128), FACE_BACK, indent + 2),
+                make_surface_sign_xml(ref, "GREEN SAFE BAY  |  BANK CASH & REPAIR", (58, 232, 128), FACE_FRONT, indent + 2),
+                make_surface_sign_xml(ref, "GREEN SAFE BAY  |  BANK CASH & REPAIR", (58, 232, 128), FACE_BACK, indent + 2),
             ],
             indent=indent + 1,
         ),
@@ -726,7 +726,7 @@ def build_skyscraper_preview(
     ]
 
     # Clean 4-sided window ribbons across North, South, East, and West facades (compact XML for instant Studio open!)
-    floors = 3 if is_leo_tower else 2
+    floors = 2 if is_leo_tower else 1
     for f in range(1, floors + 1):
         y = cy + 16.0 + (f - 0.5) * ((height - 20.0) / floors)
         in_setback = (y - cy) > lower_h
@@ -1158,7 +1158,7 @@ def build_spawn_runway_gauntlet_preview(ref: RefGen, indent: int = 4) -> List[st
             children_xml=[
                 make_two_line_banner_xml(
                     ref,
-                    "MISSION 1  •  HQ PROVING CHUTE",
+                    "MISSION 1  |  HQ PROVING CHUTE",
                     portal_emerald,
                     "1. TARGETS  ->  2. BOSS CHEST  ->  3. GREEN BAY",
                     FACE_BACK,
@@ -1166,7 +1166,7 @@ def build_spawn_runway_gauntlet_preview(ref: RefGen, indent: int = 4) -> List[st
                 ),
                 make_two_line_banner_xml(
                     ref,
-                    "MISSION 1  •  HQ PROVING CHUTE",
+                    "MISSION 1  |  HQ PROVING CHUTE",
                     portal_emerald,
                     "1. TARGETS  ->  2. BOSS CHEST  ->  3. GREEN BAY",
                     FACE_FRONT,
@@ -1622,12 +1622,12 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
     # Sculpted Ironhaven Triumphal Arch in Emerald Monument Commons (-180, 0.34, 146) + 6 Color-Coded Mission Archways
     landmarks_items.append(build_triumphal_arch_preview(ref, (-180.0, 0.34, 146.0), indent=4))
     for z_pos, z_yaw, z_title, z_sub, z_rgb in (
-        ((0.0, 0.0, -114.0), 0.0, "MISSION 2  •  NEON ARCADE", "TIER 1+  •  FOLLOW GOLD ARROW", (52, 214, 118)),
-        ((114.0, 0.0, 0.0), 90.0, "MISSION 3  •  GOLD BANK HEIST", "TIER 2 CAR  •  SMASH VAULT & ESCAPE", (48, 138, 248)),
-        ((-114.0, 0.0, 180.0), -90.0, "MISSION 4  •  SCRAPYARD FOUNDRY", "TIER 2+ CAR  •  FOUNDRY SMELTER", (244, 184, 38)),
-        ((0.0, 0.0, -354.0), 0.0, "MISSION 5  •  FUEL CONVOY", "TIER 3 CAR  •  EXPLOSIVE TANKERS", (244, 132, 36)),
-        ((0.0, 0.0, -534.0), 0.0, "MISSION 7  •  DIAMOND FORTRESS", "TIER 4 MONSTER  •  HEAVY VAULTS", (242, 84, 42)),
-        ((294.0, 0.0, -180.0), 90.0, "MISSION 10  •  SKYSCRAPER COLLAPSE", "TIER 5+ DOZER  •  TOWER DEMOLITION", (168, 82, 246)),
+        ((0.0, 0.0, -114.0), 0.0, "MISSION 2  |  NEON ARCADE", "TIER 1+  |  FOLLOW GOLD ARROW", (52, 214, 118)),
+        ((114.0, 0.0, 0.0), 90.0, "MISSION 3  |  GOLD BANK HEIST", "TIER 2 CAR  |  SMASH VAULT & ESCAPE", (48, 138, 248)),
+        ((-114.0, 0.0, 180.0), -90.0, "MISSION 4  |  SCRAPYARD FOUNDRY", "TIER 2+ CAR  |  FOUNDRY SMELTER", (244, 184, 38)),
+        ((0.0, 0.0, -354.0), 0.0, "MISSION 5  |  FUEL CONVOY", "TIER 3 CAR  |  EXPLOSIVE TANKERS", (244, 132, 36)),
+        ((0.0, 0.0, -534.0), 0.0, "MISSION 7  |  DIAMOND FORTRESS", "TIER 4 MONSTER  |  HEAVY VAULTS", (242, 84, 42)),
+        ((294.0, 0.0, -180.0), 90.0, "MISSION 10  |  SKYSCRAPER COLLAPSE", "TIER 5+ DOZER  |  TOWER DEMOLITION", (168, 82, 246)),
     ):
         zones_items.append(build_zone_archway_preview(ref, z_pos, z_yaw, z_title, z_sub, z_rgb, indent=4))
 
@@ -1781,7 +1781,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                             ref, (ox - 14.0, 0.36, oz - 24.0), 180.0, 26.0, 6.2, 38.0, "EmeraldLakeMegaJump", indent=4
                         )
                     )
-                for tx_off, tz_off, th in ((-36.0, 32.0, 22.0), (34.0, 28.0, 19.0), (28.0, -30.0, 24.0)):
+                for tx_off, tz_off, th in ((-30.0, 28.0, 22.0), (28.0, -26.0, 24.0)):
                     landmarks_items.append(
                         build_park_tree_preview(ref, (ox + tx_off, 0.34, oz + tz_off), height=th, indent=4)
                     )
@@ -1915,18 +1915,10 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                 p1 = high_contrast_palettes[(seed + 1) % 4]
                 p2 = high_contrast_palettes[(seed + 2) % 4]
                 p3 = high_contrast_palettes[(seed + 3) % 4]
-                if max(abs(bx), abs(bz)) >= 2:
-                    quads = [
-                        (-26.0, -24.0, 40.0, 40.0, 165.0 + float((seed * 13) % 75), p0[0], p0[1]),
-                        (26.0, 24.0, 40.0, 40.0, 205.0 + float((seed * 29) % 70), p2[0], p2[1]),
-                    ]
-                else:
-                    quads = [
-                        (-34.0, -34.0, 36.0, 36.0, 145.0 + float((seed * 13) % 75), p0[0], p0[1]),
-                        (34.0, -34.0, 34.0, 34.0, 175.0 + float((seed * 17) % 85), p1[0], p1[1]),
-                        (-34.0, 34.0, 34.0, 34.0, 195.0 + float((seed * 23) % 75), p2[0], p2[1]),
-                        (34.0, 34.0, 36.0, 36.0, 215.0 + float((seed * 29) % 70), p3[0], p3[1]),
-                    ]
+                quads = [
+                    (-26.0, -24.0, 40.0, 40.0, 165.0 + float((seed * 13) % 75), p0[0], p0[1]),
+                    (26.0, 24.0, 40.0, 40.0, 205.0 + float((seed * 29) % 70), p2[0], p2[1]),
+                ]
                 for q_idx, (qx, qz, qw, qd, qh, qtint, qmat) in enumerate(quads, start=1):
                     buildings_items.append(
                         build_skyscraper_preview(
@@ -2235,7 +2227,7 @@ def build_place_xml(streaming: bool = False) -> Tuple[str, List[Tuple[str, str, 
         f"\t\t<Properties>\n"
         f'\t\t\t<string name="Name">StarterGui</string>\n'
         f'\t\t\t<bool name="ResetPlayerGuiOnSpawn">false</bool>\n'
-        f'\t\t\t<token name="VirtualCursorMode">2</token>\n'
+        f'\t\t\t<token name="VirtualCursorMode">1</token>\n'
         f"\t\t</Properties>{gui_inner}"
         f"\t</Item>"
     )

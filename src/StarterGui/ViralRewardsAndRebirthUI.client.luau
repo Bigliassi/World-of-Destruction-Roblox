@@ -915,6 +915,7 @@ skipIntroBtn.Size = UDim2.fromOffset(196, 48)
 skipIntroBtn.Position = UDim2.new(1, -20, 0, 12)
 skipIntroBtn.AnchorPoint = Vector2.new(1, 0)
 skipIntroBtn.AutoButtonColor = false
+skipIntroBtn.Active = true
 skipIntroBtn.Selectable = true
 skipIntroBtn.Font = Enum.Font.GothamBlack
 skipIntroBtn.Text = ""
@@ -6468,9 +6469,6 @@ local function skipStoryCutscene()
 	cleanupCutscene(true)
 end
 
-skipIntroBtn.MouseButton1Click:Connect(function()
-	skipStoryCutscene()
-end)
 skipIntroBtn.Activated:Connect(function()
 	skipStoryCutscene()
 end)

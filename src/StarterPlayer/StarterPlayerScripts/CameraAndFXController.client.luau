@@ -37,6 +37,29 @@ local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
+local gamepadServiceInst: any = (function()
+	local ok, svc = pcall(function()
+		return game:GetService("GamepadService")
+	end)
+	return if ok then svc else nil
+end)()
+
+local function isGamepadCursorEnabled(): boolean
+	if not gamepadServiceInst then
+		return false
+	end
+	local ok, enabled = pcall(function()
+		return gamepadServiceInst.GamepadCursorEnabled
+	end)
+	return ok and enabled == true
+end
+
+local function isLobbyOrMenuSilenceActive(): boolean
+	return player:GetAttribute("InCommandLobby") == true
+		or player:GetAttribute("HomeMenuActive") == true
+		or player:GetAttribute("StoryCutscenePlaying") == true
+end
+
 --------------------------------------------------------------------------------
 -- 1. SCREEN VIGNETTE FOR POLICE PURSUIT, IMPACTS & CAMERA MODE TOAST
 --------------------------------------------------------------------------------
@@ -768,19 +791,25 @@ end
 
 local function getPlayerCenterPosition(): Vector3
 	local char = player.Character
-	if not char then
-		return Vector3.new(0, 4, 0)
-	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.SeatPart then
-		local veh = hum.SeatPart:FindFirstAncestorOfClass("Model")
-		if veh and veh.PrimaryPart then
-			return veh.PrimaryPart.Position
+	if char then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.SeatPart then
+			local veh = hum.SeatPart:FindFirstAncestorOfClass("Model")
+			if veh and veh.PrimaryPart then
+				return veh.PrimaryPart.Position
+			end
+			return hum.SeatPart.Position
 		end
-		return hum.SeatPart.Position
+		local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if hrp then
+			return hrp.Position
+		end
 	end
-	local hrp = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-	return if hrp then hrp.Position else Vector3.new(0, 4, 0)
+	local cam = Workspace.CurrentCamera
+	if cam then
+		return cam.CFrame.Position
+	end
+	return Vector3.new(0, 4, 0)
 end
 
 local function getPlayerCarRoofPosition(vehicleRoot: BasePart?, vehicleModel: Model?, fallbackRoot: BasePart?): Vector3
@@ -878,6 +907,9 @@ task.spawn(function()
 		conn = coin:GetAttributeChangedSignal("PickedUp"):Connect(function()
 			if coin:GetAttribute("PickedUp") == true then
 				conn:Disconnect()
+				if isLobbyOrMenuSilenceActive() then
+					return
+				end
 				local value = tonumber(coin:GetAttribute("DriveCoinValue")) or 8
 				spawnMagnetizedGoldCoins(coin.Position - Vector3.new(0, 0.4, 0), value, 2, true)
 			end
@@ -975,7 +1007,7 @@ local function stepStompTremorSpring(dt: number)
 end
 
 local function triggerMonsterStompTremor(rawAmp: any)
-	if isCurrentlySeatedInVehicle() then
+	if isLobbyOrMenuSilenceActive() or isCurrentlySeatedInVehicle() then
 		stompTremorY = 0.0
 		stompTremorVelY = 0.0
 		return
@@ -1011,6 +1043,9 @@ local function onPlayerMonsterHitClockChanged()
 		return
 	end
 	lastHandledPlayerHitClock = hitClock
+	if isLobbyOrMenuSilenceActive() then
+		return
+	end
 
 	local pPos = getPlayerCenterPosition()
 	local fromPos = player:GetAttribute("LastHitFromWorldPos")
@@ -1174,6 +1209,9 @@ local function addCameraTrauma(amount: number, flashAlpha: number?)
 end
 
 local function triggerNearbyUfoStreetCrashKickAndFoley(crashPos: Vector3)
+	if isLobbyOrMenuSilenceActive() or player:GetAttribute("InsideAlienSpaceship") == true then
+		return
+	end
 	local now = os.clock()
 	if (now - lastUfoCrashEffectAt) < 0.24 then
 		return
@@ -1312,7 +1350,7 @@ end
 do
 	local function connectPredictedBE(be: BindableEvent)
 		be.Event:Connect(function(payload: any)
-			if type(payload) ~= "table" then
+			if type(payload) ~= "table" or isLobbyOrMenuSilenceActive() then
 				return
 			end
 			if payload.Kind == "WeaponFire" then
@@ -1452,6 +1490,9 @@ task.spawn(function()
 
 	-- Authoritative 3D Flying Magnet Coin Fountain (`4..12` gleaming pooled Gold Coins -> Car Roof!)
 	bindEvent("SpawnCoinBurstFX", function(posOrPayload: any, countArg: any, cashArg: any, isCritArg: any)
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		local originPos = getPlayerCenterPosition()
 		local coinCount = 6
 		local cashVal = 50
@@ -1477,7 +1518,13 @@ task.spawn(function()
 	end)
 
 	bindEvent("DamageDealt", function(worldPos: any, damageOrCash: any)
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		local pos = typeof(worldPos) == "Vector3" and worldPos or getPlayerCenterPosition()
+		if (os.clock() - lastClientPredictedSmashAt) > 0.35 and (getPlayerCenterPosition() - pos).Magnitude > 175 then
+			return
+		end
 		local amount = tonumber(damageOrCash) or 50
 		if amount > 0 then
 			spawn3DPopup(pos, "+$" .. tostring(math.floor(amount)), nil, Color3.fromRGB(110, 255, 145))
@@ -1492,7 +1539,11 @@ task.spawn(function()
 	end)
 
 	bindEvent("DestructionOccurred", function(worldPosOrPayload: any, propName: any, cashAwarded: any)
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		local pos = Vector3.zero
+		local hasPos = false
 		local cash = 50
 		local propType: string = typeof(propName) == "string" and propName or ""
 		local isExplosion = false
@@ -1501,12 +1552,15 @@ task.spawn(function()
 
 		if typeof(worldPosOrPayload) == "Vector3" then
 			pos = worldPosOrPayload
+			hasPos = true
 			cash = tonumber(cashAwarded) or 50
 		elseif type(worldPosOrPayload) == "table" then
 			if typeof(worldPosOrPayload.position) == "Vector3" then
 				pos = worldPosOrPayload.position
+				hasPos = true
 			elseif typeof(worldPosOrPayload.Position) == "Vector3" then
 				pos = worldPosOrPayload.Position
+				hasPos = true
 			end
 			cash = tonumber(worldPosOrPayload.cashEarned or worldPosOrPayload.CashReward) or 50
 			local pType = worldPosOrPayload.propType or worldPosOrPayload.Type
@@ -1516,6 +1570,13 @@ task.spawn(function()
 			materialFamily = worldPosOrPayload.materialFamily or worldPosOrPayload.MaterialFamily
 			isExplosion = (worldPosOrPayload.isExplosion == true) or (worldPosOrPayload.IsExplosion == true)
 			requiredTier = tonumber(worldPosOrPayload.requiredTier or worldPosOrPayload.RequiredTier) or 1
+		end
+
+		if
+			(os.clock() - lastClientPredictedSmashAt) > 0.35
+			and (not hasPos or (getPlayerCenterPosition() - pos).Magnitude > 175)
+		then
+			return
 		end
 
 		spawn3DPopup(pos, "+$" .. tostring(math.floor(cash)), nil, Color3.fromRGB(255, 215, 45))
@@ -1553,6 +1614,9 @@ task.spawn(function()
 	end)
 
 	bindEvent("StyleCallout", function(payload: any)
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		if type(payload) == "table" and (payload.IsOverdrive == true or payload.IsJackpotSpin == true) then
 			playOverdriveFanfare()
 			addCameraTrauma(0.38, 0.22)
@@ -1562,7 +1626,13 @@ task.spawn(function()
 	end)
 
 	bindEvent("ExplosionEffect", function(worldPos: any, radius: any, effectKind: any)
-		local pos = typeof(worldPos) == "Vector3" and worldPos or Vector3.zero
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
+		if typeof(worldPos) ~= "Vector3" then
+			return
+		end
+		local pos: Vector3 = worldPos
 		local r = tonumber(radius) or 35
 		local kindLower = string.lower(typeof(effectKind) == "string" and effectKind or "")
 		local isAlienMiniPop = (kindLower == "alienminigroundpop")
@@ -1572,6 +1642,9 @@ task.spawn(function()
 		local pPos = getPlayerCenterPosition()
 		local toPlayer = pPos - pos
 		local dist = toPlayer.Magnitude
+		if dist > 260 then
+			return
+		end
 
 		if isAlienMiniPop then
 			if dist <= 135 then
@@ -1625,10 +1698,16 @@ task.spawn(function()
 	end)
 
 	bindEvent("ChallengeCompleted", function()
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		playOverdriveFanfare()
 	end)
 
 	bindEvent("CameraShake", function(intensity: any)
+		if isLobbyOrMenuSilenceActive() then
+			return
+		end
 		addCameraTrauma(tonumber(intensity) or 0.35, 0.14)
 	end)
 end)
@@ -1654,12 +1733,15 @@ local MODAL_GUI_NAMES = {
 	"InteractiveIronhavenMapModal",
 	"GrandFinaleVictoryModal",
 	"StoryMovieOverlay",
+	"SquadBoothPartyModal",
+	"SquadLaunchCountdownCard",
 }
 
 local orbitYawOffset = 0.0 -- radians (vehicle chase/wide orbit)
 local orbitPitchOffset = 0.0 -- radians
 local lastOrbitInputAt = -10.0
 local rightMouseHeld = false
+local lastLobbyRightDragPos: Vector2? = nil
 
 -- On-Foot FPS / 3rd-Person Over-the-Shoulder Shooter Look Angles
 local shooterYaw = 0.0
@@ -1702,9 +1784,21 @@ local function refreshModalGuiObjectCache(now: number)
 	end
 	lastModalGuiCacheAt = now
 	table.clear(cachedModalGuiObjects)
+	local seenObjs: { [GuiObject]: boolean } = {}
+	local hudGui = playerGui:FindFirstChild("WorldOfDestructionHUD")
+	if hudGui then
+		for _, squadGuiName in ipairs({ "SquadBoothPartyModal", "SquadLaunchCountdownCard" }) do
+			local sqObj = hudGui:FindFirstChild(squadGuiName, true)
+			if sqObj and sqObj:IsA("GuiObject") and not seenObjs[sqObj] then
+				seenObjs[sqObj] = true
+				table.insert(cachedModalGuiObjects, sqObj)
+			end
+		end
+	end
 	for _, modalName in ipairs(MODAL_GUI_NAMES) do
 		local found = playerGui:FindFirstChild(modalName, true)
-		if found and found:IsA("GuiObject") then
+		if found and found:IsA("GuiObject") and not seenObjs[found] then
+			seenObjs[found] = true
 			table.insert(cachedModalGuiObjects, found)
 		end
 	end
@@ -1746,22 +1840,38 @@ local function isAltFreeCursorHeld(): boolean
 		or UserInputService:IsKeyDown(Enum.KeyCode.RightAlt)
 end
 
+local function unlockFreeCursor()
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+	if not UserInputService.MouseIconEnabled then
+		UserInputService.MouseIconEnabled = true
+	end
+end
+
+if gamepadServiceInst then
+	pcall(function()
+		gamepadServiceInst:GetPropertyChangedSignal("GamepadCursorEnabled"):Connect(function()
+			if isGamepadCursorEnabled() then
+				unlockFreeCursor()
+			end
+		end)
+	end)
+end
+
 local function applySmartMouseLockState(isSeatedNow: boolean, modalOrMenuOpen: boolean)
-	if not UserInputService.MouseEnabled then
+	local gamepadCursorOn = isGamepadCursorEnabled()
+	local inCommandLobbyNow = (player:GetAttribute("InCommandLobby") == true)
+	if inCommandLobbyNow or gamepadCursorOn or modalOrMenuOpen or isAltFreeCursorHeld() then
+		unlockFreeCursor()
 		return
 	end
-	if modalOrMenuOpen or isAltFreeCursorHeld() then
-		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-		end
-		if not UserInputService.MouseIconEnabled then
-			UserInputService.MouseIconEnabled = true
-		end
+	if not UserInputService.MouseEnabled then
 		return
 	end
 
 	if not isSeatedNow then
-		-- On foot (both First-Person & 3rd-Person Over-the-Shoulder Shooter): lock mouse center!
+		-- On foot in deployed combat (First-Person & 3rd-Person OTS Shooter): lock mouse center!
 		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
 			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		end
@@ -1803,7 +1913,12 @@ player:GetAttributeChangedSignal("OnFootCameraMode"):Connect(function()
 end)
 
 player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
-	if player:GetAttribute("InCommandLobby") ~= true and not isCurrentlySeatedInVehicle() then
+	if player:GetAttribute("InCommandLobby") == true then
+		unlockFreeCursor()
+		trauma = 0
+		return
+	end
+	if not isCurrentlySeatedInVehicle() then
 		local char = player.Character
 		local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
 		if hrp then
@@ -1819,19 +1934,19 @@ player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 	end
 end)
 
--- Instant mouse-unlock reaction the exact instant any modal/menu/cutscene attribute changes
+-- Instant mouse-unlock reaction the exact instant any modal/menu/cutscene/lobby attribute changes
 player.AttributeChanged:Connect(function(attrName: string)
 	if
-		attrName == "HomeMenuActive"
+		attrName == "InCommandLobby"
+		or attrName == "HomeMenuActive"
 		or attrName == "HomeMenuCameraActive"
 		or attrName == "StoryCutscenePlaying"
 		or attrName == "UIModalOpen"
 		or attrName == "ActiveModal"
 		or string.sub(attrName, 1, 13) == "WODModalOpen_"
 	then
-		if isUiModalOpen() and UserInputService.MouseEnabled then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-			UserInputService.MouseIconEnabled = true
+		if player:GetAttribute("InCommandLobby") == true or isUiModalOpen() then
+			unlockFreeCursor()
 		end
 	end
 end)
@@ -2207,6 +2322,7 @@ end)
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
 		rightMouseHeld = true
+		lastLobbyRightDragPos = Vector2.new(input.Position.X, input.Position.Y)
 	elseif input.UserInputType == Enum.UserInputType.Touch and not processed then
 		local cam = Workspace.CurrentCamera
 		if
@@ -2235,6 +2351,7 @@ end)
 UserInputService.InputEnded:Connect(function(input: InputObject)
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
 		rightMouseHeld = false
+		lastLobbyRightDragPos = nil
 	elseif input == activeTouchLookInput then
 		activeTouchLookInput = nil
 	end
@@ -2256,11 +2373,31 @@ UserInputService.InputChanged:Connect(function(input: InputObject)
 			end
 		end
 	elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+		if isGamepadCursorEnabled() then
+			return
+		end
 		if isCurrentlySeatedInVehicle() then
 			if rightMouseHeld and not isUiModalOpen() then
 				orbitYawOffset = math.clamp(orbitYawOffset - input.Delta.X * 0.0055, -math.rad(165), math.rad(165))
 				orbitPitchOffset = math.clamp(orbitPitchOffset + input.Delta.Y * 0.0042, -math.rad(12), math.rad(28))
 				lastOrbitInputAt = os.clock()
+			end
+		elseif player:GetAttribute("InCommandLobby") == true then
+			-- In Sky Command Lobby, free cursor moves across UI without spinning camera; right-mouse drag orbits smoothly
+			if rightMouseHeld and not isUiModalOpen() then
+				local curPos = Vector2.new(input.Position.X, input.Position.Y)
+				local dx = input.Delta.X
+				local dy = input.Delta.Y
+				if math.abs(dx) < 0.001 and math.abs(dy) < 0.001 and lastLobbyRightDragPos ~= nil then
+					dx = curPos.X - lastLobbyRightDragPos.X
+					dy = curPos.Y - lastLobbyRightDragPos.Y
+				end
+				lastLobbyRightDragPos = curPos
+				if math.abs(dx) > 0.001 or math.abs(dy) > 0.001 then
+					applyShooterLookDelta(dx, dy)
+				end
+			else
+				lastLobbyRightDragPos = nil
 			end
 		elseif not isUiModalOpen() and (not isAltFreeCursorHeld() or rightMouseHeld) then
 			applyShooterLookDelta(input.Delta.X, input.Delta.Y)
@@ -2900,26 +3037,33 @@ RunService:BindToRenderStep("WODSingleCameraController", Enum.RenderPriority.Cam
 	local vehicleRoot, vehicleModel = resolveSeatedVehicleRoot(char, humanoid, root)
 	local targetRoofPos = getPlayerCarRoofPosition(vehicleRoot, vehicleModel, root)
 	if #activeFlyingCoins > 0 then
-		for i = #activeFlyingCoins, 1, -1 do
-			local c = activeFlyingCoins[i]
-			c.elapsed += dt
-			local activeTime = c.elapsed - c.staggerDelay
-			if activeTime <= 0 then
-				c.part.CFrame = CFrame.new(c.p0) * CFrame.Angles(0, c.spinPhase, math.rad(90))
-			else
-				local u = math.clamp(activeTime / c.duration, 0, 1)
-				local inv = 1 - u
-				-- Quadratic Bezier: B(u) = (1-u)^2 * P0 + 2(1-u)u * P1 + u^2 * P2(live car roof!)
-				local bezierPos = (inv * inv) * c.p0 + (2 * inv * u) * c.p1 + (u * u) * targetRoofPos
-				local spinAngle = c.spinPhase + activeTime * c.spinSpeed
-				c.part.CFrame = CFrame.new(bezierPos) * CFrame.Angles(u * 2.8, spinAngle, math.rad(90))
+		if inCommandLobby then
+			for i = #activeFlyingCoins, 1, -1 do
+				releasePooledCoin(activeFlyingCoins[i].part)
+				table.remove(activeFlyingCoins, i)
+			end
+		else
+			for i = #activeFlyingCoins, 1, -1 do
+				local c = activeFlyingCoins[i]
+				c.elapsed += dt
+				local activeTime = c.elapsed - c.staggerDelay
+				if activeTime <= 0 then
+					c.part.CFrame = CFrame.new(c.p0) * CFrame.Angles(0, c.spinPhase, math.rad(90))
+				else
+					local u = math.clamp(activeTime / c.duration, 0, 1)
+					local inv = 1 - u
+					-- Quadratic Bezier: B(u) = (1-u)^2 * P0 + 2(1-u)u * P1 + u^2 * P2(live car roof!)
+					local bezierPos = (inv * inv) * c.p0 + (2 * inv * u) * c.p1 + (u * u) * targetRoofPos
+					local spinAngle = c.spinPhase + activeTime * c.spinSpeed
+					c.part.CFrame = CFrame.new(bezierPos) * CFrame.Angles(u * 2.8, spinAngle, math.rad(90))
 
-				if u >= 1.0 then
-					local pitchRatio = (c.coinIndex - 1) / math.max(1, c.totalCoins - 1)
-					playCasinoCoinChime(pitchRatio)
-					triggerCarRoofGoldFlash(targetRoofPos, vehicleModel)
-					releasePooledCoin(c.part)
-					table.remove(activeFlyingCoins, i)
+					if u >= 1.0 then
+						local pitchRatio = (c.coinIndex - 1) / math.max(1, c.totalCoins - 1)
+						playCasinoCoinChime(pitchRatio)
+						triggerCarRoofGoldFlash(targetRoofPos, vehicleModel)
+						releasePooledCoin(c.part)
+						table.remove(activeFlyingCoins, i)
+					end
 				end
 			end
 		end

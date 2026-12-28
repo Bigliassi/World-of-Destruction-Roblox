@@ -505,6 +505,8 @@ for _, def in ipairs(TAB_DEFS) do
 	btn.BackgroundColor3 = COL_SURFACE_ELEVATED
 	btn.BorderSizePixel = 0
 	btn.AutoButtonColor = false
+	btn.Active = true
+	btn.Selectable = true
 	btn.Text = ""
 	btn.Parent = tabBar
 	addCorner(btn, 8)
@@ -588,7 +590,6 @@ for _, def in ipairs(TAB_DEFS) do
 		switchTab(tabId)
 	end
 	tabWidgets[tabId].Button.Activated:Connect(onTabTrigger)
-	tabWidgets[tabId].Button.MouseButton1Click:Connect(onTabTrigger)
 	tabWidgets[tabId].Button.MouseEnter:Connect(function()
 		if currentTab ~= tabId then
 			tabWidgets[tabId].Button.BackgroundColor3 = COL_SURFACE_HOVER
@@ -780,6 +781,8 @@ for idx, fDef in ipairs(FILTER_DEFS) do
 	pill.BackgroundColor3 = COL_SURFACE_ELEVATED
 	pill.BorderSizePixel = 0
 	pill.AutoButtonColor = false
+	pill.Active = true
+	pill.Selectable = true
 	pill.Font = Enum.Font.GothamBlack
 	pill.Text = fDef.Label
 	pill.TextSize = 12
@@ -805,7 +808,6 @@ for idx, fDef in ipairs(FILTER_DEFS) do
 		renderTrophiesList()
 	end
 	pill.Activated:Connect(onFilterTrigger)
-	pill.MouseButton1Click:Connect(onFilterTrigger)
 end
 
 local trophiesScroll = Instance.new("ScrollingFrame")
@@ -2449,7 +2451,7 @@ closeBtn.Activated:Connect(function()
 	setHubOpen(false, nil)
 end)
 
-modalBackdrop.MouseButton1Click:Connect(function()
+modalBackdrop.Activated:Connect(function()
 	setHubOpen(false, nil)
 end)
 

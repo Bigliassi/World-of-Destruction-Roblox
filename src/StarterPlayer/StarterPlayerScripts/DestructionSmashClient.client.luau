@@ -720,6 +720,9 @@ local function spawnDirectionalDebrisBurst(
 end
 
 local function spawnClientImpactSparks(worldPos: Vector3, isWood: boolean, playMetallicClink: boolean?)
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
 	local now = os.clock()
 	local minGap = if frameBudget.cosmeticScale < 0.55 then 0.10 else 0.05
 	if not playMetallicClink and (now - lastImpactSparkAt < minGap or frameBudget.debrisCount > getActiveDebrisCap() + 12) then
@@ -779,6 +782,9 @@ end
 
 -- Non-intrusive tier resistance feedback: metallic sparks + clink + compact HUD pill above speedometer
 local function showTierResistanceBadge(propInst: Instance, requiredTier: number, impactPos: Vector3)
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
 	local now = os.clock()
 	local lastShown = tierBlockedCooldowns[propInst]
 	if lastShown and (now - lastShown) < TIER_BLOCK_COOLDOWN then
@@ -1175,6 +1181,9 @@ local function readSimpleThrottleHint(seat: VehicleSeat): number
 end
 
 local function performBumperSmashSweep(model: Model, chassis: BasePart, throttleInput: number)
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
 	local playerSmashTier = getPlayerSmashTier(localPlayer, model)
 
 	local vel = chassis.AssemblyLinearVelocity
@@ -4261,6 +4270,9 @@ local function spawnChainLightningVFX(
 end
 
 local function playLocalWeaponFireSound(cfg: WeaponConfigData)
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
 	local now = os.clock()
 	if (now - lastWeaponSfxAt) < 0.055 then
 		return
@@ -4549,6 +4561,9 @@ local function spawnTacticalHitFeedbackTag(
 	strokeColor: Color3,
 	isCritCallout: boolean
 )
+	if localPlayer:GetAttribute("InCommandLobby") == true then
+		return
+	end
 	if frameBudget.weaponVfxCount > getActiveWeaponVfxCap() + 28 then
 		return
 	end
@@ -5431,6 +5446,17 @@ task.spawn(function()
 		hitAlien: any,
 		damage: any
 	)
+		if localPlayer:GetAttribute("InCommandLobby") == true then
+			return
+		end
+		if typeof(startPos) == "Vector3" then
+			local inShip = (localPlayer:GetAttribute("InsideAlienSpaceship") == true)
+			if inShip and startPos.Y < 380 then
+				return
+			elseif not inShip and startPos.Y >= 420 then
+				return
+			end
+		end
 		local cfg = resolveWeaponConfig(tostring(weaponId or "StarterBlaster"))
 		local sPos = if typeof(startPos) == "Vector3" then startPos else Vector3.zero
 		local hPos = if typeof(hitPos) == "Vector3" then hitPos else sPos
@@ -6905,7 +6931,8 @@ end)
 			return
 		end
 		if
-			localPlayer:GetAttribute("HomeMenuActive") == true
+			localPlayer:GetAttribute("InCommandLobby") == true
+			or localPlayer:GetAttribute("HomeMenuActive") == true
 			or localPlayer:GetAttribute("StoryCutscenePlaying") == true
 			or localPlayer:GetAttribute("StoryMoviePlaying") == true
 		then

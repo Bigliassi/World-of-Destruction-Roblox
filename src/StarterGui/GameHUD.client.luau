@@ -738,16 +738,59 @@ local function isCharacterSeatedInVehicle(): boolean
 	return (player:GetAttribute("InVehicle") == true) or (player:GetAttribute("IsDriving") == true)
 end
 
+local function normalizeLobbyBoothModalTarget(rawTarget: any, fallbackName: string?): string?
+	for _, candidate in ipairs({ rawTarget, fallbackName }) do
+		if type(candidate) == "string" and candidate ~= "" then
+			local key = string.lower((string.gsub(candidate, "[%s_%-]+", "")))
+			if string.find(key, "weapon", 1, true) or string.find(key, "armory", 1, true) or string.find(key, "gun", 1, true) then
+				return "Booth_Weapons"
+			elseif string.find(key, "vest", 1, true) or string.find(key, "armor", 1, true) then
+				return "Booth_Vests"
+			elseif string.find(key, "upgrade", 1, true) or string.find(key, "tech", 1, true) then
+				return "Booth_Upgrades"
+			elseif string.find(key, "vehicle", 1, true) or string.find(key, "car", 1, true) or string.find(key, "garage", 1, true) or string.find(key, "hangar", 1, true) then
+				return "Booth_Vehicles"
+			elseif string.find(key, "vip", 1, true) or string.find(key, "robux", 1, true) or string.find(key, "exotic", 1, true) then
+				return "Booth_VIP"
+			end
+		end
+	end
+	return nil
+end
+
+local function isBoothScopedTargetString(rawTarget: any): boolean
+	if type(rawTarget) ~= "string" or rawTarget == "" then
+		return false
+	end
+	local lowerRaw = string.lower(rawTarget)
+	return (string.sub(lowerRaw, 1, 6) == "booth_")
+		or (string.sub(lowerRaw, 1, 13) == "skyshopbooth_")
+end
+
 local function openSpeedShopDirectTab(tabName: string)
 	playUiChime(1.14, 0.28)
-	player:SetAttribute("OpenGarageTab", tabName)
-	player:SetAttribute("ShopRequestedTab", tabName)
-	player:SetAttribute("RequestedShopTab", tabName)
+	local inLobby = (player:GetAttribute("InCommandLobby") == true)
+	local effectiveTarget = tabName
+	if inLobby then
+		effectiveTarget = normalizeLobbyBoothModalTarget(tabName, tabName) or tabName
+		player:SetAttribute("LobbyBoothScope", effectiveTarget)
+	elseif isBoothScopedTargetString(tabName) then
+		effectiveTarget = normalizeLobbyBoothModalTarget(tabName, tabName) or tabName
+		player:SetAttribute("LobbyBoothScope", effectiveTarget)
+	else
+		player:SetAttribute("LobbyBoothScope", "")
+	end
+	player:SetAttribute("OpenGarageTab", effectiveTarget)
+	player:SetAttribute("ShopRequestedTab", effectiveTarget)
+	player:SetAttribute("RequestedShopTab", effectiveTarget)
 	task.defer(function()
 		if player:GetAttribute("SpeedShopOpen") ~= true and player:GetAttribute("WODModalOpen_Garage") ~= true then
-			player:SetAttribute("OpenGarageTab", tabName)
-			player:SetAttribute("ShopRequestedTab", tabName)
-			player:SetAttribute("RequestedShopTab", tabName)
+			if inLobby or isBoothScopedTargetString(effectiveTarget) then
+				player:SetAttribute("LobbyBoothScope", effectiveTarget)
+			end
+			player:SetAttribute("OpenGarageTab", effectiveTarget)
+			player:SetAttribute("ShopRequestedTab", effectiveTarget)
+			player:SetAttribute("RequestedShopTab", effectiveTarget)
 			player:SetAttribute("ActiveModal", "Garage")
 			player:SetAttribute("ToggleShopUI", not (player:GetAttribute("ToggleShopUI") == true))
 		end
@@ -796,12 +839,14 @@ local function fireEnterSquadBoothImmediate(boothId: number)
 end
 
 local lastTouchShopPadFiredAt = 0.0
+local lastTouchShopPadTarget = ""
 local function fireTouchShopPadImmediate(modalTarget: string)
 	local now = os.clock()
-	if (now - lastTouchShopPadFiredAt) < 0.15 then
+	if modalTarget == lastTouchShopPadTarget and (now - lastTouchShopPadFiredAt) < 0.15 then
 		return
 	end
 	lastTouchShopPadFiredAt = now
+	lastTouchShopPadTarget = modalTarget
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
 	if deployEv and deployEv:IsA("RemoteEvent") then
@@ -933,7 +978,10 @@ local function openOrToggleModal(modalId: string, garageTab: string?)
 	local cur = tostring(player:GetAttribute("ActiveModal") or "")
 	local wantOpen = (cur ~= modalId)
 	if modalId == "Garage" and wantOpen then
-		local tab = garageTab or "Weapons"
+		local rawTab = garageTab or "Weapons"
+		local inLobby = (player:GetAttribute("InCommandLobby") == true)
+		local tab = if inLobby then (normalizeLobbyBoothModalTarget(rawTab, rawTab) or rawTab) else rawTab
+		player:SetAttribute("LobbyBoothScope", if inLobby or isBoothScopedTargetString(tab) then tab else "")
 		player:SetAttribute("OpenGarageTab", tab)
 		player:SetAttribute("ShopRequestedTab", tab)
 		player:SetAttribute("RequestedShopTab", tab)
@@ -2219,7 +2267,14 @@ local squadBoothUi = (function()
 		Enum.TextXAlignment.Center,
 		partyModal
 	)
+	modalSubtitle.TextScaled = true
 	modalSubtitle.ZIndex = 41
+	do
+		local subTc = Instance.new("UITextSizeConstraint")
+		subTc.MinTextSize = 10
+		subTc.MaxTextSize = 13
+		subTc.Parent = modalSubtitle
+	end
 
 	local gridHost = makeFrame(
 		"PartySizeChoiceGrid",
@@ -2528,6 +2583,7 @@ local squadBoothUi = (function()
 	startNowBtn.BackgroundColor3 = EMERALD_CTA
 	startNowBtn.BorderSizePixel = 0
 	startNowBtn.AutoButtonColor = false
+	startNowBtn.Active = true
 	startNowBtn.Selectable = true
 	startNowBtn.Font = Enum.Font.GothamBlack
 	startNowBtn.Text = "START NOW"
@@ -2566,6 +2622,7 @@ local squadBoothUi = (function()
 	leaveCardBtn.BackgroundColor3 = CORAL_SURFACE
 	leaveCardBtn.BorderSizePixel = 0
 	leaveCardBtn.AutoButtonColor = false
+	leaveCardBtn.Active = true
 	leaveCardBtn.Selectable = true
 	leaveCardBtn.Font = Enum.Font.GothamBlack
 	leaveCardBtn.Text = "LEAVE"
@@ -2597,6 +2654,10 @@ local squadBoothUi = (function()
 		fireLeaveSquadBooth(bId)
 	end)
 
+	-- Explicit Console Gamepad D-Pad Navigation on SquadLaunchCountdownCard (`START NOW` <-> `LEAVE`)
+	startNowBtn.NextSelectionRight = leaveCardBtn
+	leaveCardBtn.NextSelectionLeft = startNowBtn
+
 	return {
 		modalScrim = modalScrim,
 		partyModal = partyModal,
@@ -2618,13 +2679,45 @@ local squadBoothUi = (function()
 		leaveCardBtn = leaveCardBtn,
 		holdingModalLock = false,
 		gamepadCursorClaimed = false,
+		countdownCardFocused = false,
 		isFinalThreePulse = false,
 		lastChimedSecond = -1,
 	}
 end)()
 
+local function isGamepadCursorCurrentlyEnabled(): boolean
+	local ok, enabled = pcall(function()
+		return GamepadService.GamepadCursorEnabled
+	end)
+	return ok and enabled == true
+end
+
+local function releaseSquadBoothGamepadCursorIfDone()
+	local inLobby = (player:GetAttribute("InCommandLobby") == true)
+	local activeBoothId = getEffectiveSquadBoothId()
+	if inLobby and activeBoothId >= 1 then
+		return
+	end
+	squadBoothUi.countdownCardFocused = false
+	if GuiService.SelectedObject and (
+		GuiService.SelectedObject:IsDescendantOf(squadBoothUi.partyModal)
+		or GuiService.SelectedObject:IsDescendantOf(squadBoothUi.countdownCard)
+	) then
+		GuiService.SelectedObject = nil
+	end
+	if squadBoothUi.gamepadCursorClaimed or (not inLobby and isGamepadCursorCurrentlyEnabled()) then
+		squadBoothUi.gamepadCursorClaimed = false
+		if not isAnyModalOrMenuOpen() then
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+		end
+	end
+end
+
 local function setSquadBoothModalLock(wantLock: boolean)
 	if wantLock then
+		squadBoothUi.countdownCardFocused = false
 		if not squadBoothUi.holdingModalLock then
 			squadBoothUi.holdingModalLock = true
 			if player:GetAttribute("UIModalOpen") ~= true then
@@ -2632,12 +2725,15 @@ local function setSquadBoothModalLock(wantLock: boolean)
 			end
 			local activePlat = tostring(player:GetAttribute("ActiveInputPlatform") or "")
 			if activePlat == "Console" or activePlat == "Gamepad" or layoutCoords.isGamepad then
-				squadBoothUi.gamepadCursorClaimed = true
+				local wasCursorAlreadyOn = isGamepadCursorCurrentlyEnabled()
+				if not wasCursorAlreadyOn then
+					squadBoothUi.gamepadCursorClaimed = true
+				end
 				local firstBtn = squadBoothUi.choiceButtons[1]
 				pcall(function()
 					GamepadService:EnableGamepadCursor(firstBtn)
 				end)
-				if firstBtn then
+				if firstBtn and not isGamepadCursorCurrentlyEnabled() then
 					GuiService.SelectedObject = firstBtn
 				end
 			end
@@ -2646,19 +2742,21 @@ local function setSquadBoothModalLock(wantLock: boolean)
 		end
 	elseif squadBoothUi.holdingModalLock then
 		squadBoothUi.holdingModalLock = false
-		if squadBoothUi.gamepadCursorClaimed then
-			squadBoothUi.gamepadCursorClaimed = false
-			if not isAnyModalOrMenuOpen() then
-				pcall(function()
-					GamepadService:DisableGamepadCursor()
-				end)
-			end
-		end
+		local inLobby = (player:GetAttribute("InCommandLobby") == true)
+		local stayingInCountdownPod = inLobby and (
+			getEffectiveSquadBoothId() >= 1
+			or tostring(player:GetAttribute("SquadBoothState") or "") == "Countdown"
+		)
 		if GuiService.SelectedObject and GuiService.SelectedObject:IsDescendantOf(squadBoothUi.partyModal) then
 			GuiService.SelectedObject = nil
 		end
-		if not isAnyModalOrMenuOpen() and player:GetAttribute("UIModalOpen") == true then
-			player:SetAttribute("UIModalOpen", false)
+		-- Do NOT disable PS5/Xbox virtual cursor when transitioning from SquadBoothPartyModal -> SquadLaunchCountdownCard!
+		-- Only release virtual cursor on actual deployment (InCommandLobby == false) or leaving the booth (InSquadBoothId == 0).
+		if not stayingInCountdownPod then
+			releaseSquadBoothGamepadCursorIfDone()
+			if not isAnyModalOrMenuOpen() and player:GetAttribute("UIModalOpen") == true then
+				player:SetAttribute("UIModalOpen", false)
+			end
 		end
 	end
 end
@@ -2973,6 +3071,7 @@ local loadoutDriveUi = (function()
 	viewModeChip.BackgroundColor3 = SURFACE_BUTTON
 	viewModeChip.BorderSizePixel = 0
 	viewModeChip.AutoButtonColor = false
+	viewModeChip.Active = true
 	viewModeChip.Selectable = true
 	viewModeChip.Font = Enum.Font.GothamBlack
 	viewModeChip.Text = "1ST VIEW"
@@ -2981,7 +3080,7 @@ local loadoutDriveUi = (function()
 	viewModeChip.Parent = onFootPane
 	addCorner(viewModeChip, 5)
 	local viewModeChipStroke = addStroke(viewModeChip, BORDER_SLATE, 1, 0.20)
-	viewModeChip.MouseButton1Click:Connect(toggleOnFootCameraView)
+	viewModeChip.Activated:Connect(toggleOnFootCameraView)
 
 	local dashPipBtn = Instance.new("TextButton")
 	dashPipBtn.Name = "TacticalDashPip"
@@ -2990,6 +3089,7 @@ local loadoutDriveUi = (function()
 	dashPipBtn.BackgroundColor3 = SURFACE_BUTTON
 	dashPipBtn.BorderSizePixel = 0
 	dashPipBtn.AutoButtonColor = false
+	dashPipBtn.Active = true
 	dashPipBtn.Selectable = true
 	dashPipBtn.Text = ""
 	dashPipBtn.ClipsDescendants = true
@@ -3019,7 +3119,7 @@ local loadoutDriveUi = (function()
 		Enum.TextXAlignment.Center,
 		dashPipBtn
 	)
-	dashPipBtn.MouseButton1Click:Connect(function()
+	dashPipBtn.Activated:Connect(function()
 		if not isAnyModalOrMenuOpen() and not isCharacterSeatedInVehicle() then
 			player:SetAttribute("TouchEvadeDash", os.clock())
 		end
@@ -3342,26 +3442,26 @@ local quickGearUi = (function()
 	local weaponsBtn, weaponsStroke, _, weaponsHovered = buildDockBtn("WeaponsShopBtn", 1, 92, "WEAPONS", false)
 	local weaponsProg = attachDockUpgradeProgress(weaponsBtn, weaponsStroke, weaponsHovered)
 	weaponsBtn.Activated:Connect(function()
-		openSpeedShopDirectTab("Weapons")
+		openSpeedShopDirectTab(if player:GetAttribute("InCommandLobby") == true then "Booth_Weapons" else "Weapons")
 	end)
 
 	local vehiclesBtn, vehiclesStroke, _, vehiclesHovered = buildDockBtn("CarsShopBtn", 2, 92, "VEHICLES", false)
 	local vehiclesProg = attachDockUpgradeProgress(vehiclesBtn, vehiclesStroke, vehiclesHovered)
 	vehiclesBtn.Activated:Connect(function()
-		openSpeedShopDirectTab("Vehicles")
+		openSpeedShopDirectTab(if player:GetAttribute("InCommandLobby") == true then "Booth_Vehicles" else "Vehicles")
 	end)
 
 	local armorBtn, armorStroke, _, armorHovered = buildDockBtn("ArmorShopBtn", 3, 78, "ARMOR", false)
 	local armorProg = attachDockUpgradeProgress(armorBtn, armorStroke, armorHovered)
 	armorBtn.Visible = false
 	armorBtn.Activated:Connect(function()
-		openSpeedShopDirectTab("Vests")
+		openSpeedShopDirectTab(if player:GetAttribute("InCommandLobby") == true then "Booth_Vests" else "Vests")
 	end)
 
 	local vipBtn, _, _, _ = buildDockBtn("VipShopBtn", 4, 64, "VIP", false)
 	vipBtn.Visible = false
 	vipBtn.Activated:Connect(function()
-		openSpeedShopDirectTab("VIP")
+		openSpeedShopDirectTab(if player:GetAttribute("InCommandLobby") == true then "Booth_VIP" else "VIP")
 	end)
 
 	local carToggleBtn, carToggleStroke, carToggleMainLbl, _ = buildDockBtn("CarToggleBtn", 5, 76, "DRIVE", true)
@@ -3474,10 +3574,11 @@ local radarUi = (function()
 	tapBtn.Name = "OpenMapTapZone"
 	tapBtn.Size = UDim2.fromScale(1, 1)
 	tapBtn.BackgroundTransparency = 1
+	tapBtn.Active = true
 	tapBtn.Text = ""
 	tapBtn.ZIndex = 12
 	tapBtn.Parent = radar
-	tapBtn.MouseButton1Click:Connect(function()
+	tapBtn.Activated:Connect(function()
 		triggerQuickAction("Map")
 	end)
 
@@ -3723,7 +3824,8 @@ local toastUi = (function()
 	local toastActionKind = "Awards"
 	local toastToken = 0
 
-	toastBtn.MouseButton1Click:Connect(function()
+	toastBtn.Active = true
+	toastBtn.Activated:Connect(function()
 		toastBtn.Visible = false
 		triggerQuickAction(toastActionKind)
 	end)
@@ -4680,7 +4782,10 @@ local function refreshHUDStats()
 				if boothState == "Configuring" and isLeader then
 					showPhaseAModal = true
 					squadBoothUi.modalTitle.Text = string.format("SQUAD POD #%d", squadBoothId)
-					squadBoothUi.modalSubtitle.Text = "HOW MANY DEFENDERS CAN JOIN?"
+					local isConsolePlat = (tostring(player:GetAttribute("ActiveInputPlatform") or "") == "Console")
+					squadBoothUi.modalSubtitle.Text = if isConsolePlat
+						then "HOW MANY PLAYERS?  (TOUCHPAD: CURSOR | [X]: SOLO)"
+						else "HOW MANY DEFENDERS CAN JOIN?"
 					squadBoothUi.isFinalThreePulse = false
 					squadBoothUi.lastChimedSecond = -1
 				else
@@ -4754,6 +4859,10 @@ local function refreshHUDStats()
 
 					local canStartNow = isLeader and (boothState == "Countdown")
 					squadBoothUi.startNowBtn.Visible = canStartNow
+					squadBoothUi.startNowBtn.Active = canStartNow
+					squadBoothUi.startNowBtn.Selectable = canStartNow
+					squadBoothUi.startNowBtn.NextSelectionRight = squadBoothUi.leaveCardBtn
+					squadBoothUi.leaveCardBtn.NextSelectionLeft = if canStartNow then squadBoothUi.startNowBtn else nil
 					if canStartNow then
 						squadBoothUi.leaveCardBtn.Size = UDim2.new(0.42, -12, 0, 36)
 						squadBoothUi.leaveCardBtn.Position = UDim2.new(0.58, 0, 0, 74)
@@ -4777,6 +4886,30 @@ local function refreshHUDStats()
 		squadBoothUi.partyModal.Visible = showPhaseAModal
 		squadBoothUi.countdownCard.Visible = showPhaseBCard
 		setSquadBoothModalLock(showPhaseAModal)
+
+		if showPhaseBCard and inCommandLobbyNow and not modalOpen then
+			local activePlat = tostring(player:GetAttribute("ActiveInputPlatform") or "")
+			local cursorOn = isGamepadCursorCurrentlyEnabled()
+			if activePlat == "Console" or cursorOn then
+				local targetCardBtn: GuiObject = if squadBoothUi.startNowBtn.Visible
+					then squadBoothUi.startNowBtn
+					else squadBoothUi.leaveCardBtn
+				if not squadBoothUi.countdownCardFocused then
+					squadBoothUi.countdownCardFocused = true
+					if not cursorOn then
+						GuiService.SelectedObject = targetCardBtn
+					end
+				elseif not cursorOn and (
+					GuiService.SelectedObject == nil
+					or not GuiService.SelectedObject:IsDescendantOf(squadBoothUi.countdownCard)
+					or not GuiService.SelectedObject.Visible
+				) then
+					GuiService.SelectedObject = targetCardBtn
+				end
+			end
+		elseif not showPhaseAModal and not showPhaseBCard then
+			releaseSquadBoothGamepadCursorIfDone()
+		end
 
 		waveUi.lobbyActionBar.Visible = inCommandLobbyNow and (squadBoothId == 0)
 		waveUi.lobbyTopRightBar.Visible = inCommandLobbyNow
@@ -4812,19 +4945,94 @@ local function refreshHUDStats()
 end
 refreshHUDStatsRef = refreshHUDStats
 
--- Zero-Latency (0ms) Client-Predicted Sky Command Lobby Booth & Shop Pad Sensor Loop
+-- Zero-Latency (0ms) Client-Predicted Sky Command Lobby Booth & 5-Booth Dynamic Shop Pad Sensor Loop
 do
 	local FALLBACK_SQUAD_BOOTH_CENTERS: { Vector3 } = {
 		Vector3.new(-32.0, 320.4, 380.5),
 		Vector3.new(0.0, 320.4, 380.5),
 		Vector3.new(32.0, 320.4, 380.5),
 	}
-	local SKY_SHOP_PAD_SPECS: { { ModalTarget: string, X: number, Y: number, Z: number } } = {
-		{ ModalTarget = "Weapons", X = -47.5, Y = 320.4, Z = 412.0 },
-		{ ModalTarget = "Upgrades", X = -47.5, Y = 320.4, Z = 454.0 },
-		{ ModalTarget = "Vehicles", X = 47.5, Y = 320.4, Z = 412.0 },
-		{ ModalTarget = "VIP", X = 47.5, Y = 320.4, Z = 454.0 },
+	type SkyShopPadEntry = {
+		ModalTarget: string,
+		X: number,
+		Y: number,
+		Z: number,
 	}
+	local FALLBACK_SKY_SHOP_PAD_SPECS: { SkyShopPadEntry } = {
+		{ ModalTarget = "Booth_Weapons", X = -47.5, Y = 320.4, Z = 412.0 },
+		{ ModalTarget = "Booth_Vests", X = -47.5, Y = 320.4, Z = 433.0 },
+		{ ModalTarget = "Booth_Upgrades", X = -47.5, Y = 320.4, Z = 454.0 },
+		{ ModalTarget = "Booth_Vehicles", X = 47.5, Y = 320.4, Z = 412.0 },
+		{ ModalTarget = "Booth_VIP", X = 47.5, Y = 320.4, Z = 454.0 },
+	}
+
+	local cachedRingByBooth: { [Instance]: BasePart } = setmetatable({}, { __mode = "k" }) :: any
+	local liveSkyShopPads: { SkyShopPadEntry } = {}
+
+	local function collectLiveSkyShopPads(): { SkyShopPadEntry }
+		table.clear(liveSkyShopPads)
+		local lobbyBase = Workspace:FindFirstChild("CommandLobbyBase")
+		local skyShopFolder = lobbyBase and lobbyBase:FindFirstChild("SkyShopBooths")
+		if not skyShopFolder then
+			return FALLBACK_SKY_SHOP_PAD_SPECS
+		end
+
+		local defaultFloorY = if lobbyBase then (tonumber(lobbyBase:GetAttribute("FloorTopY")) or 320.4) else 320.4
+		for _, boothObj in ipairs(skyShopFolder:GetChildren()) do
+			local ring: BasePart? = cachedRingByBooth[boothObj]
+			if not (ring and ring.Parent and ring:IsDescendantOf(boothObj)) then
+				local directRing = boothObj:FindFirstChild("BoothFloorSteelOuterRing")
+				if directRing and directRing:IsA("BasePart") then
+					ring = directRing
+				else
+					local nestedRing = boothObj:FindFirstChild("BoothFloorSteelOuterRing", true)
+					if nestedRing and nestedRing:IsA("BasePart") then
+						ring = nestedRing
+					else
+						ring = nil
+					end
+				end
+				if ring then
+					cachedRingByBooth[boothObj] = ring
+				end
+			end
+
+			local rawTarget = (if ring then ring:GetAttribute("ModalTarget") else nil)
+				or boothObj:GetAttribute("ModalTarget")
+				or boothObj:GetAttribute("BoothModalTarget")
+			local modalTarget = normalizeLobbyBoothModalTarget(rawTarget, boothObj.Name)
+			if modalTarget then
+				local padPos: Vector3? = nil
+				if ring then
+					padPos = ring.Position
+				else
+					local padAttr = boothObj:GetAttribute("PadCenter")
+					if typeof(padAttr) == "Vector3" then
+						padPos = padAttr
+					elseif boothObj:IsA("Model") then
+						local piv = if boothObj.PrimaryPart then boothObj.PrimaryPart.Position else boothObj:GetPivot().Position
+						local inwardX = if math.abs(piv.X) >= 52.0
+							then (piv.X + (if piv.X < 0 then 8.5 else -8.5))
+							else piv.X
+						padPos = Vector3.new(inwardX, defaultFloorY, piv.Z)
+					end
+				end
+				if padPos then
+					table.insert(liveSkyShopPads, {
+						ModalTarget = modalTarget,
+						X = padPos.X,
+						Y = padPos.Y,
+						Z = padPos.Z,
+					})
+				end
+			end
+		end
+
+		if #liveSkyShopPads == 0 then
+			return FALLBACK_SKY_SHOP_PAD_SPECS
+		end
+		return liveSkyShopPads
+	end
 
 	local clientLatchedShopPad: string? = nil
 	local wasInLeaveGrace = false
@@ -4856,6 +5064,15 @@ do
 			and math.abs(pos.Y - center.Y) <= 8.8
 	end
 
+	local function triggerPredictedLobbyBoothPad(modalTarget: string)
+		player:SetAttribute("LobbyBoothScope", modalTarget)
+		player:SetAttribute("OpenGarageTab", modalTarget)
+		player:SetAttribute("ShopRequestedTab", modalTarget)
+		player:SetAttribute("RequestedShopTab", modalTarget)
+		openSpeedShopDirectTab(modalTarget)
+		fireTouchShopPadImmediate(modalTarget)
+	end
+
 	RunService.Heartbeat:Connect(function()
 		local now = os.clock()
 		local inLeaveGrace = (now < clientLeaveBoothGraceUntil)
@@ -4873,6 +5090,7 @@ do
 				predictedConfiguredMax = 0
 				refreshHUDStats()
 			end
+			releaseSquadBoothGamepadCursorIfDone()
 			return
 		end
 
@@ -4891,12 +5109,13 @@ do
 
 		local pos = hrp.Position
 
-		-- 1) Instant Walk-Up Sky Lobby Shop Booth Pad Prediction (5.35 trigger matching BoothFloorSteelOuterRing, 6.60 release hysteresis)
+		-- 1) Instant Walk-Up 5-Booth Sky Lobby Shop Pad Prediction (5.35 trigger matching BoothFloorSteelOuterRing, 6.60 release hysteresis)
 		if not hum.Sit and hum.SeatPart == nil then
+			local activePads = collectLiveSkyShopPads()
 			local latchedDistXZ = math.huge
 			if clientLatchedShopPad ~= nil then
 				local stillNear = false
-				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+				for _, pad in ipairs(activePads) do
 					if pad.ModalTarget == clientLatchedShopPad and math.abs(pos.Y - pad.Y) <= 8.5 then
 						local dx = pos.X - pad.X
 						local dz = pos.Z - pad.Z
@@ -4912,15 +5131,14 @@ do
 					clientLatchedShopPad = nil
 				else
 					-- Allow 1-frame instant switch if player steps directly onto a different closer shop ring
-					for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+					for _, pad in ipairs(activePads) do
 						if pad.ModalTarget ~= clientLatchedShopPad and math.abs(pos.Y - pad.Y) <= 7.8 then
 							local dx = pos.X - pad.X
 							local dz = pos.Z - pad.Z
 							local distXZ = math.sqrt(dx * dx + dz * dz)
 							if distXZ <= 5.35 and (distXZ + 0.25) < latchedDistXZ then
 								clientLatchedShopPad = pad.ModalTarget
-								openSpeedShopDirectTab(pad.ModalTarget)
-								fireTouchShopPadImmediate(pad.ModalTarget)
+								triggerPredictedLobbyBoothPad(pad.ModalTarget)
 								break
 							end
 						end
@@ -4929,19 +5147,24 @@ do
 			end
 
 			if clientLatchedShopPad == nil and not isAnyModalOrMenuOpen() then
-				for _, pad in ipairs(SKY_SHOP_PAD_SPECS) do
+				local bestPad: SkyShopPadEntry? = nil
+				local bestDistXZ = math.huge
+				for _, pad in ipairs(activePads) do
 					local dx = pos.X - pad.X
 					local dz = pos.Z - pad.Z
-					if math.sqrt(dx * dx + dz * dz) <= 5.35 and math.abs(pos.Y - pad.Y) <= 7.8 then
-						clientLatchedShopPad = pad.ModalTarget
-						if predictedBoothId ~= 0 then
-							predictedBoothId = 0
-							predictedConfiguredMax = 0
-						end
-						openSpeedShopDirectTab(pad.ModalTarget)
-						fireTouchShopPadImmediate(pad.ModalTarget)
-						break
+					local distXZ = math.sqrt(dx * dx + dz * dz)
+					if distXZ <= 5.35 and math.abs(pos.Y - pad.Y) <= 7.8 and distXZ < bestDistXZ then
+						bestDistXZ = distXZ
+						bestPad = pad
 					end
+				end
+				if bestPad then
+					clientLatchedShopPad = bestPad.ModalTarget
+					if predictedBoothId ~= 0 then
+						predictedBoothId = 0
+						predictedConfiguredMax = 0
+					end
+					triggerPredictedLobbyBoothPad(bestPad.ModalTarget)
 				end
 			end
 		end
@@ -5212,6 +5435,9 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			elseif input.KeyCode == Enum.KeyCode.Four then
 				fireConfigureSquadBooth(activeBoothId, 4)
 				return
+			elseif input.KeyCode == Enum.KeyCode.ButtonA and not processed and GuiService.SelectedObject == nil then
+				fireConfigureSquadBooth(activeBoothId, 1)
+				return
 			elseif input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB then
 				fireLeaveSquadBooth(activeBoothId)
 				return
@@ -5390,6 +5616,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	if squadBoothUi.holdingModalLock then
 		setSquadBoothModalLock(false)
+	end
+	if squadBoothUi.gamepadCursorClaimed or squadBoothUi.countdownCardFocused then
+		releaseSquadBoothGamepadCursorIfDone()
 	end
 
 	local char = player.Character

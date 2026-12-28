@@ -2670,25 +2670,89 @@ local function isPlayerInLobby(): boolean
 	return false
 end
 
-local function resolveRequestedTab(rawTab: any): TabId?
+local lockedBoothScope: TabId? = nil
+local BoothScopeUI = {
+	tabBar = nil :: Frame?,
+	banner = nil :: Frame?,
+	refreshChrome = nil :: (() -> ())?,
+}
+
+local BOOTH_SCOPE_SPECS: { [string]: { accent: Color3, badgeBg: Color3, headerTitle: string, bannerText: string } } = {
+	Weapons = {
+		accent = Color3.fromRGB(34, 211, 238), -- Cyan #22D3EE
+		badgeBg = Color3.fromRGB(10, 44, 56),
+		headerTitle = "WEAPONS ARMORY",
+		bannerText = "HANDHELD WEAPONS BOOTH  //  UNLOCK & EQUIP FIREARMS",
+	},
+	Vests = {
+		accent = Color3.fromRGB(16, 185, 129), -- Emerald #10B981
+		badgeBg = Color3.fromRGB(10, 46, 36),
+		headerTitle = "BODY ARMOR BOOTH",
+		bannerText = "TACTICAL ARMOR VESTS  //  BOOST MAX SHIELD & DEFENSE",
+	},
+	Upgrades = {
+		accent = Color3.fromRGB(245, 158, 11), -- Amber #F59E0B
+		badgeBg = Color3.fromRGB(48, 32, 10),
+		headerTitle = "TECH UPGRADES LAB",
+		bannerText = "ENGINEERING UPGRADES  //  BOOST POWER, TURRETS & ENGINES",
+	},
+	Vehicles = {
+		accent = Color3.fromRGB(239, 68, 68), -- Crimson #EF4444
+		badgeBg = Color3.fromRGB(52, 18, 22),
+		headerTitle = "VEHICLE SHOWROOM",
+		bannerText = "VEHICLE DEALERSHIP  //  UNLOCK CARS, TRUCKS & CUSTOM PAINT",
+	},
+	VIP = {
+		accent = Color3.fromRGB(251, 191, 36), -- Royal Gold #FBBF24
+		badgeBg = Color3.fromRGB(50, 38, 12),
+		headerTitle = "VIP & EXOTICS STORE",
+		bannerText = "SPECIAL EXOTICS & PASSES  //  ROBUX MECHS, VIP & BOOSTS",
+	},
+}
+
+local function parseRequestedShopTarget(rawTab: any): (TabId?, boolean)
 	if type(rawTab) ~= "string" or rawTab == "" then
-		return nil
+		return nil, false
 	end
-	local key = string.lower((string.gsub(rawTab, "[%s_%-]+", "")))
-	if key == "weapons" or key == "weapon" or key == "guns" or key == "gun" or key == "armory" or key == "weaponarmorybooth" then
-		return "Weapons"
-	elseif key == "vests" or key == "vest" or key == "armor" or key == "armorvest" or key == "armorvests" or key == "vestarmorybooth" or key == "armorbooth" then
-		return "Vests"
-	elseif key == "upgrades" or key == "upgrade" or key == "power" or key == "tech" or key == "gadgets" or key == "techupgradebooth" then
-		return "Upgrades"
-	elseif key == "vehicles" or key == "vehicle" or key == "cars" or key == "car" or key == "garage" or key == "hangar" or key == "vehiclebaybooth" then
-		return "Vehicles"
-	elseif key == "customize" or key == "style" or key == "paint" or key == "rims" then
-		return "Customize"
-	elseif key == "vip" or key == "robux" or key == "robuxvip" or key == "store" or key == "vipsupplybooth" then
-		return "VIP"
+	local trimmed = string.gsub(rawTab, "^%s*(.-)%s*$", "%1")
+	local lowerRaw = string.lower(trimmed)
+	local hasBoothPrefix = (string.sub(lowerRaw, 1, 6) == "booth_")
+		or (string.sub(lowerRaw, 1, 6) == "booth-")
+		or (string.sub(lowerRaw, 1, 13) == "skyshopbooth_")
+		or (string.sub(lowerRaw, 1, 13) == "skyshopbooth-")
+
+	local key = string.lower((string.gsub(trimmed, "[%s_%-]+", "")))
+	local isBoothKey = hasBoothPrefix
+		or (string.sub(key, 1, 12) == "skyshopbooth")
+		or (string.sub(key, 1, 5) == "booth")
+		or (string.sub(key, -5) == "booth")
+
+	local cleanKey = key
+	if string.sub(cleanKey, 1, 12) == "skyshopbooth" and #cleanKey > 12 then
+		cleanKey = string.sub(cleanKey, 13)
+	elseif string.sub(cleanKey, 1, 5) == "booth" and #cleanKey > 5 then
+		cleanKey = string.sub(cleanKey, 6)
 	end
-	return nil
+
+	if cleanKey == "weapons" or cleanKey == "weapon" or cleanKey == "guns" or cleanKey == "gun" or cleanKey == "armory" or key == "weaponarmorybooth" then
+		return "Weapons", isBoothKey
+	elseif cleanKey == "vests" or cleanKey == "vest" or cleanKey == "armor" or cleanKey == "armorvest" or cleanKey == "armorvests" or key == "vestarmorybooth" or key == "armorbooth" then
+		return "Vests", isBoothKey
+	elseif cleanKey == "upgrades" or cleanKey == "upgrade" or cleanKey == "power" or cleanKey == "tech" or cleanKey == "gadgets" or key == "techupgradebooth" then
+		return "Upgrades", isBoothKey
+	elseif cleanKey == "vehicles" or cleanKey == "vehicle" or cleanKey == "cars" or cleanKey == "car" or cleanKey == "garage" or cleanKey == "hangar" or key == "vehiclebaybooth" then
+		return "Vehicles", isBoothKey
+	elseif cleanKey == "customize" or cleanKey == "style" or cleanKey == "paint" or cleanKey == "rims" then
+		return "Customize", isBoothKey
+	elseif cleanKey == "vip" or cleanKey == "robux" or cleanKey == "robuxvip" or cleanKey == "store" or key == "vipsupplybooth" then
+		return "VIP", isBoothKey
+	end
+	return nil, false
+end
+
+local function resolveRequestedTab(rawTab: any): TabId?
+	local tab, _ = parseRequestedShopTarget(rawTab)
+	return tab
 end
 
 local function isCustomCategoryUnlocked(category: string, value: any): boolean
@@ -3043,7 +3107,7 @@ outsideCloseCatcher.AutoButtonColor = false
 outsideCloseCatcher.Selectable = false
 outsideCloseCatcher.Modal = false
 outsideCloseCatcher.Visible = false
-outsideCloseCatcher.ZIndex = 2
+outsideCloseCatcher.ZIndex = 1
 outsideCloseCatcher.Parent = backdrop
 
 -- Parented directly to `WorldOfDestructionShopGui` so CrossPlatformController `gui:FindFirstChild("SpeedShopModal")` resolves 100%!
@@ -3487,6 +3551,126 @@ do
 	tabBar.BackgroundTransparency = 1
 	tabBar.ZIndex = 5
 	tabBar.Parent = modal
+	BoothScopeUI.tabBar = tabBar
+
+	-- Dedicated Specialist Booth Identity Banner (`44px` tall at `Y = 78`, visible ONLY when `lockedBoothScope ~= nil`)
+	local boothBanner = Instance.new("Frame")
+	boothBanner.Name = "BoothScopeBanner"
+	boothBanner.Size = UDim2.new(1, -32, 0, 44)
+	boothBanner.Position = UDim2.fromOffset(16, 78)
+	boothBanner.BackgroundColor3 = Color3.fromRGB(14, 19, 28)
+	boothBanner.BorderSizePixel = 0
+	boothBanner.Visible = false
+	boothBanner.ZIndex = 5
+	boothBanner.Parent = modal
+	addCorner(boothBanner, 8)
+	local boothBannerStroke = addStroke(boothBanner, Color3.fromRGB(34, 211, 238), 1.4, 0.08)
+	BoothScopeUI.banner = boothBanner
+
+	local boothAccentSpine = Instance.new("Frame")
+	boothAccentSpine.Name = "BoothAccentSpine"
+	boothAccentSpine.Size = UDim2.fromOffset(4, 28)
+	boothAccentSpine.Position = UDim2.fromOffset(10, 8)
+	boothAccentSpine.BackgroundColor3 = Color3.fromRGB(34, 211, 238)
+	boothAccentSpine.BorderSizePixel = 0
+	boothAccentSpine.ZIndex = 6
+	boothAccentSpine.Parent = boothBanner
+	addCorner(boothAccentSpine, 2)
+
+	local boothTagPill = Instance.new("Frame")
+	boothTagPill.Name = "BoothModeTagPill"
+	boothTagPill.Size = UDim2.fromOffset(132, 26)
+	boothTagPill.Position = UDim2.fromOffset(22, 9)
+	boothTagPill.BackgroundColor3 = Color3.fromRGB(10, 44, 56)
+	boothTagPill.BorderSizePixel = 0
+	boothTagPill.ZIndex = 6
+	boothTagPill.Parent = boothBanner
+	addCorner(boothTagPill, 6)
+	local boothTagStroke = addStroke(boothTagPill, Color3.fromRGB(34, 211, 238), 1.0, 0.20)
+
+	local boothTagLbl = Instance.new("TextLabel")
+	boothTagLbl.Name = "BoothModeTagLabel"
+	boothTagLbl.Size = UDim2.fromScale(1, 1)
+	boothTagLbl.BackgroundTransparency = 1
+	boothTagLbl.Font = Enum.Font.GothamBlack
+	boothTagLbl.Text = "SPECIALIST BOOTH"
+	boothTagLbl.TextSize = 11
+	boothTagLbl.TextColor3 = Color3.fromRGB(34, 211, 238)
+	boothTagLbl.TextXAlignment = Enum.TextXAlignment.Center
+	boothTagLbl.ZIndex = 7
+	boothTagLbl.Parent = boothTagPill
+
+	local boothBannerLbl = Instance.new("TextLabel")
+	boothBannerLbl.Name = "BoothScopeBannerLabel"
+	boothBannerLbl.Size = UDim2.new(1, -176, 1, 0)
+	boothBannerLbl.Position = UDim2.fromOffset(166, 0)
+	boothBannerLbl.BackgroundTransparency = 1
+	boothBannerLbl.Font = Enum.Font.GothamBlack
+	boothBannerLbl.Text = "HANDHELD WEAPONS BOOTH  //  UNLOCK & EQUIP FIREARMS"
+	boothBannerLbl.TextSize = 14
+	boothBannerLbl.TextTruncate = Enum.TextTruncate.AtEnd
+	boothBannerLbl.TextColor3 = THEME.TextPrimary
+	boothBannerLbl.TextXAlignment = Enum.TextXAlignment.Left
+	boothBannerLbl.ZIndex = 6
+	boothBannerLbl.Parent = boothBanner
+
+	local boothCustomizePillBtn = Instance.new("TextButton")
+	boothCustomizePillBtn.Name = "BoothCustomizeToggleBtn"
+	boothCustomizePillBtn.Size = UDim2.fromOffset(148, 30)
+	boothCustomizePillBtn.AnchorPoint = Vector2.new(1, 0.5)
+	boothCustomizePillBtn.Position = UDim2.new(1, -10, 0.5, 0)
+	boothCustomizePillBtn.BackgroundColor3 = Color3.fromRGB(28, 36, 50)
+	boothCustomizePillBtn.AutoButtonColor = false
+	boothCustomizePillBtn.Font = Enum.Font.GothamBlack
+	boothCustomizePillBtn.Text = "PAINT & RIMS"
+	boothCustomizePillBtn.TextSize = 12
+	boothCustomizePillBtn.TextColor3 = THEME.TextPrimary
+	boothCustomizePillBtn.Visible = false
+	boothCustomizePillBtn.ZIndex = 7
+	boothCustomizePillBtn.Parent = boothBanner
+	addCorner(boothCustomizePillBtn, 7)
+	local boothCustomizeStroke = addStroke(boothCustomizePillBtn, Color3.fromRGB(239, 68, 68), 1.3, 0.0)
+	local boothCustomizeHl = wireInteractiveHighlight(boothCustomizePillBtn, boothCustomizeStroke, SEMANTIC.Gold, nil, nil)
+	boothCustomizePillBtn.Activated:Connect(function()
+		if lockedBoothScope == "Vehicles" and switchTabRef then
+			switchTabRef(if activeTab == "Customize" then "Vehicles" else "Customize")
+		end
+	end)
+
+	BoothScopeUI.refreshChrome = function()
+		local scope = lockedBoothScope
+		local isBoothLocked = (scope ~= nil)
+		tabBar.Visible = not isBoothLocked
+		boothBanner.Visible = isBoothLocked
+		if not isBoothLocked or not scope then
+			boothCustomizePillBtn.Visible = false
+			boothCustomizePillBtn.Active = false
+			boothCustomizePillBtn.Selectable = false
+			return
+		end
+
+		local spec = BOOTH_SCOPE_SPECS[scope] or BOOTH_SCOPE_SPECS.Weapons
+		boothBannerStroke.Color = spec.accent
+		boothAccentSpine.BackgroundColor3 = spec.accent
+		boothTagPill.BackgroundColor3 = spec.badgeBg
+		boothTagStroke.Color = spec.accent
+		boothTagLbl.TextColor3 = spec.accent
+		boothBannerLbl.Text = spec.bannerText
+
+		local showCarPaintToggle = (scope == "Vehicles")
+		boothCustomizePillBtn.Visible = showCarPaintToggle
+		boothCustomizePillBtn.Active = showCarPaintToggle
+		boothCustomizePillBtn.Selectable = showCarPaintToggle
+		if showCarPaintToggle then
+			boothBannerLbl.Size = UDim2.new(1, -332, 1, 0)
+			local onCustomize = (activeTab == "Customize")
+			boothCustomizePillBtn.Text = if onCustomize then "< VEHICLES" else "PAINT & RIMS"
+			boothCustomizePillBtn.TextColor3 = if onCustomize then SEMANTIC.Gold else THEME.TextPrimary
+			boothCustomizeHl.refreshBase(if onCustomize then SEMANTIC.Gold else spec.accent, 1.3, 0.0)
+		else
+			boothBannerLbl.Size = UDim2.new(1, -176, 1, 0)
+		end
+	end
 
 	local TOTAL_BAR_W = MODAL_W - 32
 	local BUMPER_W = 54
@@ -4076,6 +4260,7 @@ local build3DDioramaShowcaseModel: (dioramaId: string, includePedestal: boolean)
 local build3DVehicleOrExoticModel: (v: VehicleCardInfo, applyPlayerCustom: boolean, engVis: number, armVis: number, nitVis: number, plwVis: number, magVis: number) -> Model?
 local getOrBuildCachedVehicleRowThumbTemplate: (v: VehicleCardInfo) -> Model?
 local cachedVehicleRowThumbTemplates: { [string]: Model } = {}
+local cachedVehicleRowThumbExtents: { [string]: Vector3 } = {}
 local applyCustomizationToPreviewModel: (Model) -> ()
 local refreshShowroomPanel: () -> ()
 local switchTabRef: ((TabId) -> ())? = nil
@@ -4203,7 +4388,6 @@ local function addTurntablePedestal(targetModel: Model, _ringColor: Color3, minD
 end
 
 local sanitizedMeshTemplateCache: { [string]: Instance } = {}
-local cachedVehicleRowThumbExtents: { [string]: Vector3 } = {}
 
 type CachedShowroomEntry = {
 	sig: string,
@@ -5792,20 +5976,22 @@ refreshShowroomPanel = function()
 	cashLabel.Text = formatNumber(cash)
 	coresLabel.Text = formatNumber(cores) .. " CORES"
 
+	local boothSpec = if lockedBoothScope then BOOTH_SCOPE_SPECS[lockedBoothScope] else nil
+
 	if activeTab == "Weapons" then
-		titleLabel.Text = "ARMORY"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "ARMORY"
 		local eqName = (WEAPON_BY_ID[equippedWeaponId] or WEAPON_ITEMS[1]).displayName
 		setAmbientBannerHint(string.format("24 TACTICAL WEAPONS  |  EQUIPPED: %s", eqName))
 	elseif activeTab == "Vehicles" then
-		titleLabel.Text = "VEHICLE SHOWROOM"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VEHICLE SHOWROOM"
 		local eqCarName = (VEHICLE_BY_ID[equippedVehicleId] or VEHICLE_CLASSES[1]).name
 		setAmbientBannerHint(string.format("24 COMBAT VEHICLES  |  ACTIVE: %s", eqCarName))
 	elseif activeTab == "Vests" then
-		titleLabel.Text = "TACTICAL ARMOR"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "TACTICAL ARMOR"
 		local eqVestObj = ARMOR_VEST_BY_ID[equippedVestId] or ARMOR_VEST_ITEMS[1]
 		setAmbientBannerHint(string.format("10 ARMOR RIGS  |  EQUIPPED: %s (+%d SHIELD)", eqVestObj.name, eqVestObj.bonusShield))
 	elseif activeTab == "Upgrades" then
-		titleLabel.Text = "TECH UPGRADES"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "TECH UPGRADES"
 		local recTrackId = computeRecommendedUpgradeTrackId()
 		local recTrack = if recTrackId then UPGRADE_TRACK_BY_ID[recTrackId] else nil
 		if recTrack then
@@ -5814,11 +6000,14 @@ refreshShowroomPanel = function()
 			setAmbientBannerHint("16 WEAPON, ARMOR & VEHICLE UPGRADE TRACKS")
 		end
 	elseif activeTab == "Customize" then
-		titleLabel.Text = "VEHICLE CUSTOMIZATION"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VEHICLE CUSTOMIZATION"
 		setAmbientBannerHint("PAINTS, 3D ROOF KITS, RIMS & UNDERGLOW")
 	else
-		titleLabel.Text = "VIP STORE"
+		titleLabel.Text = if boothSpec then boothSpec.headerTitle else "VIP STORE"
 		setAmbientBannerHint("EXOTIC VEHICLES, MYTHIC WEAPONS, PASSES & SUPPLY VAULTS")
+	end
+	if BoothScopeUI.refreshChrome then
+		BoothScopeUI.refreshChrome()
 	end
 
 	local function setStatRow(idx: number, rowTitle: string, baseNorm: number, totalNorm: number, compareNorm: number, textVal: string, useGoldFill: boolean?, isBetter: boolean?)
@@ -6416,11 +6605,11 @@ local Rows: any = {
 do
 local function buildFilterChipsBar(
 	parentBar: Frame,
-	chips: { { id: string, label: string, nameOverride: string?, gold: boolean?, emerald: boolean?, isAction: boolean? } },
+	chips: { { id: string, label: string, nameOverride: string?, gold: boolean?, emerald: boolean?, isAction: boolean?, hideWhenBoothLocked: boolean? } },
 	getCurrent: () -> string,
 	onSelect: (string) -> ()
 ): () -> ()
-	local refs: { { id: string, btn: TextButton, lbl: TextLabel, stroke: UIStroke, highlight: InteractiveHighlightHandle, isAction: boolean, isGoldAction: boolean } } = {}
+	local refs: { { id: string, btn: TextButton, lbl: TextLabel, stroke: UIStroke, highlight: InteractiveHighlightHandle, isAction: boolean, isGoldAction: boolean, weight: number, hideWhenBoothLocked: boolean } } = {}
 	local count = #chips
 	local gap = 6
 	local totalAvailW = LEFT_W - (count - 1) * gap
@@ -6481,6 +6670,8 @@ local function buildFilterChipsBar(
 			highlight = hl,
 			isAction = ch.isAction == true,
 			isGoldAction = ch.gold == true,
+			weight = weights[idx],
+			hideWhenBoothLocked = ch.hideWhenBoothLocked == true,
 		})
 
 		btn.Activated:Connect(function()
@@ -6490,7 +6681,31 @@ local function buildFilterChipsBar(
 
 	return function()
 		local cur = getCurrent()
+		local boothLocked = (lockedBoothScope ~= nil)
+		local visibleRefs: { typeof(refs[1]) } = {}
+		local visWeight = 0
 		for _, r in ipairs(refs) do
+			local isVis = not (r.hideWhenBoothLocked and boothLocked)
+			r.btn.Visible = isVis
+			r.btn.Active = isVis
+			r.btn.Selectable = isVis
+			if isVis then
+				table.insert(visibleRefs, r)
+				visWeight += r.weight
+			end
+		end
+
+		local visCount = #visibleRefs
+		local availW = LEFT_W - math.max(0, visCount - 1) * gap
+		local dynX = 0
+		for idx, r in ipairs(visibleRefs) do
+			local w = if idx == visCount
+				then math.max(76, LEFT_W - dynX)
+				else math.max(76, math.floor((availW * r.weight) / math.max(1, visWeight) + 0.5))
+			r.btn.Position = UDim2.fromOffset(dynX, 0)
+			r.btn.Size = UDim2.fromOffset(w, 34)
+			dynX += w + gap
+
 			if r.isAction then
 				r.btn.BackgroundColor3 = THEME.SurfaceHover
 				r.lbl.TextColor3 = if r.isGoldAction then SEMANTIC.Gold else THEME.TextPrimary
@@ -7650,7 +7865,7 @@ do
 			{ id = "ALL", label = "ALL" },
 			{ id = "MY_GEAR", label = "OWNED" },
 			{ id = "CAN_BUY", label = "CAN BUY" },
-			{ id = "GO_SHIELD_UPG", label = "SHIELD TECH", isAction = true },
+			{ id = "GO_SHIELD_UPG", label = "SHIELD TECH", isAction = true, hideWhenBoothLocked = true },
 		},
 		function()
 			return activeVestFilter
@@ -8257,7 +8472,7 @@ do
 			{ id = "WEAPON_CRIT", label = "WEAPONS" },
 			{ id = "VEST_DASH", label = "ARMOR" },
 			{ id = "VEHICLE", label = "VEHICLES" },
-			{ id = "GO_3D_ARMOR", label = "ARMOR BAY", isAction = true },
+			{ id = "GO_3D_ARMOR", label = "ARMOR BAY", isAction = true, hideWhenBoothLocked = true },
 		},
 		function()
 			return activeUpgradeFilter
@@ -9472,7 +9687,25 @@ do
 		GuiService.SelectedObject = candidate or actionBtn
 	end
 
-	local function applyVisibleTabLayout(tab: TabId)
+	local gamepadServiceRef = game:GetService("GamepadService")
+
+	local function normalizeBoothScopeTab(tab: TabId): TabId
+		return if tab == "Customize" then "Vehicles" else tab
+	end
+
+	local function clampTabToBoothScope(tab: TabId): TabId
+		local scope = lockedBoothScope
+		if scope == nil then
+			return tab
+		end
+		if scope == "Vehicles" then
+			return if tab == "Vehicles" or tab == "Customize" then tab else "Vehicles"
+		end
+		return scope
+	end
+
+	local function applyVisibleTabLayout(rawTab: TabId)
+		local tab = clampTabToBoothScope(rawTab)
 		activeTab = tab
 		FilterBars.weapons.Visible = (tab == "Weapons")
 		weaponsPage.Visible = (tab == "Weapons")
@@ -9494,12 +9727,19 @@ do
 		if tab == "Upgrades" then
 			previewTrackHighlight = previewTrackHighlight or computeRecommendedUpgradeTrackId() or "WeaponOverclock"
 		end
+		if BoothScopeUI.refreshChrome then
+			BoothScopeUI.refreshChrome()
+		end
 	end
 
 	local function switchTab(tab: TabId)
+		local allowedTab = clampTabToBoothScope(tab)
+		if lockedBoothScope ~= nil and allowedTab ~= tab then
+			return
+		end
 		clearUnpurchasedPreviews()
 		lastExplicitToastAt = -10.0
-		applyVisibleTabLayout(tab)
+		applyVisibleTabLayout(allowedTab)
 		if Rows.ensureMiniThumbnailsBuilt then
 			Rows.ensureMiniThumbnailsBuilt()
 		end
@@ -9509,6 +9749,14 @@ do
 	switchTabRef = switchTab
 
 	local function cycleMain5Tab(delta: number)
+		if lockedBoothScope ~= nil then
+			-- Dedicated Booth Kiosk Mode: disable cross-category L1/R1 switching
+			-- (Exception: inside Vehicle Showroom Booth, allow toggling ONLY between Vehicles and Customize!)
+			if lockedBoothScope == "Vehicles" then
+				switchTab(if activeTab == "Customize" then "Vehicles" else "Customize")
+			end
+			return
+		end
 		local effectiveCur: TabId = if activeTab == "Customize" then "Vehicles" else activeTab
 		local curIdx = table.find(CONSOLE_5_TABS, effectiveCur) or 1
 		local nextIdx = ((curIdx - 1 + delta) % #CONSOLE_5_TABS) + 1
@@ -9528,23 +9776,33 @@ do
 	local wasOnGaragePadWhileOpen = false
 	local openedParkedOrigin: Vector3? = nil
 
-	local function consumeRequestedShopTab(): TabId?
+	local function consumeRequestedShopTabWithScope(): (TabId?, boolean)
 		if isConsumingOpenTabAttr then
-			return nil
+			return nil, false
 		end
 		isConsumingOpenTabAttr = true
 		local resolved: TabId? = nil
+		local sawBoothTarget = false
 		for _, attrName in ipairs(REQUESTED_TAB_ATTRS) do
 			local val = player:GetAttribute(attrName)
 			if type(val) == "string" and val ~= "" then
-				if not resolved then
-					resolved = resolveRequestedTab(val)
+				local parsedTab, parsedIsBooth = parseRequestedShopTarget(val)
+				if parsedTab and not resolved then
+					resolved = parsedTab
+				end
+				if parsedIsBooth then
+					sawBoothTarget = true
 				end
 				player:SetAttribute(attrName, "")
 			end
 		end
 		isConsumingOpenTabAttr = false
-		return resolved
+		return resolved, sawBoothTarget
+	end
+
+	local function consumeRequestedShopTab(): TabId?
+		local tab, _ = consumeRequestedShopTabWithScope()
+		return tab
 	end
 
 	local function isPlayerSeatedInVehicle(): boolean
@@ -9583,12 +9841,20 @@ do
 		local curModalCheck = tostring(player:GetAttribute("ActiveModal") or "")
 		local ownsActiveModal = (curModalCheck == "Garage" or curModalCheck == "Weapons" or curModalCheck == "Armory" or curModalCheck == "SpeedShop")
 		if not backdrop.Visible and not modal.Visible and player:GetAttribute("WODModalOpen_Garage") ~= true and not ownsActiveModal then
+			if lockedBoothScope ~= nil or tostring(player:GetAttribute("LobbyBoothScope") or "") ~= "" then
+				lockedBoothScope = nil
+				player:SetAttribute("LobbyBoothScope", "")
+				if BoothScopeUI.refreshChrome then
+					BoothScopeUI.refreshChrome()
+				end
+			end
 			return
 		end
 		isClosingGarageModal = true
 		isDraggingViewport = false
 		wasOnGaragePadWhileOpen = false
 		openedParkedOrigin = nil
+		lockedBoothScope = nil
 		clearUnpurchasedPreviews()
 		RobuxState.dismissPendingNotice()
 
@@ -9596,7 +9862,11 @@ do
 		modal.Visible = false
 		outsideCloseCatcher.Visible = false
 		outsideCloseCatcher.Modal = false
+		if BoothScopeUI.refreshChrome then
+			BoothScopeUI.refreshChrome()
+		end
 
+		player:SetAttribute("LobbyBoothScope", "")
 		player:SetAttribute("WODModalOpen_Garage", false)
 		player:SetAttribute("WODModalOpen_Weapons", false)
 		player:SetAttribute("WODModalOpen_Armory", false)
@@ -9630,6 +9900,10 @@ do
 	local lastInCommandLobby = (player:GetAttribute("InCommandLobby") == true)
 	player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 		local nowInCommandLobby = (player:GetAttribute("InCommandLobby") == true)
+		if not nowInCommandLobby then
+			lockedBoothScope = nil
+			player:SetAttribute("LobbyBoothScope", "")
+		end
 		if (lastInCommandLobby and not nowInCommandLobby) or (not nowInCommandLobby and (modal.Visible or backdrop.Visible)) then
 			closeGarageModal()
 		end
@@ -9643,14 +9917,57 @@ do
 		end
 	end)
 
-	local function setShopOpen(open: boolean, explicitTab: TabId?)
+	local function resolveOpenShopTarget(explicitRaw: any): (TabId, TabId?)
+		local explicitTab, explicitIsBooth = parseRequestedShopTarget(explicitRaw)
+		local attrTab, attrIsBooth = consumeRequestedShopTabWithScope()
+		local rawLobbyScope = tostring(player:GetAttribute("LobbyBoothScope") or "")
+		local lobbyScopeTab, _ = parseRequestedShopTarget(rawLobbyScope)
+		local inCmdLobby = (player:GetAttribute("InCommandLobby") == true)
+
+		local targetTab: TabId = explicitTab or attrTab or (if inCmdLobby then lobbyScopeTab else nil) or getDefaultOpenTab()
+		local shouldLockBooth = false
+		if explicitIsBooth or attrIsBooth then
+			shouldLockBooth = true
+		elseif not inCmdLobby and explicitTab ~= nil and not explicitIsBooth then
+			shouldLockBooth = false
+		elseif lobbyScopeTab ~= nil then
+			shouldLockBooth = true
+		elseif inCmdLobby and (explicitTab ~= nil or attrTab ~= nil) then
+			shouldLockBooth = true
+		end
+
+		local nextScope: TabId? = if shouldLockBooth then normalizeBoothScopeTab(targetTab) else nil
+		return targetTab, nextScope
+	end
+
+	local function setShopOpen(open: boolean, explicitRawOrTab: any)
 		if not open then
 			closeGarageModal()
 			return
 		end
 
-		local attrTab = consumeRequestedShopTab()
-		local targetTab: TabId = explicitTab or attrTab or getDefaultOpenTab()
+		local targetTab, nextBoothScope = resolveOpenShopTarget(explicitRawOrTab)
+		local alreadyOpenSameView = modal.Visible
+			and (lockedBoothScope == nextBoothScope)
+			and (activeTab == targetTab or (targetTab == "Vehicles" and activeTab == "Customize" and nextBoothScope == "Vehicles"))
+
+		lockedBoothScope = nextBoothScope
+		if nextBoothScope ~= nil then
+			local canonicalBoothStr = "Booth_" .. nextBoothScope
+			if tostring(player:GetAttribute("LobbyBoothScope") or "") ~= canonicalBoothStr then
+				player:SetAttribute("LobbyBoothScope", canonicalBoothStr)
+			end
+		elseif tostring(player:GetAttribute("LobbyBoothScope") or "") ~= "" then
+			player:SetAttribute("LobbyBoothScope", "")
+		end
+
+		if alreadyOpenSameView then
+			if BoothScopeUI.refreshChrome then
+				BoothScopeUI.refreshChrome()
+			end
+			refreshAllTabs()
+			return
+		end
 
 		-- Reset filters to ALL on fresh tab open so players always see their active gear & best upgrade right at the top
 		activeWeaponFilter = "ALL"
@@ -9731,16 +10048,14 @@ do
 		task.defer(focusBestConsoleButtonForActiveTab)
 	end
 
-	for _, reqAttrName in ipairs({ "OpenGarageTab", "ShopRequestedTab", "ModalTarget" }) do
+	for _, reqAttrName in ipairs({ "OpenGarageTab", "ShopRequestedTab", "ModalTarget", "RequestedShopTab" }) do
 		player:GetAttributeChangedSignal(reqAttrName):Connect(function()
 			if isConsumingOpenTabAttr then
 				return
 			end
 			local rawVal = player:GetAttribute(reqAttrName)
-			local reqTab = resolveRequestedTab(rawVal)
-			if reqTab then
-				consumeRequestedShopTab()
-				setShopOpen(true, reqTab)
+			if resolveRequestedTab(rawVal) ~= nil then
+				setShopOpen(true, rawVal)
 			end
 		end)
 	end
@@ -9754,7 +10069,7 @@ do
 		isSyncingModalAttr = true
 		if isShopTarget and not modal.Visible then
 			local fallbackTab: TabId? = if current == "Weapons" then "Weapons" else nil
-			setShopOpen(true, consumeRequestedShopTab() or fallbackTab)
+			setShopOpen(true, fallbackTab)
 		elseif not isShopTarget and modal.Visible then
 			closeGarageModal()
 		end
@@ -9772,7 +10087,8 @@ do
 
 	applyVisibleTabLayout("Weapons")
 
-	closeBtn.MouseButton1Click:Connect(closeGarageModal)
+	closeBtn.Active = true
+	closeBtn.Selectable = true
 	closeBtn.Activated:Connect(closeGarageModal)
 
 	GuiService.MenuOpened:Connect(function()
@@ -9782,16 +10098,27 @@ do
 	end)
 
 	outsideCloseCatcher.InputBegan:Connect(function(inp: InputObject)
-		if not modal.Visible then
+		if not modal.Visible or RobuxState.isNoticeOpen() then
+			return
+		end
+		local okCursor, cursorActive = pcall(function()
+			return gamepadServiceRef.GamepadCursorEnabled
+		end)
+		if okCursor and cursorActive == true then
 			return
 		end
 		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
 			local p = inp.Position
 			local mPos = modal.AbsolutePosition
 			local mSize = modal.AbsoluteSize
+			local insetY = 0
+			pcall(function()
+				insetY = GuiService:GetGuiInset().Y
+			end)
 			local insideX = p.X >= mPos.X and p.X <= (mPos.X + mSize.X)
-			local insideY = p.Y >= mPos.Y and p.Y <= (mPos.Y + mSize.Y)
-			if not (insideX and insideY) then
+			local insideYRaw = p.Y >= mPos.Y and p.Y <= (mPos.Y + mSize.Y)
+			local insideYInset = (p.Y + insetY) >= mPos.Y and (p.Y + insetY) <= (mPos.Y + mSize.Y)
+			if not (insideX and (insideYRaw or insideYInset)) then
 				closeGarageModal()
 			end
 		end
@@ -9810,7 +10137,7 @@ do
 			if modal.Visible then
 				closeGarageModal()
 			else
-				setShopOpen(true, consumeRequestedShopTab() or getDefaultOpenTab())
+				setShopOpen(true, nil)
 			end
 		elseif modal.Visible and (input.KeyCode == Enum.KeyCode.Escape or input.KeyCode == Enum.KeyCode.ButtonB) then
 			closeGarageModal()
@@ -9825,7 +10152,7 @@ do
 		if modal.Visible then
 			closeGarageModal()
 		else
-			setShopOpen(true, consumeRequestedShopTab())
+			setShopOpen(true, nil)
 		end
 	end)
 
@@ -9857,6 +10184,7 @@ do
 		end
 		if modal.Visible
 			and attr ~= "ActiveModal"
+			and attr ~= "LobbyBoothScope"
 			and attr ~= "OpenGarageTab"
 			and attr ~= "ShopRequestedTab"
 			and attr ~= "ModalTarget"
@@ -9952,14 +10280,14 @@ do
 		elseif type(arg2) == "string" then
 			rawTab = arg2
 		end
-		local targetTab = resolveRequestedTab(rawTab) or consumeRequestedShopTab() or getDefaultOpenTab()
-		setShopOpen(true, targetTab)
+		setShopOpen(true, rawTab)
 	end)
 
 	task.spawn(function()
-		local initialReqTab = consumeRequestedShopTab()
-		if initialReqTab then
-			setShopOpen(true, initialReqTab)
+		local initialTab, initialIsBooth = consumeRequestedShopTabWithScope()
+		if initialTab then
+			local initArg = if initialIsBooth then ("Booth_" .. normalizeBoothScopeTab(initialTab)) else initialTab
+			setShopOpen(true, initArg)
 		end
 
 		local remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
@@ -9973,7 +10301,11 @@ do
 				if isShopCloseSignal(openState) or isShopCloseSignal(maybeTab) then
 					closeGarageModal()
 				elseif openState == true or (type(openState) == "string" and resolveRequestedTab(openState) ~= nil) then
-					setShopOpen(true, resolveRequestedTab(maybeTab) or resolveRequestedTab(openState) or consumeRequestedShopTab() or getDefaultOpenTab())
+					local rawReq = if type(maybeTab) == "string" and resolveRequestedTab(maybeTab) ~= nil
+						then maybeTab
+						elseif type(openState) == "string" and resolveRequestedTab(openState) ~= nil then openState
+						else nil
+					setShopOpen(true, rawReq)
 				end
 			end)
 		end

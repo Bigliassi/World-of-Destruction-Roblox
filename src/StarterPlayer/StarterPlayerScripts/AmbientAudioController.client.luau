@@ -36,6 +36,14 @@ local Workspace = game:GetService("Workspace")
 
 local localPlayer = Players.LocalPlayer
 
+local function isInSkyCommandLobby(): boolean
+	return localPlayer:GetAttribute("InCommandLobby") == true
+end
+
+local function isInAlienSpaceship(): boolean
+	return localPlayer:GetAttribute("InsideAlienSpaceship") == true
+end
+
 --------------------------------------------------------------------------------
 -- Asset table (keep in sync with Roblox/docs/ASSETS.md - verified rbxasset:// only)
 --------------------------------------------------------------------------------
@@ -334,7 +342,9 @@ task.spawn(function()
 		local t = makeLoop("DistantTrafficLoop", trafficId, trafficBaseSpeed, ambientGroup, folder)
 		addEq(t, 4, -4, -18)
 		t.Volume = 0
-		t:Play()
+		if not isInSkyCommandLobby() and not isInAlienSpaceship() then
+			t:Play()
+		end
 		trafficSound = t
 
 		local st = makeLoop("DistantStormLoop", trafficId, stormBaseSpeed, ambientGroup, folder)
@@ -361,7 +371,11 @@ local lastCivilDefenseSirenAt = -60.0
 local activeCivilSirenToken = 0
 
 local function isHighIntensityBossWaveActive(): boolean
-	if localPlayer:GetAttribute("HomeMenuActive") == true then
+	if
+		localPlayer:GetAttribute("HomeMenuActive") == true
+		or isInSkyCommandLobby()
+		or isInAlienSpaceship()
+	then
 		return false
 	end
 	if Workspace:GetAttribute("IsBossWave") == true or localPlayer:GetAttribute("IsBossWave") == true then
@@ -379,6 +393,9 @@ local function isHighIntensityBossWaveActive(): boolean
 end
 
 local function spawnDistantCivilDefenseSiren()
+	if isInSkyCommandLobby() or isInAlienSpaceship() then
+		return
+	end
 	local now = os.clock()
 	if now - lastCivilDefenseSirenAt < 18.0 then
 		return
@@ -472,7 +489,7 @@ local function evaluateBossWaveAudioState()
 	end
 end
 
-for _, bossAttr in ipairs({ "IsBossWave", "MissionStep", "HomeMenuActive" }) do
+for _, bossAttr in ipairs({ "IsBossWave", "MissionStep", "HomeMenuActive", "InCommandLobby", "InsideAlienSpaceship" }) do
 	localPlayer:GetAttributeChangedSignal(bossAttr):Connect(evaluateBossWaveAudioState)
 end
 for _, wsBossAttr in ipairs({ "IsBossWave", "MissionStep" }) do
@@ -487,7 +504,13 @@ task.spawn(function()
 	task.wait(20 + math.random() * 20)
 	while true do
 		local cam = Workspace.CurrentCamera
-		if cam and masterScale() > 0.001 and not bossWaveWasActive then
+		if
+			cam
+			and masterScale() > 0.001
+			and not bossWaveWasActive
+			and not isInSkyCommandLobby()
+			and not isInAlienSpaceship()
+		then
 			local camPos = cam.CFrame.Position
 			local bearing = math.random() * math.pi * 2
 			local dist = 220 + math.random() * 160
@@ -523,22 +546,42 @@ task.spawn(function()
 
 			local sweeps = 4 + math.random(0, 2)
 			local elapsed = 0
+			local abortedForIsolation = false
 			for _ = 1, sweeps do
+				if isInSkyCommandLobby() or isInAlienSpaceship() then
+					abortedForIsolation = true
+					break
+				end
 				TweenService:Create(s, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { PlaybackSpeed = 1.26 }):Play()
 				for _ = 1, 7 do
 					task.wait(0.1)
+					if isInSkyCommandLobby() or isInAlienSpaceship() then
+						abortedForIsolation = true
+						break
+					end
 					elapsed += 0.1
 					host.CFrame = CFrame.new(start + drift * elapsed)
+				end
+				if abortedForIsolation then
+					break
 				end
 				TweenService:Create(s, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { PlaybackSpeed = 0.78 }):Play()
 				for _ = 1, 7 do
 					task.wait(0.1)
+					if isInSkyCommandLobby() or isInAlienSpaceship() then
+						abortedForIsolation = true
+						break
+					end
 					elapsed += 0.1
 					host.CFrame = CFrame.new(start + drift * elapsed)
 				end
+				if abortedForIsolation then
+					break
+				end
 			end
-			tweenVolume(s, 0, 1.2)
-			task.wait(1.3)
+			local fadeDur = if abortedForIsolation then 0.25 else 1.2
+			tweenVolume(s, 0, fadeDur)
+			task.wait(fadeDur + 0.1)
 			host:Destroy()
 		end
 		task.wait(35 + math.random() * 40)
@@ -697,6 +740,10 @@ local engineAccum = 0
 local function stepWeatherAndBossSoundscape(dt: number)
 	local now = os.clock()
 	local targets = activeWeatherTargets
+	local inSkyLobby = (localPlayer:GetAttribute("InCommandLobby") == true)
+	local inSpaceship = (localPlayer:GetAttribute("InsideAlienSpaceship") == true)
+	local inIsolatedZone = inSkyLobby or inSpaceship
+	local fastIsolationFade = math.clamp(dt * 4.5, 0, 1)
 
 	-- Smooth per-frame exponential damping across the full WeatherTransitionDuration (up to 38s)
 	local transitionDur = math.clamp(targets.transitionDur, 3.5, 38.0)
@@ -714,91 +761,150 @@ local function stepWeatherAndBossSoundscape(dt: number)
 	local stormSwell = 0.5 + 0.5 * (0.70 * math.sin(now * 0.19 + 0.7) + 0.30 * math.sin(now * 0.47 + 2.4))
 	local trafficSwell = 0.86 + 0.24 * (0.5 + 0.5 * math.sin(now * 0.16 + 2.1))
 
-	-- 1. WIND BED: gradual 30-38s volume & pitch crossfade + organic gust modulation
+	-- 1. WIND BED: gradual 30-38s volume & pitch crossfade in City; ultra-soft <= 0.028 whisper in Sky Lobby; 0.0 in Spaceship
 	local w = windSound
 	if w and w.Parent then
-		local weatherLift = math.clamp(curSnow * 0.70 + curRain * 0.55 + curWindNorm * 0.35, 0, 1)
-		local baseWindVol = WIND_CALM_VOLUME + (WIND_MAX_VOLUME - WIND_CALM_VOLUME) * weatherLift
-		local gustBoost = 1.0 + 0.44 * curGust * gustWave
-		local targetWindVol = baseWindVol * gustBoost * curBootFade
-		local targetWindSpeed = windBaseSpeed * (0.95 + 0.17 * curWindNorm + 0.11 * curGust * gustWave)
+		local targetWindVol: number
+		local targetWindSpeed: number
+		if inSpaceship then
+			targetWindVol = 0.0
+			targetWindSpeed = windBaseSpeed
+		elseif inSkyLobby then
+			targetWindVol = math.min(0.026, (0.017 + 0.008 * gustWave) * curBootFade)
+			targetWindSpeed = windBaseSpeed * (1.02 + 0.04 * gustWave)
+		else
+			local weatherLift = math.clamp(curSnow * 0.70 + curRain * 0.55 + curWindNorm * 0.35, 0, 1)
+			local baseWindVol = WIND_CALM_VOLUME + (WIND_MAX_VOLUME - WIND_CALM_VOLUME) * weatherLift
+			local gustBoost = 1.0 + 0.44 * curGust * gustWave
+			targetWindVol = baseWindVol * gustBoost * curBootFade
+			targetWindSpeed = windBaseSpeed * (0.95 + 0.17 * curWindNorm + 0.11 * curGust * gustWave)
+		end
 
-		local fastFollow = math.clamp(dt * 1.8, 0, 1)
-		w.Volume += (targetWindVol - w.Volume) * fastFollow
-		w.PlaybackSpeed += (targetWindSpeed - w.PlaybackSpeed) * fastFollow
+		if targetWindVol > 0.0008 or w.Volume > 0.0008 then
+			if not w.IsPlaying then
+				w.Volume = 0
+				w:Play()
+			end
+			local windFollow = if inIsolatedZone and w.Volume > targetWindVol
+				then fastIsolationFade
+				else math.clamp(dt * 1.8, 0, 1)
+			w.Volume += (targetWindVol - w.Volume) * windFollow
+			w.PlaybackSpeed += (targetWindSpeed - w.PlaybackSpeed) * windFollow
+		elseif w.IsPlaying then
+			w.Volume = 0
+			w:Stop()
+		end
 	end
 
-	-- 2. RAIN PATTER BED: smooth 30-38s fade-in/out driven by damped curRain
+	-- 2. RAIN PATTER BED: smooth 30-38s fade-in/out in City; fast 0.0 silence in Sky Lobby / Spaceship
 	local r = rainSound
 	if r and r.Parent then
-		local targetRainVol = RAIN_MAX_VOLUME * curRain * (0.88 + 0.22 * gustWave) * curBootFade
+		local targetRainVol = if inIsolatedZone
+			then 0.0
+			else (RAIN_MAX_VOLUME * curRain * (0.88 + 0.22 * gustWave) * curBootFade)
 		local targetRainSpeed = rainBaseSpeed * (0.95 + 0.08 * curRain + 0.05 * curGust * gustWave)
 		if targetRainVol > 0.0015 or r.Volume > 0.0015 then
-			if not r.IsPlaying then
+			if not r.IsPlaying and not inIsolatedZone then
 				r.Volume = 0
 				r:Play()
 			end
-			local rainFollow = math.clamp(dt * 2.0, 0, 1)
+			local rainFollow = if inIsolatedZone then fastIsolationFade else math.clamp(dt * 2.0, 0, 1)
 			r.Volume += (targetRainVol - r.Volume) * rainFollow
 			r.PlaybackSpeed += (targetRainSpeed - r.PlaybackSpeed) * rainFollow
+			if inIsolatedZone and r.Volume <= 0.0015 and r.IsPlaying then
+				r.Volume = 0
+				r:Stop()
+			end
 		elseif r.IsPlaying then
 			r.Volume = 0
 			r:Stop()
 		end
 	end
 
-	-- 3. DISTANT STORM AMBIENCE BED: deep rolling cloud/blizzard pressure during storms & squalls
+	-- 3. DISTANT STORM AMBIENCE BED: deep rolling cloud/blizzard pressure in City; 0.0 in Sky Lobby / Spaceship
 	local st = stormSound
 	if st and st.Parent then
-		local targetStormVol = STORM_MAX_VOLUME * curStorm * (0.80 + 0.34 * stormSwell) * curBootFade
+		local targetStormVol = if inIsolatedZone
+			then 0.0
+			else (STORM_MAX_VOLUME * curStorm * (0.80 + 0.34 * stormSwell) * curBootFade)
 		local targetStormSpeed = stormBaseSpeed * (0.94 + 0.12 * curStorm + 0.05 * stormSwell)
 		if targetStormVol > 0.0015 or st.Volume > 0.0015 then
-			if not st.IsPlaying then
+			if not st.IsPlaying and not inIsolatedZone then
 				st.Volume = 0
 				st:Play()
 			end
-			local stormFollow = math.clamp(dt * 1.6, 0, 1)
+			local stormFollow = if inIsolatedZone then fastIsolationFade else math.clamp(dt * 1.6, 0, 1)
 			st.Volume += (targetStormVol - st.Volume) * stormFollow
 			st.PlaybackSpeed += (targetStormSpeed - st.PlaybackSpeed) * stormFollow
+			if inIsolatedZone and st.Volume <= 0.0015 and st.IsPlaying then
+				st.Volume = 0
+				st:Stop()
+			end
 		elseif st.IsPlaying then
 			st.Volume = 0
 			st:Stop()
 		end
 	end
 
-	-- 4. DISTANT TRAFFIC BED: smooth avenue-grid edge fade & subtle heavy-weather ducking
+	-- 4. DISTANT TRAFFIC BED (`impact_explosion_03.mp3` at 0.14x): 0.0 silence in Sky Lobby / Spaceship!
 	local t = trafficSound
 	if t and t.Parent then
-		local cam = Workspace.CurrentCamera
-		local goalEdge = 1.0
-		if cam then
-			local p = cam.CFrame.Position
-			local extent = math.max(math.abs(p.X), math.abs(p.Z))
-			goalEdge = math.clamp(1.25 - extent / 1600, 0.25, 1.0)
+		local targetTrafficVol = 0.0
+		if not inIsolatedZone then
+			local cam = Workspace.CurrentCamera
+			local goalEdge = 1.0
+			if cam then
+				local p = cam.CFrame.Position
+				local extent = math.max(math.abs(p.X), math.abs(p.Z))
+				goalEdge = math.clamp(1.25 - extent / 1600, 0.25, 1.0)
+			end
+			curTrafficEdge += (goalEdge - curTrafficEdge) * math.clamp(dt * 0.8, 0, 1)
+			local weatherDuck = 1.0 - 0.28 * math.clamp(curRain * 0.85 + curSnow * 0.65, 0, 1)
+			targetTrafficVol = TRAFFIC_BASE_VOLUME * curTrafficEdge * weatherDuck * trafficSwell * curBootFade
 		end
-		curTrafficEdge += (goalEdge - curTrafficEdge) * math.clamp(dt * 0.8, 0, 1)
-		local weatherDuck = 1.0 - 0.28 * math.clamp(curRain * 0.85 + curSnow * 0.65, 0, 1)
-		local targetTrafficVol = TRAFFIC_BASE_VOLUME * curTrafficEdge * weatherDuck * trafficSwell * curBootFade
-		t.Volume += (targetTrafficVol - t.Volume) * math.clamp(dt * 1.2, 0, 1)
+
+		if targetTrafficVol > 0.0015 or t.Volume > 0.0015 then
+			if not t.IsPlaying and not inIsolatedZone then
+				t.Volume = 0
+				t:Play()
+			end
+			local trafficFollow = if inIsolatedZone then fastIsolationFade else math.clamp(dt * 1.2, 0, 1)
+			t.Volume += (targetTrafficVol - t.Volume) * trafficFollow
+			if inIsolatedZone and t.Volume <= 0.0015 and t.IsPlaying then
+				t.Volume = 0
+				t:Stop()
+			end
+		elseif t.IsPlaying then
+			t.Volume = 0
+			t:Stop()
+		end
 	end
 
-	-- 5. SUBTLE BOSS-WAVE ATMOSPHERIC TENSION UNDERTONE (IsBossWave / MissionStep == 2)
+	-- 5. SUBTLE BOSS-WAVE ATMOSPHERIC TENSION UNDERTONE (0.0 in Sky Lobby / Spaceship!)
 	local bt = bossTensionSound
 	if bt and bt.Parent then
-		local wantBoss = if isHighIntensityBossWaveActive() then 1.0 else 0.0
-		local tensionRate = if wantBoss > curBossTension then (dt / 4.5) else (dt / 6.0)
+		local wantBoss = if (not inIsolatedZone and isHighIntensityBossWaveActive()) then 1.0 else 0.0
+		local tensionRate = if inIsolatedZone
+			then (dt * 4.5)
+			elseif wantBoss > curBossTension then (dt / 4.5)
+			else (dt / 6.0)
 		curBossTension += (wantBoss - curBossTension) * math.clamp(tensionRate, 0, 1)
 
-		if curBossTension > 0.002 or bt.Volume > 0.0015 then
-			if not bt.IsPlaying then
+		if (not inIsolatedZone and curBossTension > 0.002) or bt.Volume > 0.0015 then
+			if not bt.IsPlaying and not inIsolatedZone then
 				bt.Volume = 0
 				bt:Play()
 			end
 			local pulse = 0.84 + 0.28 * (0.5 + 0.5 * math.sin(now * 0.55))
-			local targetTensionVol = BOSS_TENSION_MAX_VOLUME * curBossTension * pulse
+			local targetTensionVol = if inIsolatedZone then 0.0 else (BOSS_TENSION_MAX_VOLUME * curBossTension * pulse)
 			local targetTensionSpeed = tensionBaseSpeed * (0.96 + 0.08 * math.sin(now * 0.28))
-			bt.Volume += (targetTensionVol - bt.Volume) * math.clamp(dt * 2.2, 0, 1)
+			local btFollow = if inIsolatedZone then fastIsolationFade else math.clamp(dt * 2.2, 0, 1)
+			bt.Volume += (targetTensionVol - bt.Volume) * btFollow
 			bt.PlaybackSpeed += (targetTensionSpeed - bt.PlaybackSpeed) * math.clamp(dt * 1.8, 0, 1)
+			if inIsolatedZone and bt.Volume <= 0.0015 and bt.IsPlaying then
+				bt.Volume = 0
+				bt:Stop()
+			end
 		elseif bt.IsPlaying then
 			bt.Volume = 0
 			bt:Stop()
@@ -821,7 +927,7 @@ RunService.Heartbeat:Connect(function(rawDt: number)
 	local step = engineAccum
 	engineAccum = 0
 
-	local seated = isSeated()
+	local seated = (not isInSkyCommandLobby() and not isInAlienSpaceship()) and isSeated()
 	local mph = tonumber(localPlayer:GetAttribute("VehicleSpeedMPH")) or 0
 	local targetRatio = if seated then math.clamp(math.abs(mph) / ENGINE_MAX_MPH, 0, 1) else 0
 	-- engines spool slower than they slow down; smooth both ways

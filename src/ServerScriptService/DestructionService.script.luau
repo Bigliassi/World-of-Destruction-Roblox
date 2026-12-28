@@ -256,6 +256,101 @@ Players.PlayerRemoving:Connect(function(plr: Player)
 end)
 
 --------------------------------------------------------------------------------
+-- DEPLOYED CITY PLAYER & PROXIMITY SCOPING HELPERS (LOBBY & SPACESHIP ISOLATION)
+--------------------------------------------------------------------------------
+local function isPlayerDeployedInCity(plr: Player?): boolean
+	if not plr or not plr.Parent then
+		return false
+	end
+	return plr:GetAttribute("InCommandLobby") ~= true
+		and plr:GetAttribute("InsideAlienSpaceship") ~= true
+end
+
+local function hasAnyPlayerDeployedInCity(): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerDeployedInCity(plr) then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasAnyPlayerInSpaceship(): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Parent and plr:GetAttribute("InsideAlienSpaceship") == true and plr:GetAttribute("InCommandLobby") ~= true then
+			return true
+		end
+	end
+	return false
+end
+
+local function isPlayerDeployedInCityWithin(plr: Player, worldPos: Vector3, maxDist: number): boolean
+	if not isPlayerDeployedInCity(plr) then
+		return false
+	end
+	local char = plr.Character
+	local hrp = if char then (char:FindFirstChild("HumanoidRootPart") :: BasePart?) else nil
+	if not hrp then
+		return false
+	end
+	return (hrp.Position - worldPos).Magnitude <= maxDist
+end
+
+local function hasAnyDeployedCityPlayerWithin(worldPos: Vector3, maxDist: number): boolean
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerDeployedInCityWithin(plr, worldPos, maxDist) then
+			return true
+		end
+	end
+	return false
+end
+
+local function broadcastCityExplosionEffect(worldPos: Vector3, radius: number, effectKind: string)
+	if not ExplosionRemote then
+		return
+	end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if isPlayerDeployedInCityWithin(plr, worldPos, 280) then
+			ExplosionRemote:FireClient(plr, worldPos, radius, effectKind)
+		end
+	end
+end
+
+local function broadcastScopedWeaponFX(
+	shooter: Player,
+	isIndoorSpaceshipShot: boolean,
+	weaponId: string,
+	origin: Vector3,
+	hitPos: Vector3,
+	didHit: boolean,
+	damage: number,
+	isCrit: boolean
+)
+	if not WeaponFXBroadcastRemote then
+		return
+	end
+	if isIndoorSpaceshipShot then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Parent and plr:GetAttribute("InsideAlienSpaceship") == true and plr:GetAttribute("InCommandLobby") ~= true then
+				WeaponFXBroadcastRemote:FireClient(plr, shooter, weaponId, origin, hitPos, didHit, damage, isCrit)
+			end
+		end
+	else
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if isPlayerDeployedInCity(plr) then
+				if
+					plr == shooter
+					or isPlayerDeployedInCityWithin(plr, origin, 280)
+					or isPlayerDeployedInCityWithin(plr, hitPos, 280)
+				then
+					WeaponFXBroadcastRemote:FireClient(plr, shooter, weaponId, origin, hitPos, didHit, damage, isCrit)
+				end
+			end
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
 -- COLLISION GROUP & DEBRIS LIFECYCLE HELPERS
 --------------------------------------------------------------------------------
 local DEBRIS_COLLISION_GROUP: string = "Debris"
@@ -861,7 +956,10 @@ local function shakeLockedProp(propInst: Instance, adorneePart: BasePart)
 end
 
 local function showTierResistanceFeedback(propInst: Instance, requiredTier: number, attacker: Player?)
-	if attacker and attacker:GetAttribute("TutorialActive") == true then
+	if not attacker or not isPlayerDeployedInCity(attacker) or not hasAnyPlayerDeployedInCity() then
+		return
+	end
+	if attacker:GetAttribute("TutorialActive") == true then
 		return
 	end
 	local now = os.clock()
@@ -912,6 +1010,9 @@ local function showTierResistanceFeedback(propInst: Instance, requiredTier: numb
 	clink.SoundId = "rbxasset://sounds/metal.ogg"
 	clink.Volume = 0.30
 	clink.PlaybackSpeed = 1.25
+	clink.RollOffMode = Enum.RollOffMode.InverseTapered
+	clink.RollOffMinDistance = 10
+	clink.RollOffMaxDistance = 95
 	clink.Parent = sparkHost
 	clink:Play()
 
@@ -1236,18 +1337,24 @@ local function resolveAttacker(hitPart: BasePart): (Player?, number, Vector3, Mo
 		end
 	end
 
+	if attacker and not isPlayerDeployedInCity(attacker) then
+		attacker = nil
+	end
+
 	if not attacker then
 		local bestDist = 32
 		for _, plr in ipairs(Players:GetPlayers()) do
-			local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-			if root then
-				local d = (root.Position - hitPart.Position).Magnitude
-				if d < bestDist then
-					bestDist = d
-					attacker = plr
-					if speed < root.AssemblyLinearVelocity.Magnitude then
-						vel = root.AssemblyLinearVelocity
-						speed = vel.Magnitude
+			if isPlayerDeployedInCity(plr) then
+				local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if root then
+					local d = (root.Position - hitPart.Position).Magnitude
+					if d < bestDist then
+						bestDist = d
+						attacker = plr
+						if speed < root.AssemblyLinearVelocity.Magnitude then
+							vel = root.AssemblyLinearVelocity
+							speed = vel.Magnitude
+						end
 					end
 				end
 			end
@@ -1519,6 +1626,16 @@ local function playSmashSound(carrier: BasePart, soundId: string, speed: number,
 	local function fire()
 		if not carrier.Parent then
 			return
+		end
+		local cPos = carrier.Position
+		if cPos.Y >= 400 then
+			if not hasAnyPlayerInSpaceship() then
+				return
+			end
+		else
+			if not hasAnyPlayerDeployedInCity() or not hasAnyDeployedCityPlayerWithin(cPos, 210) then
+				return
+			end
 		end
 		local s = Instance.new("Sound")
 		s.Name = "SmashFoley"
@@ -1851,9 +1968,9 @@ local function broadcastDestructionPayload(payload: { [string]: any }, attacker:
 	if DestructionBindable then
 		DestructionBindable:Fire(payload)
 	end
+	local pos = payload.position or payload.Position
 	-- Fallback 3D Coin Fountain if ChaosAndEconomyService isn't claiming authoritative coin bursts
-	if attacker and Workspace:GetAttribute("EconomyHandlesCoinBurst") ~= true then
-		local pos = payload.position or payload.Position
+	if attacker and isPlayerDeployedInCity(attacker) and Workspace:GetAttribute("EconomyHandlesCoinBurst") ~= true then
 		if typeof(pos) == "Vector3" then
 			local cash = math.max(5, tonumber(payload.cashEarned or payload.CashReward) or 8)
 			local coinCount = math.clamp(math.floor(3 + math.sqrt(cash) * 0.42), 3, 12)
@@ -1862,9 +1979,15 @@ local function broadcastDestructionPayload(payload: { [string]: any }, attacker:
 	end
 	if DestructionRemote then
 		if attacker then
-			DestructionRemote:FireClient(attacker, payload)
-		else
-			DestructionRemote:FireAllClients(payload)
+			if isPlayerDeployedInCity(attacker) then
+				DestructionRemote:FireClient(attacker, payload)
+			end
+		elseif typeof(pos) == "Vector3" then
+			for _, plr in ipairs(Players:GetPlayers()) do
+				if isPlayerDeployedInCityWithin(plr, pos, 200) then
+					DestructionRemote:FireClient(plr, payload)
+				end
+			end
 		end
 	end
 end
@@ -1973,6 +2096,9 @@ local function collectDestructiblesNearPoint(
 end
 
 local function triggerChainExplosion(pos: Vector3, attacker: Player?, sourcePropType: string?)
+	if not hasAnyPlayerDeployedInCity() then
+		return
+	end
 	local exp = Instance.new("Explosion")
 	exp.BlastRadius = EXPLOSION_BLAST_RADIUS
 	exp.BlastPressure = 0
@@ -1981,9 +2107,7 @@ local function triggerChainExplosion(pos: Vector3, attacker: Player?, sourceProp
 	exp.Position = pos
 	exp.Parent = Workspace
 
-	if ExplosionRemote then
-		ExplosionRemote:FireAllClients(pos, EXPLOSION_BLAST_RADIUS, sourcePropType or "ExplosiveBarrel")
-	end
+	broadcastCityExplosionEffect(pos, EXPLOSION_BLAST_RADIUS, sourcePropType or "ExplosiveBarrel")
 
 	local flashPart = makeFxCarrier(pos + Vector3.new(0, 1.5, 0), 2.5)
 	flashLight(flashPart, Color3.fromRGB(255, 155, 45), 7, 58, 0.4)
@@ -2354,9 +2478,7 @@ local function processVehicleImpact(
 		triggerChainExplosion(propPos, attacker, "FuelTanker")
 	elseif not isFromExplosion and attacker and tostring(attacker:GetAttribute("EquippedPassiveGadget") or "") == "ChainDetonator" then
 		-- Passive Gadget "ChainDetonator": wrecking a car triggers a 22-stud secondary kinetic blast!
-		if ExplosionRemote then
-			ExplosionRemote:FireAllClients(propPos + Vector3.new(0, 1.5, 0), 22, "ChainDetonator")
-		end
+		broadcastCityExplosionEffect(propPos + Vector3.new(0, 1.5, 0), 22, "ChainDetonator")
 		task.delay(0.06, function()
 			local nearbyProps = collectDestructiblesNearPoint(propPos, 22.0, 14, inst, nil)
 			for _, prop in ipairs(nearbyProps) do
@@ -2619,9 +2741,7 @@ local function processDistrictTowerImpact(
 	spawnFamilyVfx("Concrete", tower, towerPos + Vector3.new(0, 4, 0), accentColor)
 	spawnFamilyVfx("Neon", tower, towerPos + Vector3.new(0, 10, 0), accentColor)
 	spawnShatterDebrisBurst(towerPos + Vector3.new(0, 6, 0), "Concrete", accentColor, launchDir, 54, nil)
-	if ExplosionRemote then
-		ExplosionRemote:FireAllClients(towerPos + Vector3.new(0, 5, 0), 34, "MegaTowerCollapse")
-	end
+	broadcastCityExplosionEffect(towerPos + Vector3.new(0, 5, 0), 34, "MegaTowerCollapse")
 
 	local rawTowerCash = (tower:GetAttribute("CashValue") :: number?) or 1400
 	local rewardCash = math.clamp(math.floor(rawTowerCash), 800, 2500)
@@ -2921,10 +3041,13 @@ bindDestructible = function(inst: Instance)
 		if inst:GetAttribute("Destroyed") == true then
 			return
 		end
+		if not hasAnyPlayerDeployedInCity() then
+			return
+		end
 		if otherPart.Anchored then
 			return
 		end
-		if otherPart:GetAttribute("WoDDebris") == true then
+		if otherPart:GetAttribute("WoDDebris") == true or otherPart:GetAttribute("IsUFOBeamFX") == true then
 			return
 		end
 		if otherPart:IsDescendantOf(inst) then
@@ -2944,6 +3067,15 @@ bindDestructible = function(inst: Instance)
 		end
 
 		local attacker, ramMultiplier, hitVel, attackerVehModel = resolveAttacker(otherPart)
+		if attacker == nil and otherModel ~= nil then
+			if
+				otherModel:GetAttribute("IsRoamingPatrolAlien") == true
+				or tostring(otherModel:GetAttribute("PatrolBotKind") or "") == "ScoutSaucer"
+				or CollectionService:HasTag(otherModel, "AITrafficVehicle")
+			then
+				return
+			end
+		end
 		local effectiveSpeed = hitVel.Magnitude * ramMultiplier
 		local threshold = getEffectiveBreakThreshold(inst)
 
@@ -5922,9 +6054,7 @@ local function triggerRoamingAlienGroundMiniBlast(
 		end)
 
 		spawnShatterDebrisBurst(blastPos, "Neon", glowCol, Vector3.yAxis, 16, 0.18)
-		if ExplosionRemote then
-			ExplosionRemote:FireAllClients(blastPos, 10, "AlienMiniGroundPop")
-		end
+		broadcastCityExplosionEffect(blastPos, 10, "AlienMiniGroundPop")
 
 		scheduleRagdollModelFadeAndCleanup(botModel, 0.04, 0.14)
 		task.delay(0.85, function()
@@ -11469,7 +11599,7 @@ do
 
 					if hitCore then
 						unlockSpaceshipCellForPlayer(player, cell.SlotIndex)
-						WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, corePos, true, 120, true)
+						broadcastScopedWeaponFX(player, true, weaponId, origin, corePos, true, 120, true)
 						return true
 					end
 				end
@@ -11504,7 +11634,7 @@ do
 		if bestDrone then
 			local hitPos = bestDrone.RootPart.Position
 			damageSpaceshipSentryDrone(player, bestDrone)
-			WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, hitPos, true, 65, true)
+			broadcastScopedWeaponFX(player, true, weaponId, origin, hitPos, true, 65, true)
 			return true
 		end
 
@@ -11525,7 +11655,7 @@ do
 					end
 					if hitCrate then
 						claimSpaceshipTechCrateForPlayer(player, crate.CrateIndex)
-						WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, cPos, true, 90, false)
+						broadcastScopedWeaponFX(player, true, weaponId, origin, cPos, true, 90, false)
 						return true
 					end
 				end
@@ -11533,7 +11663,7 @@ do
 		end
 
 		local fallbackEnd = if aimHint then aimHint else (origin + aimDir * math.min(maxRange, 95.0))
-		WeaponFXBroadcastRemote:FireAllClients(player, weaponId, origin, fallbackEnd, false, 0, false)
+		broadcastScopedWeaponFX(player, true, weaponId, origin, fallbackEnd, false, 0, false)
 		return true
 	end
 
@@ -12637,6 +12767,9 @@ local function handleClientSmashRequest(player: Player, targetArg: any, velocity
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then
 		return
 	end
+	if not isPlayerDeployedInCity(player) then
+		return
+	end
 	if typeof(targetArg) ~= "Instance" then
 		return
 	end
@@ -12723,6 +12856,9 @@ ActivateGadgetRemote.OnServerEvent:Connect(function(player: Player, requestedGad
 	if typeof(player) ~= "Instance" or not player:IsA("Player") then
 		return
 	end
+	if player:GetAttribute("InCommandLobby") == true then
+		return
+	end
 
 	-- Authoritative client->server Tactical Evade Dash notification (stamps LastEvadeDashAt for 0.42s lunge dodge immunity)
 	if requestedGadgetArg == "OnFootEvadeDash" then
@@ -12732,6 +12868,9 @@ ActivateGadgetRemote.OnServerEvent:Connect(function(player: Player, requestedGad
 			lastServerEvadeDashStampAt[player.UserId] = nowDash
 			player:SetAttribute("LastEvadeDashAt", nowDash)
 		end
+		return
+	end
+	if not isPlayerDeployedInCity(player) then
 		return
 	end
 
@@ -12778,9 +12917,7 @@ ActivateGadgetRemote.OnServerEvent:Connect(function(player: Player, requestedGad
 	if equipped == "ShockwaveSlam" then
 		-- 1) ShockwaveSlam (14s CD): 36-stud kinetic ring shattering Tier-eligible props & blasting traffic/police outward!
 		spawnExpandingGadgetRing(originPos, 36.0, Color3.fromRGB(255, 165, 35), 0.48)
-		if ExplosionRemote then
-			ExplosionRemote:FireAllClients(originPos + Vector3.new(0, 1.5, 0), 36, "ShockwaveSlam")
-		end
+		broadcastCityExplosionEffect(originPos + Vector3.new(0, 1.5, 0), 36, "ShockwaveSlam")
 
 		local smashTier, _ = getPlayerSmashTierAndPlowMult(player, vehModel)
 		for _, prop in ipairs(CollectionService:GetTagged("Destructible")) do
@@ -13070,6 +13207,9 @@ end)
 		if typeof(player) ~= "Instance" or not player:IsA("Player") or not player.Parent then
 			return
 		end
+		if player:GetAttribute("InCommandLobby") == true then
+			return
+		end
 
 		local weaponId = resolveValidatedWeaponId(player, requestedWeaponId)
 		local weaponCfg = resolveServerWeaponConfig(weaponId)
@@ -13280,8 +13420,9 @@ end)
 					end
 				end
 
-				WeaponFXBroadcastRemote:FireAllClients(
+				broadcastScopedWeaponFX(
 					player,
+					false,
 					weaponId,
 					origin,
 					finalHitPos,
