@@ -188,28 +188,28 @@ do
 end
 
 --------------------------------------------------------------------------------
--- Clean Playful Slate-Navy & Joyful Golden Color Tokens (100% Pure 7-Bit ASCII)
+-- Bright, Toy-Sharp Steel-Navy & Sunny-Gold Color Tokens (100% Pure 7-Bit ASCII)
 --------------------------------------------------------------------------------
-local SURFACE_PRIMARY = Color3.fromRGB(36, 50, 70) -- #243246 Clean Rounded Slate-Navy
+local SURFACE_PRIMARY = Color3.fromRGB(40, 54, 76) -- #28364C Crisp Steel-Navy Combat Surface
 local SURFACE_TRANS = 0.08
-local SURFACE_DARK_PILL = Color3.fromRGB(30, 41, 59) -- #1E293B Hangar Cash & Upgrade Rows
-local SURFACE_DOCK = Color3.fromRGB(43, 57, 78) -- #2B394E Bottom Dock Capsule
-local SURFACE_MODAL = Color3.fromRGB(53, 70, 94) -- #35465E Daily Rewards & Free Gift Modal
-local SURFACE_MODAL_HDR = Color3.fromRGB(42, 56, 76) -- #2A384C Modal Header Strip
-local SURFACE_ELEVATED = Color3.fromRGB(38, 52, 72)
-local SURFACE_BUTTON = Color3.fromRGB(32, 44, 62)
-local SURFACE_BUTTON_HOVER = Color3.fromRGB(54, 72, 98)
-local SURFACE_TRACK = Color3.fromRGB(18, 25, 38) -- #121926 Deep Clean Progress Track
-local BORDER_DARK = Color3.fromRGB(20, 28, 40) -- #141C28 Crisp Playful Dark Rim
-local BORDER_SUBTLE = Color3.fromRGB(71, 85, 105) -- #475569 Slate Capsule Rim
-local BORDER_SLATE = Color3.fromRGB(71, 85, 105)
-local BORDER_DOCK = Color3.fromRGB(71, 85, 105)
-local BORDER_DOCK_BTN = Color3.fromRGB(82, 100, 126)
+local SURFACE_DARK_PILL = Color3.fromRGB(36, 48, 68) -- #243044 Crisp Translucent Steel-Navy Pill
+local SURFACE_DOCK = Color3.fromRGB(36, 48, 68) -- #243044 Crisp Translucent Steel-Navy Dock
+local SURFACE_MODAL = Color3.fromRGB(66, 86, 114) -- #425672 Bright Steel-Slate Modal Body
+local SURFACE_MODAL_HDR = Color3.fromRGB(48, 64, 88) -- #304058 Bright Steel-Slate Modal Header
+local SURFACE_ELEVATED = Color3.fromRGB(48, 64, 88)
+local SURFACE_BUTTON = Color3.fromRGB(44, 58, 82)
+local SURFACE_BUTTON_HOVER = Color3.fromRGB(66, 86, 116)
+local SURFACE_TRACK = Color3.fromRGB(20, 28, 42) -- #141C2A High-Contrast Progress Track
+local BORDER_DARK = Color3.fromRGB(18, 26, 38) -- #121A26 Crisp Playful Dark Rim
+local BORDER_SUBTLE = Color3.fromRGB(116, 142, 178) -- #748EB2 Subtle Light Steel Top-Border Rim
+local BORDER_SLATE = Color3.fromRGB(116, 142, 178)
+local BORDER_DOCK = Color3.fromRGB(116, 142, 178)
+local BORDER_DOCK_BTN = Color3.fromRGB(106, 132, 168)
 local TEXT_PRIMARY = Color3.fromRGB(248, 250, 252) -- #F8FAFC Pure Crisp White
-local TEXT_MUTED = Color3.fromRGB(203, 213, 225) -- #CBD5E1 Light Readable Slate
+local TEXT_MUTED = Color3.fromRGB(214, 224, 238) -- #D6E0EE Bright Readable Slate
 local TEXT_CASH_LIME = Color3.fromRGB(190, 242, 100) -- #BEF264 Bright Lime-Yellow Cash
-local ACCENT_GOLD = Color3.fromRGB(246, 185, 59) -- #F6B93B Warm Playful Golden CTA
-local ACCENT_GOLD_HOVER = Color3.fromRGB(253, 224, 71) -- #FDE047 Bright Sunburst Gold
+local ACCENT_GOLD = Color3.fromRGB(250, 194, 52) -- #FAC234 Sunny Playful Golden CTA
+local ACCENT_GOLD_HOVER = Color3.fromRGB(255, 232, 98) -- #FFE862 Vivid Sunny-Yellow Highlight
 local ACCENT_THREAT = Color3.fromRGB(239, 68, 68) -- #EF4444 Coral-Crimson
 local ACCENT_CLOSE_RED = Color3.fromRGB(242, 95, 95) -- #F25F5F Overlapping Red Square X
 local ACCENT_HP = Color3.fromRGB(34, 197, 94) -- #22C55E Bright Emerald HP
@@ -225,6 +225,13 @@ local ESCAPE_EMERALD = Color3.fromRGB(16, 185, 129)
 local ESCAPE_EMERALD_BRIGHT = Color3.fromRGB(52, 211, 153)
 
 local MAX_UPGRADE_LEVEL: number = (if GameConfig and tonumber(GameConfig.MaxUpgradeLevel) then math.floor(tonumber(GameConfig.MaxUpgradeLevel) :: number) else 30)
+
+local function setNonInteractiveChild(obj: GuiObject)
+	obj.Active = false
+	pcall(function()
+		(obj :: any).Interactable = false
+	end)
+end
 
 local function addCorner(parent: Instance, radius: number): UICorner
 	local c = Instance.new("UICorner")
@@ -390,6 +397,12 @@ local MODAL_ATTR_PREFIX = "WODModalOpen_"
 local hangarModalState = {
 	dailyOpen = false,
 	freeGiftOpen = false,
+	lastSquadActionFiredAt = {} :: { [string]: number },
+	lastHangarPlayFiredAt = -10.0,
+	deployingSubtitleUntil = 0.0,
+	triggerPlayVisualFeedback = nil :: (() -> ())?,
+	civicProxPollAccum = 0.0,
+	lastNearCivicKey = "",
 }
 
 local function isExternalModalOrCutsceneOpen(): boolean
@@ -769,24 +782,38 @@ end
 local function buildSunburstArtWindow(parent: Instance, size: UDim2, pos: UDim2, baseCol: Color3, rayCol: Color3, zBase: number): Frame
 	local win = makeFrame("SunburstArt", size, pos, Vector2.zero, baseCol, 0, parent)
 	win.ClipsDescendants = true
-	win.Active = false
+	setNonInteractiveChild(win)
 	win.ZIndex = zBase
 	addCorner(win, 10)
+	addStroke(win, Color3.fromRGB(255, 255, 255), 1.0, 0.72)
 
 	for rIdx = 0, 5 do
 		local ray = makeFrame(
 			"Ray_" .. tostring(rIdx),
-			UDim2.fromOffset(26, 240),
+			UDim2.fromOffset(28, 250),
 			UDim2.fromScale(0.5, 0.5),
 			Vector2.new(0.5, 0.5),
 			rayCol,
-			0.74,
+			0.56,
 			win
 		)
 		ray.Rotation = rIdx * 30
-		ray.Active = false
+		setNonInteractiveChild(ray)
 		ray.ZIndex = zBase + 1
 	end
+
+	local centerGlow = makeFrame(
+		"CenterSunGlow",
+		UDim2.fromOffset(58, 58),
+		UDim2.fromScale(0.5, 0.5),
+		Vector2.new(0.5, 0.5),
+		rayCol,
+		0.52,
+		win
+	)
+	setNonInteractiveChild(centerGlow)
+	centerGlow.ZIndex = zBase + 2
+	addCorner(centerGlow, 29)
 	return win
 end
 
@@ -1365,14 +1392,17 @@ local function fireTouchShopPadImmediate(modalTarget: string)
 	end
 end
 
-local lastSquadDeployFiredAt = 0.0
 local function sendSquadBoothServerEvent(debounceSec: number, chimePitch: number, ...: any)
+	local actionKey = tostring(select(1, ...) or "Deploy")
 	local now = os.clock()
-	if (now - lastSquadDeployFiredAt) < debounceSec then
+	local prevAt = hangarModalState.lastSquadActionFiredAt[actionKey] or 0.0
+	if (now - prevAt) < debounceSec then
 		return
 	end
-	lastSquadDeployFiredAt = now
-	playUiChime(chimePitch, 0.32)
+	hangarModalState.lastSquadActionFiredAt[actionKey] = now
+	if chimePitch > 0 then
+		playUiChime(chimePitch, 0.32)
+	end
 	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
 	local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
 	if deployEv and deployEv:IsA("RemoteEvent") then
@@ -1397,11 +1427,11 @@ local function fireConfigureSquadBooth(boothId: number, chosenMax: number)
 			refreshHUDStatsRef()
 		end
 	end
-	sendSquadBoothServerEvent(0.18, 1.30, "ConfigureBooth", math.max(1, math.floor(boothId)), clamped)
+	sendSquadBoothServerEvent(0.14, 1.30, "ConfigureBooth", math.max(1, math.floor(boothId)), clamped)
 end
 
 local function fireStartSquadBoothNow(boothId: number)
-	sendSquadBoothServerEvent(0.28, 1.36, "StartNow", math.max(1, math.floor(boothId)))
+	sendSquadBoothServerEvent(0.14, 1.36, "StartNow", math.max(1, math.floor(boothId)))
 end
 
 local function fireLeaveSquadBooth(boothId: number)
@@ -1412,7 +1442,7 @@ local function fireLeaveSquadBooth(boothId: number)
 	if refreshHUDStatsRef then
 		refreshHUDStatsRef()
 	end
-	sendSquadBoothServerEvent(0.22, 0.94, "LeaveBooth", targetId)
+	sendSquadBoothServerEvent(0.20, 0.94, "LeaveBooth", targetId)
 end
 
 local function fireSquadDeployNow()
@@ -1428,12 +1458,75 @@ local function fireSquadDeployNow()
 		local isLeader = if serverBoothId >= 1
 			then (player:GetAttribute("SquadBoothIsLeader") == true)
 			else true
-		if bState == "Countdown" and isLeader then
-			fireStartSquadBoothNow(boothId)
+		if isLeader then
+			if bState == "Configuring" then
+				fireConfigureSquadBooth(boothId, 1)
+				fireStartSquadBoothNow(boothId)
+			elseif bState == "Countdown" then
+				fireStartSquadBoothNow(boothId)
+			else
+				fireConfigureSquadBooth(boothId, 1)
+				fireStartSquadBoothNow(boothId)
+			end
 		end
 		return
 	end
-	sendSquadBoothServerEvent(0.35, 1.32, "InstantSoloDeploy")
+	sendSquadBoothServerEvent(0.14, 1.32, "InstantSoloDeploy")
+end
+
+local function fireHangarPlayImmediate()
+	local now = os.clock()
+	if (now - hangarModalState.lastHangarPlayFiredAt) < 0.12 then
+		return
+	end
+	hangarModalState.lastHangarPlayFiredAt = now
+
+	if closeHangarInternalModalsRef then
+		closeHangarInternalModalsRef()
+	end
+	if tostring(player:GetAttribute("ActiveModal") or "") ~= "" then
+		player:SetAttribute("ActiveModal", "")
+	end
+	predictedBoothId = 0
+	predictedConfiguredMax = 0
+	hangarModalState.deployingSubtitleUntil = now + 0.60
+
+	playUiChime(1.38, 0.36)
+	if hangarModalState.triggerPlayVisualFeedback then
+		hangarModalState.triggerPlayVisualFeedback()
+	end
+
+	-- Fire SquadDeployNow("InstantSoloDeploy") UNCONDITIONALLY on the very first press!
+	local fired = false
+	if Remotes and type(Remotes.GetEvent) == "function" then
+		local ok = pcall(function()
+			Remotes:GetEvent("SquadDeployNow"):FireServer("InstantSoloDeploy")
+		end)
+		if ok then
+			fired = true
+		end
+	end
+	if not fired then
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local deployEv = remotes and remotes:FindFirstChild("SquadDeployNow")
+		if deployEv and deployEv:IsA("RemoteEvent") then
+			deployEv:FireServer("InstantSoloDeploy")
+		else
+			task.spawn(function()
+				local remFolder = ReplicatedStorage:WaitForChild("Remotes", 4)
+				local ev = remFolder and remFolder:FindFirstChild("SquadDeployNow")
+				if ev and ev:IsA("RemoteEvent") then
+					ev:FireServer("InstantSoloDeploy")
+				end
+			end)
+		end
+	end
+
+	task.delay(0.62, function()
+		if os.clock() >= hangarModalState.deployingSubtitleUntil and refreshHUDStatsRef then
+			refreshHUDStatsRef()
+		end
+	end)
 end
 
 local lastReturnLobbyFiredAt = 0.0
@@ -1800,7 +1893,10 @@ type HotspotWidget = {
 	btn: TextButton,
 	scale: UIScale,
 	ringStroke: UIStroke,
+	baseRingCol: Color3,
+	plusDot: Frame?,
 	paintSwatch: Frame?,
+	isHovered: boolean,
 }
 
 local hangarUi = (function()
@@ -1833,7 +1929,7 @@ local hangarUi = (function()
 	settingsBtn.Size = UDim2.fromOffset(34, 34)
 	settingsBtn.Position = UDim2.fromOffset(0, 0)
 	settingsBtn.BackgroundColor3 = SURFACE_DARK_PILL
-	settingsBtn.BackgroundTransparency = 0.22
+	settingsBtn.BackgroundTransparency = 0.08
 	settingsBtn.BorderSizePixel = 0
 	settingsBtn.AutoButtonColor = false
 	settingsBtn.Active = true
@@ -1842,7 +1938,7 @@ local hangarUi = (function()
 	settingsBtn.ZIndex = 8
 	settingsBtn.Parent = topLeftIcons
 	addCorner(settingsBtn, 17)
-	local settingsBtnStroke = addStroke(settingsBtn, BORDER_SUBTLE, 1.5, 0.20)
+	local settingsBtnStroke = addStroke(settingsBtn, BORDER_SUBTLE, 1.6, 0.14)
 	do
 		-- Crisp procedural vector Gear icon
 		for gIdx = 0, 3 do
@@ -1887,7 +1983,7 @@ local hangarUi = (function()
 	replayCoachBtn.Size = UDim2.fromOffset(34, 34)
 	replayCoachBtn.Position = UDim2.fromOffset(42, 0)
 	replayCoachBtn.BackgroundColor3 = SURFACE_DARK_PILL
-	replayCoachBtn.BackgroundTransparency = 0.22
+	replayCoachBtn.BackgroundTransparency = 0.08
 	replayCoachBtn.BorderSizePixel = 0
 	replayCoachBtn.AutoButtonColor = false
 	replayCoachBtn.Active = true
@@ -1899,7 +1995,7 @@ local hangarUi = (function()
 	replayCoachBtn.ZIndex = 8
 	replayCoachBtn.Parent = topLeftIcons
 	addCorner(replayCoachBtn, 17)
-	local replayCoachStroke = addStroke(replayCoachBtn, BORDER_SUBTLE, 1.5, 0.20)
+	local replayCoachStroke = addStroke(replayCoachBtn, BORDER_SUBTLE, 1.6, 0.14)
 	addTextStroke(replayCoachBtn, 1.5)
 	replayCoachBtn.MouseEnter:Connect(function()
 		replayCoachBtn.BackgroundColor3 = SURFACE_BUTTON_HOVER
@@ -2159,7 +2255,7 @@ local hangarUi = (function()
 		openHangarShopModal("Shop", "VIP", "Premium")
 	end)
 
-	-- B. Center 3D On-Vehicle Interactive Upgrade Hotspot Bubbles (`46x46px`, zero text clutter!)
+	-- B. Center 3D On-Vehicle Interactive Upgrade Hotspot Bubbles (`50x50px`, crisp IMG_1950 tank bubbles!)
 	local hotspotsHost = makeFrame(
 		"HangarVehicleHotspotsHost",
 		UDim2.fromScale(1, 1),
@@ -2169,26 +2265,26 @@ local hangarUi = (function()
 		1,
 		hub
 	)
-	hotspotsHost.Active = false
+	setNonInteractiveChild(hotspotsHost)
 	hotspotsHost.ZIndex = 7
 
 	local HOTSPOT_SPECS = {
-		{ name = "Hotspot_Weapon", trackId = "WeaponOverclock", fallbackTab = "Weapons", ringCol = Color3.fromRGB(248, 113, 113), kind = "Weapon" },
-		{ name = "Hotspot_Turret", trackId = "RoofTurretCore", fallbackTab = "Weapons", ringCol = Color3.fromRGB(251, 191, 36), kind = "Turret" },
-		{ name = "Hotspot_Armor", trackId = "Armor", fallbackTab = "Vehicles", ringCol = Color3.fromRGB(56, 189, 248), kind = "Armor" },
-		{ name = "Hotspot_Speed", trackId = "Engine", fallbackTab = "Vehicles", ringCol = Color3.fromRGB(52, 211, 153), kind = "Speed" },
-		{ name = "Hotspot_Paint", trackId = nil, fallbackTab = "Customize", ringCol = Color3.fromRGB(163, 230, 53), kind = "Paint" },
+		{ name = "Hotspot_Weapon", trackId = "WeaponOverclock", fallbackTab = "Weapons", ringCol = Color3.fromRGB(255, 107, 107), kind = "Weapon" },
+		{ name = "Hotspot_Turret", trackId = "RoofTurretCore", fallbackTab = "Weapons", ringCol = Color3.fromRGB(255, 206, 56), kind = "Turret" },
+		{ name = "Hotspot_Armor", trackId = "Armor", fallbackTab = "Vehicles", ringCol = Color3.fromRGB(64, 204, 255), kind = "Armor" },
+		{ name = "Hotspot_Speed", trackId = "Engine", fallbackTab = "Vehicles", ringCol = Color3.fromRGB(56, 226, 158), kind = "Speed" },
+		{ name = "Hotspot_Paint", trackId = nil, fallbackTab = "Customize", ringCol = Color3.fromRGB(168, 238, 58), kind = "Paint" },
 	}
 
 	local hotspots: { HotspotWidget } = {}
 	for _, hSpec in ipairs(HOTSPOT_SPECS) do
 		local hBtn = Instance.new("TextButton")
 		hBtn.Name = hSpec.name
-		hBtn.Size = UDim2.fromOffset(46, 46)
+		hBtn.Size = UDim2.fromOffset(50, 50)
 		hBtn.Position = UDim2.fromScale(0.5, 0.5)
 		hBtn.AnchorPoint = Vector2.new(0.5, 0.5)
-		hBtn.BackgroundColor3 = Color3.fromRGB(20, 28, 40)
-		hBtn.BackgroundTransparency = 0.08
+		hBtn.BackgroundColor3 = Color3.fromRGB(22, 32, 48)
+		hBtn.BackgroundTransparency = 0.05
 		hBtn.BorderSizePixel = 0
 		hBtn.AutoButtonColor = false
 		hBtn.Active = true
@@ -2197,8 +2293,8 @@ local hangarUi = (function()
 		hBtn.Visible = false
 		hBtn.ZIndex = 10
 		hBtn.Parent = hotspotsHost
-		addCorner(hBtn, 23)
-		addStroke(hBtn, Color3.fromRGB(10, 14, 22), 1.6, 0.12)
+		addCorner(hBtn, 25)
+		addStroke(hBtn, Color3.fromRGB(10, 15, 24), 1.8, 0.08)
 
 		local hScale = Instance.new("UIScale")
 		hScale.Scale = 1.0
@@ -2206,17 +2302,17 @@ local hangarUi = (function()
 
 		local innerRing = makeFrame(
 			"ColorRing",
-			UDim2.fromOffset(38, 38),
+			UDim2.fromOffset(42, 42),
 			UDim2.fromScale(0.5, 0.5),
 			Vector2.new(0.5, 0.5),
 			Color3.new(0, 0, 0),
 			1,
 			hBtn
 		)
-		innerRing.Active = false
+		setNonInteractiveChild(innerRing)
 		innerRing.ZIndex = 11
-		addCorner(innerRing, 19)
-		local ringSt = addStroke(innerRing, hSpec.ringCol, 2.5, 0.0)
+		addCorner(innerRing, 21)
+		local ringSt = addStroke(innerRing, hSpec.ringCol, 2.8, 0.0)
 
 		local pSwatch: Frame? = nil
 		if hSpec.kind == "Weapon" then
@@ -2224,17 +2320,61 @@ local hangarUi = (function()
 		elseif hSpec.kind == "Turret" then
 			buildTripleAmmoIcon(innerRing, 12)
 		elseif hSpec.kind == "Armor" then
-			buildShieldIcon(innerRing, 12, Color3.fromRGB(52, 211, 153))
+			buildShieldIcon(innerRing, 12, Color3.fromRGB(56, 226, 158))
 		elseif hSpec.kind == "Speed" then
 			buildDoubleChevronIcon(innerRing, 12)
 		else
-			pSwatch = buildPaintSwatchIcon(innerRing, 12, 16)
+			pSwatch = buildPaintSwatchIcon(innerRing, 12, 18)
 		end
 
+		local plusDot: Frame? = nil
+		if hSpec.trackId ~= nil then
+			local dot = makeFrame(
+				"AffordablePlusDot",
+				UDim2.fromOffset(17, 17),
+				UDim2.new(1, 2, 0, -2),
+				Vector2.new(1, 0),
+				Color3.fromRGB(34, 211, 102),
+				0,
+				hBtn
+			)
+			dot.Visible = false
+			setNonInteractiveChild(dot)
+			dot.ZIndex = 14
+			addCorner(dot, 9)
+			addStroke(dot, BORDER_DARK, 1.6, 0.0)
+
+			local plusH = makeFrame("PlusH", UDim2.fromOffset(9, 2), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5), Color3.new(1, 1, 1), 0, dot)
+			setNonInteractiveChild(plusH)
+			plusH.ZIndex = 15
+			addCorner(plusH, 1)
+
+			local plusV = makeFrame("PlusV", UDim2.fromOffset(2, 9), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5), Color3.new(1, 1, 1), 0, dot)
+			setNonInteractiveChild(plusV)
+			plusV.ZIndex = 15
+			addCorner(plusV, 1)
+
+			plusDot = dot
+		end
+
+		local hsEntry: HotspotWidget = {
+			id = hSpec.name,
+			trackId = hSpec.trackId,
+			btn = hBtn,
+			scale = hScale,
+			ringStroke = ringSt,
+			baseRingCol = hSpec.ringCol,
+			plusDot = plusDot,
+			paintSwatch = pSwatch,
+			isHovered = false,
+		}
+
 		hBtn.MouseEnter:Connect(function()
-			hScale.Scale = 1.09
+			hsEntry.isHovered = true
+			hScale.Scale = 1.10
 		end)
 		hBtn.MouseLeave:Connect(function()
+			hsEntry.isHovered = false
 			hScale.Scale = 1.0
 		end)
 
@@ -2248,14 +2388,7 @@ local hangarUi = (function()
 			end
 		end)
 
-		table.insert(hotspots, {
-			id = hSpec.name,
-			trackId = myTrack,
-			btn = hBtn,
-			scale = hScale,
-			ringStroke = ringSt,
-			paintSwatch = pSwatch,
-		})
+		table.insert(hotspots, hsEntry)
 	end
 
 	-- C1. Top-Right Green Cash Bill Pill (`HangarCashPill` + `HangarAddCashBtn`)
@@ -2265,12 +2398,26 @@ local hangarUi = (function()
 		UDim2.new(1, -18, 0, 10),
 		Vector2.new(1, 0),
 		SURFACE_DARK_PILL,
-		0.14,
+		0.08,
 		hub
 	)
 	cashPill.ZIndex = 8
 	addCorner(cashPill, 22)
-	addStroke(cashPill, BORDER_SUBTLE, 1.5, 0.18)
+	addStroke(cashPill, BORDER_SUBTLE, 1.6, 0.14)
+	do
+		local cashTopGloss = makeFrame(
+			"TopEdgeGloss",
+			UDim2.new(1, -28, 0, 2),
+			UDim2.fromOffset(14, 2),
+			Vector2.zero,
+			Color3.fromRGB(186, 210, 242),
+			0.72,
+			cashPill
+		)
+		setNonInteractiveChild(cashTopGloss)
+		cashTopGloss.ZIndex = 9
+		addCorner(cashTopGloss, 1)
+	end
 
 	makeDollarBillIcon(cashPill, UDim2.new(0, 12, 0.5, 0), Vector2.new(0, 0.5), 9, 1.0)
 
@@ -2354,7 +2501,7 @@ local hangarUi = (function()
 		rowBtn.LayoutOrder = rIdx
 		rowBtn.Size = UDim2.fromOffset(216, 38)
 		rowBtn.BackgroundColor3 = SURFACE_DARK_PILL
-		rowBtn.BackgroundTransparency = 0.18
+		rowBtn.BackgroundTransparency = 0.08
 		rowBtn.BorderSizePixel = 0
 		rowBtn.AutoButtonColor = false
 		rowBtn.Active = true
@@ -2363,7 +2510,7 @@ local hangarUi = (function()
 		rowBtn.ZIndex = 8
 		rowBtn.Parent = upgradeStack
 		addCorner(rowBtn, 10)
-		local rowSt = addStroke(rowBtn, BORDER_SUBTLE, 1.0, 0.28)
+		local rowSt = addStroke(rowBtn, BORDER_SUBTLE, 1.3, 0.18)
 
 		local rowScale = Instance.new("UIScale")
 		rowScale.Scale = 1.0
@@ -2399,6 +2546,7 @@ local hangarUi = (function()
 			rowBtn
 		)
 		titleLbl.ZIndex = 9
+		setNonInteractiveChild(titleLbl)
 		addTextStroke(titleLbl, 1.3)
 
 		local barFill: Frame? = nil
@@ -2480,6 +2628,7 @@ local hangarUi = (function()
 		)
 		lvlLbl.AnchorPoint = Vector2.new(1, 0)
 		lvlLbl.ZIndex = 9
+		setNonInteractiveChild(lvlLbl)
 		addTextStroke(lvlLbl, 1.2)
 
 		rowBtn.MouseEnter:Connect(function()
@@ -2535,19 +2684,33 @@ local hangarUi = (function()
 		UDim2.fromOffset(0, 0),
 		Vector2.zero,
 		SURFACE_DOCK,
-		0.04,
+		0.08,
 		bottomLeftGroup
 	)
 	bottomDock.ZIndex = 8
 	addCorner(bottomDock, 16)
-	addStroke(bottomDock, BORDER_SUBTLE, 1.8, 0.08)
+	addStroke(bottomDock, BORDER_SUBTLE, 1.8, 0.10)
 	addGradient(
 		bottomDock,
-		Color3.fromRGB(58, 76, 102),
+		Color3.fromRGB(58, 76, 104),
 		SURFACE_DOCK,
-		Color3.fromRGB(32, 43, 60),
+		Color3.fromRGB(30, 40, 58),
 		90
 	)
+	do
+		local dockTopEdge = makeFrame(
+			"TopEdgeHighlight",
+			UDim2.new(1, -24, 0, 2),
+			UDim2.fromOffset(12, 2),
+			Vector2.zero,
+			Color3.fromRGB(190, 214, 246),
+			0.68,
+			bottomDock
+		)
+		setNonInteractiveChild(dockTopEdge)
+		dockTopEdge.ZIndex = 9
+		addCorner(dockTopEdge, 1)
+	end
 
 	local function makeHangarDockButton(name: string, xPos: number, labelTxt: string): TextButton
 		local b = Instance.new("TextButton")
@@ -2576,6 +2739,7 @@ local hangarUi = (function()
 			Enum.TextXAlignment.Center,
 			b
 		)
+		setNonInteractiveChild(lbl)
 		lbl.ZIndex = 10
 		addTextStroke(lbl, 1.6)
 
@@ -2643,7 +2807,7 @@ local hangarUi = (function()
 	freeGiftBtn.Name = "HangarFreeGiftBtn"
 	freeGiftBtn.Size = UDim2.fromOffset(82, 76)
 	freeGiftBtn.Position = UDim2.fromOffset(286, 0)
-	freeGiftBtn.BackgroundColor3 = Color3.fromRGB(37, 99, 235)
+	freeGiftBtn.BackgroundColor3 = Color3.fromRGB(44, 108, 246)
 	freeGiftBtn.BorderSizePixel = 0
 	freeGiftBtn.AutoButtonColor = false
 	freeGiftBtn.Active = true
@@ -2655,23 +2819,25 @@ local hangarUi = (function()
 	addStroke(freeGiftBtn, BORDER_DARK, 2.2, 0.0)
 	addGradient(
 		freeGiftBtn,
-		Color3.fromRGB(96, 165, 250),
-		Color3.fromRGB(37, 99, 235),
-		Color3.fromRGB(29, 78, 216),
+		Color3.fromRGB(59, 138, 255),
+		Color3.fromRGB(44, 108, 246),
+		Color3.fromRGB(29, 78, 236),
 		90
 	)
 
 	local fgInner = makeFrame("InnerRim", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3), Vector2.zero, Color3.new(0, 0, 0), 1, freeGiftBtn)
-	fgInner.Active = false
+	setNonInteractiveChild(fgInner)
 	fgInner.ZIndex = 9
 	addCorner(fgInner, 13)
-	addStroke(fgInner, Color3.fromRGB(191, 219, 254), 1.4, 0.35)
+	addStroke(fgInner, Color3.fromRGB(191, 224, 255), 1.5, 0.25)
 
 	local fgTopLbl = makeLabel("FreeLine", "FREE", UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 13), Enum.Font.FredokaOne, 21, TEXT_PRIMARY, Enum.TextXAlignment.Center, freeGiftBtn)
+	setNonInteractiveChild(fgTopLbl)
 	fgTopLbl.ZIndex = 10
 	addTextStroke(fgTopLbl, 1.8)
 
 	local fgBotLbl = makeLabel("GiftLine", "GIFT", UDim2.new(1, 0, 0, 22), UDim2.fromOffset(0, 39), Enum.Font.FredokaOne, 17, TEXT_PRIMARY, Enum.TextXAlignment.Center, freeGiftBtn)
+	setNonInteractiveChild(fgBotLbl)
 	fgBotLbl.ZIndex = 10
 	addTextStroke(fgBotLbl, 1.8)
 
@@ -2684,20 +2850,21 @@ local hangarUi = (function()
 		0,
 		freeGiftBtn
 	)
-	freeGiftBadge.Active = false
+	setNonInteractiveChild(freeGiftBadge)
 	freeGiftBadge.ZIndex = 14
 	addCorner(freeGiftBadge, 11)
 	addStroke(freeGiftBadge, BORDER_DARK, 2.0, 0.0)
 
 	local freeGiftBadgeLbl = makeLabel("Exclaim", "!", UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), Enum.Font.FredokaOne, 14, TEXT_PRIMARY, Enum.TextXAlignment.Center, freeGiftBadge)
+	setNonInteractiveChild(freeGiftBadgeLbl)
 	freeGiftBadgeLbl.ZIndex = 15
 
-	-- D3. Glossy Sky-Blue Wide Wave Pass Card (`214x76px`, `HangarWavePassBtn`)
+	-- D3. Glossy Sky-Cyan Wide Wave Pass Card (`214x76px`, `HangarWavePassBtn`)
 	local wavePassBtn = Instance.new("TextButton")
 	wavePassBtn.Name = "HangarWavePassBtn"
 	wavePassBtn.Size = UDim2.fromOffset(214, 76)
 	wavePassBtn.Position = UDim2.fromOffset(378, 0)
-	wavePassBtn.BackgroundColor3 = Color3.fromRGB(56, 152, 252)
+	wavePassBtn.BackgroundColor3 = Color3.fromRGB(48, 154, 244)
 	wavePassBtn.BorderSizePixel = 0
 	wavePassBtn.AutoButtonColor = false
 	wavePassBtn.Active = true
@@ -2709,24 +2876,25 @@ local hangarUi = (function()
 	addStroke(wavePassBtn, BORDER_DARK, 2.2, 0.0)
 	addGradient(
 		wavePassBtn,
-		Color3.fromRGB(125, 211, 252),
-		Color3.fromRGB(56, 152, 252),
-		Color3.fromRGB(29, 111, 232),
+		Color3.fromRGB(72, 188, 255),
+		Color3.fromRGB(48, 154, 244),
+		Color3.fromRGB(24, 118, 232),
 		90
 	)
 
 	local wpInner = makeFrame("InnerRim", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3), Vector2.zero, Color3.new(0, 0, 0), 1, wavePassBtn)
-	wpInner.Active = false
+	setNonInteractiveChild(wpInner)
 	wpInner.ZIndex = 9
 	addCorner(wpInner, 13)
-	addStroke(wpInner, Color3.fromRGB(224, 242, 254), 1.4, 0.35)
+	addStroke(wpInner, Color3.fromRGB(224, 246, 255), 1.5, 0.25)
 
 	local wpTimerPill = makeFrame("SeasonTimerPill", UDim2.fromOffset(58, 18), UDim2.fromOffset(12, -7), Vector2.zero, BORDER_DARK, 0.05, wavePassBtn)
-	wpTimerPill.Active = false
+	setNonInteractiveChild(wpTimerPill)
 	wpTimerPill.ZIndex = 12
 	addCorner(wpTimerPill, 7)
 
 	local wpTimerLbl = makeLabel("SeasonTimerText", "5d 15h", UDim2.fromScale(1, 1), UDim2.fromOffset(0, 0), Enum.Font.GothamBlack, 10, TEXT_PRIMARY, Enum.TextXAlignment.Center, wpTimerPill)
+	setNonInteractiveChild(wpTimerLbl)
 	wpTimerLbl.ZIndex = 13
 
 	-- Left stylized armored vehicle / UFO emblem inside Wave Pass card
@@ -2771,6 +2939,7 @@ local hangarUi = (function()
 		wavePassBtn
 	)
 	wpTitleLbl.ZIndex = 10
+	setNonInteractiveChild(wpTitleLbl)
 	addTextStroke(wpTitleLbl, 1.6)
 
 	local wpTierLbl = makeLabel(
@@ -2784,17 +2953,18 @@ local hangarUi = (function()
 		Enum.TextXAlignment.Center,
 		wavePassBtn
 	)
+	setNonInteractiveChild(wpTierLbl)
 	wpTierLbl.ZIndex = 10
 	addTextStroke(wpTierLbl, 1.6)
 
 	local wpBarTrack = makeFrame("PassProgressTrack", UDim2.fromOffset(112, 11), UDim2.fromOffset(89, 52), Vector2.zero, BORDER_DARK, 0.1, wavePassBtn)
 	wpBarTrack.ClipsDescendants = true
-	wpBarTrack.Active = false
+	setNonInteractiveChild(wpBarTrack)
 	wpBarTrack.ZIndex = 10
 	addCorner(wpBarTrack, 6)
 
 	local wpBarFill = makeFrame("PassProgressFill", UDim2.fromScale(0.18, 1), UDim2.fromOffset(0, 0), Vector2.zero, ACCENT_GOLD_HOVER, 0, wpBarTrack)
-	wpBarFill.Active = false
+	setNonInteractiveChild(wpBarFill)
 	wpBarFill.ZIndex = 11
 	addCorner(wpBarFill, 6)
 
@@ -2858,7 +3028,7 @@ local hangarUi = (function()
 	playBtn.Size = UDim2.fromOffset(216, 76)
 	playBtn.Position = UDim2.new(1, 0, 1, 0)
 	playBtn.AnchorPoint = Vector2.new(1, 1)
-	playBtn.BackgroundColor3 = ACCENT_GOLD
+	playBtn.BackgroundColor3 = Color3.fromRGB(252, 204, 58)
 	playBtn.BorderSizePixel = 0
 	playBtn.AutoButtonColor = false
 	playBtn.Active = true
@@ -2870,17 +3040,22 @@ local hangarUi = (function()
 	addStroke(playBtn, BORDER_DARK, 2.6, 0.0)
 	addGradient(
 		playBtn,
-		Color3.fromRGB(254, 232, 118),
-		Color3.fromRGB(246, 185, 59),
-		Color3.fromRGB(224, 142, 32),
+		Color3.fromRGB(255, 232, 98),
+		Color3.fromRGB(250, 198, 54),
+		Color3.fromRGB(245, 166, 35),
 		90
 	)
 
+	local playBtnScale = Instance.new("UIScale")
+	playBtnScale.Name = "PlayBtnFeedbackScale"
+	playBtnScale.Scale = 1.0
+	playBtnScale.Parent = playBtn
+
 	local playInnerRim = makeFrame("InnerGoldHighlight", UDim2.new(1, -8, 1, -8), UDim2.fromOffset(4, 4), Vector2.zero, Color3.new(0, 0, 0), 1, playBtn)
-	playInnerRim.Active = false
+	setNonInteractiveChild(playInnerRim)
 	playInnerRim.ZIndex = 10
 	addCorner(playInnerRim, 14)
-	addStroke(playInnerRim, Color3.fromRGB(254, 249, 195), 1.8, 0.18)
+	local playInnerRimStroke = addStroke(playInnerRim, Color3.fromRGB(255, 252, 214), 2.0, 0.14)
 
 	local playHeadline = makeLabel(
 		"PlayHeadline",
@@ -2893,6 +3068,7 @@ local hangarUi = (function()
 		Enum.TextXAlignment.Center,
 		playBtn
 	)
+	setNonInteractiveChild(playHeadline)
 	playHeadline.ZIndex = 11
 	addTextStroke(playHeadline, 2.3)
 
@@ -2907,15 +3083,36 @@ local hangarUi = (function()
 		Enum.TextXAlignment.Center,
 		playBtn
 	)
+	setNonInteractiveChild(playSubtitle)
 	playSubtitle.ZIndex = 11
+
+	hangarModalState.triggerPlayVisualFeedback = function()
+		playSubtitle.Text = "DEPLOYING..."
+		playBtnScale.Scale = 1.07
+		TweenService:Create(playBtnScale, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+			Scale = 1.0,
+		}):Play()
+	end
 
 	playBtn.MouseEnter:Connect(function()
 		playBtn.BackgroundColor3 = ACCENT_GOLD_HOVER
 	end)
 	playBtn.MouseLeave:Connect(function()
-		playBtn.BackgroundColor3 = ACCENT_GOLD
+		playBtn.BackgroundColor3 = Color3.fromRGB(252, 204, 58)
 	end)
-	playBtn.Activated:Connect(fireSquadDeployNow)
+
+	local lastPlayActivatedAt = -10.0
+	playBtn.Activated:Connect(function()
+		lastPlayActivatedAt = os.clock()
+		fireHangarPlayImmediate()
+	end)
+	playBtn.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			if (os.clock() - lastPlayActivatedAt) >= 0.12 then
+				fireHangarPlayImmediate()
+			end
+		end
+	end)
 
 	----------------------------------------------------------------------------
 	-- F. `DailyRewardsModal` (`740x430px`, Matches `IMG_1949.HEIC`)
@@ -2983,12 +3180,12 @@ local hangarUi = (function()
 	addTextStroke(dailyHdrTitle, 2.2)
 
 	local DAILY_SPECS = {
-		{ day = 1, title = "DAY 1", reward = "$2,500", bg = Color3.fromRGB(48, 128, 96), ray = Color3.fromRGB(110, 231, 183), kind = "Cash1" },
-		{ day = 2, title = "DAY 2", reward = "2x XP (10 MIN)", bg = Color3.fromRGB(146, 104, 34), ray = Color3.fromRGB(253, 224, 71), kind = "XP2x" },
-		{ day = 3, title = "DAY 3", reward = "$5,000", bg = Color3.fromRGB(48, 128, 96), ray = Color3.fromRGB(110, 231, 183), kind = "Cash2" },
-		{ day = 4, title = "DAY 4", reward = "2x CASH (10 MIN)", bg = Color3.fromRGB(48, 128, 96), ray = Color3.fromRGB(110, 231, 183), kind = "Cash2x" },
-		{ day = 5, title = "DAY 5", reward = "SUPPLY BOX", bg = Color3.fromRGB(42, 92, 152), ray = Color3.fromRGB(147, 197, 253), kind = "Crate" },
-		{ day = 6, title = "DAY 6", reward = "$7,500", bg = Color3.fromRGB(48, 128, 96), ray = Color3.fromRGB(110, 231, 183), kind = "Cash3" },
+		{ day = 1, title = "DAY 1", reward = "$2,500", bg = Color3.fromRGB(58, 152, 108), ray = Color3.fromRGB(134, 245, 194), kind = "Cash1" },
+		{ day = 2, title = "DAY 2", reward = "2x XP (10 MIN)", bg = Color3.fromRGB(178, 128, 42), ray = Color3.fromRGB(255, 236, 98), kind = "XP2x" },
+		{ day = 3, title = "DAY 3", reward = "$5,000", bg = Color3.fromRGB(58, 152, 108), ray = Color3.fromRGB(134, 245, 194), kind = "Cash2" },
+		{ day = 4, title = "DAY 4", reward = "2x CASH (10 MIN)", bg = Color3.fromRGB(58, 152, 108), ray = Color3.fromRGB(134, 245, 194), kind = "Cash2x" },
+		{ day = 5, title = "DAY 5", reward = "SUPPLY BOX", bg = Color3.fromRGB(54, 114, 184), ray = Color3.fromRGB(165, 216, 255), kind = "Crate" },
+		{ day = 6, title = "DAY 6", reward = "$7,500", bg = Color3.fromRGB(58, 152, 108), ray = Color3.fromRGB(134, 245, 194), kind = "Cash3" },
 	}
 
 	local dayCardStrokes: { [number]: UIStroke } = {}
@@ -3002,7 +3199,7 @@ local hangarUi = (function()
 			UDim2.fromOffset(164, 132),
 			UDim2.fromOffset(18 + col * 176, 66 + row * 142),
 			Vector2.zero,
-			Color3.fromRGB(78, 104, 138),
+			Color3.fromRGB(92, 118, 154),
 			0,
 			dailyModal
 		)
@@ -3087,7 +3284,7 @@ local hangarUi = (function()
 		UDim2.fromOffset(176, 274),
 		UDim2.fromOffset(546, 66),
 		Vector2.zero,
-		Color3.fromRGB(154, 114, 36),
+		Color3.fromRGB(184, 136, 44),
 		0,
 		dailyModal
 	)
@@ -3096,13 +3293,13 @@ local hangarUi = (function()
 	addCorner(day7Card, 14)
 	local day7Stroke = addStroke(day7Card, BORDER_DARK, 2.4, 0.0)
 	dayCardStrokes[7] = day7Stroke
-	addGradient(day7Card, Color3.fromRGB(196, 148, 46), Color3.fromRGB(146, 106, 30), Color3.fromRGB(112, 80, 22), 90)
+	addGradient(day7Card, Color3.fromRGB(224, 172, 58), Color3.fromRGB(178, 128, 42), Color3.fromRGB(138, 96, 28), 90)
 
 	local day7Title = makeLabel("DayTitle", "DAY 7", UDim2.new(1, 0, 0, 24), UDim2.fromOffset(0, 4), Enum.Font.FredokaOne, 16, TEXT_PRIMARY, Enum.TextXAlignment.Center, day7Card)
 	day7Title.ZIndex = 64
 	addTextStroke(day7Title, 1.6)
 
-	local day7TopArt = buildSunburstArtWindow(day7Card, UDim2.new(1, -14, 0, 92), UDim2.fromOffset(7, 28), Color3.fromRGB(42, 92, 152), Color3.fromRGB(147, 197, 253), 63)
+	local day7TopArt = buildSunburstArtWindow(day7Card, UDim2.new(1, -14, 0, 92), UDim2.fromOffset(7, 28), Color3.fromRGB(54, 114, 184), Color3.fromRGB(165, 216, 255), 63)
 	buildSupplyCrateIcon(day7TopArt, UDim2.fromScale(0.5, 0.50), Vector2.new(0.5, 0.5), 65, 1.12)
 	do
 		local x2Badge = makeFrame("X2Badge", UDim2.fromOffset(26, 20), UDim2.new(1, -5, 1, -5), Vector2.new(1, 1), BORDER_DARK, 0.05, day7TopArt)
@@ -3116,7 +3313,7 @@ local hangarUi = (function()
 	day7TopLbl.ZIndex = 64
 	addTextStroke(day7TopLbl, 1.5)
 
-	local day7BotArt = buildSunburstArtWindow(day7Card, UDim2.new(1, -14, 0, 92), UDim2.fromOffset(7, 150), Color3.fromRGB(48, 128, 96), Color3.fromRGB(110, 231, 183), 63)
+	local day7BotArt = buildSunburstArtWindow(day7Card, UDim2.new(1, -14, 0, 92), UDim2.fromOffset(7, 150), Color3.fromRGB(58, 152, 108), Color3.fromRGB(134, 245, 194), 63)
 	makeDollarBillIcon(day7BotArt, UDim2.new(0.5, -3, 0.54, 2), Vector2.new(0.5, 0.5), 65, 1.65)
 	makeDollarBillIcon(day7BotArt, UDim2.new(0.5, 3, 0.46, -2), Vector2.new(0.5, 0.5), 66, 1.65)
 
@@ -3136,13 +3333,13 @@ local hangarUi = (function()
 	end
 	dayClaimedTags[7] = day7ClaimedOverlay
 
-	-- Wide Chunky Golden `CLAIM` Button (`DailyRewardClaimBtn`)
+	-- Wide Vivid Sunny-Yellow `CLAIM` Button (`DailyRewardClaimBtn`)
 	local dailyClaimBtn = Instance.new("TextButton")
 	dailyClaimBtn.Name = "DailyRewardClaimBtn"
 	dailyClaimBtn.Size = UDim2.fromOffset(396, 56)
 	dailyClaimBtn.Position = UDim2.new(0.5, 0, 1, -14)
 	dailyClaimBtn.AnchorPoint = Vector2.new(0.5, 1)
-	dailyClaimBtn.BackgroundColor3 = ACCENT_GOLD_HOVER
+	dailyClaimBtn.BackgroundColor3 = Color3.fromRGB(255, 214, 56)
 	dailyClaimBtn.BorderSizePixel = 0
 	dailyClaimBtn.AutoButtonColor = false
 	dailyClaimBtn.Active = true
@@ -3154,17 +3351,17 @@ local hangarUi = (function()
 	addStroke(dailyClaimBtn, BORDER_DARK, 2.6, 0.0)
 	addGradient(
 		dailyClaimBtn,
-		Color3.fromRGB(254, 240, 138),
-		Color3.fromRGB(250, 204, 21),
-		Color3.fromRGB(234, 179, 8),
+		Color3.fromRGB(255, 226, 74),
+		Color3.fromRGB(250, 202, 48),
+		Color3.fromRGB(245, 178, 24),
 		90
 	)
 
 	local dailyClaimInner = makeFrame("InnerRim", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3), Vector2.zero, Color3.new(0, 0, 0), 1, dailyClaimBtn)
-	dailyClaimInner.Active = false
+	setNonInteractiveChild(dailyClaimInner)
 	dailyClaimInner.ZIndex = 65
 	addCorner(dailyClaimInner, 11)
-	addStroke(dailyClaimInner, Color3.fromRGB(254, 249, 195), 1.5, 0.22)
+	addStroke(dailyClaimInner, Color3.fromRGB(255, 252, 214), 1.6, 0.18)
 
 	local dailyClaimLbl = makeLabel(
 		"ClaimLabel",
@@ -3177,6 +3374,7 @@ local hangarUi = (function()
 		Enum.TextXAlignment.Center,
 		dailyClaimBtn
 	)
+	setNonInteractiveChild(dailyClaimLbl)
 	dailyClaimLbl.ZIndex = 66
 	addTextStroke(dailyClaimLbl, 2.0)
 
@@ -3264,7 +3462,7 @@ local hangarUi = (function()
 		UDim2.new(1, -36, 0, 54),
 		UDim2.fromOffset(18, 80),
 		Vector2.zero,
-		Color3.fromRGB(37, 99, 235),
+		Color3.fromRGB(44, 108, 246),
 		0,
 		freeGiftModal
 	)
@@ -3274,9 +3472,9 @@ local hangarUi = (function()
 	addStroke(fgBanner, BORDER_DARK, 2.2, 0.0)
 	addGradient(
 		fgBanner,
-		Color3.fromRGB(59, 130, 246),
-		Color3.fromRGB(37, 99, 235),
-		Color3.fromRGB(29, 78, 216),
+		Color3.fromRGB(59, 138, 255),
+		Color3.fromRGB(44, 108, 246),
+		Color3.fromRGB(29, 78, 236),
 		90
 	)
 
@@ -3314,7 +3512,7 @@ local hangarUi = (function()
 			UDim2.fromOffset(152, 132),
 			UDim2.fromOffset(18 + (tIdx - 1) * 166, 146),
 			Vector2.zero,
-			Color3.fromRGB(92, 114, 150),
+			Color3.fromRGB(104, 128, 166),
 			0,
 			freeGiftModal
 		)
@@ -3393,7 +3591,7 @@ local hangarUi = (function()
 	)
 
 	local fgClaimInner = makeFrame("InnerRim", UDim2.new(1, -6, 1, -6), UDim2.fromOffset(3, 3), Vector2.zero, Color3.new(0, 0, 0), 1, freeGiftClaimBtn)
-	fgClaimInner.Active = false
+	setNonInteractiveChild(fgClaimInner)
 	fgClaimInner.ZIndex = 65
 	addCorner(fgClaimInner, 11)
 	addStroke(fgClaimInner, Color3.fromRGB(236, 252, 203), 1.5, 0.22)
@@ -3409,6 +3607,7 @@ local hangarUi = (function()
 		Enum.TextXAlignment.Center,
 		freeGiftClaimBtn
 	)
+	setNonInteractiveChild(freeGiftClaimLbl)
 	freeGiftClaimLbl.ZIndex = 66
 	addTextStroke(freeGiftClaimLbl, 2.0)
 
@@ -3515,6 +3714,11 @@ local hangarUi = (function()
 	end)
 	dailyScrim.Activated:Connect(function()
 		setDailyRewardsOpen(false)
+	end)
+	player:GetAttributeChangedSignal("DailyRewardsModalOpen"):Connect(function()
+		if player:GetAttribute("DailyRewardsModalOpen") == false and (hangarModalState.dailyOpen or dailyModal.Visible) then
+			setDailyRewardsOpen(false)
+		end
 	end)
 
 	makeRedSquareCloseBtn("FreeGiftCloseBtn", 50, 70, freeGiftModal, function()
@@ -3628,6 +3832,8 @@ local hangarUi = (function()
 		squadWalkBtn = squadWalkBtn,
 		squadWalkStroke = squadWalkStroke,
 		playBtn = playBtn,
+		playBtnScale = playBtnScale,
+		playInnerRimStroke = playInnerRimStroke,
 		playSubtitle = playSubtitle,
 		dailyModal = dailyModal,
 		dailyModalScale = dailyModalScale,
@@ -4112,7 +4318,20 @@ local waveUi = (function()
 		gui
 	)
 	addCorner(bar, 14)
-	local barStroke = addStroke(bar, BORDER_DARK, 2.0, 0.08)
+	local barStroke = addStroke(bar, BORDER_SUBTLE, 1.8, 0.12)
+	do
+		local topGloss = makeFrame(
+			"TopEdgeGloss",
+			UDim2.new(1, -24, 0, 2),
+			UDim2.fromOffset(12, 2),
+			Vector2.zero,
+			Color3.fromRGB(190, 214, 246),
+			0.72,
+			bar
+		)
+		setNonInteractiveChild(topGloss)
+		addCorner(topGloss, 1)
+	end
 
 	local waveBadge = makeFrame(
 		"WaveBadge",
@@ -4306,13 +4525,13 @@ local waveUi = (function()
 		UDim2.new(1, -16, 0, 8),
 		Vector2.new(1, 0),
 		SURFACE_DARK_PILL,
-		0.12,
+		0.08,
 		gui
 	)
 	combatWalletPill.AutomaticSize = Enum.AutomaticSize.X
 	combatWalletPill.Visible = false
 	addCorner(combatWalletPill, 17)
-	addStroke(combatWalletPill, BORDER_DARK, 1.8, 0.08)
+	addStroke(combatWalletPill, BORDER_SUBTLE, 1.6, 0.14)
 	do
 		local cwPad = Instance.new("UIPadding")
 		cwPad.PaddingLeft = UDim.new(0, 10)
@@ -5229,13 +5448,13 @@ local quickGearUi = (function()
 		UDim2.new(0.5, 0, 1, -12),
 		Vector2.new(0.5, 1),
 		SURFACE_DOCK,
-		0.05,
+		0.08,
 		gui
 	)
 	bar.AutomaticSize = Enum.AutomaticSize.X
 	addCorner(bar, 16)
-	addStroke(bar, BORDER_DARK, 2.2, 0.04)
-	addGradient(bar, Color3.fromRGB(56, 74, 98), SURFACE_DOCK, Color3.fromRGB(32, 43, 60), 90)
+	addStroke(bar, BORDER_SUBTLE, 1.8, 0.12)
+	addGradient(bar, Color3.fromRGB(58, 76, 104), SURFACE_DOCK, Color3.fromRGB(30, 40, 58), 90)
 	do
 		local barPad = Instance.new("UIPadding")
 		barPad.PaddingLeft = UDim.new(0, 7)
@@ -6120,19 +6339,27 @@ local function readMissionState(): (number, number, number, number, number, stri
 	local mTotal = math.max(mNum, if attrTotal and attrTotal >= 50 then math.floor(attrTotal) else configuredTotal)
 	local mStep = math.clamp(math.floor(tonumber(player:GetAttribute("MissionStep")) or 1), 1, 3)
 
-	local defaultGoal = if mStep == 1 then 6 else 1
+	local defaultGoal = if mStep == 1 then (if mNum == 1 then 4 else 6) else 1
 	local mGoal = math.max(
 		1,
 		math.floor(
 			tonumber(
-				player:GetAttribute("Step1Goal")
-					or player:GetAttribute("MissionGoal")
+				player:GetAttribute("MissionGoal")
 					or player:GetAttribute("ActiveMissionGoal")
+					or player:GetAttribute("AlienWaveGoal")
+					or player:GetAttribute("MissionStep1Goal")
+					or player:GetAttribute("Step1Goal")
 			) or defaultGoal
 		)
 	)
 	local mProg = math.clamp(
-		math.floor(tonumber(player:GetAttribute("MissionProgress") or player:GetAttribute("ActiveMissionProgress")) or 0),
+		math.floor(
+			tonumber(
+				player:GetAttribute("MissionProgress")
+					or player:GetAttribute("ActiveMissionProgress")
+					or player:GetAttribute("AlienWaveKills")
+			) or 0
+		),
 		0,
 		mGoal
 	)
@@ -6147,6 +6374,119 @@ local function readMissionState(): (number, number, number, number, number, stri
 
 	return mNum, mTotal, mStep, mProg, mGoal, colorMode
 end
+
+local civicObjectiveGuard = (function()
+	local PROXIMITY_STUDS = 45.0
+
+	local function getPlayerFlatWorldPos(): Vector3?
+		local char = player.Character
+		if not char then
+			return nil
+		end
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.SeatPart then
+			local veh = hum.SeatPart:FindFirstAncestorOfClass("Model")
+			local chassis = veh and (veh.PrimaryPart or veh:FindFirstChild("Chassis"))
+			if chassis and chassis:IsA("BasePart") then
+				return chassis.Position
+			end
+			if hum.SeatPart:IsA("BasePart") then
+				return hum.SeatPart.Position
+			end
+		end
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp and hrp:IsA("BasePart") then
+			return hrp.Position
+		end
+		return nil
+	end
+
+	local function findNearbySite(): (boolean, string, string, number, number)
+		local civicFolder = Workspace:FindFirstChild("HeroicCivicMissions")
+		if not civicFolder then
+			return false, "", "", 0, 1
+		end
+		local pPos = getPlayerFlatWorldPos()
+		if not pPos then
+			return false, "", "", 0, 1
+		end
+		local bestDistSq = PROXIMITY_STUDS * PROXIMITY_STUDS
+		local bestSite: Instance? = nil
+		for _, site in ipairs(civicFolder:GetChildren()) do
+			if site:GetAttribute("Active") ~= false and site:GetAttribute("Completed") ~= true then
+				local kind = string.upper(sanitizeAscii(tostring(site:GetAttribute("CivicMissionKind") or "")))
+				if kind ~= "SHIP_RAID" then
+					local wPos = site:GetAttribute("WorldPos")
+					local sitePos: Vector3? = if typeof(wPos) == "Vector3" then wPos else extractWorldPos(site)
+					if sitePos then
+						local dx = sitePos.X - pPos.X
+						local dz = sitePos.Z - pPos.Z
+						local dSq = dx * dx + dz * dz
+						if dSq <= bestDistSq then
+							bestDistSq = dSq
+							bestSite = site
+						end
+					end
+				end
+			end
+		end
+		if not bestSite then
+			return false, "", "", 0, 1
+		end
+		local kind = string.upper(sanitizeAscii(tostring(bestSite:GetAttribute("CivicMissionKind") or "RESCUE")))
+		local title = string.upper(sanitizeAscii(tostring(bestSite:GetAttribute("DisplayTitle") or "HEROIC RESCUE")))
+		local goal = math.max(1, math.floor(tonumber(bestSite:GetAttribute("Goal")) or 2))
+		local prog = math.clamp(math.floor(tonumber(bestSite:GetAttribute("Progress")) or 0), 0, goal)
+		return true, kind, title, prog, goal
+	end
+
+	local function isTargetDistantOpenWorldCivic(): boolean
+		local exactPos = player:GetAttribute("MissionExactTargetPos")
+		if typeof(exactPos) ~= "Vector3" then
+			return false
+		end
+		local civicFolder = Workspace:FindFirstChild("HeroicCivicMissions")
+		if not civicFolder then
+			return false
+		end
+		local pPos = getPlayerFlatWorldPos()
+		for _, site in ipairs(civicFolder:GetChildren()) do
+			if site:GetAttribute("Active") ~= false then
+				local wPos = site:GetAttribute("WorldPos")
+				local sitePos: Vector3? = if typeof(wPos) == "Vector3" then wPos else extractWorldPos(site)
+				if sitePos then
+					local dxT = exactPos.X - sitePos.X
+					local dzT = exactPos.Z - sitePos.Z
+					if (dxT * dxT + dzT * dzT) <= (24.0 * 24.0) then
+						if not pPos then
+							return true
+						end
+						local dxP = sitePos.X - pPos.X
+						local dzP = sitePos.Z - pPos.Z
+						if (dxP * dxP + dzP * dzP) > (PROXIMITY_STUDS * PROXIMITY_STUDS) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function stripCounter(label: string): string
+		local cleaned = string.gsub(label, "%s*%(%d+%s*/%s*%d+%)%s*$", "")
+		cleaned = string.gsub(cleaned, "%s+%d+%s*/%s*%d+%s*$", "")
+		cleaned = string.gsub(cleaned, "^%s+", "")
+		cleaned = string.gsub(cleaned, "%s+$", "")
+		return cleaned
+	end
+
+	return {
+		findNearbySite = findNearbySite,
+		isTargetDistantOpenWorldCivic = isTargetDistantOpenWorldCivic,
+		stripCounter = stripCounter,
+	}
+end)()
 
 local RARITY_BY_TIER = {
 	[1] = { name = "COMMON", col = Color3.fromRGB(203, 213, 225), mult = 1.0 },
@@ -6260,6 +6600,9 @@ local function refreshHUDStats()
 		if hs.paintSwatch then
 			hs.paintSwatch.BackgroundColor3 = vehPaintCol
 		end
+		if hs.plusDot then
+			hs.plusDot.Visible = if hs.trackId then (tracker.hotspotAffordable[hs.trackId] == true) else false
+		end
 	end
 
 	local clampedTier = math.clamp(cmdrLevel, 1, 50)
@@ -6330,7 +6673,9 @@ local function refreshHUDStats()
 	tracker.activeStepNumber = mStep
 
 	local waveIdx = math.clamp(mNum, 1, math.max(1, mTotal))
-	hangarUi.playSubtitle.Text = string.format("LEO'S CITY - WAVE %d", waveIdx)
+	if os.clock() >= hangarModalState.deployingSubtitleUntil then
+		hangarUi.playSubtitle.Text = string.format("LEO'S CITY - WAVE %d", waveIdx)
+	end
 
 	if mNum ~= tracker.prevMissionNum or mStep ~= 2 then
 		tracker.remoteBossHP = nil
@@ -6624,39 +6969,13 @@ local function refreshHUDStats()
 			waveUi.counterLabel.Text = "CLEAR"
 		else
 			waveUi.bossCard.Visible = false
-			local actionBadge = ""
-			local badgeBg = ACCENT_GOLD
-			local badgeInk = DARK_INK
+			local nearCivic, nearCivicKind, nearCivicTitle, nearCivicProg, nearCivicGoal =
+				civicObjectiveGuard.findNearbySite()
 
-			if
-				missionVerb == "TALK"
-				or string.find(liveStepLabel, "TALK", 1, true) ~= nil
-				or string.find(liveStepLabel, "SPEAK", 1, true) ~= nil
-				or string.find(liveStepLabel, "MEET", 1, true) ~= nil
-			then
-				actionBadge = "TALK"
-				badgeBg = ESCAPE_EMERALD_BRIGHT
-				badgeInk = DARK_INK
-			elseif
+			local isCivicString = (
 				missionVerb == "FIRE"
-				or string.find(liveStepLabel, "FIRE", 1, true) ~= nil
-				or string.find(liveStepLabel, "FLAME", 1, true) ~= nil
-				or string.find(liveStepLabel, "EXTINGUISH", 1, true) ~= nil
-			then
-				actionBadge = "FIRE"
-				badgeBg = Color3.fromRGB(251, 146, 60)
-				badgeInk = DARK_INK
-			elseif
-				missionVerb == "POLICE"
-				or string.find(liveStepLabel, "POLICE", 1, true) ~= nil
-				or string.find(liveStepLabel, "BARRICADE", 1, true) ~= nil
-				or string.find(liveStepLabel, "OFFICER", 1, true) ~= nil
-			then
-				actionBadge = "POLICE"
-				badgeBg = ACCENT_SHIELD
-				badgeInk = DARK_INK
-			elseif
-				missionVerb == "RESCUE"
+				or missionVerb == "POLICE"
+				or missionVerb == "RESCUE"
 				or missionVerb == "BABY"
 				or missionVerb == "BABIES"
 				or missionVerb == "CAT"
@@ -6665,50 +6984,131 @@ local function refreshHUDStats()
 				or string.find(liveStepLabel, "BABY", 1, true) ~= nil
 				or string.find(liveStepLabel, "BABIES", 1, true) ~= nil
 				or string.find(liveStepLabel, "CAT", 1, true) ~= nil
-				or string.find(liveStepLabel, "SAVE", 1, true) ~= nil
-				or string.find(liveStepLabel, "SURVIVOR", 1, true) ~= nil
-				or string.find(liveStepLabel, "CITIZEN", 1, true) ~= nil
+				or string.find(liveStepLabel, "FIRE", 1, true) ~= nil
+				or string.find(liveStepLabel, "FLAME", 1, true) ~= nil
+				or string.find(liveStepLabel, "EXTINGUISH", 1, true) ~= nil
+				or string.find(liveStepLabel, "POLICE", 1, true) ~= nil
+				or string.find(liveStepLabel, "BARRICADE", 1, true) ~= nil
+			)
+
+			-- Never allow a distant open-world HeroicCivicMissions slot (or ANY civic string on Wave 1 outside 45 studs)
+			-- to hijack the player's active Main Wave Objective banner!
+			local suppressCivicHijack = (not nearCivic)
+				and isCivicString
+				and (waveIdx == 1 or civicObjectiveGuard.isTargetDistantOpenWorldCivic())
+
+			local effVerb = if suppressCivicHijack then "DEFEND" else missionVerb
+			local effLabel = if suppressCivicHijack then "" else civicObjectiveGuard.stripCounter(liveStepLabel)
+			local effProg = mProg
+			local effGoal = mGoal
+
+			if nearCivic and waveIdx > 1 then
+				effVerb = nearCivicKind
+				effLabel = civicObjectiveGuard.stripCounter(nearCivicTitle)
+				effProg = nearCivicProg
+				effGoal = nearCivicGoal
+			elseif nearCivic and waveIdx == 1 and mProg >= mGoal then
+				effVerb = nearCivicKind
+				effLabel = civicObjectiveGuard.stripCounter(nearCivicTitle)
+				effProg = nearCivicProg
+				effGoal = nearCivicGoal
+			end
+
+			local actionBadge = string.format("WAVE %d", waveIdx)
+			local badgeBg = ACCENT_GOLD
+			local badgeInk = DARK_INK
+			local isMainWaveCombat = false
+
+			if
+				waveIdx > 1
+				and (
+					effVerb == "TALK"
+					or string.find(effLabel, "TALK", 1, true) ~= nil
+					or string.find(effLabel, "SPEAK", 1, true) ~= nil
+					or string.find(effLabel, "MEET", 1, true) ~= nil
+				)
+			then
+				actionBadge = "TALK"
+				badgeBg = ESCAPE_EMERALD_BRIGHT
+				badgeInk = DARK_INK
+			elseif
+				effVerb == "FIRE"
+				or string.find(effLabel, "FIRE", 1, true) ~= nil
+				or string.find(effLabel, "FLAME", 1, true) ~= nil
+				or string.find(effLabel, "EXTINGUISH", 1, true) ~= nil
+			then
+				actionBadge = "FIRE"
+				badgeBg = Color3.fromRGB(251, 146, 60)
+				badgeInk = DARK_INK
+			elseif
+				effVerb == "POLICE"
+				or string.find(effLabel, "POLICE", 1, true) ~= nil
+				or string.find(effLabel, "BARRICADE", 1, true) ~= nil
+				or string.find(effLabel, "OFFICER", 1, true) ~= nil
+			then
+				actionBadge = "POLICE"
+				badgeBg = ACCENT_SHIELD
+				badgeInk = DARK_INK
+			elseif
+				effVerb == "RESCUE"
+				or effVerb == "BABY"
+				or effVerb == "BABIES"
+				or effVerb == "CAT"
+				or effVerb == "CATS"
+				or string.find(effLabel, "RESCUE", 1, true) ~= nil
+				or string.find(effLabel, "BABY", 1, true) ~= nil
+				or string.find(effLabel, "BABIES", 1, true) ~= nil
+				or string.find(effLabel, "CAT", 1, true) ~= nil
+				or string.find(effLabel, "SAVE", 1, true) ~= nil
+				or string.find(effLabel, "SURVIVOR", 1, true) ~= nil
+				or string.find(effLabel, "CITIZEN", 1, true) ~= nil
 			then
 				actionBadge = "RESCUE"
 				badgeBg = ESCAPE_EMERALD_BRIGHT
 				badgeInk = DARK_INK
 			elseif
-				missionVerb == "ACTIVATE"
-				or missionVerb == "DEVICE"
-				or string.find(liveStepLabel, "ACTIVATE", 1, true) ~= nil
-				or string.find(liveStepLabel, "POWER UP", 1, true) ~= nil
-				or string.find(liveStepLabel, "PYLON", 1, true) ~= nil
-				or string.find(liveStepLabel, "RELAY", 1, true) ~= nil
-				or string.find(liveStepLabel, "TERMINAL", 1, true) ~= nil
-				or string.find(liveStepLabel, "GENERATOR", 1, true) ~= nil
+				waveIdx > 1
+				and (
+					effVerb == "ACTIVATE"
+					or effVerb == "DEVICE"
+					or string.find(effLabel, "ACTIVATE", 1, true) ~= nil
+					or string.find(effLabel, "POWER UP", 1, true) ~= nil
+					or string.find(effLabel, "PYLON", 1, true) ~= nil
+					or string.find(effLabel, "RELAY", 1, true) ~= nil
+					or string.find(effLabel, "TERMINAL", 1, true) ~= nil
+					or string.find(effLabel, "GENERATOR", 1, true) ~= nil
+				)
 			then
 				actionBadge = "ACTIVATE"
 				badgeBg = ACCENT_SHIELD
 				badgeInk = DARK_INK
 			elseif
-				missionVerb == "COLLECT"
-				or string.find(liveStepLabel, "COLLECT", 1, true) ~= nil
-				or string.find(liveStepLabel, "GATHER", 1, true) ~= nil
-				or string.find(liveStepLabel, "SAMPLE", 1, true) ~= nil
-				or string.find(liveStepLabel, "CACHE", 1, true) ~= nil
+				waveIdx > 1
+				and (
+					effVerb == "COLLECT"
+					or string.find(effLabel, "COLLECT", 1, true) ~= nil
+					or string.find(effLabel, "GATHER", 1, true) ~= nil
+					or string.find(effLabel, "SAMPLE", 1, true) ~= nil
+					or string.find(effLabel, "CACHE", 1, true) ~= nil
+				)
 			then
 				actionBadge = "COLLECT"
 				badgeBg = ACCENT_GOLD
 				badgeInk = DARK_INK
 			elseif
-				missionVerb == "RAID"
-				or string.find(liveStepLabel, "SPACECRAFT", 1, true) ~= nil
-				or string.find(liveStepLabel, "MOTHERSHIP", 1, true) ~= nil
-				or string.find(liveStepLabel, "SHIP RAID", 1, true) ~= nil
+				waveIdx > 1
+				and (
+					effVerb == "RAID"
+					or string.find(effLabel, "SPACECRAFT", 1, true) ~= nil
+					or string.find(effLabel, "MOTHERSHIP", 1, true) ~= nil
+					or string.find(effLabel, "SHIP RAID", 1, true) ~= nil
+				)
 			then
 				actionBadge = "RAID"
 				badgeBg = ESCAPE_PURPLE
 				badgeInk = TEXT_PRIMARY
-			elseif missionVerb == "FIGHT" or missionVerb == "DEFEND" or missionVerb == "HUNT" then
-				actionBadge = "FIGHT"
-				badgeBg = ACCENT_GOLD
-				badgeInk = DARK_INK
 			else
+				isMainWaveCombat = true
 				actionBadge = string.format("WAVE %d", waveIdx)
 				badgeBg = ACCENT_GOLD
 				badgeInk = DARK_INK
@@ -6718,17 +7118,22 @@ local function refreshHUDStats()
 			waveUi.waveBadgeLabel.Text = actionBadge
 			waveUi.waveBadgeLabel.TextColor3 = badgeInk
 
-			waveUi.statusLabel.Text = if liveStepLabel ~= ""
-				then liveStepLabel
-				elseif insideShelter then "SAFE SHELTER"
-				elseif waveIdx == 1 then "RECON PATROL"
-				else "DEFEND SECTOR"
+			local headlineText = effLabel
+			if isMainWaveCombat then
+				if waveIdx == 1 or headlineText == "" or headlineText == "ALIENS" or headlineText == "RECON PATROL" then
+					headlineText = "SHOOT ALIENS AHEAD"
+				end
+			elseif headlineText == "" then
+				headlineText = if insideShelter then "SAFE SHELTER" else "SHOOT ALIENS AHEAD"
+			end
+
+			waveUi.statusLabel.Text = headlineText
 			waveUi.statusLabel.TextColor3 = TEXT_PRIMARY
 			waveUi.progressFill.BackgroundColor3 = badgeBg
 
-			local progRatio = math.clamp(mProg / math.max(1, mGoal), 0, 1)
+			local progRatio = math.clamp(effProg / math.max(1, effGoal), 0, 1)
 			waveUi.progressFill.Size = UDim2.fromScale(math.max(0.05, progRatio), 1)
-			waveUi.counterLabel.Text = string.format("%d / %d", mProg, mGoal)
+			waveUi.counterLabel.Text = string.format("%d / %d", effProg, effGoal)
 		end
 	end
 
@@ -7006,7 +7411,7 @@ refreshHUDStatsRef = refreshHUDStats
 --------------------------------------------------------------------------------
 -- Walkable 4-Player Squad Pod & Sky Shop Ring Sensor Loop (Active in HangarWalkMode!)
 --------------------------------------------------------------------------------
-do
+;(function()
 	local FALLBACK_SQUAD_BOOTH_CENTERS: { Vector3 } = {
 		Vector3.new(-32.0, 320.4, 380.5),
 		Vector3.new(0.0, 320.4, 380.5),
@@ -7299,7 +7704,7 @@ do
 			refreshHUDStats()
 		end
 	end)
-end
+end)()
 
 player.AttributeChanged:Connect(function(attrName: string)
 	if attrName == "UIModalOpen" or attrName == "DailyRewardsModalOpen" or attrName == "FreeGiftModalOpen" then
@@ -7626,8 +8031,8 @@ local function updateHangarHotspotsAndDealTimer(dt: number)
 
 	-- 2. Project 5 Circular Double-Ring Upgrade Hotspot Bubbles onto 3D Hangar Vehicle
 	local showHotspots = (player:GetAttribute("HangarWalkMode") ~= true)
-		and (not hangarModalState.dailyOpen)
-		and (not hangarModalState.freeGiftOpen)
+		and (not hangarUi.dailyModal.Visible)
+		and (not hangarUi.freeGiftModal.Visible)
 		and (not squadBoothUi.partyModal.Visible)
 
 	if not showHotspots then
@@ -7711,8 +8116,8 @@ local function updateHangarHotspotsAndDealTimer(dt: number)
 		end
 	end
 
-	-- Screen-space separation pass so bubbles never overlap at any camera angle
-	local minSep = 54.0
+	-- Screen-space separation pass so 50x50px bubbles never overlap at any camera angle
+	local minSep = 58.0
 	local minSepSq = minSep * minSep
 	for _ = 1, 2 do
 		for i = 1, 4 do
@@ -7740,14 +8145,22 @@ local function updateHangarHotspotsAndDealTimer(dt: number)
 		end
 	end
 
-	local pulse = (math.sin(animClock * 4.6) + 1.0) * 0.5
+	local pulse = (math.sin(animClock * 4.4) + 1.0) * 0.5
+	local whiteTint = Color3.new(1, 1, 1)
 	for i, hs in ipairs(hangarUi.hotspots) do
 		local pt = hotspotScreenPts[i]
 		hs.btn.Visible = pt.vis
 		if pt.vis then
 			hs.btn.Position = UDim2.fromOffset(math.floor(pt.x + 0.5), math.floor(pt.y + 0.5))
 			local canAfford = if hs.trackId then (tracker.hotspotAffordable[hs.trackId] == true) else false
-			hs.ringStroke.Thickness = if canAfford then (2.5 + pulse * 0.8) else 2.5
+			hs.ringStroke.Thickness = if canAfford then (2.8 + pulse * 0.65) else (2.8 + pulse * 0.25)
+			hs.ringStroke.Color = hs.baseRingCol:Lerp(whiteTint, pulse * (if canAfford then 0.28 else 0.14))
+			if hs.plusDot then
+				hs.plusDot.Visible = canAfford
+			end
+			if not hs.isHovered then
+				hs.scale.Scale = 1.0 + pulse * (if canAfford then 0.04 else 0.018)
+			end
 		end
 	end
 end
@@ -7808,6 +8221,12 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 
 	if inLobbyNow then
+		-- Gentle subtle idle glow/pulse on HangarPlayBtn inner rim so the player's eye is drawn to PLAY!
+		if hangarUi.playBtn.Visible then
+			local playPulse = (math.sin(animClock * 3.4) + 1.0) * 0.5
+			hangarUi.playInnerRimStroke.Transparency = 0.05 + (1.0 - playPulse) * 0.28
+			hangarUi.playInnerRimStroke.Thickness = 1.8 + playPulse * 0.65
+		end
 		updateHangarHotspotsAndDealTimer(dt)
 
 		if squadBoothUi.holdingModalLock and player:GetAttribute("UIModalOpen") ~= true then
@@ -7850,6 +8269,18 @@ RunService.RenderStepped:Connect(function(dt: number)
 	if inVehicle ~= lastQuickBarSeatedState then
 		lastQuickBarSeatedState = inVehicle
 		quickGearUi.driveMainLbl.Text = if inVehicle then "Exit" else "Drive"
+	end
+
+	-- Keep Top-Center WaveThreatBar strictly synced to Main Wave vs <= 45-stud Open-World HeroicCivicMissions proximity!
+	hangarModalState.civicProxPollAccum += dt
+	if hangarModalState.civicProxPollAccum >= 0.25 then
+		hangarModalState.civicProxPollAccum = 0.0
+		local nearCivic, cKind, cTitle, cProg, cGoal = civicObjectiveGuard.findNearbySite()
+		local nextKey = if nearCivic then string.format("%s|%s|%d|%d", cKind, cTitle, cProg, cGoal) else ""
+		if nextKey ~= hangarModalState.lastNearCivicKey then
+			hangarModalState.lastNearCivicKey = nextKey
+			refreshHUDStats()
+		end
 	end
 
 	-- 1. Live Character HP Bar in TacticalVitalsCard (`#22C55E` bright emerald fill)
@@ -8050,9 +8481,9 @@ RunService.RenderStepped:Connect(function(dt: number)
 		end
 	elseif tracker.currentCityIntegrity <= 30 then
 		local critPulse = (math.sin(animClock * 6.0) + 1) * 0.5
-		waveUi.barStroke.Color = BORDER_DARK:Lerp(ACCENT_THREAT, critPulse * 0.70)
+		waveUi.barStroke.Color = BORDER_SUBTLE:Lerp(ACCENT_THREAT, critPulse * 0.78)
 	else
-		waveUi.barStroke.Color = BORDER_DARK
+		waveUi.barStroke.Color = BORDER_SUBTLE
 	end
 
 	-- 4. Active Gear / Speedometer Mode Swap & Dash Cooldown Pill

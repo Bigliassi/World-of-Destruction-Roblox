@@ -960,6 +960,39 @@ beaconGroundRing.CFrame = CFrame.new(0, -500, 0)
 
 local beaconPerimeterSegs: { Part } = {}
 local downPointerParts: { RelPartEntry } = {}
+do
+	local ptrWingL = makeGuidePart(
+		targetBeaconModel,
+		"TargetDownChevronL",
+		Vector3.new(0.30, 1.25, 0.24),
+		COL_MODE_GOLD,
+		Enum.Material.SmoothPlastic,
+		nil
+	)
+	ptrWingL.Reflectance = 0.18
+	ptrWingL.CFrame = CFrame.new(0, -500, 0)
+	table.insert(downPointerParts, {
+		part = ptrWingL,
+		relCF = CFrame.new(-0.34, 0, 0) * CFrame.Angles(0, 0, math.rad(34)),
+		isBacking = false,
+	})
+
+	local ptrWingR = makeGuidePart(
+		targetBeaconModel,
+		"TargetDownChevronR",
+		Vector3.new(0.30, 1.25, 0.24),
+		COL_MODE_GOLD,
+		Enum.Material.SmoothPlastic,
+		nil
+	)
+	ptrWingR.Reflectance = 0.18
+	ptrWingR.CFrame = CFrame.new(0, -500, 0)
+	table.insert(downPointerParts, {
+		part = ptrWingR,
+		relCF = CFrame.new(0.34, 0, 0) * CFrame.Angles(0, 0, -math.rad(34)),
+		isBacking = false,
+	})
+end
 
 local beaconSignAnchor = makeGuidePart(
 	targetBeaconModel,
@@ -974,78 +1007,75 @@ beaconSignAnchor.CFrame = CFrame.new(0, -500, 0)
 local beaconSignBillboard = Instance.new("BillboardGui")
 beaconSignBillboard.Name = "WODExactTargetSign"
 beaconSignBillboard.Adornee = beaconSignAnchor
-beaconSignBillboard.Size = UDim2.fromOffset(296, 82)
-beaconSignBillboard.StudsOffset = Vector3.new(0, 7.0, 0)
+beaconSignBillboard.Size = UDim2.fromOffset(156, 66)
+beaconSignBillboard.StudsOffset = Vector3.new(0, 2.35, 0)
 beaconSignBillboard.AlwaysOnTop = true
 beaconSignBillboard.LightInfluence = 0
-beaconSignBillboard.MaxDistance = 1100
+beaconSignBillboard.MaxDistance = 980
 beaconSignBillboard.Enabled = false
 beaconSignBillboard.Parent = beaconSignAnchor
 
+local beaconSignCard = Instance.new("Frame")
+beaconSignCard.Name = "DistanceMicroTag"
+beaconSignCard.Size = UDim2.fromOffset(0, 26)
+beaconSignCard.AutomaticSize = Enum.AutomaticSize.X
+beaconSignCard.Position = UDim2.new(0.5, 0, 0, 2)
+beaconSignCard.AnchorPoint = Vector2.new(0.5, 0)
+beaconSignCard.BackgroundColor3 = Color3.fromRGB(28, 38, 56)
+beaconSignCard.BackgroundTransparency = 0.08
+beaconSignCard.BorderSizePixel = 0
+beaconSignCard.Parent = beaconSignBillboard
+addCorner(beaconSignCard, 13)
+local beaconCardStroke = addStroke(beaconSignCard, COL_MODE_GOLD, 2.0, 0.04)
+do
+	local tagPad = Instance.new("UIPadding")
+	tagPad.PaddingLeft = UDim.new(0, 10)
+	tagPad.PaddingRight = UDim.new(0, 10)
+	tagPad.Parent = beaconSignCard
+end
+
+local beaconSignSubLbl = Instance.new("TextLabel")
+beaconSignSubLbl.Size = UDim2.fromOffset(0, 26)
+beaconSignSubLbl.AutomaticSize = Enum.AutomaticSize.X
+beaconSignSubLbl.Position = UDim2.fromOffset(0, 0)
+beaconSignSubLbl.BackgroundTransparency = 1
+beaconSignSubLbl.Font = Enum.Font.FredokaOne
+beaconSignSubLbl.Text = "SHOOT  28m"
+beaconSignSubLbl.TextSize = 15
+beaconSignSubLbl.TextColor3 = Color3.fromRGB(248, 251, 255)
+beaconSignSubLbl.TextXAlignment = Enum.TextXAlignment.Center
+beaconSignSubLbl.Parent = beaconSignCard
+do
+	local beaconTxtStroke = Instance.new("UIStroke")
+	beaconTxtStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	beaconTxtStroke.Color = Color3.fromRGB(10, 15, 24)
+	beaconTxtStroke.Thickness = 1.8
+	beaconTxtStroke.Transparency = 0.06
+	beaconTxtStroke.Parent = beaconSignSubLbl
+end
+
 local tacticalDiamondOuter = Instance.new("Frame")
 tacticalDiamondOuter.Name = "TacticalObjectiveDiamond"
-tacticalDiamondOuter.Size = UDim2.fromOffset(24, 24)
-tacticalDiamondOuter.Position = UDim2.new(0.5, 0, 0, 15)
+tacticalDiamondOuter.Size = UDim2.fromOffset(22, 22)
+tacticalDiamondOuter.Position = UDim2.new(0.5, 0, 0, 44)
 tacticalDiamondOuter.AnchorPoint = Vector2.new(0.5, 0.5)
 tacticalDiamondOuter.Rotation = 45
-tacticalDiamondOuter.BackgroundColor3 = Color3.fromRGB(11, 15, 23)
-tacticalDiamondOuter.BackgroundTransparency = 0.08
+tacticalDiamondOuter.BackgroundColor3 = Color3.fromRGB(18, 26, 40)
+tacticalDiamondOuter.BackgroundTransparency = 0.05
 tacticalDiamondOuter.BorderSizePixel = 0
 tacticalDiamondOuter.Parent = beaconSignBillboard
-addCorner(tacticalDiamondOuter, 3)
-addStroke(tacticalDiamondOuter, COL_MODE_GREEN, 2.2, 0.02)
+addCorner(tacticalDiamondOuter, 4)
+local tacticalDiamondStroke = addStroke(tacticalDiamondOuter, COL_MODE_GOLD, 2.5, 0.0)
 
 local tacticalDiamondCore = Instance.new("Frame")
 tacticalDiamondCore.Name = "DiamondCore"
-tacticalDiamondCore.Size = UDim2.fromOffset(10, 10)
+tacticalDiamondCore.Size = UDim2.fromOffset(9, 9)
 tacticalDiamondCore.Position = UDim2.fromScale(0.5, 0.5)
 tacticalDiamondCore.AnchorPoint = Vector2.new(0.5, 0.5)
-tacticalDiamondCore.BackgroundColor3 = COL_MODE_GREEN
+tacticalDiamondCore.BackgroundColor3 = COL_MODE_GOLD
 tacticalDiamondCore.BorderSizePixel = 0
 tacticalDiamondCore.Parent = tacticalDiamondOuter
 addCorner(tacticalDiamondCore, 2)
-
-local beaconSignCard = Instance.new("Frame")
-beaconSignCard.Name = "DistanceMicroTag"
-beaconSignCard.Size = UDim2.fromOffset(288, 46)
-beaconSignCard.Position = UDim2.new(0.5, 0, 0, 33)
-beaconSignCard.AnchorPoint = Vector2.new(0.5, 0)
-beaconSignCard.Parent = beaconSignBillboard
-local beaconCardStyle = styleTacticalPanel(beaconSignCard, COL_MODE_GREEN, {
-	cornerRadius = 9,
-	transparency = 0.08,
-	spine = true,
-	corners = true,
-})
-local beaconCardStroke = beaconCardStyle.stroke
-beaconCardStroke.Thickness = 2.0
-beaconCardStroke.Transparency = 0.14
-
-local beaconSignSubLbl = Instance.new("TextLabel")
-beaconSignSubLbl.Size = UDim2.new(1, -20, 1, -6)
-beaconSignSubLbl.Position = UDim2.fromOffset(12, 3)
-beaconSignSubLbl.BackgroundTransparency = 1
-beaconSignSubLbl.Font = Enum.Font.GothamBlack
-beaconSignSubLbl.Text = "SHOOT ALIEN  45m"
-beaconSignSubLbl.TextSize = 23
-beaconSignSubLbl.TextScaled = true
-beaconSignSubLbl.TextColor3 = Color3.fromRGB(248, 251, 255)
-beaconSignSubLbl.TextStrokeColor3 = Color3.fromRGB(4, 8, 14)
-beaconSignSubLbl.TextStrokeTransparency = 0.12
-beaconSignSubLbl.Parent = beaconSignCard
-do
-	local beaconTc = Instance.new("UITextSizeConstraint")
-	beaconTc.MinTextSize = 18
-	beaconTc.MaxTextSize = 23
-	beaconTc.Parent = beaconSignSubLbl
-
-	local beaconTxtStroke = Instance.new("UIStroke")
-	beaconTxtStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-	beaconTxtStroke.Color = Color3.fromRGB(4, 8, 14)
-	beaconTxtStroke.Thickness = 2.2
-	beaconTxtStroke.Transparency = 0.10
-	beaconTxtStroke.Parent = beaconSignSubLbl
-end
 
 -- Optional Live Side Mission 3D Gold Star Beacon (`WODSideMissionBeacon`)
 local sideBeaconAnchor = makeGuidePart(
@@ -1472,11 +1502,11 @@ do
 		updateEdgeScale()
 	end
 
-	local EDGE_BG_COLOR = COL_SLATE
+	local EDGE_BG_COLOR = Color3.fromRGB(28, 38, 56)
 
 	edgeIndicator = Instance.new("Frame")
 	edgeIndicator.Name = "OffscreenTargetEdgeIndicator"
-	edgeIndicator.Size = UDim2.fromOffset(104, 34)
+	edgeIndicator.Size = UDim2.fromOffset(112, 36)
 	edgeIndicator.Position = UDim2.new(1, -14, 0.5, 0)
 	edgeIndicator.AnchorPoint = Vector2.new(1, 0.5)
 	edgeIndicator.BackgroundColor3 = EDGE_BG_COLOR
@@ -1484,14 +1514,14 @@ do
 	edgeIndicator.BorderSizePixel = 0
 	edgeIndicator.Visible = false
 	edgeIndicator.Parent = edgeGui
-	addCorner(edgeIndicator, 17)
-	edgeUI.stroke = addStroke(edgeIndicator, COL_STEEL, 1, 0.18)
+	addCorner(edgeIndicator, 18)
+	edgeUI.stroke = addStroke(edgeIndicator, COL_AMBER, 2.0, 0.06)
 
-	-- Compact Warm-Gold Vector Arrow + Distance Pill (Zero "SHOOT ALIEN" sentence!)
+	-- High-Contrast Directional Chevron + Target Diamond + Distance Pill (`28m`)
 	local edgeChevronBox = Instance.new("Frame")
 	edgeChevronBox.Name = "DirectionalChevron"
-	edgeChevronBox.Size = UDim2.fromOffset(22, 22)
-	edgeChevronBox.Position = UDim2.new(1, -16, 0.5, 0)
+	edgeChevronBox.Size = UDim2.fromOffset(24, 24)
+	edgeChevronBox.Position = UDim2.new(1, -17, 0.5, 0)
 	edgeChevronBox.AnchorPoint = Vector2.new(0.5, 0.5)
 	edgeChevronBox.BackgroundTransparency = 1
 	edgeChevronBox.Parent = edgeIndicator
@@ -1504,30 +1534,32 @@ do
 	edgeArrowGroup.Parent = edgeChevronBox
 	edgeUI.arrowGroup = edgeArrowGroup
 
-	local edgeArrowStem = Instance.new("Frame")
-	edgeArrowStem.Size = UDim2.fromOffset(11, 3)
-	edgeArrowStem.Position = UDim2.new(0.5, -2, 0.5, 0)
-	edgeArrowStem.AnchorPoint = Vector2.new(0.5, 0.5)
-	edgeArrowStem.BackgroundColor3 = COL_AMBER
-	edgeArrowStem.BorderSizePixel = 0
-	edgeArrowStem.Parent = edgeArrowGroup
-	addCorner(edgeArrowStem, 2)
+	local edgeDiamondPip = Instance.new("Frame")
+	edgeDiamondPip.Name = "TargetDiamondPip"
+	edgeDiamondPip.Size = UDim2.fromOffset(8, 8)
+	edgeDiamondPip.Position = UDim2.new(0.5, -5, 0.5, 0)
+	edgeDiamondPip.AnchorPoint = Vector2.new(0.5, 0.5)
+	edgeDiamondPip.Rotation = 45
+	edgeDiamondPip.BackgroundColor3 = COL_AMBER
+	edgeDiamondPip.BorderSizePixel = 0
+	edgeDiamondPip.Parent = edgeArrowGroup
+	addCorner(edgeDiamondPip, 2)
 
 	local edgeChevBarA = Instance.new("Frame")
-	edgeChevBarA.Size = UDim2.fromOffset(9, 3)
-	edgeChevBarA.Position = UDim2.new(0.5, 3, 0.5, -3)
+	edgeChevBarA.Size = UDim2.fromOffset(11, 3)
+	edgeChevBarA.Position = UDim2.new(0.5, 4, 0.5, -3)
 	edgeChevBarA.AnchorPoint = Vector2.new(0.5, 0.5)
-	edgeChevBarA.Rotation = 45
+	edgeChevBarA.Rotation = 42
 	edgeChevBarA.BackgroundColor3 = COL_AMBER
 	edgeChevBarA.BorderSizePixel = 0
 	edgeChevBarA.Parent = edgeArrowGroup
 	addCorner(edgeChevBarA, 2)
 
 	local edgeChevBarB = Instance.new("Frame")
-	edgeChevBarB.Size = UDim2.fromOffset(9, 3)
-	edgeChevBarB.Position = UDim2.new(0.5, 3, 0.5, 3)
+	edgeChevBarB.Size = UDim2.fromOffset(11, 3)
+	edgeChevBarB.Position = UDim2.new(0.5, 4, 0.5, 3)
 	edgeChevBarB.AnchorPoint = Vector2.new(0.5, 0.5)
-	edgeChevBarB.Rotation = -45
+	edgeChevBarB.Rotation = -42
 	edgeChevBarB.BackgroundColor3 = COL_AMBER
 	edgeChevBarB.BorderSizePixel = 0
 	edgeChevBarB.Parent = edgeArrowGroup
@@ -1540,29 +1572,37 @@ do
 	edgeUTurnGroup.Visible = false
 	edgeUTurnGroup.Parent = edgeChevronBox
 	edgeUI.uTurnGroup = edgeUTurnGroup
-	edgeUI.uTurnLegUp = edgeArrowStem
-	edgeUI.uTurnLegDown = edgeArrowStem
+	edgeUI.uTurnLegUp = edgeDiamondPip
+	edgeUI.uTurnLegDown = edgeDiamondPip
 	edgeUI.uTurnTipA = edgeChevBarA
 	edgeUI.uTurnTipB = edgeChevBarB
 
 	edgeUI.iconParts = {
-		edgeArrowStem,
+		edgeDiamondPip,
 		edgeChevBarA,
 		edgeChevBarB,
 	}
 
 	local edgeDistLbl = Instance.new("TextLabel")
 	edgeDistLbl.Name = "DistanceLabel"
-	edgeDistLbl.Size = UDim2.new(1, -36, 1, 0)
+	edgeDistLbl.Size = UDim2.new(1, -38, 1, 0)
 	edgeDistLbl.Position = UDim2.fromOffset(10, 0)
 	edgeDistLbl.BackgroundTransparency = 1
-	edgeDistLbl.Font = Enum.Font.GothamBlack
-	edgeDistLbl.Text = "64m"
-	edgeDistLbl.TextSize = 15
+	edgeDistLbl.Font = Enum.Font.FredokaOne
+	edgeDistLbl.Text = "28m"
+	edgeDistLbl.TextSize = 16
 	edgeDistLbl.TextColor3 = COL_TEXT
 	edgeDistLbl.TextXAlignment = Enum.TextXAlignment.Right
 	edgeDistLbl.TextYAlignment = Enum.TextYAlignment.Center
 	edgeDistLbl.Parent = edgeIndicator
+	do
+		local edgeDistStroke = Instance.new("UIStroke")
+		edgeDistStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+		edgeDistStroke.Color = Color3.fromRGB(10, 15, 24)
+		edgeDistStroke.Thickness = 1.6
+		edgeDistStroke.Transparency = 0.08
+		edgeDistStroke.Parent = edgeDistLbl
+	end
 	edgeUI.distLbl = edgeDistLbl
 
 	sideEdgePill = Instance.new("TextButton")
@@ -4598,108 +4638,229 @@ end)
 		return attrHeat or 0
 	end
 
+	-- Event-cached PoliceUnit & AlienMonster sets for Live Wave Target Fallback, 2D Map & Gunfight Detection
+	local mapCachedPoliceUnits: { [Instance]: boolean } = {}
+	for _, pInst in ipairs(CollectionService:GetTagged("PoliceUnit")) do
+		mapCachedPoliceUnits[pInst] = true
+	end
+	CollectionService:GetInstanceAddedSignal("PoliceUnit"):Connect(function(pInst: Instance)
+		mapCachedPoliceUnits[pInst] = true
+	end)
+	CollectionService:GetInstanceRemovedSignal("PoliceUnit"):Connect(function(pInst: Instance)
+		mapCachedPoliceUnits[pInst] = nil
+	end)
+
+	local mapCachedAlienMonsters: { [Instance]: boolean } = {}
+	for _, tagName in ipairs({ "AlienMonster", "AlienEnemy", "MissionMarkedTarget", "MissionBossTarget" }) do
+		for _, aInst in ipairs(CollectionService:GetTagged(tagName)) do
+			mapCachedAlienMonsters[aInst] = true
+		end
+		CollectionService:GetInstanceAddedSignal(tagName):Connect(function(aInst: Instance)
+			mapCachedAlienMonsters[aInst] = true
+			priorityEvalDirty = true
+		end)
+		CollectionService:GetInstanceRemovedSignal(tagName):Connect(function(aInst: Instance)
+			mapCachedAlienMonsters[aInst] = nil
+			priorityEvalDirty = true
+		end)
+	end
+	do
+		local boundEnemyFolders: { [Instance]: boolean } = {}
+		local function bindEnemyFolder(folder: Instance)
+			if boundEnemyFolders[folder] then
+				return
+			end
+			boundEnemyFolders[folder] = true
+			for _, ch in ipairs(folder:GetChildren()) do
+				mapCachedAlienMonsters[ch] = true
+			end
+			folder.ChildAdded:Connect(function(ch: Instance)
+				mapCachedAlienMonsters[ch] = true
+				priorityEvalDirty = true
+			end)
+			folder.ChildRemoved:Connect(function(ch: Instance)
+				mapCachedAlienMonsters[ch] = nil
+				priorityEvalDirty = true
+			end)
+		end
+		for _, fName in ipairs({ "AlienMonsters", "Aliens", "LeoCityEnemyPatrols" }) do
+			local f = Workspace:FindFirstChild(fName)
+			if f then
+				bindEnemyFolder(f)
+			end
+		end
+		Workspace.ChildAdded:Connect(function(ch: Instance)
+			if ch.Name == "AlienMonsters" or ch.Name == "Aliens" or ch.Name == "LeoCityEnemyPatrols" then
+				bindEnemyFolder(ch)
+			end
+		end)
+	end
+
+	local function isTargetAtDistantOpenWorldCivicSite(targetPos: Vector3, refPos: Vector3): boolean
+		local civicFolder = Workspace:FindFirstChild("HeroicCivicMissions")
+		if not civicFolder then
+			return false
+		end
+		for _, site in ipairs(civicFolder:GetChildren()) do
+			if site:GetAttribute("Active") ~= false then
+				local rawW = site:GetAttribute("WorldPos")
+				local sitePos: Vector3? = if typeof(rawW) == "Vector3" then rawW else extractPadPos(site)
+				if sitePos then
+					local dxT = targetPos.X - sitePos.X
+					local dzT = targetPos.Z - sitePos.Z
+					if (dxT * dxT + dzT * dzT) <= (24.0 * 24.0) then
+						local dxP = sitePos.X - refPos.X
+						local dzP = sitePos.Z - refPos.Z
+						if (dxP * dxP + dzP * dzP) > (45.0 * 45.0) then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local function findNearestLiveWaveAlienTarget(refPos: Vector3, rawWaveNum: number, nearHintPos: Vector3?): (Vector3?, boolean)
+		local bestPos: Vector3? = nil
+		local bestIsBoss = false
+		local bestTier = 99
+		local bestDistSq = math.huge
+		local hintRadiusSq = 18.0 * 18.0
+
+		for alienInst in pairs(mapCachedAlienMonsters) do
+			if alienInst.Parent ~= nil and alienInst:IsDescendantOf(Workspace) and alienInst:GetAttribute("Destroyed") ~= true then
+				local aHp = alienInst:GetAttribute("AlienHP")
+				if type(aHp) ~= "number" or aHp > 0 then
+					local aPos = extractPadPos(alienInst)
+					if aPos then
+						local isBoss = CollectionService:HasTag(alienInst, "MissionBossTarget")
+							or (alienInst:GetAttribute("IsMissionBoss") == true)
+						local isMarked = isBoss
+							or CollectionService:HasTag(alienInst, "MissionMarkedTarget")
+							or (alienInst:GetAttribute("IsMissionMarkedTarget") == true)
+
+						if nearHintPos then
+							local hdx = aPos.X - nearHintPos.X
+							local hdz = aPos.Z - nearHintPos.Z
+							local hdSq = hdx * hdx + hdz * hdz
+							if hdSq <= hintRadiusSq and hdSq < bestDistSq then
+								bestDistSq = hdSq
+								bestPos = Vector3.new(aPos.X, math.max(2.2, aPos.Y), aPos.Z)
+								bestIsBoss = isBoss
+							end
+						else
+							local onGrandAveAhead = (rawWaveNum == 1)
+								and (math.abs(aPos.X) <= 95.0)
+								and (aPos.Z <= refPos.Z + 24.0)
+								and (aPos.Z >= -220.0)
+							local isRoaming = (alienInst:GetAttribute("IsRoamingPatrolAlien") == true)
+								or (alienInst.Name == "VexRoamingPatrolBot")
+
+							local tier = if isMarked and (rawWaveNum ~= 1 or onGrandAveAhead)
+								then 1
+								elseif onGrandAveAhead and not isRoaming then 2
+								elseif isMarked then 2
+								elseif onGrandAveAhead then 3
+								elseif not isRoaming then 4
+								else 5
+
+							local dx = aPos.X - refPos.X
+							local dz = aPos.Z - refPos.Z
+							local dSq = dx * dx + dz * dz
+							if tier < bestTier or (tier == bestTier and dSq < bestDistSq) then
+								bestTier = tier
+								bestDistSq = dSq
+								bestPos = Vector3.new(aPos.X, math.max(2.2, aPos.Y), aPos.Z)
+								bestIsBoss = isBoss
+							end
+						end
+					end
+				end
+			end
+		end
+
+		return bestPos, bestIsBoss
+	end
+
 	local currentTargetPos: Vector3 = MISSIONS[1].beaconPos
 	local currentColorMode: TargetColorMode = "GOLD"
 	local _currentOverrideContext: "" | "STARTER" | "POLICE_BANK" | "SHOWROOM" | "GARAGE_GPS" = ""
 
 	local function resolveTargetAndColorMode(refPos: Vector3, refreshRayFilter: boolean)
-	if refreshRayFilter then
-		refreshGroundRaycastFilter()
-	end
-
-	-- 0. Explicit temporary Garage GPS request from HUD button (clears automatically within 18 studs)
-	if requestedGarageGuideGoal ~= nil then
-		local gDist = (flatVec(requestedGarageGuideGoal) - flatVec(refPos)).Magnitude
-		if gDist < 18.0 then
-			requestedGarageGuideGoal = nil
-		else
-			currentTargetPos = requestedGarageGuideGoal
-			currentColorMode = "GREEN"
-			_currentOverrideContext = "GARAGE_GPS"
-			player:SetAttribute("WODActiveGuidePriority", 2)
-			return
+		if refreshRayFilter then
+			refreshGroundRaycastFilter()
 		end
-	end
 
-	-- 1. Primary Live MissionService Exact Target Position (`MissionExactTargetPos`)
-	local exactPos = player:GetAttribute("MissionExactTargetPos")
-	if typeof(exactPos) == "Vector3" then
-		currentTargetPos = exactPos
-		currentColorMode = resolveStepColorMode()
-		_currentOverrideContext = ""
-		player:SetAttribute("WODActiveGuidePriority", 4)
-		return
-	end
-
-	-- 2. Fallback when `MissionExactTargetPos` is nil: check `MissionTargetPos` + Smart Priority Fallbacks
-	local tutorialComplete = (player:GetAttribute("TutorialComplete") == true)
-		or (player:GetAttribute("TutorialCompleted") == true)
-	local cash = getPlayerCash()
-	local equippedVeh = normalizeVehicleId(player:GetAttribute("EquippedVehicle") or player:GetAttribute("SelectedVehicle") or "Compact")
-
-	if (not tutorialComplete) and (cash < 650) and (equippedVeh == "Compact") then
-		local chuteTarget = STARTER_CHUTE_CHEST_POS
-		if refPos.Z <= -56 and math.abs(refPos.X) <= 34 then
-			local serverTutTarget = player:GetAttribute("TutorialTargetPos")
-			if typeof(serverTutTarget) == "Vector3" and serverTutTarget.Z < -64 then
-				chuteTarget = serverTutTarget
+		-- 0. Explicit temporary Garage / Map Pin GPS request from HUD/Map button (clears automatically within 18 studs)
+		if requestedGarageGuideGoal ~= nil then
+			local gDist = (flatVec(requestedGarageGuideGoal) - flatVec(refPos)).Magnitude
+			if gDist < 18.0 then
+				requestedGarageGuideGoal = nil
+			else
+				currentTargetPos = requestedGarageGuideGoal
+				currentColorMode = "GREEN"
+				_currentOverrideContext = "GARAGE_GPS"
+				player:SetAttribute("WODActiveGuidePriority", 2)
+				return
 			end
 		end
-		currentTargetPos = chuteTarget
-		currentColorMode = "GOLD"
-		_currentOverrideContext = "STARTER"
-		player:SetAttribute("WODActiveGuidePriority", 1)
-		return
-	end
 
-	local heatLevel = getPlayerHeatLevel()
-	local unbankedBounty = tonumber(
-		player:GetAttribute("UnbankedBounty")
-		or player:GetAttribute("PendingHeatBounty")
-		or player:GetAttribute("PendingBounty")
-	) or 0
-	if heatLevel >= 1 and unbankedBounty > 0 then
-		currentTargetPos = resolveNearestGaragePad(refPos)
-		currentColorMode = "GREEN"
-		_currentOverrideContext = "POLICE_BANK"
-		player:SetAttribute("WODActiveGuidePriority", 2)
-		return
-	end
+		local rawWaveNum = getRawWaveNumber()
+		local stepMode = resolveStepColorMode()
 
-	local canAffordNext = (player:GetAttribute("CanAffordNextVehicle") == true)
-		or (player:GetAttribute("WODCanAffordNextCarHUD") == true)
-	if canAffordNext then
-		local nextUnlockId = normalizeVehicleId(
-			player:GetAttribute("NextUnlockVehicleId")
-			or player:GetAttribute("WODNextCarTargetId")
-			or ""
-		)
-		if player:GetAttribute("NextUnlockVehicleId") == nil and player:GetAttribute("WODNextCarTargetId") == nil then
-			nextUnlockId = ""
-		end
-		local padPos, padDist = resolveNearestAffordableShowcasePad(refPos, cash, equippedVeh, nextUnlockId)
-		if padPos ~= nil and padDist <= 220.0 then
-			currentTargetPos = padPos
-			currentColorMode = "GREEN"
-			_currentOverrideContext = "SHOWROOM"
-			player:SetAttribute("WODActiveGuidePriority", 3)
+		-- 1. Primary Live MissionService Exact Target Position (`MissionExactTargetPos`)
+		local exactPos = player:GetAttribute("MissionExactTargetPos")
+		if typeof(exactPos) == "Vector3" then
+			-- Guard Wave 1 from ever being hijacked by a distant (>45 studs) open-world HeroicCivicMissions site
+			if rawWaveNum == 1 and stepMode ~= "GREEN" and isTargetAtDistantOpenWorldCivicSite(exactPos, refPos) then
+				local liveWave1AlienPos, isBossAlien = findNearestLiveWaveAlienTarget(refPos, 1, nil)
+				if liveWave1AlienPos then
+					currentTargetPos = liveWave1AlienPos
+					currentColorMode = if isBossAlien then "BOSS" else "GOLD"
+					_currentOverrideContext = ""
+					player:SetAttribute("WODActiveGuidePriority", 4)
+					return
+				end
+			end
+			if stepMode ~= "GREEN" then
+				local trackedLiveAlienPos, _ = findNearestLiveWaveAlienTarget(refPos, rawWaveNum, exactPos)
+				currentTargetPos = trackedLiveAlienPos or exactPos
+			else
+				currentTargetPos = exactPos
+			end
+			currentColorMode = stepMode
+			_currentOverrideContext = ""
+			player:SetAttribute("WODActiveGuidePriority", 4)
 			return
 		end
+
+		-- 2. Immediate Live Alien Fallback (e.g. Wave 1 Grand Avenue AlienMonsters right as deploy finishes!)
+		if stepMode ~= "GREEN" then
+			local liveAlienPos, isBossAlien = findNearestLiveWaveAlienTarget(refPos, rawWaveNum, nil)
+			if liveAlienPos then
+				currentTargetPos = liveAlienPos
+				currentColorMode = if isBossAlien then "BOSS" else stepMode
+				_currentOverrideContext = ""
+				player:SetAttribute("WODActiveGuidePriority", 4)
+				return
+			end
+		end
+
+		-- 3. Secondary Attribute Fallback (`MissionTargetPos` / `ActiveMissionPos` / District Beacon)
+		local mNum = getActiveMissionNumber()
+		local spec = MISSIONS[mNum] or MISSIONS[1]
+		local missionTarget = player:GetAttribute("MissionTargetPos")
+		local activePos = player:GetAttribute("ActiveMissionPos")
+
+		currentTargetPos = if typeof(missionTarget) == "Vector3"
+			then missionTarget
+			elseif typeof(activePos) == "Vector3" then activePos
+			else spec.beaconPos
+		currentColorMode = stepMode
+		_currentOverrideContext = ""
+		player:SetAttribute("WODActiveGuidePriority", 4)
 	end
-
-	local mNum = getActiveMissionNumber()
-	local spec = MISSIONS[mNum] or MISSIONS[1]
-	local missionTarget = player:GetAttribute("MissionTargetPos")
-	local activePos = player:GetAttribute("ActiveMissionPos")
-
-	currentTargetPos = if typeof(missionTarget) == "Vector3"
-		then missionTarget
-		elseif typeof(activePos) == "Vector3" then activePos
-		else spec.beaconPos
-	currentColorMode = resolveStepColorMode()
-	_currentOverrideContext = ""
-	player:SetAttribute("WODActiveGuidePriority", 4)
-end
 
 	--------------------------------------------------------------------------------
 	-- 4. RENDERSTEPPED: 3-LAYER 3D NAVIGATION + LIVE [M] TACTICAL MAP MARKERS
@@ -4748,12 +4909,24 @@ end
 
 	player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 		resetWayfindingSmoothing()
+		priorityEvalDirty = true
 		if player:GetAttribute("InCommandLobby") == true then
 			hideAll3DGuides()
 		end
 	end)
+	player:GetAttributeChangedSignal("StoryCutscenePlaying"):Connect(function()
+		resetWayfindingSmoothing()
+		priorityEvalDirty = true
+		if player:GetAttribute("StoryCutscenePlaying") == true then
+			hideAll3DGuides()
+		end
+	end)
+	player:GetAttributeChangedSignal("TriggerStoryCutscene"):Connect(function()
+		priorityEvalDirty = true
+	end)
 	local function handleSpaceshipTransition()
 		resetWayfindingSmoothing()
+		priorityEvalDirty = true
 		if liveSideMission.isInsideSpaceship() then
 			if mapBackdrop.Visible then
 				mapBackdrop.Visible = false
@@ -4782,60 +4955,6 @@ end
 		roadSurfaceGridCache[key] = { y = sy, n = sn }
 		roadSurfaceGridCount += 1
 		return sy, sn
-	end
-
-	-- Event-cached PoliceUnit & AlienMonster sets for 2D Map & 55-Stud Active Gunfight Suppression
-	local mapCachedPoliceUnits: { [Instance]: boolean } = {}
-	for _, pInst in ipairs(CollectionService:GetTagged("PoliceUnit")) do
-		mapCachedPoliceUnits[pInst] = true
-	end
-	CollectionService:GetInstanceAddedSignal("PoliceUnit"):Connect(function(pInst: Instance)
-		mapCachedPoliceUnits[pInst] = true
-	end)
-	CollectionService:GetInstanceRemovedSignal("PoliceUnit"):Connect(function(pInst: Instance)
-		mapCachedPoliceUnits[pInst] = nil
-	end)
-
-	local mapCachedAlienMonsters: { [Instance]: boolean } = {}
-	for _, tagName in ipairs({ "AlienMonster", "AlienEnemy" }) do
-		for _, aInst in ipairs(CollectionService:GetTagged(tagName)) do
-			mapCachedAlienMonsters[aInst] = true
-		end
-		CollectionService:GetInstanceAddedSignal(tagName):Connect(function(aInst: Instance)
-			mapCachedAlienMonsters[aInst] = true
-		end)
-		CollectionService:GetInstanceRemovedSignal(tagName):Connect(function(aInst: Instance)
-			mapCachedAlienMonsters[aInst] = nil
-		end)
-	end
-	do
-		local boundEnemyFolders: { [Instance]: boolean } = {}
-		local function bindEnemyFolder(folder: Instance)
-			if boundEnemyFolders[folder] then
-				return
-			end
-			boundEnemyFolders[folder] = true
-			for _, ch in ipairs(folder:GetChildren()) do
-				mapCachedAlienMonsters[ch] = true
-			end
-			folder.ChildAdded:Connect(function(ch: Instance)
-				mapCachedAlienMonsters[ch] = true
-			end)
-			folder.ChildRemoved:Connect(function(ch: Instance)
-				mapCachedAlienMonsters[ch] = nil
-			end)
-		end
-		for _, fName in ipairs({ "AlienMonsters", "Aliens", "LeoCityEnemyPatrols" }) do
-			local f = Workspace:FindFirstChild(fName)
-			if f then
-				bindEnemyFolder(f)
-			end
-		end
-		Workspace.ChildAdded:Connect(function(ch: Instance)
-			if ch.Name == "AlienMonsters" or ch.Name == "Aliens" or ch.Name == "LeoCityEnemyPatrols" then
-				bindEnemyFolder(ch)
-			end
-		end)
 	end
 
 	local function isLookingAtEnemyWithin55Studs(originPos: Vector3, lookDirFlat: Vector3): boolean
@@ -4960,6 +5079,7 @@ end
 	if
 		player:GetAttribute("HomeMenuActive") == true
 		or player:GetAttribute("StoryCutscenePlaying") == true
+		or player:GetAttribute("TriggerStoryCutscene") == true
 		or player:GetAttribute("WODIntroCamActive") == true
 	then
 		return true
@@ -5008,19 +5128,26 @@ RunService.RenderStepped:Connect(function(dt: number)
 
 	local refPos = if focusPart then focusPart.Position else Vector3.zero
 
-	-- Refresh live target immediately on attribute changes or every 0.25s
+	-- Refresh live target immediately on attribute changes or every 0.20s
 	if priorityEvalDirty or animClock >= nextPeriodicEvalAt then
 		local doFilterRefresh = (animClock >= nextPeriodicEvalAt)
 		priorityEvalDirty = false
-		nextPeriodicEvalAt = animClock + 0.25
+		nextPeriodicEvalAt = animClock + 0.20
 		resolveTargetAndColorMode(refPos, doFilterRefresh)
 	else
-		-- Always pick up sub-frame MissionExactTargetPos Vector3 updates immediately with zero lag!
+		-- Sub-frame live tracking of MissionExactTargetPos & moving Wave aliens with zero lag!
 		local liveExact = player:GetAttribute("MissionExactTargetPos")
 		if typeof(liveExact) == "Vector3" and requestedGarageGuideGoal == nil then
-			currentTargetPos = liveExact
-			currentColorMode = resolveStepColorMode()
-			_currentOverrideContext = ""
+			local stepModeNow = resolveStepColorMode()
+			local rawWNow = getRawWaveNumber()
+			if not (rawWNow == 1 and stepModeNow ~= "GREEN" and isTargetAtDistantOpenWorldCivicSite(liveExact, refPos)) then
+				local liveMovedPos = if stepModeNow ~= "GREEN"
+					then select(1, findNearestLiveWaveAlienTarget(refPos, rawWNow, liveExact))
+					else nil
+				currentTargetPos = liveMovedPos or liveExact
+				currentColorMode = stepModeNow
+				_currentOverrideContext = ""
+			end
 		end
 	end
 
@@ -5388,22 +5515,83 @@ RunService.RenderStepped:Connect(function(dt: number)
 	local fadeRate = if engagedInGunfight then 10.0 else 5.5
 	chevronCombatFadeAlpha += (fadeTarget - chevronCombatFadeAlpha) * (1.0 - math.exp(-safeDt * fadeRate))
 
-	-- Keep hidden tag texts truthful to the exact mission verb (NEVER "SEEK SHELTER" on Talk/Civic/Device missions!)
-	local tagActionText = if requestedGarageGuideGoal ~= nil
-		then "WAYPOINT"
-		elseif isTrackingSideMission and sideActive then "SIDE QUEST"
-		else guideVerbNow
-	overheadTagLabel.Text = string.format("> %s  |  %dm", tagActionText, meters)
-	beaconSignSubLbl.Text = if criticalLowHp and not liveSideMission.isShelterObjective()
-		then string.format("%s  %dm  (LOW HP - SAFE HOUSE)", tagActionText, meters)
-		else string.format("%s  %dm", tagActionText, meters)
+	-- Resolve concise 1-word action + live accent color for 3D Target Diamond & Screen-Edge Chevron
+	local rawWNow = getRawWaveNumber()
+	local effectiveVerb = guideVerbNow
+	if rawWNow == 1 and effectiveMode ~= "GREEN" and effectiveMode ~= "BOSS" then
+		effectiveVerb = "FIGHT"
+	end
 
-	-- Sacred Center Aim Zone: Permanently suppress all floating 3D/screen-space text billboards!
+	local shortMarkerWord = if requestedGarageGuideGoal ~= nil
+		then "GO"
+		elseif isTrackingSideMission and sideActive then "BONUS"
+		elseif effectiveMode == "GREEN" or effectiveVerb == "REACH SHELTER" then "SHELTER"
+		elseif effectiveMode == "BOSS" or effectiveVerb == "RAID BOSS" then "BOSS"
+		elseif effectiveVerb == "TALK" then "TALK"
+		elseif effectiveVerb == "RESCUE" then "RESCUE"
+		elseif effectiveVerb == "FIRE" then "FIRE"
+		elseif effectiveVerb == "POLICE" then "POLICE"
+		elseif effectiveVerb == "ACTIVATE" then "ACTIVATE"
+		elseif effectiveVerb == "COLLECT" then "COLLECT"
+		elseif effectiveVerb == "SHIP RAID" then "RAID"
+		else "SHOOT"
+
+	local markerAccentCol = if effectiveMode == "GREEN" or shortMarkerWord == "SHELTER"
+		then COL_EMERALD_HI
+		elseif effectiveMode == "BOSS" or shortMarkerWord == "BOSS" then COL_MODE_BOSS_HI
+		elseif shortMarkerWord == "TALK" or shortMarkerWord == "RESCUE" or shortMarkerWord == "POLICE" then Color3.fromRGB(56, 189, 248)
+		elseif shortMarkerWord == "RAID" then liveSideMission.raidViolationColor
+		else Color3.fromRGB(255, 204, 52)
+
+	overheadTagLabel.Text = string.format("> %s  |  %dm", shortMarkerWord, meters)
+	beaconSignSubLbl.Text = string.format("%s  %dm", shortMarkerWord, meters)
+
 	overheadBillboard.Enabled = false
 	sideBeaconBillboard.Enabled = false
 	sideEdgePill.Visible = false
 	hideSkyPillar()
-	hideTargetBeacon()
+
+	-- High-Contrast, Non-Cluttered 3D Target Diamond + Floating Downward Arrow + Subtle Ground Ring
+	if dist >= 2.2 then
+		beaconVisibleNow = true
+		local markerPulse = (math.sin(animClock * 4.4) + 1.0) * 0.5
+		local hoverBob = math.sin(animClock * 3.8) * 0.36
+		local groundY, _ = sampleRoadSurfaceCached(guideDestPos.X, guideDestPos.Z, guideDestPos.Y, animClock)
+		local safeBaseY = math.max(guideDestPos.Y, groundY + 1.6)
+		local anchorPos = Vector3.new(guideDestPos.X, safeBaseY + 3.9 + hoverBob, guideDestPos.Z)
+
+		beaconSignAnchor.CFrame = CFrame.new(anchorPos)
+		beaconCardStroke.Color = markerAccentCol
+		tacticalDiamondStroke.Color = markerAccentCol
+		tacticalDiamondCore.BackgroundColor3 = if shortMarkerWord == "SHOOT" or shortMarkerWord == "BOSS"
+			then COL_CRIMSON_TARGET
+			else markerAccentCol
+		local diamondSz = math.floor(21 + markerPulse * 3 + 0.5)
+		tacticalDiamondOuter.Size = UDim2.fromOffset(diamondSz, diamondSz)
+		beaconSignBillboard.Enabled = true
+
+		-- 3D Floating Downward V-Chevron facing camera yaw below the diamond
+		local faceYawDir = if camNow and flatVec(camNow.CFrame.Position - anchorPos).Magnitude > 0.25
+			then flatVec(camNow.CFrame.Position - anchorPos).Unit
+			else -flatDirToTarget
+		local ptrRootCF = CFrame.lookAt(anchorPos - Vector3.new(0, 0.55, 0), (anchorPos - Vector3.new(0, 0.55, 0)) + faceYawDir)
+		for _, entry in ipairs(downPointerParts) do
+			entry.part.CFrame = ptrRootCF * entry.relCF
+			entry.part.Color = markerAccentCol
+			entry.part.Material = Enum.Material.SmoothPlastic
+			entry.part.Transparency = 0.14
+		end
+
+		-- Subtle pulsing ground target ring under objective
+		local ringDiam = 5.6 + markerPulse * 1.1
+		beaconGroundRing.Size = Vector3.new(0.14, ringDiam, ringDiam)
+		beaconGroundRing.CFrame = CFrame.new(guideDestPos.X, groundY + 0.11, guideDestPos.Z)
+			* CFrame.Angles(0, 0, math.rad(90))
+		beaconGroundRing.Color = markerAccentCol
+		beaconGroundRing.Transparency = 0.52 - markerPulse * 0.12
+	else
+		hideTargetBeacon()
+	end
 
 	local minVehicleGuideDist = if isAlienTarget then 65.0 else VEHICLE_GUIDE_MIN_DIST_DISTRICT
 	local allowOverheadVehicleArrow = (not engagedInGunfight) and isDrivingVehicle and (dist > minVehicleGuideDist)
@@ -5454,29 +5642,42 @@ RunService.RenderStepped:Connect(function(dt: number)
 		end
 	end
 
-	-- Compact Off-Screen Edge Pointer (`104x34px`, Hysteresis + Exponential Damping so zero boundary flicker or left/right flip!)
+	-- High-Contrast Screen-Edge Directional Chevron (`112x36px`, True Viewport Bounds + Hysteresis!)
+	local vpW = if camNow then math.max(1, camNow.ViewportSize.X) else 1280
+	local vpH = if camNow then math.max(1, camNow.ViewportSize.Y) else 720
 	if edgeBeaconActive then
-		if ((vp.Z > 0) and (fwdDot > 0.30)) or (dist < 18.0) then
+		local comfortablyOnScreen = (vp.Z > 0)
+			and (vp.X >= 76)
+			and (vp.X <= vpW - 76)
+			and (vp.Y >= 68)
+			and (vp.Y <= vpH - 68)
+			and (fwdDot > 0.50)
+		if comfortablyOnScreen or (dist < 7.0) then
 			edgeBeaconActive = false
 		end
 	else
-		if ((vp.Z < 0) or (fwdDot < 0.18)) and (dist > 22.0) then
+		local offScreenNow = (vp.Z <= 0)
+			or (vp.X < 40)
+			or (vp.X > vpW - 40)
+			or (vp.Y < 44)
+			or (vp.Y > vpH - 44)
+			or (fwdDot < 0.40)
+		if offScreenNow and (dist > 9.0) then
 			edgeBeaconActive = true
 		end
 	end
 
 	if camNow and edgeBeaconActive then
-		local turnDamp = 1.0 - math.exp(-safeDt * 11.0)
+		local turnDamp = 1.0 - math.exp(-safeDt * 12.0)
 		smoothedEdgeTurnScore += (rightDot - smoothedEdgeTurnScore) * turnDamp
 
-		local dockLeft = if smoothedEdgeTurnScore < -0.14
+		local dockLeft = if smoothedEdgeTurnScore < -0.10
 			then true
-			elseif smoothedEdgeTurnScore > 0.14 then false
+			elseif smoothedEdgeTurnScore > 0.10 then false
 			else lastEdgeOnLeft
 		lastEdgeOnLeft = dockLeft
 
-		local vpHeight = math.max(1, camNow.ViewportSize.Y)
-		local rawYScale = if vp.Z > 0 then math.clamp(vp.Y / vpHeight, 0.30, 0.70) else 0.52
+		local rawYScale = if vp.Z > 0 then math.clamp(vp.Y / vpH, 0.28, 0.72) else 0.50
 		smoothedEdgeYScale += (rawYScale - smoothedEdgeYScale) * (1.0 - math.exp(-safeDt * 12.0))
 
 		local targetArrowRot = if dockLeft then 180.0 else 0.0
@@ -5488,18 +5689,20 @@ RunService.RenderStepped:Connect(function(dt: number)
 		)
 		smoothedEdgeArrowRot += rotDiff * (1.0 - math.exp(-safeDt * 16.0))
 
+		local chevNudge = math.floor(((math.sin(animClock * 5.2) + 1.0) * 0.5) * 3.0 + 0.5)
+
 		edgeIndicator.Visible = true
-		edgeIndicator.BackgroundColor3 = COL_SLATE
+		edgeIndicator.BackgroundColor3 = Color3.fromRGB(28, 38, 56)
 		edgeIndicator.BackgroundTransparency = 0.06
-		edgeUI.stroke.Thickness = 1.0
-		edgeUI.stroke.Color = COL_STEEL
+		edgeUI.stroke.Thickness = 2.0
+		edgeUI.stroke.Color = markerAccentCol
 		for _, partFrame in ipairs(edgeUI.iconParts) do
-			partFrame.BackgroundColor3 = COL_AMBER
+			partFrame.BackgroundColor3 = markerAccentCol
 		end
 		edgeUI.distLbl.Text = string.format("%dm", meters)
 		edgeUI.distLbl.TextColor3 = COL_TEXT
 
-		edgeIndicator.Size = UDim2.fromOffset(104, 34)
+		edgeIndicator.Size = UDim2.fromOffset(112, 36)
 		edgeUI.uTurnGroup.Visible = false
 		edgeUI.arrowGroup.Visible = true
 		edgeUI.chevronBox.Rotation = smoothedEdgeArrowRot
@@ -5507,16 +5710,16 @@ RunService.RenderStepped:Connect(function(dt: number)
 		if dockLeft then
 			edgeIndicator.AnchorPoint = Vector2.new(0, 0.5)
 			edgeIndicator.Position = UDim2.new(0, 14, smoothedEdgeYScale, 0)
-			edgeUI.chevronBox.Position = UDim2.new(0, 17, 0.5, 0)
-			edgeUI.distLbl.Position = UDim2.fromOffset(32, 0)
-			edgeUI.distLbl.Size = UDim2.new(1, -44, 1, 0)
+			edgeUI.chevronBox.Position = UDim2.new(0, 18 - chevNudge, 0.5, 0)
+			edgeUI.distLbl.Position = UDim2.fromOffset(34, 0)
+			edgeUI.distLbl.Size = UDim2.new(1, -46, 1, 0)
 			edgeUI.distLbl.TextXAlignment = Enum.TextXAlignment.Left
 		else
 			edgeIndicator.AnchorPoint = Vector2.new(1, 0.5)
 			edgeIndicator.Position = UDim2.new(1, -14, smoothedEdgeYScale, 0)
-			edgeUI.chevronBox.Position = UDim2.new(1, -17, 0.5, 0)
+			edgeUI.chevronBox.Position = UDim2.new(1, -18 + chevNudge, 0.5, 0)
 			edgeUI.distLbl.Position = UDim2.fromOffset(12, 0)
-			edgeUI.distLbl.Size = UDim2.new(1, -44, 1, 0)
+			edgeUI.distLbl.Size = UDim2.new(1, -46, 1, 0)
 			edgeUI.distLbl.TextXAlignment = Enum.TextXAlignment.Right
 		end
 	else

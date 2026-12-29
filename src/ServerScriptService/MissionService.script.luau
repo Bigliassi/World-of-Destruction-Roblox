@@ -623,19 +623,17 @@ local DISTRICT_ARENAS: { DistrictArenaSpec } = {
 	{
 		DistrictId = "CentralPlaza",
 		LegacyId = "Mission_1_HQProvingChute",
-		ShortTitle = "HQ FRONTLINE",
+		ShortTitle = "DEFEND GRAND AVENUE",
 		LegacyTitle = "DEFEND GRAND CENTRAL AVE",
 		NeighborhoodName = "Grand Central Frontline",
-		BossPos = Vector3.new(0.0, 2.4, -68.0),
+		BossPos = Vector3.new(0.0, 2.4, -62.5),
 		Trail = {
-			Vector3.new(-10.0, 2.2, -49.2),
-			Vector3.new(10.0, 2.2, -49.2),
-			Vector3.new(-13.2, 2.2, -65.6),
-			Vector3.new(13.2, 2.2, -65.6),
-			Vector3.new(-9.8, 2.2, -81.9),
-			Vector3.new(9.8, 2.2, -81.9),
-			Vector3.new(-12.0, 2.2, -74.0),
-			Vector3.new(12.0, 2.2, -74.0),
+			Vector3.new(-6.0, 2.2, -30.0),
+			Vector3.new(6.5, 2.2, -42.0),
+			Vector3.new(-6.5, 2.2, -54.0),
+			Vector3.new(6.0, 2.2, -54.0),
+			Vector3.new(-6.0, 2.2, -36.0),
+			Vector3.new(6.0, 2.2, -48.0),
 		},
 		Color = Color3.fromRGB(75, 255, 115),
 	},
@@ -897,7 +895,7 @@ local NAMED_ACT_BOSSES: {
 
 local WAVE_SUBTITLES_50: { string } = {
 	-- Act I: First Contact (Waves 1-10)
-	"RECON SCOUT POD", "SHELTER PERIMETER", "ARACHNID RECON", "BIO-ACID VANGUARD", "HIVE COMMANDER",
+	"DEFEND GRAND AVENUE", "SHELTER PERIMETER", "ARACHNID RECON", "BIO-ACID VANGUARD", "HIVE COMMANDER",
 	"MIDTOWN PERIMETER", "PLAZA CROSSFIRE", "HARBOR VANGUARD", "QUARRY OUTPOST", "GOLIATH SIEGE",
 	-- Act II: Venom & Gunships (Waves 11-20)
 	"ACID RAIN", "NEON MORTAR LINE", "VAULT AIRSTRIKE", "SPITTER CORRIDOR", "DREAD GUNSHIP",
@@ -1002,9 +1000,10 @@ local function build50WaveCampaignDefinitions(): { DemolitionMissionDef }
 			else (6 + (w % 2))
 
 		local wave1OnboardingTrail: { Vector3 } = {
-			Vector3.new(-8.5, 2.2, -64.0),
-			Vector3.new(8.5, 2.2, -75.0),
-			Vector3.new(-7.5, 2.2, -86.0),
+			Vector3.new(-6.0, 2.2, -30.0),
+			Vector3.new(6.5, 2.2, -42.0),
+			Vector3.new(-6.5, 2.2, -54.0),
+			Vector3.new(6.0, 2.2, -54.0),
 		}
 
 		local pool: { AlienArchetypeId }
@@ -1580,7 +1579,7 @@ end
 local function resolveShelterLeashMarginForWave(shelter: SafeShelterSpec, waveNum: number?, baseExtra: number): number
 	local r = tonumber(shelter.Radius) or 38
 	if waveNum == 1 then
-		local minTotalDist = 70.0 + math.max(0.0, baseExtra - 61.5)
+		local minTotalDist = math.max(46.0, r + 12.0) + math.max(0.0, baseExtra - 61.5)
 		return math.max(8.0, minTotalDist - r)
 	end
 	return baseExtra
@@ -1623,7 +1622,7 @@ local function ensureArenaHomeOutsideSafeSheltersXZ(x: number, z: number, waveNu
 		local pushed = false
 		for _, s in ipairs(getAllConfiguredSafeShelters()) do
 			local r = tonumber(s.Radius) or 38
-			local minR = if waveNum == 1 then math.max(70.0, r + 32.0) else (r + 138.0)
+			local minR = if waveNum == 1 then math.max(48.0, r + 14.0) else (r + 138.0)
 			local dx = outX - s.Center.X
 			local dz = outZ - s.Center.Z
 			local d2 = dx * dx + dz * dz
@@ -1646,8 +1645,8 @@ local function ensureArenaHomeOutsideSafeSheltersXZ(x: number, z: number, waveNu
 		end
 	end
 	if waveNum == 1 then
-		outX = math.clamp(outX, -10.0, 10.0)
-		outZ = math.clamp(outZ, -86.5, -62.0)
+		outX = math.clamp(outX, -9.0, 9.0)
+		outZ = math.clamp(outZ, -68.0, -26.0)
 	end
 	return outX, outZ
 end
@@ -1655,7 +1654,7 @@ end
 local function isAlienWithinSafeShelterBuffer(pos: Vector3, waveNum: number?): (boolean, SafeShelterSpec?)
 	for _, s in ipairs(getAllConfiguredSafeShelters()) do
 		local r = tonumber(s.Radius) or 38
-		local limit = if waveNum == 1 then math.max(68.5, r + 30.5) else (r + 60.0)
+		local limit = if waveNum == 1 then math.max(45.5, r + 11.5) else (r + 60.0)
 		local dx = pos.X - s.Center.X
 		local dz = pos.Z - s.Center.Z
 		if (dx * dx + dz * dz) <= (limit * limit) then
@@ -1773,6 +1772,15 @@ local function isPlayerInTutorialPause(plr: Player?): boolean
 	return plr ~= nil and plr:GetAttribute("TutorialPauseActive") == true
 end
 
+local function isPlayerInLobbyOrIntroCutscene(plr: Player?): boolean
+	if plr == nil then
+		return false
+	end
+	return plr:GetAttribute("InCommandLobby") == true
+		or plr:GetAttribute("StoryCutscenePlaying") == true
+		or plr:GetAttribute("WODIntroCamActive") == true
+end
+
 local function isAnyNearbyPlayerInTutorialPause(worldPos: Vector3, radius: number): boolean
 	local rSq = radius * radius
 	for _, plr in ipairs(Players:GetPlayers()) do
@@ -1826,7 +1834,7 @@ do
 		if not player or not player.Parent then
 			return true
 		end
-		if isPlayerInTutorialPause(player) then
+		if isPlayerInTutorialPause(player) or isPlayerInLobbyOrIntroCutscene(player) then
 			return true
 		end
 		local char = player.Character
@@ -4864,6 +4872,7 @@ type PlayerMissionState = {
 	step3EnteredAt: number,
 	step3StartPos: Vector3?,
 	bankingLock: boolean,
+	hasPersonallyDamagedWave1: boolean,
 	stateGeneration: number,
 	playedStoryMovies: { [string]: boolean },
 	playerConns: { RBXScriptConnection },
@@ -9433,9 +9442,14 @@ AlienWeaponDamageBindable.Event:Connect(function(
 	if typeof(player) ~= "Instance" or not player:IsA("Player") or not player.Parent then
 		return
 	end
+	if isPlayerInLobbyOrIntroCutscene(player) then
+		return
+	end
 	if typeof(alienModel) ~= "Instance" then
 		return
 	end
+	local weaponIdStr = tostring(weaponIdArg or "")
+	local isFriendlyAICruiser = (weaponIdStr == "AlliedDefenseCruiser")
 	local dmg = math.max(1, (tonumber(rawDamage) or 24) * computePlayerWeaponOverclockBonusRatio(player))
 	local slow = tonumber(slowFactor) or 0
 	local now = os.clock()
@@ -9448,10 +9462,12 @@ AlienWeaponDamageBindable.Event:Connect(function(
 	end
 
 	local fromRoofTurret = false
+	local unoccupiedAutoTurret = false
 	local isEnergyWeapon = false
 	local isExplicitWeakpoint = false
 	if type(extraHitInfo) == "table" then
 		fromRoofTurret = (extraHitInfo.FromRoofTurret == true)
+		unoccupiedAutoTurret = (extraHitInfo.UnoccupiedAutoTurret == true)
 		isEnergyWeapon = (extraHitInfo.IsEnergyWeapon == true)
 		isExplicitWeakpoint = (extraHitInfo.IsWeakpoint == true)
 	else
@@ -9481,6 +9497,19 @@ AlienWeaponDamageBindable.Event:Connect(function(
 		local entry = activeAliens[i]
 		if not entry.dead and entry.model.Parent then
 			if alienModel == entry.model or alienModel:IsDescendantOf(entry.model) then
+				if (isFriendlyAICruiser or unoccupiedAutoTurret) and entry.waveNum == 1 then
+					-- Keep friendly AI cruisers & unoccupied parked auto-turrets strictly non-lethal on Wave 1 so starter aliens never auto-die!
+					local minRemain = math.max(16, math.floor(entry.maxHP * 0.35))
+					if entry.hp <= minRemain then
+						return
+					end
+					dmg = math.min(dmg, entry.hp - minRemain)
+				elseif entry.waveNum == 1 then
+					local shooterState = playerStates[player.UserId]
+					if shooterState then
+						shooterState.hasPersonallyDamagedWave1 = true
+					end
+				end
 				local pPos = getPlayerLivePosition(player)
 				local origin = if pPos then pPos elseif typeof(hitPos) == "Vector3" then hitPos else (entry.livePos + entry.facingDir * 8)
 				local knock = Vector3.new(entry.livePos.X - origin.X, 0, entry.livePos.Z - origin.Z)
@@ -9498,6 +9527,9 @@ RecordRoamingAlienKillBindable.Event:Connect(function(attackerArg: any, worldPos
 	local attacker: Player? = if typeof(attackerArg) == "Instance" and attackerArg:IsA("Player") and attackerArg.Parent == Players
 		then attackerArg
 		else nil
+	if attacker and isPlayerInLobbyOrIntroCutscene(attacker) then
+		return
+	end
 	local killPos: Vector3? = if typeof(worldPosArg) == "Vector3"
 		then worldPosArg
 		elseif attacker then getPlayerLivePosition(attacker)
@@ -9505,13 +9537,19 @@ RecordRoamingAlienKillBindable.Event:Connect(function(attackerArg: any, worldPos
 
 	local now = os.clock()
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Parent == Players then
+		if plr.Parent == Players and not isPlayerInLobbyOrIntroCutscene(plr) then
 			local st = playerStates[plr.UserId]
 			if st and st.step == 1 then
 				local isAttacker = (attacker ~= nil and plr == attacker)
 				local pPos = getPlayerLivePosition(plr)
 				local within160 = (killPos ~= nil and pPos ~= nil and (pPos - killPos).Magnitude <= COOP_ASSIST_RADIUS)
+				if st.missionNumber == 1 and not isAttacker and not st.hasPersonallyDamagedWave1 then
+					within160 = false
+				end
 				if isAttacker or within160 then
+					if st.missionNumber == 1 and isAttacker then
+						st.hasPersonallyDamagedWave1 = true
+					end
 					despawnOneUnengagedWaveAlienForPlayer(plr, st)
 					st.lastMarkedHitClock = now
 					st.lastMarkedHitPos = killPos or pPos
@@ -15339,7 +15377,9 @@ local function refreshFramePlayerSnapshots()
 			local evade = (plr:GetAttribute("IsEvadeDodging") == true)
 			local st = playerStates[uid]
 			local mNum = if st then st.missionNumber else (tonumber(plr:GetAttribute("MissionNumber")) or 1)
-			local veh = findPlayerActiveVehicle(plr)
+			local veh = if not isPlayerInLobbyOrIntroCutscene(plr) and not isPlayerInTutorialPause(plr)
+				then findPlayerActiveVehicle(plr)
+				else nil
 			local smashTier = 1
 			local chassis: BasePart? = nil
 			local carSpd = 0.0
@@ -17486,6 +17526,10 @@ RunService.Heartbeat:Connect(function(dt: number)
 						elseif entry.waveNum == 1 then
 							-- Guarantee 1 car ram one-shots Wave 1 oncoming 48..55 HP invaders with physical launch!
 							ramDamage = math.max(entry.maxHP, ramDamage)
+							local ramState = playerStates[snap.userId]
+							if ramState then
+								ramState.hasPersonallyDamagedWave1 = true
+							end
 						end
 						local knock = Vector3.new(entry.livePos.X - cPos.X, 0, entry.livePos.Z - cPos.Z)
 						applyDamageToAlien(entry, snap.player, ramDamage, 0, knock, true, chassis)
@@ -17919,6 +17963,8 @@ local function findNearestLiveStep1AlienPos(player: Player, state: PlayerMission
 	local playerPos = getPlayerLivePosition(player)
 	local bestPos: Vector3? = nil
 	local bestDistSq = math.huge
+	local bestAheadPos: Vector3? = nil
+	local bestAheadDistSq = math.huge
 	local firstUnbrokenPos: Vector3? = nil
 
 	for _, slot in ipairs(state.step1Slots) do
@@ -17941,10 +17987,17 @@ local function findNearestLiveStep1AlienPos(player: Player, state: PlayerMission
 					bestDistSq = d2
 					bestPos = slot.guidePos
 				end
+				if mission.Number == 1 and slot.guidePos.Z <= (playerPos.Z + 4.0) and d2 < bestAheadDistSq then
+					bestAheadDistSq = d2
+					bestAheadPos = slot.guidePos
+				end
 			end
 		end
 	end
 
+	if mission.Number == 1 and bestAheadPos then
+		return bestAheadPos
+	end
 	if bestPos then
 		return bestPos
 	end
@@ -18147,9 +18200,11 @@ local function computeLiveGuidance(player: Player, state: PlayerMissionState): (
 		end
 	end
 
-	-- Step 1 ("ALIENS" on Wave 1-2, varied combat step label + "CRIMSON" mode on Wave 3+)
+	-- Step 1 (Crystal-clear kid-friendly starter prompt on Wave 1, "ALIENS" on Wave 2, varied combat step label + "CRIMSON" mode on Wave 3+)
 	local nextAlienPos = findNearestLiveStep1AlienPos(player, state)
-	if mission.Number <= 2 then
+	if mission.Number == 1 then
+		return nextAlienPos, "GOLD", "SHOOT THE ALIENS AHEAD!", "DEFEND"
+	elseif mission.Number == 2 then
 		local step1Label = string.format("ALIENS %d/%d", state.progress, state.goal)
 		return nextAlienPos, "GOLD", step1Label, "DEFEND"
 	end
@@ -18338,6 +18393,12 @@ end
 
 advanceStep1Progress = function(player: Player, state: PlayerMissionState, delta: number)
 	if state.step ~= 1 or state.subObjectiveIndex > 0 or delta <= 0 then
+		return
+	end
+	-- Protect Wave 1 while player is still in the Hangar or watching the Opening Story Cutscene without personal engagement!
+	if state.missionNumber == 1 and not state.hasPersonallyDamagedWave1 and isPlayerInLobbyOrIntroCutscene(player) then
+		state.progress = math.min(math.max(0, state.goal - 1), state.progress)
+		publishPlayerMissionAttributes(player, state, true, nil)
 		return
 	end
 	state.progress = math.min(state.goal, state.progress + delta)
@@ -18694,6 +18755,9 @@ startMissionStep1 = function(
 	state.goal = #mission.Step1Specs
 	state.pendingPayout = 0
 	state.bankingLock = false
+	if clampedNum == 1 then
+		state.hasPersonallyDamagedWave1 = false
+	end
 	state.bossGuidePos = mission.BossPos
 	state.cityIntegrity = 100
 	if type(announceToast) == "string" and announceToast ~= "" then
@@ -18887,7 +18951,11 @@ Mission1ChestOpenedBindable.Event:Connect(function(player: any, _bonusCash: any,
 		return
 	end
 	if state.missionNumber == 1 and state.step < 3 then
-		local posVec = if typeof(chestPos) == "Vector3" then chestPos else Vector3.new(0, 2.4, -75.0)
+		if isPlayerInLobbyOrIntroCutscene(player) and not state.hasPersonallyDamagedWave1 then
+			return
+		end
+		state.hasPersonallyDamagedWave1 = true
+		local posVec = if typeof(chestPos) == "Vector3" then chestPos else Vector3.new(0, 2.4, -62.5)
 		if state.step == 1 then
 			-- Calm Wave 1 onboarding: opening the landing supply pod grants Step 1 progress without dropping an overwhelming Raid Boss!
 			advanceStep1Progress(player, state, 1)
@@ -18920,7 +18988,7 @@ PlayerEnteredSafeBayBindable.Event:Connect(function(playerArg: any)
 	if state then
 		restorePlayerCityIntegrity(playerArg, state)
 		healPlayerAndVehicleAtShelter(playerArg)
-		if state.step == 3 then
+		if state.step == 3 and not isPlayerInLobbyOrIntroCutscene(playerArg) and not isPlayerInTutorialPause(playerArg) then
 			completeMissionStep3AndAdvance(playerArg, state)
 		end
 	end
@@ -20808,16 +20876,18 @@ task.spawn(function()
 				end
 
 				if state.step == 1 then
-					local newlyBroken = 0
-					for _, slot in ipairs(state.step1Slots) do
-						if not slot.counted and (not slot.instance.Parent or slot.instance:GetAttribute("Destroyed") == true) then
-							slot.counted = true
-							newlyBroken += 1
+					if not (state.missionNumber == 1 and not state.hasPersonallyDamagedWave1 and isPlayerInLobbyOrIntroCutscene(plr)) then
+						local newlyBroken = 0
+						for _, slot in ipairs(state.step1Slots) do
+							if not slot.counted and (not slot.instance.Parent or slot.instance:GetAttribute("Destroyed") == true) then
+								slot.counted = true
+								newlyBroken += 1
+							end
 						end
-					end
-					if newlyBroken > 0 then
-						advanceStep1Progress(plr, state, newlyBroken)
-						continue
+						if newlyBroken > 0 then
+							advanceStep1Progress(plr, state, newlyBroken)
+							continue
+						end
 					end
 				elseif state.step == 2 and state.bossInstance then
 					if not state.bossInstance.Parent or state.bossInstance:GetAttribute("Destroyed") == true then
@@ -20825,27 +20895,13 @@ task.spawn(function()
 						continue
 					end
 				elseif state.step == 3 and not state.bankingLock and plr:GetAttribute("InsideAlienSpaceship") ~= true then
-					if isPlayerInTutorialPause(plr) then
+					if isPlayerInTutorialPause(plr) or isPlayerInLobbyOrIntroCutscene(plr) then
 						if state.step3EnteredAt > 0 then
-							state.step3EnteredAt += 0.15
+							state.step3EnteredAt = math.max(state.step3EnteredAt + 0.15, now)
 						end
+						state.step3StartPos = livePos
 						publishPlayerMissionAttributes(plr, state, false, nil)
 						continue
-					end
-					-- Wave 1 instant completion if player equips an upgraded weapon or Tier 2+ car!
-					if state.missionNumber == 1 then
-						local eqWeapon = tostring(plr:GetAttribute("EquippedWeapon") or "StarterBlaster")
-						local eqVeh = tostring(plr:GetAttribute("EquippedVehicle") or "Compact")
-						local curVeh = tostring(plr:GetAttribute("CurrentVehicleType") or eqVeh)
-						local smashTier = tonumber(plr:GetAttribute("SmashPowerTier")) or 1
-						if (eqWeapon ~= "" and eqWeapon ~= "StarterBlaster")
-							or (eqVeh ~= "" and eqVeh ~= "Compact")
-							or (curVeh ~= "" and curVeh ~= "Compact")
-							or smashTier >= 2
-						then
-							completeMissionStep3AndAdvance(plr, state)
-							continue
-						end
 					end
 
 					if livePos then
@@ -21166,10 +21222,8 @@ local function initPlayerMissions(player: Player)
 			return m, p
 		elseif tutDone and sMain > 1 then
 			return sMain, sChamps + 1
-		elseif tutDone then
-			return if sMission == 1 and not (player:GetAttribute("TutorialComplete") == true) then 1 else 2, sChamps + 1
 		end
-		return 1, 1
+		return 1, math.max(1, sChamps + 1)
 	end
 
 	local initialMissionNum, initialPrestige = computeSavedMissionAndPrestige(
@@ -21219,6 +21273,7 @@ local function initPlayerMissions(player: Player)
 		step3EnteredAt = 0,
 		step3StartPos = nil,
 		bankingLock = false,
+		hasPersonallyDamagedWave1 = false,
 		stateGeneration = 0,
 		playedStoryMovies = {},
 		playerConns = {},
@@ -21275,6 +21330,18 @@ local function initPlayerMissions(player: Player)
 		table.insert(state.playerConns, sc)
 	end
 
+	local function hasMissingOrDeadWave1Slot(curState: PlayerMissionState): boolean
+		if #curState.step1Slots == 0 then
+			return true
+		end
+		for _, slot in ipairs(curState.step1Slots) do
+			if slot.counted or not slot.instance.Parent or slot.instance:GetAttribute("Destroyed") == true then
+				return true
+			end
+		end
+		return false
+	end
+
 	local lobbyDeployConn = player:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 		local curState = playerStates[player.UserId]
 		if not curState or not player.Parent then
@@ -21287,10 +21354,39 @@ local function initPlayerMissions(player: Player)
 		else
 			-- Deployed into city (including at SavedResumeWorldPos): never teleport to (0, 3, 8); refresh GPS & saved wave cleanly!
 			syncLateSavedProgressIfNeeded()
-			publishPlayerMissionAttributes(player, curState, true, nil)
+			if curState.missionNumber == 1
+				or (curState.missionNumber == 2 and player:GetAttribute("TutorialComplete") ~= true and curState.progress == 0)
+			then
+				startMissionStep1(player, curState, 1, nil, nil)
+			else
+				publishPlayerMissionAttributes(player, curState, true, nil)
+			end
 		end
 	end)
 	table.insert(state.playerConns, lobbyDeployConn)
+
+	for _, introAttr in ipairs({ "StoryCutscenePlaying", "WODIntroCamActive" }) do
+		local introConn = player:GetAttributeChangedSignal(introAttr):Connect(function()
+			local curState = playerStates[player.UserId]
+			if not curState or not player.Parent then
+				return
+			end
+			if not isPlayerInLobbyOrIntroCutscene(player) then
+				if (curState.missionNumber == 1 and not curState.hasPersonallyDamagedWave1 and (curState.step ~= 1 or curState.progress > 0 or hasMissingOrDeadWave1Slot(curState)))
+					or (curState.missionNumber == 2 and player:GetAttribute("TutorialComplete") ~= true and curState.progress == 0)
+				then
+					startMissionStep1(player, curState, 1, nil, nil)
+				else
+					if curState.step == 3 then
+						curState.step3EnteredAt = os.clock()
+						curState.step3StartPos = getPlayerLivePosition(player)
+					end
+					publishPlayerMissionAttributes(player, curState, true, nil)
+				end
+			end
+		end)
+		table.insert(state.playerConns, introConn)
+	end
 
 	local integrityConn = player:GetAttributeChangedSignal("CityIntegrity"):Connect(function()
 		if isRunningCityRally then
@@ -21344,24 +21440,10 @@ local function initPlayerMissions(player: Player)
 			elseif attr == "Upgrade_WeaponOverclock" then
 				computePlayerWeaponOverclockBonusRatio(player)
 			end
-			if curState.step == 3 and not curState.bankingLock then
+			if curState.step == 3 and not curState.bankingLock and not isPlayerInLobbyOrIntroCutscene(player) and not isPlayerInTutorialPause(player) then
 				if attr == "OnGaragePad" and player:GetAttribute("OnGaragePad") == true then
 					completeMissionStep3AndAdvance(player, curState)
 					return
-				end
-				if curState.missionNumber == 1 then
-					local eqWep = tostring(player:GetAttribute("EquippedWeapon") or "StarterBlaster")
-					local eqVeh = tostring(player:GetAttribute("EquippedVehicle") or "Compact")
-					local curVeh = tostring(player:GetAttribute("CurrentVehicleType") or eqVeh)
-					local smashTier = tonumber(player:GetAttribute("SmashPowerTier")) or 1
-					if (eqWep ~= "" and eqWep ~= "StarterBlaster")
-						or (eqVeh ~= "" and eqVeh ~= "Compact")
-						or (curVeh ~= "" and curVeh ~= "Compact")
-						or smashTier >= 2
-					then
-						completeMissionStep3AndAdvance(player, curState)
-						return
-					end
 				end
 			end
 			publishPlayerMissionAttributes(player, curState, true, nil)

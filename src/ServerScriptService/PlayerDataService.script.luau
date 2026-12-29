@@ -2971,8 +2971,15 @@ local function applyProfileToPlayer(player: Player, profile: PlayerProfile, mark
 	end
 
 	-- 9. Campaign Wave, Mission, Returning Player Detection & Exact World Position Restoration
-	local hasProgress = computeHasSavedProgress(profile)
-	if hasProgress then
+	-- Buying starter upgrades/weapons in the Hangar on Wave 1 must NEVER skip Wave 1 or mark TutorialComplete prematurely!
+	local hasCampaignWaveProgress = ((tonumber(profile.AlienWaveNumber) or 1) > 1)
+		or ((tonumber(profile.MissionNumber) or 1) > 1)
+		or ((tonumber(profile.MissionsCompleted) or 0) > 0)
+		or ((tonumber(profile.AlienWavesCleared) or 0) > 0)
+		or ((tonumber(profile.ChampionshipsCompleted) or 0) > 0)
+		or ((tonumber(profile.Rebirths) or 0) > 0)
+		or (profile.SavedWorldPos ~= nil)
+	if hasCampaignWaveProgress then
 		profile.TutorialComplete = true
 		profile.HasSeenOpeningStory = true
 		if (tonumber(profile.IntroCinemaSeenVersion) or 0) <= 0 then
@@ -2996,7 +3003,7 @@ local function applyProfileToPlayer(player: Player, profile: PlayerProfile, mark
 	profile.StoryLiberatedCount = resolvedLiberated
 
 	player:SetAttribute("IntroCinemaSeenVersion", tonumber(profile.IntroCinemaSeenVersion) or 0)
-	if hasProgress then
+	if hasCampaignWaveProgress then
 		player:SetAttribute("HasSavedProgress", true)
 		player:SetAttribute("HasSeenOpeningStory", true)
 		player:SetAttribute("TutorialComplete", true)
@@ -3012,6 +3019,7 @@ local function applyProfileToPlayer(player: Player, profile: PlayerProfile, mark
 		player:SetAttribute("StoryChapterNumber", resolvedChapter)
 		player:SetAttribute("StoryLiberatedCount", resolvedLiberated)
 	else
+		local _ = computeHasSavedProgress
 		player:SetAttribute("HasSavedProgress", false)
 		player:SetAttribute("HasSeenOpeningStory", profile.HasSeenOpeningStory == true)
 		player:SetAttribute("TutorialComplete", profile.TutorialComplete == true)
@@ -5308,11 +5316,34 @@ end
 AwardAlienCoresBindable.Event:Connect(handleAwardAlienCores)
 FolderAwardAlienCoresBindable.Event:Connect(handleAwardAlienCores)
 
+local serverCutsceneSafetyTokens: { [number]: number } = {}
+
 Remotes.GetEvent("MarkIntroCinemaSeen").OnServerEvent:Connect(function(player: Player, ver: any)
 	if typeof(player) ~= "Instance" or not player:IsA("Player") or not player.Parent then
 		return
 	end
 	local userId = player.UserId
+	if ver == "CutsceneStarted" or ver == true then
+		local nextTok = (serverCutsceneSafetyTokens[userId] or 0) + 1
+		serverCutsceneSafetyTokens[userId] = nextTok
+		if player:GetAttribute("StoryCutscenePlaying") ~= true then
+			player:SetAttribute("StoryCutscenePlaying", true)
+		end
+		task.delay(16.0, function()
+			if serverCutsceneSafetyTokens[userId] == nextTok and player.Parent == Players then
+				if player:GetAttribute("StoryCutscenePlaying") == true then
+					player:SetAttribute("StoryCutscenePlaying", false)
+				end
+			end
+		end)
+		return
+	elseif ver == "CutsceneEnded" or ver == false then
+		serverCutsceneSafetyTokens[userId] = (serverCutsceneSafetyTokens[userId] or 0) + 1
+		if player:GetAttribute("StoryCutscenePlaying") ~= false then
+			player:SetAttribute("StoryCutscenePlaying", false)
+		end
+		return
+	end
 	local profile = activeProfiles[userId]
 	local requestedVer = math.floor(math.clamp(tonumber(ver) or 18, 1, 99))
 	local seenVer = requestedVer

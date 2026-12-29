@@ -1,18 +1,21 @@
 --!strict
 --[[
 	OnboardingTutorialUI.client.luau
-	World of Destruction: Alien City Defense (Cloud Version 15)
+	World of Destruction: Alien City Defense (Cloud Version 16)
 
-	Zero-Text Pause-and-Spotlight Interactive Action-Guided Coach:
-	  1. 100% wordless (ZERO TextLabels, ZERO words or sentences): guides players of all
-	     ages purely via a 4-panel click-blocking dimmed spotlight cutout, pulsing warm
-	     golden frame + expanding ripple ring, bouncing vector gloved hand, and device-aware
-	     visual input badge (PC Mouse Left-Click, Console Cross / R2 silhouette + auto
-	     GamepadService cursor snap, Touch concentric tap rings).
-	  2. Coordinates server-side gameplay freeze via TutorialEvent("SetTutorialPause", bool)
-	     so enemies and vehicle drift pause safely while spotlighting live action targets.
-	  3. Runs automatically once per Cloud v15 profile (CoachV15Completed ~= true) and
-	     replays from Step 1 whenever InteractiveCoachReplayRequested changes.
+	Airy, Bright, Zero-Word Pause-and-Spotlight Interactive Action-Guided Coach:
+	  1. 100% wordless (0 text elements, 0 words or sentences): guides players of all
+	     ages purely via an airy soft-slate focus cutout (BackgroundTransparency = 0.76,
+	     or 0.80 non-blocking during Step 5 combat), crisp white inner hairline rim inside
+	     a pulsing warm-golden frame + dual expanding ripple rings, smooth cartoon gloved
+	     hand with subtle tap-press bounce + fingertip tap-spark ring, and device-aware
+	     visual input badge (PC Mouse Left-Click, Console Cross / R2 + GamepadService
+	     cursor snap + ButtonA direct press guarantee, Touch concentric tap rings).
+	  2. Bulletproof multi-device input across Tablet/iPad ("FireWeaponButton" + zero
+	     Step 5 mask lockout), PC, and PS5 DualSense, with short 8.5s max pause cap on
+	     in-city combat steps (Steps 5, 6, 7) so gameplay never feels frozen.
+	  3. Runs automatically once per profile (CoachV15Completed ~= true) and replays from
+	     Step 1 whenever InteractiveCoachReplayRequested changes.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -33,6 +36,7 @@ player:SetAttribute("TutorialHudStage", 5)
 if player:GetAttribute("InteractiveCoachStep") == nil then
 	player:SetAttribute("InteractiveCoachStep", 0)
 end
+player:SetAttribute("CoachGamepadFocusActive", false)
 
 for _, oldChild in ipairs(playerGui:GetChildren()) do
 	if oldChild.Name == "WODOnboardingTutorialGui" then
@@ -48,7 +52,11 @@ end
 -- Remotes & Palette Constants
 --------------------------------------------------------------------------------
 local remotesFolder = ReplicatedStorage:WaitForChild("Remotes", 10)
+
 local function getTutorialRemote(): RemoteEvent?
+	if not remotesFolder then
+		remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	end
 	if not remotesFolder then
 		return nil
 	end
@@ -61,17 +69,54 @@ end
 
 local TutorialRemote = getTutorialRemote()
 
-local COL_MASK_DARK = Color3.fromRGB(8, 12, 22)
+-- Airy deep-slate focus tint (24% gentle tint at 0.76 transparency; NEVER dark or black!)
+local COL_MASK_SLATE = Color3.fromRGB(12, 18, 30)
+local COL_HAIRLINE_WHITE = Color3.fromRGB(255, 255, 255)
 local COL_GOLD_WARM = Color3.fromRGB(250, 204, 21)
-local COL_GOLD_BRIGHT = Color3.fromRGB(255, 240, 138)
+local COL_GOLD_BRIGHT = Color3.fromRGB(255, 243, 156)
+local COL_GOLD_SPARK = Color3.fromRGB(253, 224, 71)
 local COL_GLOVE_WHITE = Color3.fromRGB(255, 255, 255)
-local COL_GLOVE_STITCH = Color3.fromRGB(203, 213, 225)
+local COL_GLOVE_SHADE = Color3.fromRGB(226, 232, 240)
+local COL_GLOVE_STITCH = Color3.fromRGB(186, 200, 218)
 local COL_OUTLINE_DARK = Color3.fromRGB(15, 23, 42)
 local COL_BADGE_BG = Color3.fromRGB(15, 23, 42)
 local COL_CONSOLE_BLUE = Color3.fromRGB(30, 58, 138)
 local COL_CONSOLE_RING = Color3.fromRGB(96, 165, 250)
 local COL_TOUCH_CYAN = Color3.fromRGB(56, 224, 255)
 local COL_TACTICAL_AMBER = Color3.fromRGB(235, 162, 42)
+
+local SPOTLIGHT_HOLE_PAD = 12
+local CITY_STEP_MAX_PAUSE_SEC = 8.5
+
+--------------------------------------------------------------------------------
+-- Device Mode Helpers
+--------------------------------------------------------------------------------
+local function isGamepadActive(): boolean
+	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
+		return true
+	end
+	if tostring(player:GetAttribute("ActiveInputPlatform") or "") == "Console" then
+		return true
+	end
+	local lastType = UserInputService:GetLastInputType()
+	if string.find(lastType.Name, "Gamepad") ~= nil then
+		return true
+	end
+	return false
+end
+
+local function isTouchActive(): boolean
+	if isGamepadActive() then
+		return false
+	end
+	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+		return true
+	end
+	if tostring(player:GetAttribute("ActiveInputPlatform") or "") == "Touch" then
+		return true
+	end
+	return false
+end
 
 --------------------------------------------------------------------------------
 -- Tactile Audio Sparkle Helper
@@ -135,7 +180,7 @@ local function softenServerTutorialVisuals()
 end
 
 --------------------------------------------------------------------------------
--- Build 100% Wordless Pause-and-Spotlight ScreenGui (ZERO TextLabels!)
+-- Build 100% Wordless Airy Pause-and-Spotlight ScreenGui
 --------------------------------------------------------------------------------
 local gui = Instance.new("ScreenGui")
 gui.Name = "WODOnboardingTutorialGui"
@@ -197,40 +242,81 @@ local function makeDecorFrame(
 	return f
 end
 
-local function makeMaskPanel(name: string): TextButton
-	local btn = Instance.new("TextButton")
-	btn.Name = name
-	btn.Text = ""
-	btn.AutoButtonColor = false
-	btn.Active = true
-	btn.Selectable = false
-	btn.BackgroundColor3 = COL_MASK_DARK
-	btn.BackgroundTransparency = 0.45
-	btn.BorderSizePixel = 0
-	btn.ZIndex = 5
-	btn.Parent = overlayRoot
-	return btn
+-- Airy slate focus mask panel (Frame + toggleable child input blocker so Step 5 Active=false
+-- hides the GuiButton blocker completely and lets 100% of thumbstick, shoot & look touches through!)
+local maskBlockers: { [Frame]: TextButton } = {}
+
+local function makeMaskPanel(name: string): Frame
+	local panel = Instance.new("Frame")
+	panel.Name = name
+	panel.Active = true
+	panel.Selectable = false
+	panel.BackgroundColor3 = COL_MASK_SLATE
+	panel.BackgroundTransparency = 0.76
+	panel.BorderSizePixel = 0
+	panel.ZIndex = 5
+	panel.Parent = overlayRoot
+
+	local blocker = Instance.new("TextButton")
+	blocker.Name = name .. "InputBlocker"
+	blocker.Size = UDim2.fromScale(1, 1)
+	blocker.Position = UDim2.fromScale(0, 0)
+	blocker.Text = ""
+	blocker.AutoButtonColor = false
+	blocker.Active = true
+	blocker.Selectable = false
+	blocker.BackgroundTransparency = 1
+	blocker.BorderSizePixel = 0
+	blocker.ZIndex = 5
+	blocker.Parent = panel
+
+	maskBlockers[panel] = blocker
+	return panel
 end
 
--- 4 click-blocking dimmed panels tiling strictly around the open spotlight cutout hole
+local function setMaskPanelInteractive(panel: Frame, interactive: boolean, bgTrans: number)
+	panel.Active = interactive
+	panel.BackgroundTransparency = bgTrans
+	local blocker = maskBlockers[panel]
+	if blocker then
+		blocker.Active = interactive
+		blocker.Visible = interactive
+	end
+end
+
+-- 4 airy focus panels tiling strictly outside the generous 12px-padded spotlight cutout hole
 local topMask = makeMaskPanel("TopMask")
 local bottomMask = makeMaskPanel("BottomMask")
 local leftMask = makeMaskPanel("LeftMask")
 local rightMask = makeMaskPanel("RightMask")
 
--- Decorative Spotlight Ripple + Soft Halo + Pulsing Golden Border (Active = false so clicks pass 100% through!)
+-- Decorative Spotlight Dual Ripple Rings + Bright Golden Halo + Warm-Gold Border + Crisp White Inner Hairline
+-- (Every single Frame has Active = false so clicks/taps pass 100% straight through!)
 local spotlightRipple = makeDecorFrame(
 	overlayRoot,
 	"SpotlightRipple",
 	UDim2.fromOffset(0, 0),
 	UDim2.fromOffset(100, 100),
-	COL_GOLD_WARM,
+	COL_GOLD_SPARK,
 	1,
 	11
 )
 spotlightRipple.AnchorPoint = Vector2.new(0.5, 0.5)
 makeCorner(spotlightRipple, 18)
-local rippleStroke = makeStroke(spotlightRipple, COL_GOLD_WARM, 2.8, 0.15)
+local rippleStroke = makeStroke(spotlightRipple, COL_GOLD_SPARK, 3.2, 0.12)
+
+local spotlightRippleEcho = makeDecorFrame(
+	overlayRoot,
+	"SpotlightRippleEcho",
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(100, 100),
+	COL_GOLD_BRIGHT,
+	1,
+	11
+)
+spotlightRippleEcho.AnchorPoint = Vector2.new(0.5, 0.5)
+makeCorner(spotlightRippleEcho, 18)
+local rippleEchoStroke = makeStroke(spotlightRippleEcho, COL_GOLD_BRIGHT, 2.2, 0.35)
 
 local spotlightOuterGlow = makeDecorFrame(
 	overlayRoot,
@@ -242,8 +328,8 @@ local spotlightOuterGlow = makeDecorFrame(
 	12
 )
 spotlightOuterGlow.AnchorPoint = Vector2.new(0.5, 0.5)
-makeCorner(spotlightOuterGlow, 18)
-local outerGlowStroke = makeStroke(spotlightOuterGlow, COL_GOLD_BRIGHT, 6.0, 0.65)
+makeCorner(spotlightOuterGlow, 20)
+local outerGlowStroke = makeStroke(spotlightOuterGlow, COL_GOLD_BRIGHT, 7.5, 0.38)
 
 local spotlightBorder = makeDecorFrame(
 	overlayRoot,
@@ -256,10 +342,50 @@ local spotlightBorder = makeDecorFrame(
 )
 spotlightBorder.AnchorPoint = Vector2.new(0.5, 0.5)
 makeCorner(spotlightBorder, 16)
-local borderStroke = makeStroke(spotlightBorder, COL_GOLD_WARM, 4.0, 0.0)
+local borderStroke = makeStroke(spotlightBorder, COL_GOLD_WARM, 4.2, 0.0)
+
+-- Crisp bright-white inner hairline rim inside SpotlightBorder for 10x contrast on bright scenes
+local spotlightInnerRim = makeDecorFrame(
+	spotlightBorder,
+	"SpotlightInnerWhiteRim",
+	UDim2.fromOffset(2, 2),
+	UDim2.new(1, -4, 1, -4),
+	COL_HAIRLINE_WHITE,
+	1,
+	15
+)
+makeCorner(spotlightInnerRim, 14)
+local innerRimStroke = makeStroke(spotlightInnerRim, COL_HAIRLINE_WHITE, 1.7, 0.08)
+
+-- Pulsing golden tap-spark ring right under the pointing index fingertip ("PRESS HERE!")
+local tapSparkRing = makeDecorFrame(
+	overlayRoot,
+	"FingertipTapSparkRing",
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(26, 26),
+	COL_GOLD_BRIGHT,
+	1,
+	18
+)
+tapSparkRing.AnchorPoint = Vector2.new(0.5, 0.5)
+makeCorner(tapSparkRing, 24)
+local tapSparkStroke = makeStroke(tapSparkRing, COL_GOLD_BRIGHT, 2.4, 0.15)
+
+local tapSparkCore = makeDecorFrame(
+	overlayRoot,
+	"FingertipTapSparkCore",
+	UDim2.fromOffset(0, 0),
+	UDim2.fromOffset(10, 10),
+	COL_HAIRLINE_WHITE,
+	0.22,
+	19
+)
+tapSparkCore.AnchorPoint = Vector2.new(0.5, 0.5)
+makeCorner(tapSparkCore, 10)
 
 --------------------------------------------------------------------------------
--- Animated Bouncing Vector Gloved Hand (96x96 canvas; fingertip at (48, 6) = -42Y from center)
+-- Animated Bouncing Cartoon Gloved Hand (96x96 canvas; fingertip at (48, 6) = -42Y from center)
+-- All child Frames created via makeDecorFrame -> Active = false, Selectable = false!
 --------------------------------------------------------------------------------
 local bouncingPointerHand = makeDecorFrame(
 	overlayRoot,
@@ -272,86 +398,91 @@ local bouncingPointerHand = makeDecorFrame(
 )
 bouncingPointerHand.AnchorPoint = Vector2.new(0.5, 0.5)
 
+local pointerHandScale = Instance.new("UIScale")
+pointerHandScale.Name = "TapPressScale"
+pointerHandScale.Scale = 1.0
+pointerHandScale.Parent = bouncingPointerHand
+
 do
 	local handShadow = makeDecorFrame(
 		bouncingPointerHand,
 		"HandDropShadow",
-		UDim2.fromOffset(37, 22),
-		UDim2.fromOffset(44, 58),
-		COL_MASK_DARK,
-		0.62,
+		UDim2.fromOffset(36, 20),
+		UDim2.fromOffset(46, 60),
+		COL_MASK_SLATE,
+		0.72,
 		20
 	)
-	makeCorner(handShadow, 18)
+	makeCorner(handShadow, 20)
 
 	local pinky = makeDecorFrame(
 		bouncingPointerHand,
 		"PinkyFinger",
-		UDim2.fromOffset(70, 33),
-		UDim2.fromOffset(10, 16),
-		COL_GLOVE_WHITE,
+		UDim2.fromOffset(71, 33),
+		UDim2.fromOffset(11, 17),
+		COL_GLOVE_SHADE,
 		0,
 		21
 	)
-	makeCorner(pinky, 5)
-	makeStroke(pinky, COL_OUTLINE_DARK, 2)
+	makeCorner(pinky, 6)
+	makeStroke(pinky, COL_OUTLINE_DARK, 2.2)
 
 	local ringFinger = makeDecorFrame(
 		bouncingPointerHand,
 		"RingFinger",
-		UDim2.fromOffset(61, 29),
-		UDim2.fromOffset(11, 18),
-		COL_GLOVE_WHITE,
-		0,
-		21
-	)
-	makeCorner(ringFinger, 6)
-	makeStroke(ringFinger, COL_OUTLINE_DARK, 2)
-
-	local middleFinger = makeDecorFrame(
-		bouncingPointerHand,
-		"MiddleFinger",
-		UDim2.fromOffset(52, 26),
+		UDim2.fromOffset(62, 28),
 		UDim2.fromOffset(12, 19),
 		COL_GLOVE_WHITE,
 		0,
 		21
 	)
-	makeCorner(middleFinger, 6)
-	makeStroke(middleFinger, COL_OUTLINE_DARK, 2)
+	makeCorner(ringFinger, 6)
+	makeStroke(ringFinger, COL_OUTLINE_DARK, 2.2)
 
-	local thumb = makeDecorFrame(
+	local middleFinger = makeDecorFrame(
 		bouncingPointerHand,
-		"Thumb",
-		UDim2.fromOffset(29, 34),
-		UDim2.fromOffset(14, 26),
+		"MiddleFinger",
+		UDim2.fromOffset(52, 25),
+		UDim2.fromOffset(13, 20),
 		COL_GLOVE_WHITE,
 		0,
 		21
 	)
-	thumb.Rotation = -32
-	makeCorner(thumb, 7)
-	makeStroke(thumb, COL_OUTLINE_DARK, 2)
+	makeCorner(middleFinger, 7)
+	makeStroke(middleFinger, COL_OUTLINE_DARK, 2.2)
+
+	local thumb = makeDecorFrame(
+		bouncingPointerHand,
+		"Thumb",
+		UDim2.fromOffset(27, 34),
+		UDim2.fromOffset(15, 27),
+		COL_GLOVE_WHITE,
+		0,
+		21
+	)
+	thumb.Rotation = -30
+	makeCorner(thumb, 8)
+	makeStroke(thumb, COL_OUTLINE_DARK, 2.2)
 
 	local indexFinger = makeDecorFrame(
 		bouncingPointerHand,
 		"IndexFinger",
-		UDim2.fromOffset(41, 6),
-		UDim2.fromOffset(14, 38),
+		UDim2.fromOffset(40, 5),
+		UDim2.fromOffset(16, 39),
 		COL_GLOVE_WHITE,
 		0,
 		22
 	)
-	makeCorner(indexFinger, 7)
-	makeStroke(indexFinger, COL_OUTLINE_DARK, 2)
+	makeCorner(indexFinger, 8)
+	makeStroke(indexFinger, COL_OUTLINE_DARK, 2.2)
 
 	local tipCap = makeDecorFrame(
 		bouncingPointerHand,
 		"IndexTipHighlight",
-		UDim2.fromOffset(44, 9),
+		UDim2.fromOffset(44, 8),
 		UDim2.fromOffset(8, 8),
 		COL_GOLD_BRIGHT,
-		0.38,
+		0.24,
 		23
 	)
 	makeCorner(tipCap, 4)
@@ -359,57 +490,91 @@ do
 	local palm = makeDecorFrame(
 		bouncingPointerHand,
 		"GlovedPalm",
-		UDim2.fromOffset(39, 36),
-		UDim2.fromOffset(41, 35),
+		UDim2.fromOffset(38, 35),
+		UDim2.fromOffset(44, 36),
 		COL_GLOVE_WHITE,
 		0,
 		23
 	)
-	makeCorner(palm, 14)
-	makeStroke(palm, COL_OUTLINE_DARK, 2)
+	makeCorner(palm, 16)
+	makeStroke(palm, COL_OUTLINE_DARK, 2.2)
+
+	-- Seamless cartoon glove bridge masking internal outline seam between palm and index finger
+	local palmBridge = makeDecorFrame(
+		bouncingPointerHand,
+		"PalmIndexBridge",
+		UDim2.fromOffset(41, 31),
+		UDim2.fromOffset(14, 10),
+		COL_GLOVE_WHITE,
+		0,
+		24
+	)
+	makeCorner(palmBridge, 4)
+
+	local thumbBridge = makeDecorFrame(
+		bouncingPointerHand,
+		"PalmThumbBridge",
+		UDim2.fromOffset(35, 42),
+		UDim2.fromOffset(10, 12),
+		COL_GLOVE_WHITE,
+		0,
+		24
+	)
+	makeCorner(thumbBridge, 4)
 
 	local stitchL = makeDecorFrame(
 		palm,
 		"GloveStitchL",
-		UDim2.fromOffset(15, 11),
-		UDim2.fromOffset(2, 13),
+		UDim2.fromOffset(16, 11),
+		UDim2.fromOffset(2, 14),
 		COL_GLOVE_STITCH,
-		0.15,
-		24
+		0.12,
+		25
 	)
 	makeCorner(stitchL, 1)
 
 	local stitchR = makeDecorFrame(
 		palm,
 		"GloveStitchR",
-		UDim2.fromOffset(23, 11),
-		UDim2.fromOffset(2, 13),
+		UDim2.fromOffset(24, 11),
+		UDim2.fromOffset(2, 14),
 		COL_GLOVE_STITCH,
-		0.15,
-		24
+		0.12,
+		25
 	)
 	makeCorner(stitchR, 1)
 
 	local cuff = makeDecorFrame(
 		bouncingPointerHand,
 		"CommanderGoldCuff",
-		UDim2.fromOffset(41, 68),
-		UDim2.fromOffset(37, 14),
+		UDim2.fromOffset(40, 68),
+		UDim2.fromOffset(40, 14),
 		COL_GOLD_WARM,
 		0,
-		24
+		25
 	)
-	makeCorner(cuff, 6)
-	makeStroke(cuff, COL_OUTLINE_DARK, 2)
+	makeCorner(cuff, 7)
+	makeStroke(cuff, COL_OUTLINE_DARK, 2.2)
+
+	local cuffShine = makeDecorFrame(
+		cuff,
+		"CuffTopShine",
+		UDim2.fromOffset(4, 2),
+		UDim2.fromOffset(32, 3),
+		COL_GOLD_BRIGHT,
+		0.30,
+		26
+	)
+	makeCorner(cuffShine, 2)
 
 	local cuffGem = makeDecorFrame(
 		cuff,
 		"CuffStudGem",
-		UDim2.fromOffset(15, 4),
-		UDim2.fromOffset(7, 6),
+		UDim2.fromOffset(16, 4),
+		UDim2.fromOffset(8, 6),
 		COL_TOUCH_CYAN,
 		0,
-		25
+		26
 	)
 	makeCorner(cuffGem, 3)
 end
@@ -674,7 +839,6 @@ local function findOpenShopScreenGui(): ScreenGui?
 			end
 		end
 	end
-	-- Also check if Shop modal lives inside another enabled ScreenGui
 	for _, child in ipairs(playerGui:GetChildren()) do
 		if child:IsA("ScreenGui") and child ~= gui and child.Enabled then
 			local weaponCard = findVisibleGuiByPredicate(function(g: GuiObject): boolean
@@ -731,12 +895,12 @@ local function isShopCurrentlyOpen(): boolean
 end
 
 local function isPlayerSeatedInVehicle(): boolean
-	if player:GetAttribute("IsDriving") == true then
+	if player:GetAttribute("IsDriving") == true or player:GetAttribute("InVehicle") == true then
 		return true
 	end
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum and hum.SeatPart ~= nil then
+	if hum and (hum.SeatPart ~= nil or hum.Sit == true) then
 		return true
 	end
 	return false
@@ -754,6 +918,13 @@ local function isWardrobeCreatorOpen(): boolean
 end
 
 local function findPrimaryClickableButton(rootObj: GuiObject): GuiObject
+	-- Prefer explicit inner action pill buttons on composite item cards (e.g. WeaponActionBtn inside WeaponCard_*)
+	for _, prefChildName in ipairs({ "WeaponActionBtn", "ActionBtn", "EquipBtn", "BuyBtn", "ButtonFace" }) do
+		local actionDesc = rootObj:FindFirstChild(prefChildName, true)
+		if actionDesc and actionDesc:IsA("GuiButton") and isGuiObjectVisibleOnScreen(actionDesc, 10, 10) then
+			return actionDesc
+		end
+	end
 	if rootObj:IsA("GuiButton") then
 		return rootObj
 	end
@@ -794,6 +965,9 @@ local spotlightIsFireAction = false
 local currentTargetResolver: (() -> GuiObject?)? = nil
 local currentViewportHoleResolver: (() -> (number, number, number, number))? = nil
 local spotlightActivatedFlag = false
+local fireActionDetected = false
+local driveShortcutDetected = false
+local holePointerReleased = false
 local lastHoleX0 = 0
 local lastHoleY0 = 0
 local lastHoleX1 = 0
@@ -811,8 +985,35 @@ local function clearTargetButtonBindings()
 	boundTargetObj = nil
 end
 
+local function syncGamepadTargetFocus(targetObj: GuiObject)
+	if not isGamepadActive() then
+		return
+	end
+	local focusObj = findPrimaryClickableButton(targetObj)
+	player:SetAttribute("CoachGamepadFocusActive", true)
+	if focusObj:IsA("GuiObject") and not focusObj.Selectable then
+		pcall(function()
+			focusObj.Selectable = true
+		end)
+	end
+	if lastGamepadFocusObj ~= focusObj then
+		lastGamepadFocusObj = focusObj
+		pcall(function()
+			GamepadService:EnableGamepadCursor(focusObj)
+		end)
+		pcall(function()
+			GuiService.SelectedObject = focusObj
+		end)
+	elseif GuiService.SelectedObject == nil then
+		pcall(function()
+			GuiService.SelectedObject = focusObj
+		end)
+	end
+end
+
 local function bindTargetActivation(targetObj: GuiObject)
 	if boundTargetObj == targetObj then
+		syncGamepadTargetFocus(targetObj)
 		return
 	end
 	clearTargetButtonBindings()
@@ -820,31 +1021,33 @@ local function bindTargetActivation(targetObj: GuiObject)
 
 	local function onActivated()
 		spotlightActivatedFlag = true
+		if spotlightIsFireAction then
+			fireActionDetected = true
+		end
+	end
+
+	local function onInputBegan(inp: InputObject)
+		if inp.UserInputType == Enum.UserInputType.Touch or inp.UserInputType == Enum.UserInputType.MouseButton1 then
+			spotlightActivatedFlag = true
+			if spotlightIsFireAction then
+				fireActionDetected = true
+			end
+		end
 	end
 
 	if targetObj:IsA("GuiButton") then
 		table.insert(boundButtonConns, targetObj.Activated:Connect(onActivated))
 	end
+	table.insert(boundButtonConns, targetObj.InputBegan:Connect(onInputBegan))
+
 	for _, desc in ipairs(targetObj:GetDescendants()) do
 		if desc:IsA("GuiButton") then
 			table.insert(boundButtonConns, desc.Activated:Connect(onActivated))
+			table.insert(boundButtonConns, desc.InputBegan:Connect(onInputBegan))
 		end
 	end
 
-	if UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
-		local focusObj = findPrimaryClickableButton(targetObj)
-		if lastGamepadFocusObj ~= focusObj then
-			lastGamepadFocusObj = focusObj
-			pcall(function()
-				GamepadService:EnableGamepadCursor(focusObj)
-			end)
-			if focusObj:IsA("GuiButton") and focusObj.Selectable then
-				pcall(function()
-					GuiService.SelectedObject = focusObj
-				end)
-			end
-		end
-	end
+	syncGamepadTargetFocus(targetObj)
 end
 
 local function hideSpotlightOverlay()
@@ -853,11 +1056,17 @@ local function hideSpotlightOverlay()
 	currentTargetResolver = nil
 	currentViewportHoleResolver = nil
 	clearTargetButtonBindings()
+	player:SetAttribute("CoachGamepadFocusActive", false)
 	if lastGamepadFocusObj ~= nil then
 		lastGamepadFocusObj = nil
 		pcall(function()
 			GamepadService:DisableGamepadCursor()
 		end)
+		if GuiService.SelectedObject ~= nil then
+			pcall(function()
+				GuiService.SelectedObject = nil
+			end)
+		end
 	end
 	if gui.Enabled then
 		gui.Enabled = false
@@ -879,384 +1088,6 @@ local function showSpotlightForViewportHole(holeResolver: () -> (number, number,
 	clearTargetButtonBindings()
 	currentViewportHoleResolver = holeResolver
 	spotlightVisible = true
-end
-
---------------------------------------------------------------------------------
--- Frame-Accurate RenderStepped Spotlight Cutout, Ripple & Vector Hand Renderer
---------------------------------------------------------------------------------
-local animClock = 0
-local softenClock = 0
-
-local function getOverlayOriginAndSize(): (Vector2, Vector2)
-	local rs = overlayRoot.AbsoluteSize
-	if gui.Enabled and rs.X >= 32 and rs.Y >= 32 then
-		return overlayRoot.AbsolutePosition, rs
-	end
-	local cam = Workspace.CurrentCamera
-	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
-	local insetTL, _ = GuiService:GetGuiInset()
-	return Vector2.new(-insetTL.X, -insetTL.Y), vp
-end
-
-local function applyHoleLayout(holeX: number, holeY: number, holeW: number, holeH: number, rootW: number, rootH: number)
-	local hx0 = math.clamp(math.floor(holeX), 0, math.max(0, rootW - 8))
-	local hy0 = math.clamp(math.floor(holeY), 0, math.max(0, rootH - 8))
-	local hx1 = math.clamp(math.ceil(holeX + holeW), hx0 + 8, rootW)
-	local hy1 = math.clamp(math.ceil(holeY + holeH), hy0 + 8, rootH)
-	local hw = hx1 - hx0
-	local hh = hy1 - hy0
-
-	lastHoleX0 = hx0
-	lastHoleY0 = hy0
-	lastHoleX1 = hx1
-	lastHoleY1 = hy1
-
-	-- 4-panel non-overlapping click-blocking cutout (center hole is 100% uncovered!)
-	topMask.Position = UDim2.fromOffset(0, 0)
-	topMask.Size = UDim2.fromOffset(rootW, hy0)
-	topMask.Visible = (hy0 > 0)
-
-	bottomMask.Position = UDim2.fromOffset(0, hy1)
-	bottomMask.Size = UDim2.fromOffset(rootW, math.max(0, rootH - hy1))
-	bottomMask.Visible = ((rootH - hy1) > 0)
-
-	leftMask.Position = UDim2.fromOffset(0, hy0)
-	leftMask.Size = UDim2.fromOffset(hx0, hh)
-	leftMask.Visible = (hx0 > 0 and hh > 0)
-
-	rightMask.Position = UDim2.fromOffset(hx1, hy0)
-	rightMask.Size = UDim2.fromOffset(math.max(0, rootW - hx1), hh)
-	rightMask.Visible = ((rootW - hx1) > 0 and hh > 0)
-
-	local hcx = hx0 + hw * 0.5
-	local hcy = hy0 + hh * 0.5
-
-	-- Pulsing golden SpotlightBorder + outer glow
-	local pulse = 0.5 + 0.5 * math.sin(animClock * 6.5)
-	spotlightBorder.Position = UDim2.fromOffset(hcx, hcy)
-	spotlightBorder.Size = UDim2.fromOffset(hw + 4, hh + 4)
-	borderStroke.Thickness = 3.6 + pulse * 1.6
-	borderStroke.Color = COL_GOLD_WARM:Lerp(COL_GOLD_BRIGHT, pulse * 0.65)
-
-	spotlightOuterGlow.Position = UDim2.fromOffset(hcx, hcy)
-	spotlightOuterGlow.Size = UDim2.fromOffset(hw + 12, hh + 12)
-	outerGlowStroke.Transparency = 0.74 - pulse * 0.22
-
-	-- Expanding ripple ring (1.0x -> 1.38x every 0.9s)
-	local ripplePhase = (animClock % 0.9) / 0.9
-	local rippleScale = 1.0 + ripplePhase * 0.38
-	spotlightRipple.Position = UDim2.fromOffset(hcx, hcy)
-	spotlightRipple.Size = UDim2.fromOffset((hw + 4) * rippleScale, (hh + 4) * rippleScale)
-	rippleStroke.Transparency = 0.08 + ripplePhase * 0.92
-
-	-- Bouncing Vector Gloved Hand (14px tap stroke at 2.4 Hz, oriented cleanly inward from screen edges)
-	local placeAbove = (hcy > rootH * 0.56)
-	local rotDeg: number
-	if hcx < rootW * 0.30 then
-		rotDeg = if placeAbove then -158 else -22
-	elseif hcx > rootW * 0.70 then
-		rotDeg = if placeAbove then 158 else 22
-	else
-		rotDeg = if placeAbove then -164 else -16
-	end
-
-	local rotRad = math.rad(rotDeg)
-	local tipDir = Vector2.new(math.sin(rotRad), -math.cos(rotRad))
-	local bobWave = 0.5 - 0.5 * math.cos(animClock * math.pi * 2 * 2.4)
-	local bobDist = 3.0 + bobWave * 14.0
-
-	local rimReach = math.min(math.min(hw, hh) * 0.32, 26)
-	local targetTipPoint = Vector2.new(hcx, hcy) + tipDir * (-rimReach)
-	-- Wait: ensure fingertip taps onto the outer border edge of large panels without obscuring tiny buttons
-	if hw > 110 or hh > 110 then
-		targetTipPoint = Vector2.new(hcx, hcy) - tipDir * (math.min(hw, hh) * 0.38)
-	else
-		targetTipPoint = Vector2.new(hcx, hcy) - tipDir * (math.min(hw, hh) * 0.42)
-	end
-
-	local rawHandCenter = targetTipPoint - tipDir * (42.0 + bobDist)
-	local handX = math.clamp(rawHandCenter.X, 50, math.max(50, rootW - 50))
-	local handY = math.clamp(rawHandCenter.Y, 50, math.max(50, rootH - 50))
-	bouncingPointerHand.Position = UDim2.fromOffset(handX, handY)
-	bouncingPointerHand.Rotation = rotDeg
-
-	-- Position upright Device-Aware Visual Input Icon Badge right beside the gloved hand
-	local sideSign = if handX > rootW * 0.55 then -1 else 1
-	local badgeX = math.clamp(handX + sideSign * 48, 30, math.max(30, rootW - 30))
-	local badgeY = math.clamp(handY + (if placeAbove then -12 else 14), 30, math.max(30, rootH - 30))
-	inputIconBadge.Position = UDim2.fromOffset(badgeX, badgeY)
-
-	local pref = UserInputService.PreferredInput
-	local showGamepad = (pref == Enum.PreferredInput.Gamepad)
-	local showTouch = (pref == Enum.PreferredInput.Touch)
-	local showMouse = (not showGamepad and not showTouch)
-
-	mouseIconGroup.Visible = showMouse
-	gamepadCrossGroup.Visible = (showGamepad and not spotlightIsFireAction)
-	gamepadTriggerGroup.Visible = (showGamepad and spotlightIsFireAction)
-	touchTapGroup.Visible = showTouch
-
-	if showMouse then
-		local tapGlow = 1.0 - bobWave
-		mouseLeftFill.BackgroundColor3 = COL_GOLD_WARM:Lerp(COL_GOLD_BRIGHT, tapGlow)
-		mouseLeftFill.BackgroundTransparency = 0.05 + bobWave * 0.35
-	elseif showGamepad then
-		if spotlightIsFireAction then
-			triggerLever.Rotation = 16 + (1.0 - bobWave) * 14
-		else
-			local s = math.floor(28 + (1.0 - bobWave) * 4)
-			local off = math.floor((46 - s) * 0.5)
-			crossCircle.Size = UDim2.fromOffset(s, s)
-			crossCircle.Position = UDim2.fromOffset(off, off)
-		end
-	elseif showTouch then
-		local r1 = 18 + bobWave * 8
-		local r2 = 28 + bobWave * 10
-		touchInnerRing.Size = UDim2.fromOffset(r1, r1)
-		touchOuterRing.Size = UDim2.fromOffset(r2, r2)
-		touchInnerStroke.Transparency = 0.10 + bobWave * 0.45
-		touchOuterStroke.Transparency = 0.25 + bobWave * 0.65
-	end
-end
-
-RunService.RenderStepped:Connect(function(dt: number)
-	softenClock += dt
-	if softenClock >= 1.2 then
-		softenClock = 0
-		softenServerTutorialVisuals()
-	end
-
-	if player:GetAttribute("SuppressInteractiveCoach") == true then
-		if gui.Enabled or serverPauseState then
-			hideSpotlightOverlay()
-			setServerPause(false)
-		end
-		return
-	end
-
-	if player:GetAttribute("StoryCutscenePlaying") == true or player:GetAttribute("TriggerStoryCutscene") == true then
-		if gui.Enabled then
-			gui.Enabled = false
-		end
-		if serverPauseState then
-			setServerPause(false)
-		end
-		return
-	end
-
-	if not spotlightVisible then
-		if gui.Enabled then
-			gui.Enabled = false
-		end
-		return
-	end
-
-	animClock += dt
-	local rootOrigin, rootSize = getOverlayOriginAndSize()
-	local rootW = math.max(320, rootSize.X)
-	local rootH = math.max(240, rootSize.Y)
-
-	if currentTargetResolver then
-		local targetObj = currentTargetResolver()
-		if targetObj and isGuiObjectVisibleOnScreen(targetObj, 14, 14) then
-			if not gui.Enabled then
-				gui.Enabled = true
-				rootOrigin, rootSize = getOverlayOriginAndSize()
-				rootW = math.max(320, rootSize.X)
-				rootH = math.max(240, rootSize.Y)
-			end
-			bindTargetActivation(targetObj)
-			local absPos = targetObj.AbsolutePosition
-			local absSize = targetObj.AbsoluteSize
-			local pad = 5
-			local localX = (absPos.X - rootOrigin.X) - pad
-			local localY = (absPos.Y - rootOrigin.Y) - pad
-			applyHoleLayout(localX, localY, absSize.X + pad * 2, absSize.Y + pad * 2, rootW, rootH)
-		else
-			clearTargetButtonBindings()
-			if gui.Enabled then
-				gui.Enabled = false
-			end
-		end
-	elseif currentViewportHoleResolver then
-		if not gui.Enabled then
-			gui.Enabled = true
-			rootOrigin, rootSize = getOverlayOriginAndSize()
-			rootW = math.max(320, rootSize.X)
-			rootH = math.max(240, rootSize.Y)
-		end
-		local hx, hy, hw, hh = currentViewportHoleResolver()
-		applyHoleLayout(hx, hy, hw, hh, rootW, rootH)
-	else
-		if gui.Enabled then
-			gui.Enabled = false
-		end
-	end
-end)
-
---------------------------------------------------------------------------------
--- Input & Attribute Signals for Step 5 Fire / Step 6 Drive / Hole Clicks
---------------------------------------------------------------------------------
-local fireActionDetected = false
-local driveShortcutDetected = false
-local holePointerReleased = false
-
-local function isInputPointInsideSkipBtn(px: number, py: number): boolean
-	if not gui.Enabled then
-		return false
-	end
-	local bp = coachSkipIconBtn.AbsolutePosition
-	local bs = coachSkipIconBtn.AbsoluteSize
-	return px >= bp.X - 4 and px <= bp.X + bs.X + 4 and py >= bp.Y - 4 and py <= bp.Y + bs.Y + 4
-end
-
-local function isInputPointInsideHole(px: number, py: number): boolean
-	local rootOrigin, _ = getOverlayOriginAndSize()
-	local lx = px - rootOrigin.X
-	local ly = py - rootOrigin.Y
-	return lx >= lastHoleX0 and lx <= lastHoleX1 and ly >= lastHoleY0 and ly <= lastHoleY1
-end
-
-UserInputService.InputBegan:Connect(function(inp: InputObject, _processed: boolean)
-	if not spotlightVisible then
-		return
-	end
-	if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-		local pos = inp.Position
-		if not isInputPointInsideSkipBtn(pos.X, pos.Y) and isInputPointInsideHole(pos.X, pos.Y) then
-			fireActionDetected = true
-		end
-	elseif inp.KeyCode == Enum.KeyCode.ButtonR2 or inp.KeyCode == Enum.KeyCode.ButtonR1 then
-		fireActionDetected = true
-	elseif inp.UserInputType == Enum.UserInputType.Touch then
-		local pos = inp.Position
-		if not isInputPointInsideSkipBtn(pos.X, pos.Y) and isInputPointInsideHole(pos.X, pos.Y) then
-			fireActionDetected = true
-		end
-	elseif
-		inp.KeyCode == Enum.KeyCode.V
-		or inp.KeyCode == Enum.KeyCode.E
-		or inp.KeyCode == Enum.KeyCode.ButtonY
-	then
-		driveShortcutDetected = true
-	end
-end)
-
-UserInputService.InputEnded:Connect(function(inp: InputObject, _processed: boolean)
-	if not spotlightVisible or not gui.Enabled then
-		return
-	end
-	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-		local pos = inp.Position
-		if isInputPointInsideSkipBtn(pos.X, pos.Y) then
-			return
-		end
-		if isInputPointInsideHole(pos.X, pos.Y) then
-			holePointerReleased = true
-		end
-	end
-end)
-
-for _, fireAttr in ipairs({ "TriggerFireWeapon", "TriggerWeaponShot", "LastWeaponFireClock" }) do
-	player:GetAttributeChangedSignal(fireAttr):Connect(function()
-		if spotlightVisible then
-			fireActionDetected = true
-		end
-	end)
-end
-player:GetAttributeChangedSignal("TouchFire"):Connect(function()
-	if spotlightVisible and player:GetAttribute("TouchFire") == true then
-		fireActionDetected = true
-	end
-end)
-
---------------------------------------------------------------------------------
--- 3D Starter Alien / GoldenLandingChest Target Resolver (Step 5)
---------------------------------------------------------------------------------
-local function resolveStep5StarterAlienWorldPos(): Vector3
-	local ownContainer = Workspace:FindFirstChild("OnboardingTutorialTargets_" .. tostring(player.UserId))
-	if ownContainer then
-		local hive = ownContainer:FindFirstChild("Wave1AlienHiveLeader")
-		if hive and hive:IsA("Model") then
-			local hrp = hive.PrimaryPart or hive:FindFirstChild("UpperTorso") or hive:FindFirstChild("HumanoidRootPart")
-			if hrp and hrp:IsA("BasePart") then
-				return hrp.Position + Vector3.new(0, 0.6, 0)
-			end
-		end
-		local chest = ownContainer:FindFirstChild("GoldenLandingChest")
-		if chest and chest:IsA("Model") then
-			local pod = chest:FindFirstChild("AlienHatchingEggPod") or chest.PrimaryPart or chest:FindFirstChild("ChestBase")
-			if pod and pod:IsA("BasePart") then
-				return pod.Position + Vector3.new(0, 1.0, 0)
-			end
-		end
-	end
-
-	local char = player.Character
-	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
-	local refPos = if myRoot and myRoot:IsA("BasePart") then myRoot.Position else Vector3.new(0, 3.5, 20)
-
-	local bestPos: Vector3? = nil
-	local bestDist = 260.0
-	for _, alien in ipairs(CollectionService:GetTagged("AlienMonster")) do
-		local aPos: Vector3? = nil
-		if alien:IsA("Model") then
-			local pp = alien.PrimaryPart or alien:FindFirstChild("HumanoidRootPart") or alien:FindFirstChildWhichIsA("BasePart")
-			if pp then
-				aPos = pp.Position + Vector3.new(0, 0.8, 0)
-			end
-		elseif alien:IsA("BasePart") then
-			aPos = alien.Position
-		end
-		if aPos then
-			local d = (aPos - refPos).Magnitude
-			if d < bestDist then
-				bestDist = d
-				bestPos = aPos
-			end
-		end
-	end
-
-	return bestPos or Vector3.new(0, 4.0, -62.5)
-end
-
---------------------------------------------------------------------------------
--- Snapshot Helpers for Upgrade & Loadout Detection
---------------------------------------------------------------------------------
-local function snapshotUpgradeAttributes(): { [string]: number }
-	local snap: { [string]: number } = {}
-	for k, v in pairs(player:GetAttributes()) do
-		if
-			string.sub(k, 1, 8) == "Upgrade_"
-			or string.find(k, "Level", 1, true) ~= nil
-			or string.find(k, "Upgrade", 1, true) ~= nil
-		then
-			local n = tonumber(v)
-			if n ~= nil then
-				snap[k] = n
-			end
-		end
-	end
-	return snap
-end
-
-local function didAnyUpgradeAttributeIncrease(beforeSnap: { [string]: number }): boolean
-	for k, v in pairs(player:GetAttributes()) do
-		if
-			string.sub(k, 1, 8) == "Upgrade_"
-			or string.find(k, "Level", 1, true) ~= nil
-			or string.find(k, "Upgrade", 1, true) ~= nil
-		then
-			local n = tonumber(v)
-			if n ~= nil then
-				local prev = beforeSnap[k]
-				if prev ~= nil and n > prev then
-					return true
-				end
-			end
-		end
-	end
-	return false
 end
 
 --------------------------------------------------------------------------------
@@ -1358,12 +1189,19 @@ local function resolveStep4HangarPlayBtn(): GuiObject?
 end
 
 local function resolveStep5TouchFireBtn(): GuiObject?
-	return findVisibleGuiByExactNames({
+	local exact = findVisibleGuiByExactNames({
+		"FireWeaponButton",
 		"TouchFireBtn",
 		"MobileFireBtn",
 		"TouchShootBtn",
 		"FireWeaponBtn",
 	}, playerGui)
+	if exact then
+		return exact
+	end
+	return findVisibleGuiByPredicate(function(g: GuiObject): boolean
+		return g:GetAttribute("IsTouchFireButton") == true
+	end, playerGui)
 end
 
 local function resolveStep6HudDriveBtn(): GuiObject?
@@ -1429,6 +1267,643 @@ local function resolveStep7BAffordableBoxOrUpgradeBtn(): GuiObject?
 end
 
 --------------------------------------------------------------------------------
+-- 3D Starter Alien / GoldenLandingChest Target Resolver & Entry Camera Framing (Step 5)
+--------------------------------------------------------------------------------
+local function resolveStep5StarterAlienWorldPos(): Vector3
+	local ownContainer = Workspace:FindFirstChild("OnboardingTutorialTargets_" .. tostring(player.UserId))
+	if ownContainer then
+		local hive = ownContainer:FindFirstChild("Wave1AlienHiveLeader")
+		if hive and hive:IsA("Model") then
+			local hrp = hive.PrimaryPart or hive:FindFirstChild("UpperTorso") or hive:FindFirstChild("HumanoidRootPart")
+			if hrp and hrp:IsA("BasePart") then
+				return hrp.Position + Vector3.new(0, 0.6, 0)
+			end
+		end
+		local chest = ownContainer:FindFirstChild("GoldenLandingChest")
+		if chest and chest:IsA("Model") then
+			local pod = chest:FindFirstChild("AlienHatchingEggPod") or chest.PrimaryPart or chest:FindFirstChild("ChestBase")
+			if pod and pod:IsA("BasePart") then
+				return pod.Position + Vector3.new(0, 1.0, 0)
+			end
+		end
+	end
+
+	local char = player.Character
+	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
+	local refPos = if myRoot and myRoot:IsA("BasePart") then myRoot.Position else Vector3.new(0, 3.5, 20)
+
+	local bestPos: Vector3? = nil
+	local bestDist = 260.0
+	for _, alien in ipairs(CollectionService:GetTagged("AlienMonster")) do
+		local aPos: Vector3? = nil
+		if alien:IsA("Model") then
+			local pp = alien.PrimaryPart or alien:FindFirstChild("HumanoidRootPart") or alien:FindFirstChildWhichIsA("BasePart")
+			if pp then
+				aPos = pp.Position + Vector3.new(0, 0.8, 0)
+			end
+		elseif alien:IsA("BasePart") then
+			aPos = alien.Position
+		end
+		if aPos then
+			local d = (aPos - refPos).Magnitude
+			if d < bestDist then
+				bestDist = d
+				bestPos = aPos
+			end
+		end
+	end
+
+	return bestPos or Vector3.new(0, 4.0, -62.5)
+end
+
+local function orientCameraAndCharacterToStarterAlien()
+	if isPlayerSeatedInVehicle() or player:GetAttribute("InCommandLobby") == true then
+		return
+	end
+	local targetWorld = resolveStep5StarterAlienWorldPos()
+	local char = player.Character
+	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+	local cam = Workspace.CurrentCamera
+
+	if hrp and hrp:IsA("BasePart") then
+		local toTargetFlat = Vector3.new(targetWorld.X - hrp.Position.X, 0, targetWorld.Z - hrp.Position.Z)
+		if toTargetFlat.Magnitude > 0.5 then
+			local unitFlat = toTargetFlat.Unit
+			local targetYaw = math.atan2(-unitFlat.X, -unitFlat.Z)
+			hrp.CFrame = CFrame.new(hrp.Position) * CFrame.Angles(0, targetYaw, 0)
+			-- Sync CameraAndFXController's Scriptable on-foot shooterYaw cleanly on entry
+			player:SetAttribute("WODExitVehicleLookYaw", targetYaw)
+			player:SetAttribute("WODExitVehicleAt", os.clock())
+		end
+	end
+
+	if cam then
+		local camPos = cam.CFrame.Position
+		if (targetWorld - camPos).Magnitude > 0.5 then
+			cam.CFrame = CFrame.lookAt(camPos, targetWorld)
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Frame-Accurate RenderStepped Spotlight Cutout, Ripple & Vector Hand Renderer
+--------------------------------------------------------------------------------
+local animClock = 0
+local softenClock = 0
+
+local function getOverlayOriginAndSize(): (Vector2, Vector2)
+	local rs = overlayRoot.AbsoluteSize
+	if gui.Enabled and rs.X >= 32 and rs.Y >= 32 then
+		return overlayRoot.AbsolutePosition, rs
+	end
+	local cam = Workspace.CurrentCamera
+	local vp = if cam then cam.ViewportSize else Vector2.new(1280, 720)
+	local insetTL, _ = GuiService:GetGuiInset()
+	return Vector2.new(-insetTL.X, -insetTL.Y), vp
+end
+
+local function applyHoleLayout(holeX: number, holeY: number, holeW: number, holeH: number, rootW: number, rootH: number)
+	local hx0 = math.clamp(math.floor(holeX), 0, math.max(0, rootW - 8))
+	local hy0 = math.clamp(math.floor(holeY), 0, math.max(0, rootH - 8))
+	local hx1 = math.clamp(math.ceil(holeX + holeW), hx0 + 8, rootW)
+	local hy1 = math.clamp(math.ceil(holeY + holeH), hy0 + 8, rootH)
+	local hw = hx1 - hx0
+	local hh = hy1 - hy0
+
+	lastHoleX0 = hx0
+	lastHoleY0 = hy0
+	lastHoleX1 = hx1
+	lastHoleY1 = hy1
+
+	-- CRITICAL: During Step 5 (spotlightIsFireAction == true), all 4 mask panels are purely visual
+	-- (Active = false, BackgroundTransparency = 0.80, child GuiButton blockers hidden) so thumbsticks,
+	-- aiming, and FireWeaponButton can NEVER be blocked!
+	local maskInteractive = not spotlightIsFireAction
+	local maskTrans = if spotlightIsFireAction then 0.80 else 0.76
+
+	setMaskPanelInteractive(topMask, maskInteractive, maskTrans)
+	setMaskPanelInteractive(bottomMask, maskInteractive, maskTrans)
+	setMaskPanelInteractive(leftMask, maskInteractive, maskTrans)
+	setMaskPanelInteractive(rightMask, maskInteractive, maskTrans)
+
+	topMask.Position = UDim2.fromOffset(0, 0)
+	topMask.Size = UDim2.fromOffset(rootW, hy0)
+	topMask.Visible = (hy0 > 0)
+
+	bottomMask.Position = UDim2.fromOffset(0, hy1)
+	bottomMask.Size = UDim2.fromOffset(rootW, math.max(0, rootH - hy1))
+	bottomMask.Visible = ((rootH - hy1) > 0)
+
+	leftMask.Position = UDim2.fromOffset(0, hy0)
+	leftMask.Size = UDim2.fromOffset(hx0, hh)
+	leftMask.Visible = (hx0 > 0 and hh > 0)
+
+	rightMask.Position = UDim2.fromOffset(hx1, hy0)
+	rightMask.Size = UDim2.fromOffset(math.max(0, rootW - hx1), hh)
+	rightMask.Visible = ((rootW - hx1) > 0 and hh > 0)
+
+	local hcx = hx0 + hw * 0.5
+	local hcy = hy0 + hh * 0.5
+
+	-- Pulsing warm-gold SpotlightBorder + crisp white inner hairline + bright golden outer halo
+	local pulse = 0.5 + 0.5 * math.sin(animClock * 6.8)
+	spotlightBorder.Position = UDim2.fromOffset(hcx, hcy)
+	spotlightBorder.Size = UDim2.fromOffset(hw + 4, hh + 4)
+	borderStroke.Thickness = 3.8 + pulse * 1.6
+	borderStroke.Color = COL_GOLD_WARM:Lerp(COL_GOLD_BRIGHT, pulse * 0.70)
+	innerRimStroke.Transparency = 0.05 + (1.0 - pulse) * 0.18
+
+	spotlightOuterGlow.Position = UDim2.fromOffset(hcx, hcy)
+	spotlightOuterGlow.Size = UDim2.fromOffset(hw + 14, hh + 14)
+	outerGlowStroke.Thickness = 7.0 + pulse * 2.5
+	outerGlowStroke.Transparency = 0.44 - pulse * 0.20
+
+	-- Smooth cubic-out expanding golden ripple rings (primary + staggered echo for continuous pop on bright screens)
+	local ripplePeriod = 0.95
+	local phaseA = (animClock % ripplePeriod) / ripplePeriod
+	local easeA = 1.0 - math.pow(1.0 - phaseA, 2.4)
+	local scaleA = 1.0 + easeA * 0.42
+	spotlightRipple.Position = UDim2.fromOffset(hcx, hcy)
+	spotlightRipple.Size = UDim2.fromOffset((hw + 4) * scaleA, (hh + 4) * scaleA)
+	rippleStroke.Transparency = 0.06 + phaseA * 0.94
+
+	local phaseB = ((animClock + ripplePeriod * 0.5) % ripplePeriod) / ripplePeriod
+	local easeB = 1.0 - math.pow(1.0 - phaseB, 2.4)
+	local scaleB = 1.0 + easeB * 0.42
+	spotlightRippleEcho.Position = UDim2.fromOffset(hcx, hcy)
+	spotlightRippleEcho.Size = UDim2.fromOffset((hw + 4) * scaleB, (hh + 4) * scaleB)
+	rippleEchoStroke.Transparency = 0.20 + phaseB * 0.80
+
+	-- Bouncing Cartoon Gloved Hand + Subtle Tap-Press Compression (1.0 -> 0.92) + Fingertip Tap-Spark Ring
+	local placeAbove = (hcy > rootH * 0.56)
+	local rotDeg: number
+	if hcx < rootW * 0.30 then
+		rotDeg = if placeAbove then -158 else -22
+	elseif hcx > rootW * 0.70 then
+		rotDeg = if placeAbove then 158 else 22
+	else
+		rotDeg = if placeAbove then -164 else -16
+	end
+
+	local rotRad = math.rad(rotDeg)
+	local tipDir = Vector2.new(math.sin(rotRad), -math.cos(rotRad))
+	local bobWave = 0.5 - 0.5 * math.cos(animClock * math.pi * 2 * 2.35)
+	local bobDist = 2.0 + bobWave * 15.0
+
+	local targetTipPoint: Vector2
+	if hw > 110 or hh > 110 then
+		targetTipPoint = Vector2.new(hcx, hcy) - tipDir * (math.min(hw, hh) * 0.36)
+	else
+		targetTipPoint = Vector2.new(hcx, hcy) - tipDir * (math.min(hw, hh) * 0.40)
+	end
+
+	-- Subtle tap-press compression (1.0 -> 0.92) at the bottom of each tap stroke + golden tap-spark ring under fingertip!
+	local tapContact = math.pow(math.clamp(1.0 - bobWave, 0.0, 1.0), 2.2)
+	pointerHandScale.Scale = 1.0 - 0.08 * tapContact
+
+	local sparkX = math.clamp(targetTipPoint.X, 18, math.max(18, rootW - 18))
+	local sparkY = math.clamp(targetTipPoint.Y, 18, math.max(18, rootH - 18))
+	local sparkRingPx = 14.0 + (1.0 - tapContact) * 24.0
+	tapSparkRing.Position = UDim2.fromOffset(sparkX, sparkY)
+	tapSparkRing.Size = UDim2.fromOffset(sparkRingPx, sparkRingPx)
+	tapSparkStroke.Transparency = math.clamp(0.08 + (1.0 - tapContact) * 0.88, 0.05, 0.98)
+
+	local sparkCorePx = 6.0 + tapContact * 7.0
+	tapSparkCore.Position = UDim2.fromOffset(sparkX, sparkY)
+	tapSparkCore.Size = UDim2.fromOffset(sparkCorePx, sparkCorePx)
+	tapSparkCore.BackgroundTransparency = math.clamp(0.90 - tapContact * 0.78, 0.10, 0.96)
+
+	local effectiveTipReach = 42.0 * pointerHandScale.Scale
+	local rawHandCenter = targetTipPoint - tipDir * (effectiveTipReach + bobDist)
+	local handX = math.clamp(rawHandCenter.X, 50, math.max(50, rootW - 50))
+	local handY = math.clamp(rawHandCenter.Y, 50, math.max(50, rootH - 50))
+	bouncingPointerHand.Position = UDim2.fromOffset(handX, handY)
+	bouncingPointerHand.Rotation = rotDeg
+
+	-- Position upright Device-Aware Visual Input Icon Badge right beside the gloved hand
+	local sideSign = if handX > rootW * 0.55 then -1 else 1
+	local badgeX = math.clamp(handX + sideSign * 50, 30, math.max(30, rootW - 30))
+	local badgeY = math.clamp(handY + (if placeAbove then -12 else 14), 30, math.max(30, rootH - 30))
+	inputIconBadge.Position = UDim2.fromOffset(badgeX, badgeY)
+
+	local showGamepad = isGamepadActive()
+	local showTouch = (not showGamepad) and isTouchActive()
+	local showMouse = (not showGamepad and not showTouch)
+
+	mouseIconGroup.Visible = showMouse
+	gamepadCrossGroup.Visible = (showGamepad and not spotlightIsFireAction)
+	gamepadTriggerGroup.Visible = (showGamepad and spotlightIsFireAction)
+	touchTapGroup.Visible = showTouch
+
+	if showMouse then
+		local tapGlow = 1.0 - bobWave
+		mouseLeftFill.BackgroundColor3 = COL_GOLD_WARM:Lerp(COL_GOLD_BRIGHT, tapGlow)
+		mouseLeftFill.BackgroundTransparency = 0.05 + bobWave * 0.35
+	elseif showGamepad then
+		if spotlightIsFireAction then
+			triggerLever.Rotation = 16 + (1.0 - bobWave) * 14
+		else
+			local s = math.floor(28 + (1.0 - bobWave) * 4)
+			local off = math.floor((46 - s) * 0.5)
+			crossCircle.Size = UDim2.fromOffset(s, s)
+			crossCircle.Position = UDim2.fromOffset(off, off)
+		end
+	elseif showTouch then
+		local r1 = 18 + bobWave * 8
+		local r2 = 28 + bobWave * 10
+		touchInnerRing.Size = UDim2.fromOffset(r1, r1)
+		touchOuterRing.Size = UDim2.fromOffset(r2, r2)
+		touchInnerStroke.Transparency = 0.10 + bobWave * 0.45
+		touchOuterStroke.Transparency = 0.25 + bobWave * 0.65
+	end
+end
+
+RunService.RenderStepped:Connect(function(dt: number)
+	softenClock += dt
+	if softenClock >= 1.2 then
+		softenClock = 0
+		softenServerTutorialVisuals()
+	end
+
+	if player:GetAttribute("SuppressInteractiveCoach") == true then
+		if gui.Enabled or serverPauseState then
+			hideSpotlightOverlay()
+			setServerPause(false)
+		end
+		return
+	end
+
+	if player:GetAttribute("StoryCutscenePlaying") == true or player:GetAttribute("TriggerStoryCutscene") == true then
+		if gui.Enabled then
+			gui.Enabled = false
+		end
+		if serverPauseState then
+			setServerPause(false)
+		end
+		return
+	end
+
+	if not spotlightVisible then
+		if gui.Enabled then
+			gui.Enabled = false
+		end
+		return
+	end
+
+	animClock += dt
+	local rootOrigin, rootSize = getOverlayOriginAndSize()
+	local rootW = math.max(320, rootSize.X)
+	local rootH = math.max(240, rootSize.Y)
+
+	-- Dynamically prefer spotlighting FireWeaponButton on Tablet/Phone during Step 5 even if Touch HUD enabled a frame later
+	if spotlightIsFireAction then
+		local liveTouchFireBtn = resolveStep5TouchFireBtn()
+		if liveTouchFireBtn and isGuiObjectVisibleOnScreen(liveTouchFireBtn, 14, 14) then
+			if not gui.Enabled then
+				gui.Enabled = true
+				rootOrigin, rootSize = getOverlayOriginAndSize()
+				rootW = math.max(320, rootSize.X)
+				rootH = math.max(240, rootSize.Y)
+			end
+			bindTargetActivation(liveTouchFireBtn)
+			local absPos = liveTouchFireBtn.AbsolutePosition
+			local absSize = liveTouchFireBtn.AbsoluteSize
+			local pad = SPOTLIGHT_HOLE_PAD
+			local localX = (absPos.X - rootOrigin.X) - pad
+			local localY = (absPos.Y - rootOrigin.Y) - pad
+			applyHoleLayout(localX, localY, absSize.X + pad * 2, absSize.Y + pad * 2, rootW, rootH)
+			return
+		end
+	end
+
+	if currentTargetResolver then
+		local targetObj = currentTargetResolver()
+		if targetObj and isGuiObjectVisibleOnScreen(targetObj, 14, 14) then
+			if not gui.Enabled then
+				gui.Enabled = true
+				rootOrigin, rootSize = getOverlayOriginAndSize()
+				rootW = math.max(320, rootSize.X)
+				rootH = math.max(240, rootSize.Y)
+			end
+			bindTargetActivation(targetObj)
+			local absPos = targetObj.AbsolutePosition
+			local absSize = targetObj.AbsoluteSize
+			local pad = SPOTLIGHT_HOLE_PAD
+			local localX = (absPos.X - rootOrigin.X) - pad
+			local localY = (absPos.Y - rootOrigin.Y) - pad
+			applyHoleLayout(localX, localY, absSize.X + pad * 2, absSize.Y + pad * 2, rootW, rootH)
+		elseif currentViewportHoleResolver then
+			clearTargetButtonBindings()
+			if not gui.Enabled then
+				gui.Enabled = true
+				rootOrigin, rootSize = getOverlayOriginAndSize()
+				rootW = math.max(320, rootSize.X)
+				rootH = math.max(240, rootSize.Y)
+			end
+			local hx, hy, hw, hh = currentViewportHoleResolver()
+			applyHoleLayout(hx, hy, hw, hh, rootW, rootH)
+		else
+			clearTargetButtonBindings()
+			if gui.Enabled then
+				gui.Enabled = false
+			end
+		end
+	elseif currentViewportHoleResolver then
+		if not gui.Enabled then
+			gui.Enabled = true
+			rootOrigin, rootSize = getOverlayOriginAndSize()
+			rootW = math.max(320, rootSize.X)
+			rootH = math.max(240, rootSize.Y)
+		end
+		local hx, hy, hw, hh = currentViewportHoleResolver()
+		applyHoleLayout(hx, hy, hw, hh, rootW, rootH)
+	else
+		if gui.Enabled then
+			gui.Enabled = false
+		end
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- PS5 / Gamepad ButtonA (Cross) Direct 1st-Press Action Guarantee
+--------------------------------------------------------------------------------
+local function invokeRemoteFunctionSafe(remoteName: string, ...: any): any
+	if not remotesFolder then
+		remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	end
+	if not remotesFolder then
+		return nil
+	end
+	local fn = remotesFolder:FindFirstChild(remoteName)
+	if fn and fn:IsA("RemoteFunction") then
+		local args = { ... }
+		local ok, res = pcall(function()
+			return fn:InvokeServer(table.unpack(args))
+		end)
+		if ok then
+			return res
+		end
+	end
+	return nil
+end
+
+local function fireRemoteEventSafe(remoteName: string, ...: any)
+	if not remotesFolder then
+		remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+	end
+	if not remotesFolder then
+		return
+	end
+	local ev = remotesFolder:FindFirstChild(remoteName)
+	if ev and ev:IsA("RemoteEvent") then
+		ev:FireServer(...)
+	end
+end
+
+local function openGarageTabDirect(tabName: string)
+	player:SetAttribute("LobbyBoothScope", "")
+	player:SetAttribute("OpenGarageTab", tabName)
+	player:SetAttribute("ShopRequestedTab", tabName)
+	player:SetAttribute("RequestedShopTab", tabName)
+	player:SetAttribute("ActiveModal", "Garage")
+	task.defer(function()
+		if player:GetAttribute("WODModalOpen_Garage") ~= true then
+			player:SetAttribute("ToggleShopUI", not (player:GetAttribute("ToggleShopUI") == true))
+		end
+	end)
+end
+
+local function closeGarageModalDirect()
+	player:SetAttribute("ActiveModal", "")
+	task.defer(function()
+		if player:GetAttribute("WODModalOpen_Garage") == true then
+			player:SetAttribute("ToggleShopUI", not (player:GetAttribute("ToggleShopUI") == true))
+		end
+	end)
+end
+
+local function executeGamepadButtonADirectAction(stepNum: number, targetObj: GuiObject?)
+	if stepNum == 1 then
+		if player:GetAttribute("DailyRewardClaimedSession") ~= true then
+			player:SetAttribute("DailyRewardClaimedSession", true)
+			player:SetAttribute("DailyRewardsModalOpen", false)
+			player:SetAttribute("RequestOpenDailyRewards", false)
+			local hud = playerGui:FindFirstChild("WorldOfDestructionHUD")
+			if hud then
+				local dm = hud:FindFirstChild("DailyRewardsModal", true)
+				if dm and dm:IsA("GuiObject") then
+					dm.Visible = false
+				end
+				local ds = hud:FindFirstChild("DailyRewardsScrim", true)
+				if ds and ds:IsA("GuiObject") then
+					ds.Visible = false
+				end
+			end
+			task.spawn(function()
+				invokeRemoteFunctionSafe("ClaimPlaytimeGift", "ClaimDailyReward")
+			end)
+		end
+	elseif stepNum == 2 then
+		local trackId = "WeaponOverclock"
+		if targetObj then
+			local nm = targetObj.Name
+			if string.find(nm, "Speed", 1, true) or string.find(nm, "Engine", 1, true) then
+				trackId = "Engine"
+			elseif string.find(nm, "Armor", 1, true) then
+				trackId = "Armor"
+			elseif string.find(nm, "Turret", 1, true) then
+				trackId = "RoofTurretCore"
+			end
+		end
+		task.spawn(function()
+			invokeRemoteFunctionSafe("PurchaseUpgrade", trackId)
+		end)
+	elseif stepNum == 3 then
+		if not isShopCurrentlyOpen() then
+			openGarageTabDirect("Weapons")
+		elseif targetObj and (targetObj.Name == "CloseBtn" or string.find(string.lower(targetObj.Name), "close", 1, true) ~= nil) then
+			closeGarageModalDirect()
+		elseif targetObj and string.sub(targetObj.Name, 1, 11) == "WeaponCard_" then
+			local wid = string.sub(targetObj.Name, 12)
+			if wid ~= "" then
+				task.spawn(function()
+					local res = invokeRemoteFunctionSafe("PurchaseOrEquipWeapon", "Buy", wid)
+					if res ~= true and not (type(res) == "table" and (res.Success == true or res.Ok == true)) then
+						invokeRemoteFunctionSafe("PurchaseOrEquipWeapon", "Equip", wid)
+					end
+				end)
+			end
+		end
+	elseif stepNum == 4 then
+		if player:GetAttribute("InCommandLobby") == true then
+			local boothId = math.max(0, math.floor(tonumber(player:GetAttribute("InSquadBoothId") or 0) or 0))
+			local boothState = tostring(player:GetAttribute("SquadBoothState") or "")
+			if boothId >= 1 and boothState == "Countdown" and player:GetAttribute("SquadBoothIsLeader") == true then
+				fireRemoteEventSafe("SquadDeployNow", "StartNow", boothId)
+			else
+				fireRemoteEventSafe("SquadDeployNow", "InstantSoloDeploy")
+			end
+		end
+	elseif stepNum == 6 then
+		if not isPlayerSeatedInVehicle() then
+			driveShortcutDetected = true
+			player:SetAttribute("TriggerToggleVehicleFoot", os.clock())
+		end
+	elseif stepNum == 7 then
+		if not isShopCurrentlyOpen() then
+			openGarageTabDirect("Boxes")
+		elseif targetObj and (targetObj.Name == "CloseBtn" or string.find(string.lower(targetObj.Name), "close", 1, true) ~= nil) then
+			closeGarageModalDirect()
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
+-- Input & Attribute Signals for Step 5 Fire / Step 6 Drive / PS5 ButtonA / Hole Clicks
+--------------------------------------------------------------------------------
+local function isInputPointInsideSkipBtn(px: number, py: number): boolean
+	if not gui.Enabled then
+		return false
+	end
+	local bp = coachSkipIconBtn.AbsolutePosition
+	local bs = coachSkipIconBtn.AbsoluteSize
+	return px >= bp.X - 4 and px <= bp.X + bs.X + 4 and py >= bp.Y - 4 and py <= bp.Y + bs.Y + 4
+end
+
+local function isInputPointInsideHole(px: number, py: number): boolean
+	local rootOrigin, _ = getOverlayOriginAndSize()
+	local lx = px - rootOrigin.X
+	local ly = py - rootOrigin.Y
+	return lx >= lastHoleX0 and lx <= lastHoleX1 and ly >= lastHoleY0 and ly <= lastHoleY1
+end
+
+UserInputService.InputBegan:Connect(function(inp: InputObject, _processed: boolean)
+	if not spotlightVisible then
+		return
+	end
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+		local pos = inp.Position
+		if not isInputPointInsideSkipBtn(pos.X, pos.Y) then
+			-- During Step 5 (spotlightIsFireAction == true), ANY MouseButton1 click anywhere on screen fires!
+			if spotlightIsFireAction or isInputPointInsideHole(pos.X, pos.Y) then
+				fireActionDetected = true
+			end
+		end
+	elseif inp.KeyCode == Enum.KeyCode.ButtonR2 or inp.KeyCode == Enum.KeyCode.ButtonR1 then
+		fireActionDetected = true
+	elseif inp.KeyCode == Enum.KeyCode.ButtonA then
+		if spotlightIsFireAction then
+			fireActionDetected = true
+		elseif currentTargetResolver ~= nil and not spotlightActivatedFlag then
+			local resolverSnap = currentTargetResolver
+			local targetSnap = resolverSnap()
+			local stepSnap = tonumber(player:GetAttribute("InteractiveCoachStep")) or 0
+			task.defer(function()
+				if spotlightVisible and currentTargetResolver == resolverSnap and not spotlightActivatedFlag then
+					executeGamepadButtonADirectAction(stepSnap, targetSnap)
+					spotlightActivatedFlag = true
+				end
+			end)
+		end
+	elseif inp.UserInputType == Enum.UserInputType.Touch then
+		local pos = inp.Position
+		if not isInputPointInsideSkipBtn(pos.X, pos.Y) and isInputPointInsideHole(pos.X, pos.Y) then
+			fireActionDetected = true
+		end
+	elseif
+		inp.KeyCode == Enum.KeyCode.V
+		or inp.KeyCode == Enum.KeyCode.E
+		or inp.KeyCode == Enum.KeyCode.ButtonY
+	then
+		driveShortcutDetected = true
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(inp: InputObject, _processed: boolean)
+	if not spotlightVisible or not spotlightIsFireAction then
+		return
+	end
+	-- Analog PS5 DualSense / Xbox R2 hair-trigger pull detection
+	if (inp.KeyCode == Enum.KeyCode.ButtonR2 or inp.KeyCode == Enum.KeyCode.ButtonR1) and inp.Position.Z > 0.22 then
+		fireActionDetected = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(inp: InputObject, _processed: boolean)
+	if not spotlightVisible or not gui.Enabled then
+		return
+	end
+	if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+		local pos = inp.Position
+		if isInputPointInsideSkipBtn(pos.X, pos.Y) then
+			return
+		end
+		if isInputPointInsideHole(pos.X, pos.Y) then
+			holePointerReleased = true
+		end
+	end
+end)
+
+for _, fireAttr in ipairs({ "TriggerFireWeapon", "TriggerWeaponShot", "LastWeaponFireClock" }) do
+	player:GetAttributeChangedSignal(fireAttr):Connect(function()
+		if spotlightVisible then
+			fireActionDetected = true
+		end
+	end)
+end
+
+player:GetAttributeChangedSignal("TouchFireWeapon"):Connect(function()
+	if spotlightVisible and player:GetAttribute("TouchFireWeapon") == true then
+		fireActionDetected = true
+	end
+end)
+
+player:GetAttributeChangedSignal("TouchFire"):Connect(function()
+	if spotlightVisible and player:GetAttribute("TouchFire") == true then
+		fireActionDetected = true
+	end
+end)
+
+--------------------------------------------------------------------------------
+-- Snapshot Helpers for Upgrade & Loadout Detection
+--------------------------------------------------------------------------------
+local function snapshotUpgradeAttributes(): { [string]: number }
+	local snap: { [string]: number } = {}
+	for k, v in pairs(player:GetAttributes()) do
+		if
+			string.sub(k, 1, 8) == "Upgrade_"
+			or string.find(k, "Level", 1, true) ~= nil
+			or string.find(k, "Upgrade", 1, true) ~= nil
+		then
+			local n = tonumber(v)
+			if n ~= nil then
+				snap[k] = n
+			end
+		end
+	end
+	return snap
+end
+
+local function didAnyUpgradeAttributeIncrease(beforeSnap: { [string]: number }): boolean
+	for k, v in pairs(player:GetAttributes()) do
+		if
+			string.sub(k, 1, 8) == "Upgrade_"
+			or string.find(k, "Level", 1, true) ~= nil
+			or string.find(k, "Upgrade", 1, true) ~= nil
+		then
+			local n = tonumber(v)
+			if n ~= nil then
+				local prev = beforeSnap[k]
+				if prev ~= nil and n > prev then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+--------------------------------------------------------------------------------
 -- Deterministic 7-Step Action-Gated Sequencer
 --------------------------------------------------------------------------------
 local activeRunToken = 0
@@ -1447,6 +1922,14 @@ local function isRunAborted(token: number): boolean
 		return true
 	end
 	return false
+end
+
+local function cleanupAbortedRun(token: number)
+	if token == activeRunToken then
+		coachCurrentlyRunning = false
+		hideSpotlightOverlay()
+		setServerPause(false)
+	end
 end
 
 local function waitFramesOrTimeout(token: number, maxSeconds: number, predicate: () -> boolean): boolean
@@ -1478,6 +1961,21 @@ local function waitSecondsAbortable(token: number, duration: number): boolean
 		RunService.Heartbeat:Wait()
 	end
 	return not isRunAborted(token)
+end
+
+-- Ensures a still-held click/tap finishes its MouseButton1Up (.Activated) while gui.Enabled == false
+-- before the next spotlight mask appears!
+local function waitPointerReleaseWhileHidden(token: number)
+	local releaseDeadline = os.clock() + 0.30
+	while os.clock() < releaseDeadline do
+		if isRunAborted(token) then
+			return
+		end
+		if not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
+			return
+		end
+		RunService.Heartbeat:Wait()
+	end
 end
 
 local function finishCoachCompleted()
@@ -1520,7 +2018,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 	local bootDeadline = os.clock() + 12.0
 	while os.clock() < bootDeadline do
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 		local dataReady = (
@@ -1538,13 +2036,19 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		task.wait(0.12)
 	end
 
+	-- Wait until viewport has laid out (>= 120x120) so AbsoluteSize checks on Step 1 never expire while minimized/initializing
+	waitFramesOrTimeout(token, 12.0, function(): boolean
+		local cam = Workspace.CurrentCamera
+		return cam ~= nil and cam.ViewportSize.X >= 120 and cam.ViewportSize.Y >= 120
+	end)
+
 	if not waitSecondsAbortable(token, 0.45) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -1568,7 +2072,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 	end
 
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -1581,14 +2085,14 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			setCoachStepAttr(1)
 			player:SetAttribute("RequestOpenDailyRewards", true)
 
-			local btnAppeared = waitFramesOrTimeout(token, 3.2, function(): boolean
+			local btnAppeared = waitFramesOrTimeout(token, 6.0, function(): boolean
 				return player:GetAttribute("DailyRewardClaimedSession") == true
 					or player:GetAttribute("InCommandLobby") ~= true
 					or resolveStep1DailyClaimBtn() ~= nil
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 
@@ -1619,10 +2123,11 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 				hideSpotlightOverlay()
+				waitPointerReleaseWhileHidden(token)
 				playCoachChime(1.24, 0.30)
 				waitFramesOrTimeout(token, 0.85, function(): boolean
 					return player:GetAttribute("DailyRewardsModalOpen") ~= true
@@ -1630,10 +2135,15 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 				waitSecondsAbortable(token, 0.20)
 			end
+			-- Ensure DailyRewardsModal never lingers open over Steps 2..4 if Step 1 timed out or closed externally
+			if player:GetAttribute("DailyRewardsModalOpen") == true then
+				player:SetAttribute("DailyRewardsModalOpen", false)
+				player:SetAttribute("RequestOpenDailyRewards", false)
+			end
 		end
 
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 
@@ -1649,7 +2159,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 
@@ -1673,17 +2183,18 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 				hideSpotlightOverlay()
+				waitPointerReleaseWhileHidden(token)
 				playCoachChime(1.28, 0.30)
-				waitSecondsAbortable(token, 0.25)
+				waitSecondsAbortable(token, 0.22)
 			end
 		end
 
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 
@@ -1700,7 +2211,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 
@@ -1725,10 +2236,11 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 					end)
 
 					if isRunAborted(token) then
-						coachCurrentlyRunning = false
+						cleanupAbortedRun(token)
 						return
 					end
 					hideSpotlightOverlay()
+					waitPointerReleaseWhileHidden(token)
 					playCoachChime(1.25, 0.28)
 				end
 			end
@@ -1741,7 +2253,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 
@@ -1754,7 +2266,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 
@@ -1793,12 +2305,13 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 					end)
 
 					if isRunAborted(token) then
-						coachCurrentlyRunning = false
+						cleanupAbortedRun(token)
 						return
 					end
 					hideSpotlightOverlay()
+					waitPointerReleaseWhileHidden(token)
 					playCoachChime(1.32, 0.28)
-					waitSecondsAbortable(token, 0.26)
+					waitSecondsAbortable(token, 0.24)
 				end
 			end
 
@@ -1811,7 +2324,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 
@@ -1835,18 +2348,19 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 					end)
 
 					if isRunAborted(token) then
-						coachCurrentlyRunning = false
+						cleanupAbortedRun(token)
 						return
 					end
 					hideSpotlightOverlay()
+					waitPointerReleaseWhileHidden(token)
 					playCoachChime(1.26, 0.28)
-					waitSecondsAbortable(token, 0.22)
+					waitSecondsAbortable(token, 0.20)
 				end
 			end
 		end
 
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 
@@ -1864,7 +2378,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 
@@ -1894,10 +2408,11 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 				end)
 
 				if isRunAborted(token) then
-					coachCurrentlyRunning = false
+					cleanupAbortedRun(token)
 					return
 				end
 				hideSpotlightOverlay()
+				waitPointerReleaseWhileHidden(token)
 				setServerPause(false)
 				playCoachChime(1.34, 0.32)
 			end
@@ -1912,7 +2427,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		return player:GetAttribute("InCommandLobby") ~= true
 	end)
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -1929,20 +2444,20 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		task.wait(0.12)
 	end
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
 	ensureWave1ReadySent()
 
 	------------------------------------------------------------------------
-	-- STEP 5: Leo's City - 1.1s After Deploy -> Pause on First Alien -> Press FIRE!
+	-- STEP 5: Leo's City - 1.1s After Deploy -> Frame Starter Alien & Press FIRE!
+	--         (Non-blocking masks Active=false @ 0.80 transparency; 8.5s max pause!)
 	------------------------------------------------------------------------
 	if not waitSecondsAbortable(token, 1.1) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
-	-- Re-verify story movie did not kick in during the 1.1s settle
 	while
 		not isRunAborted(token)
 		and (
@@ -1955,7 +2470,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		task.wait(0.12)
 	end
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -1964,53 +2479,62 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 	fireActionDetected = false
 	holePointerReleased = false
 
-	if resolveStep5TouchFireBtn() ~= nil then
-		showSpotlightForGuiResolver(resolveStep5TouchFireBtn, true)
-	else
-		showSpotlightForViewportHole(function(): (number, number, number, number)
-			local _, rootSize = getOverlayOriginAndSize()
-			local rw = math.max(320, rootSize.X)
-			local rh = math.max(240, rootSize.Y)
-			local holeSize = 152
-			local centerCX = rw * 0.5
-			local centerCY = rh * 0.48
-			local cam = Workspace.CurrentCamera
-			if cam then
-				local targetWorld = resolveStep5StarterAlienWorldPos()
-				local vp, onScreen = cam:WorldToViewportPoint(targetWorld)
-				if vp.Z > 1.0 and onScreen and math.abs(vp.X - centerCX) <= 210 and math.abs(vp.Y - centerCY) <= 145 then
-					local cx = math.clamp(vp.X, 110, rw - 110)
-					local cy = math.clamp(vp.Y, 95, rh - 115)
-					return cx - holeSize * 0.5, cy - holeSize * 0.5, holeSize, holeSize
-				end
+	-- Frame the glowing frozen Starter Alien Scout on Grand Avenue dead-center once on Step 5 entry!
+	orientCameraAndCharacterToStarterAlien()
+
+	local function computeStep5ViewportHole(): (number, number, number, number)
+		local _, rootSize = getOverlayOriginAndSize()
+		local rw = math.max(320, rootSize.X)
+		local rh = math.max(240, rootSize.Y)
+		local holeSize = 156
+		local centerCX = rw * 0.5
+		local centerCY = rh * 0.48
+		local cam = Workspace.CurrentCamera
+		if cam then
+			local targetWorld = resolveStep5StarterAlienWorldPos()
+			local vp, onScreen = cam:WorldToViewportPoint(targetWorld)
+			if vp.Z > 1.0 and onScreen and math.abs(vp.X - centerCX) <= 230 and math.abs(vp.Y - centerCY) <= 160 then
+				local cx = math.clamp(vp.X, 110, rw - 110)
+				local cy = math.clamp(vp.Y, 95, rh - 115)
+				return cx - holeSize * 0.5, cy - holeSize * 0.5, holeSize, holeSize
 			end
-			return centerCX - holeSize * 0.5, centerCY - holeSize * 0.5, holeSize, holeSize
-		end, true)
+		end
+		return centerCX - holeSize * 0.5, centerCY - holeSize * 0.5, holeSize, holeSize
 	end
 
-	waitFramesOrTimeout(token, 22.0, function(): boolean
+	if resolveStep5TouchFireBtn() ~= nil then
+		showSpotlightForGuiResolver(resolveStep5TouchFireBtn, true)
+		currentViewportHoleResolver = computeStep5ViewportHole
+	else
+		showSpotlightForViewportHole(computeStep5ViewportHole, true)
+	end
+
+	waitFramesOrTimeout(token, CITY_STEP_MAX_PAUSE_SEC, function(): boolean
+		if player:GetAttribute("TouchFireWeapon") == true or player:GetAttribute("TouchFire") == true then
+			return true
+		end
 		return fireActionDetected or spotlightActivatedFlag
 	end)
 
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
-	-- Instant unpause + sparkle chime on first shot!
+	-- Instant unpause + sparkle chime on first shot (or clean unpause on 8.5s timeout)!
 	hideSpotlightOverlay()
 	setServerPause(false)
 	playCoachChime(1.36, 0.34)
 
 	------------------------------------------------------------------------
-	-- STEP 6: Leo's City - 2.5s Later -> Pause & Spotlight DRIVE Button!
+	-- STEP 6: Leo's City - 2.5s Later -> Pause & Spotlight DRIVE Button (8.5s max)!
 	------------------------------------------------------------------------
 	if not waitSecondsAbortable(token, 2.5) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -2021,7 +2545,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		end)
 
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 
@@ -2031,25 +2555,26 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			holePointerReleased = false
 			showSpotlightForGuiResolver(resolveStep6HudDriveBtn, false)
 
-			waitFramesOrTimeout(token, 24.0, function(): boolean
+			waitFramesOrTimeout(token, CITY_STEP_MAX_PAUSE_SEC, function(): boolean
 				return spotlightActivatedFlag
 					or isPlayerSeatedInVehicle()
 					or driveShortcutDetected
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 
 			hideSpotlightOverlay()
+			waitPointerReleaseWhileHidden(token)
 			setServerPause(false)
 			playCoachChime(1.30, 0.32)
 		end
 	end
 
 	------------------------------------------------------------------------
-	-- STEP 7: Leo's City - 5.0s After Driving (or Cash >= 450) -> Final Shop Pause!
+	-- STEP 7: Leo's City - 5.0s After Driving (or Cash >= 450) -> Final Shop Pause (8.5s max)!
 	------------------------------------------------------------------------
 	local step7WaitStart = os.clock()
 	waitFramesOrTimeout(token, 5.0, function(): boolean
@@ -2061,7 +2586,7 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 	end)
 
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
@@ -2075,20 +2600,21 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 		task.wait(0.15)
 	end
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
 	setCoachStepAttr(7)
 
-	-- Sub-step 7A: Pause & Spotlight HudShopBtn
-	if not isShopCurrentlyOpen() then
+	-- Sub-step 7A: Pause & Spotlight HudShopBtn (8.5s max pause!)
+	local step7ShopOpened = isShopCurrentlyOpen()
+	if not step7ShopOpened then
 		local shopBtnReady = waitFramesOrTimeout(token, 3.0, function(): boolean
 			return isShopCurrentlyOpen() or resolveStep7AHudShopBtn() ~= nil
 		end)
 
 		if isRunAborted(token) then
-			coachCurrentlyRunning = false
+			cleanupAbortedRun(token)
 			return
 		end
 
@@ -2097,39 +2623,56 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			holePointerReleased = false
 			showSpotlightForGuiResolver(resolveStep7AHudShopBtn, false)
 
-			waitFramesOrTimeout(token, 25.0, function(): boolean
+			local clickedShop = waitFramesOrTimeout(token, CITY_STEP_MAX_PAUSE_SEC, function(): boolean
 				return spotlightActivatedFlag or isShopCurrentlyOpen()
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 			hideSpotlightOverlay()
-			playCoachChime(1.28, 0.30)
+			waitPointerReleaseWhileHidden(token)
+
+			if clickedShop then
+				playCoachChime(1.28, 0.30)
+				waitFramesOrTimeout(token, 1.4, function(): boolean
+					return isShopCurrentlyOpen()
+						or findShopCloseButton() ~= nil
+						or resolveStep7BAffordableBoxOrUpgradeBtn() ~= nil
+				end)
+				step7ShopOpened = isShopCurrentlyOpen()
+			else
+				-- Clean unpause immediately if 8.5s timeout elapsed without opening Shop!
+				setServerPause(false)
+			end
 		end
 	end
 
-	-- Wait briefly for Shop modal to render
-	waitFramesOrTimeout(token, 1.8, function(): boolean
-		return findShopCloseButton() ~= nil or resolveStep7BAffordableBoxOrUpgradeBtn() ~= nil
-	end)
-
 	if isRunAborted(token) then
-		coachCurrentlyRunning = false
+		cleanupAbortedRun(token)
 		return
 	end
 
-	-- Sub-step 7B: Optional affordable 1 BOX button if visible right away, then CloseBtn [X]
-	if isShopCurrentlyOpen() then
+	-- Sub-step 7B: Optional affordable 1 BOX button if visible right away, then CloseBtn [X] (8.5s max each)
+	if step7ShopOpened and isShopCurrentlyOpen() then
 		setServerPause(true)
+
+		waitFramesOrTimeout(token, 0.9, function(): boolean
+			return findShopCloseButton() ~= nil or resolveStep7BAffordableBoxOrUpgradeBtn() ~= nil
+		end)
+
+		if isRunAborted(token) then
+			cleanupAbortedRun(token)
+			return
+		end
 
 		if resolveStep7BAffordableBoxOrUpgradeBtn() ~= nil then
 			local prevCash = tonumber(player:GetAttribute("Cash")) or 0
 			holePointerReleased = false
 			showSpotlightForGuiResolver(resolveStep7BAffordableBoxOrUpgradeBtn, false)
 
-			waitFramesOrTimeout(token, 16.0, function(): boolean
+			waitFramesOrTimeout(token, CITY_STEP_MAX_PAUSE_SEC, function(): boolean
 				if not isShopCurrentlyOpen() then
 					return true
 				end
@@ -2143,30 +2686,33 @@ local function runInteractiveCoach(token: number, isReplay: boolean)
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
 			hideSpotlightOverlay()
+			waitPointerReleaseWhileHidden(token)
 			playCoachChime(1.36, 0.32)
-			waitSecondsAbortable(token, 0.35)
+			waitSecondsAbortable(token, 0.30)
 		end
 
 		if isShopCurrentlyOpen() and findShopCloseButton() ~= nil then
 			holePointerReleased = false
 			showSpotlightForGuiResolver(findShopCloseButton, false)
 
-			waitFramesOrTimeout(token, 25.0, function(): boolean
+			waitFramesOrTimeout(token, CITY_STEP_MAX_PAUSE_SEC, function(): boolean
 				return spotlightActivatedFlag or not isShopCurrentlyOpen() or findShopCloseButton() == nil
 			end)
 
 			if isRunAborted(token) then
-				coachCurrentlyRunning = false
+				cleanupAbortedRun(token)
 				return
 			end
+			hideSpotlightOverlay()
+			waitPointerReleaseWhileHidden(token)
 		end
 	end
 
-	-- Complete Cloud v15 Coach & Unpause!
+	-- Complete Coach & Unpause!
 	playCoachChime(1.44, 0.36)
 	finishCoachCompleted()
 end
@@ -2205,7 +2751,13 @@ local function launchCoachFromStep1(isReplay: boolean)
 		end
 	end
 
-	task.spawn(runInteractiveCoach, myToken, isReplay)
+	task.spawn(function()
+		local ok, err = pcall(runInteractiveCoach, myToken, isReplay)
+		if not ok then
+			warn("[OnboardingTutorialUI] Coach error: " .. tostring(err))
+			cleanupAbortedRun(myToken)
+		end
+	end)
 end
 
 player:GetAttributeChangedSignal("InteractiveCoachReplayRequested"):Connect(function()

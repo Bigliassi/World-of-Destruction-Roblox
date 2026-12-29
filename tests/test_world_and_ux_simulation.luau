@@ -41652,6 +41652,9 @@ local function buildLeoFamilyStoryStage()
 
 	local stage = Instance.new("Model")
 	stage.Name = "LeoFamilyStoryStage"
+	pcall(function()
+		stage.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end)
 
 	local stageCenter = Vector3.new(650, 380, 650)
 	local warmPlaster = Color3.fromRGB(226, 218, 206)
@@ -41664,8 +41667,8 @@ local function buildLeoFamilyStoryStage()
 	local darkBronze = Color3.fromRGB(50, 42, 38)
 	local drapeLinen = Color3.fromRGB(174, 162, 148)
 	local drapeShadow = Color3.fromRGB(146, 134, 120)
-	local skyBackdropCol = Color3.fromRGB(12, 18, 30)
-	local warm2900K = Color3.fromRGB(255, 214, 156)
+	local skyBackdropCol = Color3.fromRGB(162, 188, 216)
+	local warm2900K = Color3.fromRGB(255, 228, 186)
 
 	local function stagePart(name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, castShadow: boolean?): Part
 		local p = Instance.new("Part")
@@ -42292,20 +42295,45 @@ local function buildLeoFamilyStoryStage()
 	local chandLight = Instance.new("PointLight")
 	chandLight.Name = "WarmChandelierLight"
 	chandLight.Color = warm2900K
-	chandLight.Brightness = 1.32
-	chandLight.Range = 20
-	chandLight.Shadows = true
+	chandLight.Brightness = 1.55
+	chandLight.Range = 26
+	chandLight.Shadows = false
 	chandLight.Parent = pendantLampCore
 
 	local tablePoolSpot = Instance.new("SpotLight")
 	tablePoolSpot.Name = "DiningTablePoolSpot"
 	tablePoolSpot.Face = Enum.NormalId.Bottom
-	tablePoolSpot.Color = Color3.fromRGB(255, 218, 164)
+	tablePoolSpot.Color = Color3.fromRGB(255, 232, 196)
 	tablePoolSpot.Brightness = 1.85
-	tablePoolSpot.Range = 17
-	tablePoolSpot.Angle = 60
-	tablePoolSpot.Shadows = true
+	tablePoolSpot.Range = 20
+	tablePoolSpot.Angle = 62
+	tablePoolSpot.Shadows = false
 	tablePoolSpot.Parent = pendantLampCore
+
+	-- 4 Bright Shadowless Warm Interior Fill PointLights so Dad, Mom, Leo & Little Sister are brightly lit on ALL graphics levels!
+	for fillIdx, fillPos in ipairs({
+		Vector3.new(645.8, 385.6, 655.4),
+		Vector3.new(654.2, 385.6, 655.4),
+		Vector3.new(650.0, 386.2, 652.4),
+		Vector3.new(650.0, 385.8, 643.5),
+	}) do
+		local fillHost = stagePart(
+			"StoryInteriorFillHost_" .. tostring(fillIdx),
+			Vector3.new(0.3, 0.3, 0.3),
+			CFrame.new(fillPos),
+			Color3.fromRGB(255, 238, 210),
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		fillHost.Transparency = 1
+		local fillLight = Instance.new("PointLight")
+		fillLight.Name = "StoryInteriorFillLight_" .. tostring(fillIdx)
+		fillLight.Color = Color3.fromRGB(255, 238, 210)
+		fillLight.Brightness = 1.65
+		fillLight.Range = 32
+		fillLight.Shadows = false
+		fillLight.Parent = fillHost
+	end
 
 	-- 3. 3D Cloud Furniture at Crisp Natural 1:1 Aspect Proportions:
 	--    Home_ModernSofaLamp (InitialSize 8.50 x 2.833 x 3.07 -> 1.06x = 9.01 x 3.00 x 3.25)
@@ -42359,27 +42387,27 @@ local function buildLeoFamilyStoryStage()
 		stagePart("FallbackDiningBookshelfHutch", hutchSize, hutchCF, warmWalnut, Enum.Material.Wood, true)
 	end
 
-	-- 4. Multi-Layered 3D Lit City Skyline Backdrop + Art-Deco Spires + Drifting Storm Mist + CutsceneWindowUFO!
-	local skyBackdrop = stagePart("WindowSkyBackdrop", Vector3.new(96, 56, 0.8), CFrame.new(650, 392, 570), skyBackdropCol, Enum.Material.Slate, false)
+	-- 4. Multi-Layered 3D Daytime Overcast-Skyline Backdrop + Art-Deco Spires + Drifting Mist + CutsceneWindowUFO!
+	local skyBackdrop = stagePart("WindowSkyBackdrop", Vector3.new(96, 56, 0.8), CFrame.new(650, 392, 570), skyBackdropCol, Enum.Material.SmoothPlastic, false)
 	skyBackdrop.Reflectance = 0
 	local skyMatteGui = Instance.new("SurfaceGui")
 	skyMatteGui.Name = "WindowSkyDuskMatte"
 	skyMatteGui.Face = Enum.NormalId.Back
 	skyMatteGui.LightInfluence = 0
-	skyMatteGui.Brightness = 0.58
+	skyMatteGui.Brightness = 1.05
 	skyMatteGui.AlwaysOnTop = false
 	skyMatteGui.Parent = skyBackdrop
 	local skyGradFrame = Instance.new("Frame")
 	skyGradFrame.Size = UDim2.fromScale(1, 1)
-	skyGradFrame.BackgroundColor3 = Color3.fromRGB(22, 34, 52)
+	skyGradFrame.BackgroundColor3 = Color3.fromRGB(162, 188, 216)
 	skyGradFrame.BorderSizePixel = 0
 	skyGradFrame.Parent = skyMatteGui
 	local skyGrad = Instance.new("UIGradient")
 	skyGrad.Rotation = 90
 	skyGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(12, 18, 30)),
-		ColorSequenceKeypoint.new(0.58, Color3.fromRGB(24, 36, 54)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(42, 58, 78)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(134, 172, 214)),
+		ColorSequenceKeypoint.new(0.58, Color3.fromRGB(168, 196, 224)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 226, 240)),
 	})
 	skyGrad.Parent = skyGradFrame
 
@@ -42395,30 +42423,30 @@ local function buildLeoFamilyStoryStage()
 		return p
 	end
 
-	-- 13 Multi-Layered Midground (Z=606..615) & Far-Horizon (Z=583..596) Stepped Architectural Skyscrapers
+	-- 14 Multi-Layered Midground (Z=606..615) & Far-Horizon (Z=583..596) Daytime Skyline Skyscrapers
 	local skylineSpecs = {
-		-- Midground architectural towers (closer, darker stone/steel contrast, crisp lit window bays)
-		{ x = 621.0, z = 612.0, w = 5.4, h = 19.5, d = 4.6, style = "Setback", col = Color3.fromRGB(28, 36, 50), cols = 3, rows = 6 },
-		{ x = 628.2, z = 609.0, w = 6.2, h = 23.5, d = 5.0, style = "Spire", col = Color3.fromRGB(32, 42, 58), cols = 4, rows = 7 },
-		{ x = 635.6, z = 613.5, w = 5.0, h = 18.0, d = 4.4, style = "Crown", col = Color3.fromRGB(26, 34, 48), cols = 3, rows = 5 },
-		{ x = 642.4, z = 608.5, w = 5.6, h = 22.0, d = 4.8, style = "Spire", col = Color3.fromRGB(30, 40, 56), cols = 3, rows = 7 },
-		{ x = 657.8, z = 609.0, w = 5.8, h = 21.5, d = 4.8, style = "Setback", col = Color3.fromRGB(30, 40, 56), cols = 3, rows = 6 },
-		{ x = 664.6, z = 613.0, w = 5.2, h = 18.5, d = 4.5, style = "Crown", col = Color3.fromRGB(26, 34, 48), cols = 3, rows = 5 },
-		{ x = 672.2, z = 608.0, w = 6.4, h = 24.5, d = 5.2, style = "Spire", col = Color3.fromRGB(32, 42, 58), cols = 4, rows = 7 },
-		{ x = 679.5, z = 612.5, w = 5.4, h = 19.0, d = 4.6, style = "Setback", col = Color3.fromRGB(28, 36, 50), cols = 3, rows = 6 },
-		-- Far horizon towering Art-Deco & glass skyscrapers (atmospheric steel-navy depth)
-		{ x = 624.5, z = 591.0, w = 7.4, h = 31.0, d = 6.2, style = "Spire", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 8 },
-		{ x = 634.0, z = 586.0, w = 8.0, h = 35.5, d = 6.6, style = "Spire", col = Color3.fromRGB(40, 52, 72), cols = 4, rows = 9 },
-		{ x = 646.5, z = 584.0, w = 7.2, h = 30.0, d = 6.0, style = "Setback", col = Color3.fromRGB(42, 54, 74), cols = 4, rows = 8 },
-		{ x = 654.5, z = 585.5, w = 7.6, h = 33.0, d = 6.4, style = "Spire", col = Color3.fromRGB(40, 52, 72), cols = 4, rows = 9 },
-		{ x = 666.5, z = 587.0, w = 8.2, h = 36.0, d = 6.6, style = "Spire", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 9 },
-		{ x = 676.5, z = 592.0, w = 7.2, h = 29.5, d = 6.0, style = "Crown", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 8 },
+		-- Midground architectural towers (crisp overcast-daylight stone/steel silhouettes)
+		{ x = 621.0, z = 612.0, w = 5.4, h = 19.5, d = 4.6, style = "Setback", col = Color3.fromRGB(86, 104, 126), cols = 3, rows = 6 },
+		{ x = 628.2, z = 609.0, w = 6.2, h = 23.5, d = 5.0, style = "Spire", col = Color3.fromRGB(92, 112, 134), cols = 4, rows = 7 },
+		{ x = 635.6, z = 613.5, w = 5.0, h = 18.0, d = 4.4, style = "Crown", col = Color3.fromRGB(84, 102, 124), cols = 3, rows = 5 },
+		{ x = 642.4, z = 608.5, w = 5.6, h = 22.0, d = 4.8, style = "Spire", col = Color3.fromRGB(90, 110, 132), cols = 3, rows = 7 },
+		{ x = 657.8, z = 609.0, w = 5.8, h = 21.5, d = 4.8, style = "Setback", col = Color3.fromRGB(90, 110, 132), cols = 3, rows = 6 },
+		{ x = 664.6, z = 613.0, w = 5.2, h = 18.5, d = 4.5, style = "Crown", col = Color3.fromRGB(84, 102, 124), cols = 3, rows = 5 },
+		{ x = 672.2, z = 608.0, w = 6.4, h = 24.5, d = 5.2, style = "Spire", col = Color3.fromRGB(92, 112, 134), cols = 4, rows = 7 },
+		{ x = 679.5, z = 612.5, w = 5.4, h = 19.0, d = 4.6, style = "Setback", col = Color3.fromRGB(86, 104, 126), cols = 3, rows = 6 },
+		-- Far horizon towering Art-Deco & glass skyscrapers (atmospheric daylight steel-blue depth)
+		{ x = 624.5, z = 591.0, w = 7.4, h = 31.0, d = 6.2, style = "Spire", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 8 },
+		{ x = 634.0, z = 586.0, w = 8.0, h = 35.5, d = 6.6, style = "Spire", col = Color3.fromRGB(112, 132, 156), cols = 4, rows = 9 },
+		{ x = 646.5, z = 584.0, w = 7.2, h = 30.0, d = 6.0, style = "Setback", col = Color3.fromRGB(116, 136, 160), cols = 4, rows = 8 },
+		{ x = 654.5, z = 585.5, w = 7.6, h = 33.0, d = 6.4, style = "Spire", col = Color3.fromRGB(112, 132, 156), cols = 4, rows = 9 },
+		{ x = 666.5, z = 587.0, w = 8.2, h = 36.0, d = 6.6, style = "Spire", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 9 },
+		{ x = 676.5, z = 592.0, w = 7.2, h = 29.5, d = 6.0, style = "Crown", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 8 },
 	}
 
-	local warmWinAmber = Color3.fromRGB(244, 204, 134)
-	local warmWinIvory = Color3.fromRGB(236, 222, 184)
-	local coolWinIce = Color3.fromRGB(142, 204, 238)
-	local trimSlateCol = Color3.fromRGB(52, 66, 88)
+	local warmWinAmber = Color3.fromRGB(244, 214, 154)
+	local warmWinIvory = Color3.fromRGB(238, 232, 212)
+	local coolWinIce = Color3.fromRGB(182, 222, 246)
+	local trimSlateCol = Color3.fromRGB(122, 140, 162)
 
 	for idx, sp in ipairs(skylineSpecs) do
 		local baseY = 368.0
@@ -42736,6 +42764,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyKidLeo",
 				Preset = "KidLeo",
 				Scale = 0.78,
+				SweaterColor = nil :: Color3?,
+				HairColor = nil :: Color3?,
 				SeatPos = Vector3.new(649.68, floorY + 2.22, 647.42),
 				LookTarget = Vector3.new(649.85, floorY + 2.22, 657.5),
 			},
@@ -42743,6 +42773,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyMom",
 				Preset = "Mom",
 				Scale = 0.96,
+				SweaterColor = Color3.fromRGB(46, 184, 142),
+				HairColor = Color3.fromRGB(238, 198, 88),
 				SeatPos = Vector3.new(647.05, floorY + 2.30, 649.85),
 				LookTarget = Vector3.new(651.5, floorY + 2.30, 655.0),
 			},
@@ -42750,6 +42782,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyDad",
 				Preset = "Dad",
 				Scale = 1.02,
+				SweaterColor = Color3.fromRGB(46, 68, 96),
+				HairColor = Color3.fromRGB(40, 30, 24),
 				SeatPos = Vector3.new(652.75, floorY + 2.38, 650.0),
 				LookTarget = Vector3.new(648.0, floorY + 2.38, 655.0),
 			},
@@ -42759,6 +42793,8 @@ local function buildLeoFamilyStoryStage()
 				Name = fs.Name,
 				Preset = fs.Preset,
 				Scale = fs.Scale,
+				SweaterColor = fs.SweaterColor,
+				HairColor = fs.HairColor,
 				Anchored = true,
 				CFrame = CFrame.lookAt(fs.SeatPos, fs.LookTarget),
 				Parent = stage,
@@ -43257,15 +43293,15 @@ end
 	GraphicsAndAtmosphereService.script.luau
 	World of Destruction (Roblox)
 
-	Owns the COLD NORDIC OVERCAST PBR LIGHTING & ATMOSPHERE STACK for Leo City:
-	  * Crisp Architectural Contrast & PBR Material Richness: calibrated overcast daylight
-	    (ClockTime = 14.4 in 13.5..15.2, Brightness = 1.76 <= 2.0, ExposureCompensation = 0.06,
-	    Ambient = RGB(54,60,70), OutdoorAmbient = RGB(96,104,116), Contrast = 0.14, Saturation = 0.08,
-	    ccBrightness = 0.01, EnvironmentDiffuseScale = 0.95, EnvironmentSpecularScale = 1.0,
-	    Atmosphere.Density = 0.135 <= 0.20, Clouds.Cover = 0.90 >= 0.85) so PBR metallic gunships,
-	    wet asphalt, dark obsidian aliens, architectural stone relief shadows, and warm interior lights gleam.
-	  * Anti-bloom glare protection: WoDBloom.Threshold = 2.1 (>= 1.8), Intensity = 0.12, Size = 18,
-	    Brightness strictly in 1.0..1.98 (<= 2.0) so cars, crates, and sidewalk props NEVER blow out.
+	Owns the BRIGHT DAYTIME COLD NORDIC OVERCAST PBR LIGHTING & ATMOSPHERE STACK for Leo City:
+	  * Bright Daytime Readability & PBR Material Richness: calibrated bright overcast daylight
+	    (ClockTime = 14.3 in 13.5..15.2, Brightness = 1.92 <= 2.0, ExposureCompensation = 0.14,
+	    Ambient = RGB(134,144,160), OutdoorAmbient = RGB(162,174,190), Contrast = 0.12, Saturation = -0.04,
+	    ccBrightness = 0.04, EnvironmentDiffuseScale = 0.95, EnvironmentSpecularScale = 1.0,
+	    Atmosphere.Density = 0.130 <= 0.20, Clouds.Cover = 0.90 >= 0.85) so Leo's City streets,
+	    skyscrapers, vehicles, Hangar Showcase skylight, and props are bright, warm, and crystal-clear.
+	  * Anti-bloom glare protection: WoDBloom.Threshold = 2.4 (>= 2.2), Intensity = 0.06, Size = 16,
+	    Brightness strictly in 1.68..1.96 (<= 2.0) so cars, crates, and sidewalk props NEVER blow out.
 	  * Subtle AAA horizon DepthOfField (WoDDepthOfField: FocusDistance = 115, InFocusRadius = 90,
 	    FarIntensity = 0.09, NearIntensity = 0) so foreground vehicles and streets stay razor-sharp.
 	  * Hidden direct sun across all states: CelestialBodiesShown = false, SunAngularSize = 0,
@@ -43299,10 +43335,10 @@ local STATIC_LIGHTING = {
 	EnvironmentDiffuseScale = 0.95,
 	EnvironmentSpecularScale = 1.0,
 	GeographicLatitude = 58.0,
-	ColorShift_Bottom = Color3.fromRGB(72, 80, 94),
+	ColorShift_Bottom = Color3.fromRGB(116, 126, 142),
 }
 
-local BASE_BLOOM = { Intensity = 0.05, Size = 14, Threshold = 2.4 }
+local BASE_BLOOM = { Intensity = 0.06, Size = 16, Threshold = 2.4 }
 local BASE_DOF = { FarIntensity = 0.09, FocusDistance = 115, InFocusRadius = 90, NearIntensity = 0 }
 
 export type LightingPreset = {
@@ -43342,30 +43378,30 @@ export type LightingPreset = {
 local PRESETS: { [string]: LightingPreset } = {
 	OvercastCold = {
 		name = "OvercastCold",
-		clockTime = 14.4,
-		brightness = 1.76,
-		exposureCompensation = 0.06,
-		shadowSoftness = 0.22,
-		ambient = Color3.fromRGB(40, 45, 54),
-		outdoorAmbient = Color3.fromRGB(78, 86, 98),
-		colorShiftTop = Color3.fromRGB(184, 190, 200),
-		fogColor = Color3.fromRGB(146, 154, 166),
+		clockTime = 14.3,
+		brightness = 1.92,
+		exposureCompensation = 0.14,
+		shadowSoftness = 0.24,
+		ambient = Color3.fromRGB(134, 144, 160),
+		outdoorAmbient = Color3.fromRGB(162, 174, 190),
+		colorShiftTop = Color3.fromRGB(204, 214, 226),
+		fogColor = Color3.fromRGB(178, 190, 206),
 		fogStart = 1600,
 		fogEnd = 5400,
-		atmosphereDensity = 0.135,
+		atmosphereDensity = 0.130,
 		atmosphereOffset = 0.08,
 		atmosphereGlare = 0.0,
-		atmosphereHaze = 0.24,
-		atmosphereColor = Color3.fromRGB(154, 162, 174),
-		atmosphereDecay = Color3.fromRGB(118, 126, 138),
+		atmosphereHaze = 0.22,
+		atmosphereColor = Color3.fromRGB(178, 190, 206),
+		atmosphereDecay = Color3.fromRGB(142, 154, 172),
 		cloudCover = 0.90,
-		cloudDensity = 0.62,
-		cloudColor = Color3.fromRGB(148, 156, 168),
-		bloomIntensity = 0.05,
-		ccBrightness = 0.00,
-		ccContrast = 0.22,
-		ccSaturation = -0.14,
-		ccTintColor = Color3.fromRGB(250, 251, 253),
+		cloudDensity = 0.58,
+		cloudColor = Color3.fromRGB(178, 188, 202),
+		bloomIntensity = 0.06,
+		ccBrightness = 0.04,
+		ccContrast = 0.12,
+		ccSaturation = -0.04,
+		ccTintColor = Color3.fromRGB(250, 252, 255),
 		sunRaysIntensity = 0.0,
 		sunRaysSpread = 0.0,
 		celestialBodiesShown = false,
@@ -43377,29 +43413,29 @@ local PRESETS: { [string]: LightingPreset } = {
 	SnowFlurry = {
 		name = "SnowFlurry",
 		clockTime = 14.1,
-		brightness = 1.56,
-		exposureCompensation = 0.04,
-		shadowSoftness = 0.48,
-		ambient = Color3.fromRGB(80, 88, 102),
-		outdoorAmbient = Color3.fromRGB(110, 120, 134),
-		colorShiftTop = Color3.fromRGB(174, 184, 200),
-		fogColor = Color3.fromRGB(150, 160, 176),
-		fogStart = 1380,
-		fogEnd = 4700,
-		atmosphereDensity = 0.144,
+		brightness = 1.82,
+		exposureCompensation = 0.12,
+		shadowSoftness = 0.42,
+		ambient = Color3.fromRGB(128, 138, 154),
+		outdoorAmbient = Color3.fromRGB(156, 168, 184),
+		colorShiftTop = Color3.fromRGB(198, 208, 222),
+		fogColor = Color3.fromRGB(174, 186, 202),
+		fogStart = 1450,
+		fogEnd = 4900,
+		atmosphereDensity = 0.138,
 		atmosphereOffset = 0.10,
 		atmosphereGlare = 0.0,
-		atmosphereHaze = 0.38,
-		atmosphereColor = Color3.fromRGB(156, 166, 182),
-		atmosphereDecay = Color3.fromRGB(122, 132, 148),
+		atmosphereHaze = 0.34,
+		atmosphereColor = Color3.fromRGB(176, 188, 204),
+		atmosphereDecay = Color3.fromRGB(138, 150, 168),
 		cloudCover = 0.92,
-		cloudDensity = 0.70,
-		cloudColor = Color3.fromRGB(144, 154, 168),
-		bloomIntensity = 0.05,
-		ccBrightness = 0.0,
-		ccContrast = 0.20,
-		ccSaturation = -0.14,
-		ccTintColor = Color3.fromRGB(242, 246, 252),
+		cloudDensity = 0.65,
+		cloudColor = Color3.fromRGB(172, 182, 196),
+		bloomIntensity = 0.06,
+		ccBrightness = 0.03,
+		ccContrast = 0.12,
+		ccSaturation = -0.05,
+		ccTintColor = Color3.fromRGB(246, 250, 255),
 		sunRaysIntensity = 0.0,
 		sunRaysSpread = 0.0,
 		celestialBodiesShown = false,
@@ -43410,30 +43446,30 @@ local PRESETS: { [string]: LightingPreset } = {
 
 	HeavySnowCover = {
 		name = "HeavySnowCover",
-		clockTime = 13.8,
-		brightness = 1.52,
-		exposureCompensation = 0.03,
-		shadowSoftness = 0.54,
-		ambient = Color3.fromRGB(84, 92, 106),
-		outdoorAmbient = Color3.fromRGB(114, 124, 138),
-		colorShiftTop = Color3.fromRGB(176, 186, 202),
-		fogColor = Color3.fromRGB(156, 166, 182),
-		fogStart = 1180,
-		fogEnd = 4100,
-		atmosphereDensity = 0.150,
-		atmosphereOffset = 0.12,
+		clockTime = 13.9,
+		brightness = 1.76,
+		exposureCompensation = 0.10,
+		shadowSoftness = 0.48,
+		ambient = Color3.fromRGB(126, 136, 152),
+		outdoorAmbient = Color3.fromRGB(154, 166, 182),
+		colorShiftTop = Color3.fromRGB(196, 206, 220),
+		fogColor = Color3.fromRGB(176, 188, 204),
+		fogStart = 1280,
+		fogEnd = 4400,
+		atmosphereDensity = 0.144,
+		atmosphereOffset = 0.11,
 		atmosphereGlare = 0.0,
-		atmosphereHaze = 0.48,
-		atmosphereColor = Color3.fromRGB(160, 170, 186),
-		atmosphereDecay = Color3.fromRGB(126, 136, 152),
+		atmosphereHaze = 0.42,
+		atmosphereColor = Color3.fromRGB(180, 190, 206),
+		atmosphereDecay = Color3.fromRGB(140, 152, 170),
 		cloudCover = 0.94,
-		cloudDensity = 0.78,
-		cloudColor = Color3.fromRGB(140, 150, 164),
-		bloomIntensity = 0.05,
-		ccBrightness = 0.0,
-		ccContrast = 0.20,
-		ccSaturation = -0.15,
-		ccTintColor = Color3.fromRGB(240, 245, 251),
+		cloudDensity = 0.72,
+		cloudColor = Color3.fromRGB(168, 178, 192),
+		bloomIntensity = 0.06,
+		ccBrightness = 0.03,
+		ccContrast = 0.12,
+		ccSaturation = -0.06,
+		ccTintColor = Color3.fromRGB(245, 249, 255),
 		sunRaysIntensity = 0.0,
 		sunRaysSpread = 0.0,
 		celestialBodiesShown = false,
@@ -43444,30 +43480,30 @@ local PRESETS: { [string]: LightingPreset } = {
 
 	ColdRainStorm = {
 		name = "ColdRainStorm",
-		clockTime = 14.8,
-		brightness = 1.48,
-		exposureCompensation = 0.03,
-		shadowSoftness = 0.58,
-		ambient = Color3.fromRGB(74, 82, 96),
-		outdoorAmbient = Color3.fromRGB(102, 112, 128),
-		colorShiftTop = Color3.fromRGB(160, 170, 186),
-		fogColor = Color3.fromRGB(134, 144, 160),
-		fogStart = 1120,
-		fogEnd = 3950,
-		atmosphereDensity = 0.154,
-		atmosphereOffset = 0.12,
+		clockTime = 14.6,
+		brightness = 1.70,
+		exposureCompensation = 0.09,
+		shadowSoftness = 0.52,
+		ambient = Color3.fromRGB(120, 130, 146),
+		outdoorAmbient = Color3.fromRGB(148, 160, 176),
+		colorShiftTop = Color3.fromRGB(184, 194, 210),
+		fogColor = Color3.fromRGB(162, 174, 190),
+		fogStart = 1220,
+		fogEnd = 4200,
+		atmosphereDensity = 0.148,
+		atmosphereOffset = 0.11,
 		atmosphereGlare = 0.0,
-		atmosphereHaze = 0.52,
-		atmosphereColor = Color3.fromRGB(138, 148, 166),
-		atmosphereDecay = Color3.fromRGB(106, 118, 136),
-		cloudCover = 0.96,
-		cloudDensity = 0.85,
-		cloudColor = Color3.fromRGB(128, 138, 152),
-		bloomIntensity = 0.05,
-		ccBrightness = 0.0,
-		ccContrast = 0.22,
-		ccSaturation = -0.15,
-		ccTintColor = Color3.fromRGB(238, 244, 251),
+		atmosphereHaze = 0.46,
+		atmosphereColor = Color3.fromRGB(164, 176, 194),
+		atmosphereDecay = Color3.fromRGB(130, 142, 160),
+		cloudCover = 0.95,
+		cloudDensity = 0.78,
+		cloudColor = Color3.fromRGB(156, 166, 182),
+		bloomIntensity = 0.06,
+		ccBrightness = 0.03,
+		ccContrast = 0.13,
+		ccSaturation = -0.06,
+		ccTintColor = Color3.fromRGB(244, 248, 254),
 		sunRaysIntensity = 0.0,
 		sunRaysSpread = 0.0,
 		celestialBodiesShown = false,
@@ -43733,18 +43769,18 @@ end
 local function lightingGoals(p: LightingPreset): { [string]: any }
 	return {
 		ClockTime = math.clamp(p.clockTime, 13.5, 15.2),
-		Brightness = math.clamp(p.brightness, 1.0, 1.92),
-		ExposureCompensation = math.clamp(p.exposureCompensation, -0.15, 0.12),
+		Brightness = math.clamp(p.brightness, 1.68, 1.96),
+		ExposureCompensation = math.clamp(p.exposureCompensation, -0.05, 0.20),
 		ShadowSoftness = p.shadowSoftness,
 		Ambient = Color3.new(
-			math.max(p.ambient.R, 48 / 255),
-			math.max(p.ambient.G, 54 / 255),
-			math.max(p.ambient.B, 64 / 255)
+			math.max(p.ambient.R, 118 / 255),
+			math.max(p.ambient.G, 128 / 255),
+			math.max(p.ambient.B, 144 / 255)
 		),
 		OutdoorAmbient = Color3.new(
-			math.max(p.outdoorAmbient.R, 88 / 255),
-			math.max(p.outdoorAmbient.G, 96 / 255),
-			math.max(p.outdoorAmbient.B, 108 / 255)
+			math.max(p.outdoorAmbient.R, 146 / 255),
+			math.max(p.outdoorAmbient.G, 158 / 255),
+			math.max(p.outdoorAmbient.B, 174 / 255)
 		),
 		ColorShift_Top = p.colorShiftTop,
 		FogColor = p.fogColor,
@@ -43755,7 +43791,7 @@ end
 
 local function atmosphereGoals(p: LightingPreset): { [string]: any }
 	return {
-		Density = math.clamp(p.atmosphereDensity, 0.132, 0.162),
+		Density = math.clamp(p.atmosphereDensity, 0.115, 0.162),
 		Offset = p.atmosphereOffset,
 		Glare = 0,
 		Haze = math.clamp(p.atmosphereHaze, 0.15, 0.75),
@@ -44126,6 +44162,22 @@ local CRYO_ICE_CYAN = Color3.fromRGB(115, 238, 255)
 local HIVE_CHITIN_DARK = Color3.fromRGB(24, 30, 36)
 local HIVE_CHITIN_ARMOR = Color3.fromRGB(28, 36, 44)
 
+local WAVE1_CHEVRON_Z_POSITIONS: { number } = { -4.0, -12.0, -20.0, -28.0, -36.0, -44.0 }
+local CHEVRON_GOLD_BASE = Color3.fromRGB(255, 208, 54)
+local CHEVRON_GOLD_PEAK = Color3.fromRGB(255, 240, 136)
+local CHEVRON_CYAN_BASE = Color3.fromRGB(58, 214, 255)
+local CHEVRON_CYAN_PEAK = Color3.fromRGB(172, 252, 255)
+local CHEVRON_BORDER_DARK = Color3.fromRGB(16, 22, 32)
+
+local function isPlayerInLobbyOrIntroCutscene(plr: Player?): boolean
+	if plr == nil then
+		return false
+	end
+	return plr:GetAttribute("InCommandLobby") == true
+		or plr:GetAttribute("StoryCutscenePlaying") == true
+		or plr:GetAttribute("WODIntroCamActive") == true
+end
+
 local DEBRIS_COLLISION_GROUP: string = if GameConfig
 		and type(GameConfig.CollisionGroups) == "table"
 		and type(GameConfig.CollisionGroups.Debris) == "string"
@@ -44248,6 +44300,13 @@ local CRATE_COLORS: { Color3 } = {
 --------------------------------------------------------------------------------
 -- Per-Player Wave 1 Boss / Tutorial Chest State
 --------------------------------------------------------------------------------
+type GuidanceChevronVisual = {
+	root: BasePart,
+	goldParts: { BasePart },
+	cyanParts: { BasePart },
+	borderParts: { BasePart },
+}
+
 type TutorialState = {
 	active: boolean,
 	isFirstRunOnboarding: boolean,
@@ -44256,6 +44315,9 @@ type TutorialState = {
 	claimedCardAcked: boolean,
 	lastGrantedCash: number,
 	container: Model?,
+	guidanceChevronsFolder: Folder?,
+	guidanceChevrons: { GuidanceChevronVisual },
+	chevronsFading: boolean,
 	chestModel: Model?,
 	chestBasePart: BasePart?,
 	chestPlinthPart: BasePart?,
@@ -44340,6 +44402,9 @@ local function getState(player: Player): TutorialState
 		claimedCardAcked = false,
 		lastGrantedCash = 0,
 		container = nil,
+		guidanceChevronsFolder = nil,
+		guidanceChevrons = {},
+		chevronsFading = false,
 		chestModel = nil,
 		chestBasePart = nil,
 		chestPlinthPart = nil,
@@ -45792,8 +45857,143 @@ local function hasWorldBuilderStarterRunway(): boolean
 	return Workspace:FindFirstChild("StarterSmashRunway", true) ~= nil
 end
 
+local function fadeAndRemoveGuidanceChevrons(st: TutorialState)
+	local folder = st.guidanceChevronsFolder
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	if not folder or not folder.Parent then
+		st.chevronsFading = false
+		return
+	end
+	if st.chevronsFading then
+		return
+	end
+	st.chevronsFading = true
+	folder.Parent = Workspace
+	for _, desc in ipairs(folder:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			playAndCleanupTween(
+				desc,
+				TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Transparency = 1.0 }
+			)
+		end
+	end
+	Debris:AddItem(folder, 0.45)
+	task.delay(0.46, function()
+		st.chevronsFading = false
+	end)
+end
+
+local function buildWave1GuidanceChevrons(container: Model, st: TutorialState)
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
+	if st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent then
+		st.guidanceChevronsFolder:Destroy()
+	end
+
+	local chevronsFolder = Instance.new("Folder")
+	chevronsFolder.Name = "Wave1GuidanceChevrons"
+	chevronsFolder.Parent = container
+	st.guidanceChevronsFolder = chevronsFolder
+
+	for idx, zPos in ipairs(WAVE1_CHEVRON_Z_POSITIONS) do
+		local groundY = sampleRoadGroundY(0, zPos, container)
+		local chevronY = groundY + 0.08
+		local borderY = groundY + 0.052
+
+		-- Primary Neon chevron spearhead at exact (0, groundY + 0.08, zPos) pointing straight toward -Z
+		local chevronRoot = makeDecorPart(
+			chevronsFolder,
+			"Wave1GuidanceChevron_" .. tostring(idx),
+			Vector3.new(1.16, 0.08, 1.16),
+			CFrame.new(0, chevronY, zPos) * CFrame.Angles(0, math.rad(45), 0),
+			CHEVRON_GOLD_BASE,
+			Enum.Material.Neon,
+			nil
+		)
+		chevronRoot.Transparency = 0.08
+
+		local goldParts: { BasePart } = { chevronRoot }
+		local cyanParts: { BasePart } = {}
+		local borderParts: { BasePart } = {}
+
+		local borderApex = makeDecorPart(
+			chevronRoot,
+			"ChevronDarkBorderApex",
+			Vector3.new(1.66, 0.05, 1.66),
+			CFrame.new(0, borderY, zPos) * CFrame.Angles(0, math.rad(45), 0),
+			CHEVRON_BORDER_DARK,
+			Enum.Material.SmoothPlastic,
+			nil
+		)
+		borderApex.Transparency = 0.06
+		table.insert(borderParts, borderApex)
+
+		local apexPoint = Vector3.new(0, chevronY, zPos - 0.28)
+		local cyanApexPoint = Vector3.new(0, chevronY + 0.008, zPos - 0.46)
+		local borderApexPoint = Vector3.new(0, borderY, zPos - 0.34)
+
+		for _, sideSign in ipairs({ -1, 1 }) do
+			local sideTag = if sideSign < 0 then "L" else "R"
+			local wingMid = Vector3.new(sideSign * 1.42, chevronY, zPos + 1.14)
+			local wingCF = CFrame.lookAt(wingMid, apexPoint)
+
+			local borderMid = Vector3.new(sideSign * 1.44, borderY, zPos + 1.16)
+			local borderCF = CFrame.lookAt(borderMid, borderApexPoint)
+			local borderPlate = makeDecorPart(
+				chevronRoot,
+				"ChevronDarkBorder_" .. sideTag,
+				Vector3.new(1.38, 0.05, 3.92),
+				borderCF,
+				CHEVRON_BORDER_DARK,
+				Enum.Material.SmoothPlastic,
+				nil
+			)
+			borderPlate.Transparency = 0.06
+			table.insert(borderParts, borderPlate)
+
+			local goldWing = makeDecorPart(
+				chevronRoot,
+				"ChevronGoldWing_" .. sideTag,
+				Vector3.new(0.88, 0.08, 3.46),
+				wingCF,
+				CHEVRON_GOLD_BASE,
+				Enum.Material.Neon,
+				nil
+			)
+			goldWing.Transparency = 0.08
+			table.insert(goldParts, goldWing)
+
+			local cyanMid = Vector3.new(sideSign * 1.54, chevronY + 0.008, zPos + 0.90)
+			local cyanCF = CFrame.lookAt(cyanMid, cyanApexPoint)
+			local cyanEdge = makeDecorPart(
+				chevronRoot,
+				"ChevronCyanEdge_" .. sideTag,
+				Vector3.new(0.28, 0.082, 3.24),
+				cyanCF,
+				CHEVRON_CYAN_BASE,
+				Enum.Material.Neon,
+				nil
+			)
+			cyanEdge.Transparency = 0.14
+			table.insert(cyanParts, cyanEdge)
+		end
+
+		table.insert(st.guidanceChevrons, {
+			root = chevronRoot,
+			goldParts = goldParts,
+			cyanParts = cyanParts,
+			borderParts = borderParts,
+		})
+	end
+end
+
 local function buildRunwayGauntlet(player: Player, st: TutorialState)
 	if st.container and st.container.Parent and st.chestModel and st.chestModel.Parent and not st.chestOpened then
+		if (tonumber(player:GetAttribute("MissionNumber")) or 1) <= 1 and (#st.guidanceChevrons == 0 or not (st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent)) then
+			buildWave1GuidanceChevrons(st.container, st)
+		end
 		return
 	end
 	if st.container and st.container.Parent then
@@ -45806,6 +46006,9 @@ local function buildRunwayGauntlet(player: Player, st: TutorialState)
 	container.Parent = Workspace
 
 	st.container = container
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
 	st.crateBySlot = {}
 	st.hiveLeaderRig = nil
 	st.hiveLeaderRoot = nil
@@ -45827,6 +46030,9 @@ local function buildRunwayGauntlet(player: Player, st: TutorialState)
 		end
 		ensureStarterLaunchRamp(container)
 	end
+	if (tonumber(player:GetAttribute("MissionNumber")) or 1) <= 1 then
+		buildWave1GuidanceChevrons(container, st)
+	end
 	buildGoldenLandingChest(container, st, player.UserId)
 end
 
@@ -45836,6 +46042,9 @@ local function destroyCluster(playerUserId: number?, st: TutorialState)
 	end
 	st.connections = {}
 	st.crateBySlot = {}
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
 	st.chestModel = nil
 	st.chestBasePart = nil
 	st.chestPlinthPart = nil
@@ -46503,6 +46712,7 @@ local function finalizeTutorialOnboarding(player: Player, skipped: boolean)
 	player:SetAttribute("TutorialStep", 0)
 	player:SetAttribute("TutorialTargetPos", nil)
 
+	fadeAndRemoveGuidanceChevrons(st)
 	persistCompletion(player)
 	TutorialRemote:FireClient(player, {
 		Kind = "Complete",
@@ -46726,19 +46936,22 @@ local function handleChestTriggered(player: Player, st: TutorialState)
 	end
 
 	if Workspace:GetAttribute("MissionServiceAuthoritative") == true then
-		st.active = false
 		Mission1ChestOpenedBindable:Fire(player, bonusAwarded, defeatPos)
 		TutorialRemote:FireClient(player, {
 			Kind = "ChestOpened",
 			BonusCash = bonusAwarded,
 		})
-		local uid = player.UserId
-		task.delay(1.6, function()
-			local cur = states[uid]
-			if cur and cur.chestOpened then
-				destroyCluster(uid, cur)
-			end
-		end)
+		if (tonumber(player:GetAttribute("MissionNumber")) or 1) >= 2 then
+			st.active = false
+			fadeAndRemoveGuidanceChevrons(st)
+			local uid = player.UserId
+			task.delay(1.6, function()
+				local cur = states[uid]
+				if cur and cur.chestOpened then
+					destroyCluster(uid, cur)
+				end
+			end)
+		end
 	else
 		finalizeTutorialOnboarding(player, false)
 	end
@@ -46761,6 +46974,22 @@ local function activateMission1Chest(player: Player, isFirstRun: boolean, isBoss
 	end
 
 	buildRunwayGauntlet(player, st)
+	for _, oldConn in ipairs(st.connections) do
+		oldConn:Disconnect()
+	end
+	table.clear(st.connections)
+	table.insert(
+		st.connections,
+		player:GetAttributeChangedSignal("MissionNumber"):Connect(function()
+			local curWave = tonumber(player:GetAttribute("MissionNumber")) or 1
+			if curWave >= 2 then
+				fadeAndRemoveGuidanceChevrons(st)
+				if st.active or st.container ~= nil then
+					finalizeTutorialOnboarding(player, false)
+				end
+			end
+		end)
+	)
 	applyChestHighlightStyle(st, isBossStep)
 	syncBossHPAttributes(player, st)
 
@@ -46807,11 +47036,15 @@ AlienWeaponDamageBindable.Event:Connect(function(
 	if typeof(attacker) ~= "Instance" or not attacker:IsA("Player") or not attacker.Parent then
 		return
 	end
+	if isPlayerInLobbyOrIntroCutscene(attacker) then
+		return
+	end
 	if typeof(alienModel) ~= "Instance" then
 		return
 	end
 	local dmg = math.max(1, math.floor(tonumber(rawDamage) or 24))
 	local wId = tostring(weaponId or "StarterBlaster")
+	local isFriendlyAICruiser = (wId == "AlliedDefenseCruiser")
 	local slow = tonumber(slowFactor) or 0
 	local now = os.clock()
 
@@ -46851,6 +47084,13 @@ AlienWeaponDamageBindable.Event:Connect(function(
 					end
 				end
 
+				if isFriendlyAICruiser then
+					local minRemain = math.max(50, math.floor(st.bossMaxHP * 0.35))
+					if st.bossHP <= minRemain then
+						return
+					end
+					dmg = math.min(dmg, st.bossHP - minRemain)
+				end
 				st.damageByUserId[attacker.UserId] = (st.damageByUserId[attacker.UserId] or 0) + dmg
 				st.bossHP = math.max(0, st.bossHP - dmg)
 				local impactPos = if typeof(hitPos) == "Vector3"
@@ -47189,10 +47429,43 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if isMissionAuthoritative and player and player.Parent then
 				local curWave = tonumber(player:GetAttribute("MissionNumber")) or 1
 				if curWave >= 2 then
+					fadeAndRemoveGuidanceChevrons(st)
 					finalizeTutorialOnboarding(player, false)
 					continue
+				elseif curWave == 1 and not st.chestOpened and st.container and st.container.Parent then
+					if #st.guidanceChevrons == 0 or not (st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent) then
+						st.chevronsFading = false
+						buildWave1GuidanceChevrons(st.container, st)
+					end
 				end
 			end
+
+			-- Smooth forward golden-cyan chase wave across Wave1GuidanceChevron_1..6 (Z = -4 -> -44)
+			if not st.chevronsFading and #st.guidanceChevrons > 0 then
+				for idx, chev in ipairs(st.guidanceChevrons) do
+					if chev.root and chev.root.Parent then
+						local wave = 0.5 + 0.5 * math.sin(spinClock * 5.2 - idx * 0.85)
+						local sharp = wave * wave
+						local goldCol = CHEVRON_GOLD_BASE:Lerp(CHEVRON_GOLD_PEAK, sharp)
+						local goldTrans = 0.24 - sharp * 0.21
+						for _, gp in ipairs(chev.goldParts) do
+							if gp and gp.Parent then
+								gp.Color = goldCol
+								gp.Transparency = goldTrans
+							end
+						end
+						local cyanCol = CHEVRON_CYAN_BASE:Lerp(CHEVRON_CYAN_PEAK, sharp)
+						local cyanTrans = 0.30 - sharp * 0.28
+						for _, cp in ipairs(chev.cyanParts) do
+							if cp and cp.Parent then
+								cp.Color = cyanCol
+								cp.Transparency = cyanTrans
+							end
+						end
+					end
+				end
+			end
+
 			local playerPos = if player and player.Parent then getPlayerRunwayPos(player) else nil
 
 			if not st.chestOpened then
@@ -47420,7 +47693,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				-- Vehicle Ram Detection against BOTH EggPod (chestWorldPos) AND patrolling Hive Leader (hiveWorldPos) (any online squadmate!)
 				if now >= st.invulnUntil then
 					for _, rammer in ipairs(Players:GetPlayers()) do
-						if rammer.Parent == Players and not st.chestOpened then
+						if rammer.Parent == Players and not st.chestOpened and not isPlayerInLobbyOrIntroCutscene(rammer) then
 							local rammerPos = if rammer == player then playerPos else getPlayerRunwayPos(rammer)
 							if rammerPos then
 								local flatPlr = Vector3.new(rammerPos.X, 0, rammerPos.Z)

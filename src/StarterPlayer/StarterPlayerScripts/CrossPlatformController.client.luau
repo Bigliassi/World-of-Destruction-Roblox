@@ -677,6 +677,11 @@ local function isGamepadVirtualCursorActive(): boolean
 end
 
 local function handleModalClosedCursorEdge()
+	if localPlayer:GetAttribute("CoachGamepadFocusActive") == true then
+		lastCursorEnabledModal = nil
+		lastFocusedModal = nil
+		return
+	end
 	if lastCursorEnabledModal ~= nil then
 		lastCursorEnabledModal = nil
 		if autoOpenedModalCursor and not userManualVirtualCursor then
@@ -1730,6 +1735,7 @@ local fireTouchBtn = createTouchClusterButton({
 		localPlayer:SetAttribute("TouchFire", down or gamepadR1FireHeld)
 	end,
 })
+fireTouchBtn:SetAttribute("IsTouchFireButton", true)
 
 local aimTouchBtn, _, aimTouchStroke = createTouchClusterButton({
 	parent = touchShootCluster,
@@ -2255,11 +2261,13 @@ localPlayer:GetAttributeChangedSignal("InCommandLobby"):Connect(function()
 		autoOpenedModalCursor = false
 		lastCursorEnabledModal = nil
 		lastFocusedModal = nil
-		pcall(function()
-			GamepadService:DisableGamepadCursor()
-		end)
-		if GuiService.SelectedObject ~= nil then
-			GuiService.SelectedObject = nil
+		if localPlayer:GetAttribute("CoachGamepadFocusActive") ~= true then
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+			if GuiService.SelectedObject ~= nil then
+				GuiService.SelectedObject = nil
+			end
 		end
 	elseif inLobbyNow then
 		wasBoosting = false

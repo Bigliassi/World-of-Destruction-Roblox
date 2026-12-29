@@ -1,38 +1,29 @@
 --!strict
 --[[
 	ViralRewardsAndRebirthUI.client.luau
-	World of Destruction (Roblox) -- Defend Leo's City (Wave 17)
+	World of Destruction (Roblox) -- Defend Leo's City
 
-	Paced 28.0-Second 5-Scene Cinematic Opening Film, Calm 4.8s Tactical Radio Comms & 6.8s Major Boss Cinema:
+	Bright, Brisk, Fluid 12.5-Second 3-Shot Opening Story Film, Calm 4.8s Tactical Radio Comms & 6.8s Major Boss Cinema:
 	  1. Legacy `WorldOfDestructionViralRewardsGui` cleanup + `WODModalOpen_Gifts = false`.
-	  2. Breathable, Emotional 28.0-Second 5-Scene Opening Story Film (`29.0s` failsafe, `INTRO_CINEMA_VERSION = 17`,
-	     skippable instantaneously via `SKIP INTRO [SPACE]` or Hold-`[W]` >= `1.4s`):
-	     - Cinema letterbox bars (`TopBar` / `BottomBar`), `CinemaCrossfadeVeil` (`0.40s` fade-out / `0.40s` fade-in
-	       across every scene cut for zero jump-cuts), `SKIP INTRO [SPACE]` button top-right, and caption pill bottom.
-	     - Scene 1 (`0.0s - 6.0s` -- Warm Sunday Lunch in Leo's Home):
-	         Gentle 35mm cinema dolly (`FOV 52 -> 49`) under warm natural `2900K` indoor cream-amber lighting
-	         (`Color3.fromRGB(255, 224, 176)`), `0.82x` seated idle breathing/conversation, and rising soup steam.
-	     - Scene 2 (`6.0s - 11.8s` -- Emergency Broadcast Interrupts the Living-Room TV):
-	         Smooth crossfade & slow dolly (`FOV 48 -> 44`) onto `BreakingNewsScreenPanel`. Brief static flicker
-	         at `6.6s` cuts to `"BREAKING NEWS: COLOSSAL ALIEN MOTHERSHIP OVER LEO PLAZA"`, holding > `5.0s` while
-	         distant thunder rumbles and `ApartmentPendantLamp` sways slowly at natural `3.2 rad/s` pendulum period.
-	     - Scene 3 (`11.8s - 18.0s` -- Shadow Over the Window & Dad Protects Leo):
-	         Wide interior shot (`FOV 52 -> 49.5`) as `CutsceneWindowUFO` (`UFO_TacticalGunship`) descends slowly
-	         and heavily over `6.2s` with sweeping searchlight cone and subtle exterior deep blue-violet rim light
-	         (keeping interior exposure clean). Dad rises (`+1.18` Y offset) and steps protectively between the
-	         window and young Leo & Mom (`FamilyProtectiveShock` at `0.78x` emotional weight).
-	     - Scene 4 (`18.0s - 23.8s` -- Street-Level Family Evacuation & Orbital Drop-Pod Landfall):
-	         Smooth `0.45s` crossfade directly to street-level camera (`X = -6.8 -> -5.2, Y = gY + 4.4`, zero sky dive)
-	         as Dad & Mom escort young Leo at natural human run (`~11 studs/sec`, `0.88x` speed) into Safe Shelter
-	         while `45` studs down Grand Avenue a 3D `Alien_ArmoredDropPod` slams into the crater and the Alien Goliath
-	         unfolds & roars (`AlienRoarTaunt` at `0.82x` heavy monster weight).
-	     - Scene 5 (`23.8s - 28.0s` -- Defender Call to Arms at HQ Forward Operating Base):
-	         Smooth crossfade to a slow low-angle hero arc around the armed Defender & armored vehicle at the
-	         sandbagged HQ Forward Operating Base (`"PROTECT THE CITIZENS - DEFEND LEO'S CITY!"`), smoothly
-	         dissolving into First-Person gameplay at `28.0s`.
-	  3. Non-Blocking Top-Left Tactical Radio Comms Pill (`304x56px`, `4.8s` readable hold):
-	     - `"SpeciesDebut_BioSpider"`, `"SpeciesDebut_ScoutSaucer"`, `"SpeciesDebut_GoliathBrute"` NEVER hijack
-	       `Workspace.CurrentCamera` -- routed directly to Chief Sparks' `4.8s` Tactical Radio alert!
+	  2. Bright, High-Emotion 12.5-Second 3-Shot Opening Story Film (`13.5s` failsafe, `INTRO_CINEMA_VERSION = 17`,
+	     instant 1-click `SKIP >>` button at `0.05s`, Gamepad `ButtonA`/`ButtonB`, or Hold-`[W]`/`[Space]` >= `0.6s`,
+	     ZERO dark blackout curtains!):
+	     - Shot 1 (`0.0s - 4.2s` -- Bright Family Lunch & Live TV Breaking News):
+	         Bright warm interior camera (`7.3..8.1` studs inside room) showing bald bearded Dad (warm-navy rolled-cuff
+	         sweater, clean natural skin arms), golden-blonde Mom, Leo, and blonde Little Sister animated with seated
+	         conversation gestures, breathing, and eye-contact head turns. At `2.0s`, the TV flashes
+	         `"BREAKING NEWS: ALIEN MOTHERSHIP OVER LEO'S CITY!"` + alert chime and all 4 react in surprise!
+	     - Shot 2 (`4.2s - 8.2s` -- Colossal Alien Mothership & Scout Saucers Outside the Panoramic Window):
+	         Wide interior-to-window arc framing the family and daytime skyline as the 3D Alien Mothership, Scout
+	         Saucers, and `CutsceneWindowUFO` descend outside with cyan-emerald beams. At `4.6s`, Dad & Mom rise by
+	         smoothly straightening `LeftHip`/`RightHip`/`LeftKnee`/`RightKnee` (`90 deg -> 0 deg`) while sliding
+	         dining chairs back `0.85` studs and shielding Leo & Little Sister!
+	     - Shot 3 (`8.2s - 12.5s` -- Family Runs Into HQ Safe House & Alien Drop-Pod Lands Ahead on Grand Avenue):
+	         Bright street-level tracking shot at HQ Plaza as the family runs (`Z = -18 -> +24`) with guaranteed active
+	         procedural + R15 running leg/knee/arm pumping on every frame while `Alien_ArmoredDropPod` slams into
+	         `(0, gY, -34)` ahead, petals burst open, and the Alien unfolds & roars. From `11.3s -> 12.5s`, smoothly
+	         interpolates (`CFrame:Lerp` + `FOV`) directly into `computeOpeningFirstPersonHandoffState()` with zero black screen!
+	  3. Non-Blocking Top-Left Tactical Radio Comms Pill (`4.8s` readable hold) for Species Debuts.
 	  4. Weighty `6.8-Second` Ground-Level `"MothershipBossDrop"` Landfall Cinema + Paced `8.5s` Victory Finale & `6.2s` Finale Intro.
 ]]
 
@@ -158,6 +149,31 @@ pcall(function()
 end)
 if localPlayer:GetAttribute("StoryCutscenePlaying") == nil then
 	localPlayer:SetAttribute("StoryCutscenePlaying", false)
+end
+do
+	local lastSyncedStoryPlaying: boolean? = nil
+	local function syncStoryCutsceneStateToServer()
+		local isPlaying = (localPlayer:GetAttribute("StoryCutscenePlaying") == true)
+		if lastSyncedStoryPlaying == isPlaying then
+			return
+		end
+		lastSyncedStoryPlaying = isPlaying
+		local payload = if isPlaying then "CutsceneStarted" else "CutsceneEnded"
+		if Remotes and type(Remotes.GetEvent) == "function" then
+			pcall(function()
+				Remotes.GetEvent("MarkIntroCinemaSeen"):FireServer(payload)
+			end)
+		else
+			local remFolder = ReplicatedStorage:FindFirstChild("Remotes")
+			local markEv = remFolder and remFolder:FindFirstChild("MarkIntroCinemaSeen")
+			if markEv and markEv:IsA("RemoteEvent") then
+				pcall(function()
+					markEv:FireServer(payload)
+				end)
+			end
+		end
+	end
+	localPlayer:GetAttributeChangedSignal("StoryCutscenePlaying"):Connect(syncStoryCutsceneStateToServer)
 end
 
 local storyGui = Instance.new("ScreenGui")
@@ -895,25 +911,20 @@ local activeSkipLabelMode = "INTRO"
 local function resolveSkipButtonPrompt(): string
 	local plat = tostring(localPlayer:GetAttribute("ActiveInputPlatform") or "")
 	local prof = resolveStoryDeviceProfile(nil)
-	if activeSkipLabelMode == "SHORT" then
-		if plat == "Gamepad" or plat == "Console" or prof == "Console" then
-			return "SKIP [A]"
-		end
-		return "SKIP"
+	if plat == "Gamepad" or plat == "Console" or prof == "Console" then
+		return "SKIP >> [B]"
 	end
-	if plat == "Touch" or prof == "Tablet" or prof == "Phone" then
-		return "SKIP INTRO"
-	elseif plat == "Gamepad" or plat == "Console" or prof == "Console" then
-		return "SKIP INTRO [A]"
-	end
-	return "SKIP INTRO"
+	return "SKIP >>"
 end
 
 local skipIntroBtn = Instance.new("TextButton")
 skipIntroBtn.Name = "SkipIntroButton"
-skipIntroBtn.Size = UDim2.fromOffset(196, 48)
+skipIntroBtn.Size = UDim2.fromOffset(178, 46)
 skipIntroBtn.Position = UDim2.new(1, -20, 0, 12)
 skipIntroBtn.AnchorPoint = Vector2.new(1, 0)
+skipIntroBtn.BackgroundColor3 = Color3.fromRGB(16, 158, 102)
+skipIntroBtn.BackgroundTransparency = 0.02
+skipIntroBtn.BorderSizePixel = 0
 skipIntroBtn.AutoButtonColor = false
 skipIntroBtn.Active = true
 skipIntroBtn.Selectable = true
@@ -926,32 +937,58 @@ skipIntroBtn.Parent = cutsceneLayer
 
 local skipBtnLabel = Instance.new("TextLabel")
 skipBtnLabel.Name = "SkipPillLabel"
-skipBtnLabel.Size = UDim2.new(1, -14, 1, 0)
-skipBtnLabel.Position = UDim2.fromOffset(10, 0)
+skipBtnLabel.Size = UDim2.new(1, -16, 1, 0)
+skipBtnLabel.Position = UDim2.fromOffset(8, 0)
 skipBtnLabel.BackgroundTransparency = 1
 skipBtnLabel.Font = Enum.Font.GothamBlack
 skipBtnLabel.Text = resolveSkipButtonPrompt()
-skipBtnLabel.TextSize = 18
-skipBtnLabel.TextColor3 = COL_TEXT_WHITE
+skipBtnLabel.TextSize = 19
+skipBtnLabel.TextColor3 = Color3.fromRGB(255, 244, 196)
 skipBtnLabel.TextXAlignment = Enum.TextXAlignment.Center
 skipBtnLabel.ZIndex = 26
 skipBtnLabel.Parent = skipIntroBtn
 do
+	local skipEmerald = Color3.fromRGB(16, 158, 102)
+	local skipEmeraldHover = Color3.fromRGB(26, 192, 126)
+	local skipGoldBorder = Color3.fromRGB(252, 206, 54)
+	local skipGoldText = Color3.fromRGB(255, 244, 196)
+
 	local skipTextStroke = Instance.new("UIStroke")
 	skipTextStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
-	skipTextStroke.Color = Color3.fromRGB(4, 8, 14)
-	skipTextStroke.Thickness = 1.6
-	skipTextStroke.Transparency = 0.20
+	skipTextStroke.Color = Color3.fromRGB(4, 16, 12)
+	skipTextStroke.Thickness = 1.8
+	skipTextStroke.Transparency = 0.10
 	skipTextStroke.Parent = skipBtnLabel
-end
 
-;(function()
-	local skipBtnChrome = applyBrushedTitaniumGlassChrome(skipIntroBtn, COL_AMBER_PRIMARY, 9, 24, 8)
+	addCorner(skipIntroBtn, 14)
+	local skipGrad = Instance.new("UIGradient")
+	skipGrad.Rotation = 90
+	skipGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(44, 214, 136)),
+		ColorSequenceKeypoint.new(0.55, Color3.fromRGB(18, 162, 104)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 124, 82)),
+	})
+	skipGrad.Parent = skipIntroBtn
+
+	local skipGoldStroke = addStroke(skipIntroBtn, skipGoldBorder, 2.2, 0.04)
+
+	local skipLeftGoldPill = Instance.new("Frame")
+	skipLeftGoldPill.Name = "LeftGoldAccentBar"
+	skipLeftGoldPill.Size = UDim2.new(0, 4, 1, -16)
+	skipLeftGoldPill.Position = UDim2.fromOffset(7, 8)
+	skipLeftGoldPill.BackgroundColor3 = skipGoldBorder
+	skipLeftGoldPill.BorderSizePixel = 0
+	skipLeftGoldPill.Active = false
+	skipLeftGoldPill.ZIndex = 25
+	skipLeftGoldPill.Parent = skipIntroBtn
+	addCorner(skipLeftGoldPill, 2)
+
 	local function highlightSkip(active: boolean)
-		skipIntroBtn.BackgroundColor3 = if active then COL_OBSIDIAN_ELEVATED else COL_OBSIDIAN_BG
-		skipIntroBtn.BackgroundTransparency = if active then 0.02 else 0.06
-		skipBtnChrome.outerStroke.Color = if active then COL_AMBER_PRIMARY else COL_SLATE_BORDER
-		skipBtnLabel.TextColor3 = if active then COL_AMBER_HOVER else COL_TEXT_WHITE
+		skipIntroBtn.BackgroundColor3 = if active then skipEmeraldHover else skipEmerald
+		skipIntroBtn.BackgroundTransparency = if active then 0.0 else 0.02
+		skipGoldStroke.Color = if active then Color3.fromRGB(255, 232, 118) else skipGoldBorder
+		skipGoldStroke.Thickness = if active then 2.6 else 2.2
+		skipBtnLabel.TextColor3 = if active then COL_TEXT_WHITE else skipGoldText
 	end
 	skipIntroBtn.MouseEnter:Connect(function()
 		highlightSkip(true)
@@ -965,7 +1002,7 @@ end
 	skipIntroBtn.SelectionLost:Connect(function()
 		highlightSkip(false)
 	end)
-end)()
+end
 
 local captionPill = Instance.new("Frame")
 captionPill.Name = "CinemaCaptionPill"
@@ -2014,12 +2051,15 @@ end
 type FamilyActorRig = {
 	model: Model,
 	role: string,
+	scale: number,
 	origPivot: CFrame,
 	origAnchored: { [BasePart]: boolean },
 	sitTrack: AnimationTrack?,
 	dinnerConvoTrack: AnimationTrack?,
 	shockTrack: AnimationTrack?,
 	urgentEvacTrack: AnimationTrack?,
+	waistMotor: Motor6D?,
+	waistOrigC0: CFrame,
 	neckMotor: Motor6D?,
 	neckOrigC0: CFrame,
 	leftShoulderMotor: Motor6D?,
@@ -2030,6 +2070,18 @@ type FamilyActorRig = {
 	leftElbowOrigC0: CFrame,
 	rightElbowMotor: Motor6D?,
 	rightElbowOrigC0: CFrame,
+	leftHipMotor: Motor6D?,
+	leftHipOrigC0: CFrame,
+	rightHipMotor: Motor6D?,
+	rightHipOrigC0: CFrame,
+	leftKneeMotor: Motor6D?,
+	leftKneeOrigC0: CFrame,
+	rightKneeMotor: Motor6D?,
+	rightKneeOrigC0: CFrame,
+	leftAnkleMotor: Motor6D?,
+	leftAnkleOrigC0: CFrame,
+	rightAnkleMotor: Motor6D?,
+	rightAnkleOrigC0: CFrame,
 	curNeckYaw: number,
 	curNeckPitch: number,
 	curArmPoseBlend: number,
@@ -2049,6 +2101,12 @@ type SavedPendantItem = {
 	origCF: CFrame,
 }
 
+type SavedDiningChair = {
+	inst: Instance,
+	origCF: CFrame,
+	slideDir: Vector3,
+}
+
 type SavedStageRimPart = {
 	part: BasePart,
 	origTransparency: number,
@@ -2062,6 +2120,7 @@ type SavedLiveBossTrack = {
 
 type PreparedStoryStage = {
 	stageModel: Instance,
+	floorY: number,
 	tablePos: Vector3,
 	tvPos: Vector3,
 	tvFrontNormal: Vector3,
@@ -2077,6 +2136,8 @@ type PreparedStoryStage = {
 	lunchSteamPuffs: { BasePart },
 	pendantSwingItems: { SavedPendantItem },
 	pendantHingePos: Vector3,
+	diningChairs: { SavedDiningChair },
+	fillLights: { PointLight },
 	roomLights: { SavedStageLight },
 	windowRimParts: { SavedStageRimPart },
 	tvPeacefulLayer: Frame,
@@ -2334,9 +2395,9 @@ end
 
 --------------------------------------------------------------------------------
 -- 4B. SCULPTED 3D FAMILY APPEARANCE OVERHAUL:
---     1) Dad: Completely bald cranium dome + 3D ears, full 3D beard & mustache,
---        short-sleeve henley showing muscular arms, and 3D geometric/tribal
---        tattoos welded to forearms, biceps, and neck!
+--     1) Dad: Clean sculpted bald cranium dome + 3D ears, full 3D beard & mustache,
+--        fitted warm-navy rolled-cuff sweater/henley (46, 68, 96), and clean
+--        natural skin-tone forearms & hands!
 --     2) Mom: Warm golden blonde layered 3D hair (238, 198, 88) + (250, 222, 132)
 --        highlight strands, side-swept bangs & shoulder waves welded to Head!
 --     3) Blonde Little Girl (Leo's younger sister, ~0.70x child scale):
@@ -2407,7 +2468,7 @@ local function resolveRigScale(rigModel: Model, headPart: BasePart): number
 	return math.clamp(headPart.Size.Y / 1.2, 0.58, 1.35)
 end
 
-local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
+local function applyDadBaldBeardVisuals(rigModel: Model)
 	local head = rigModel:FindFirstChild("Head")
 	if not (head and head:IsA("BasePart")) then
 		return
@@ -2426,20 +2487,18 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 	head.Color = skinCol
 	head.Material = Enum.Material.SmoothPlastic
 
-	local henleyCol = Color3.fromRGB(38, 52, 70)
-	local henleyTrimCol = Color3.fromRGB(26, 36, 50)
-	local henleyButtonCol = Color3.fromRGB(214, 218, 224)
+	local henleyCol = Color3.fromRGB(46, 68, 96)
+	local henleyTrimCol = Color3.fromRGB(32, 48, 70)
+	local henleyButtonCol = Color3.fromRGB(224, 228, 236)
 	local beardMainCol = Color3.fromRGB(40, 30, 24)
 	local beardDeepCol = Color3.fromRGB(26, 20, 16)
 	local beardHighlightCol = Color3.fromRGB(56, 42, 32)
-	local tattooInkDark = Color3.fromRGB(24, 42, 50)
-	local tattooInkTeal = Color3.fromRGB(34, 62, 72)
 
 	local dadFolder = Instance.new("Folder")
 	dadFolder.Name = "WODDadSculptedVisuals"
 	dadFolder.Parent = rigModel
 
-	-- Strip old long-sleeve sweater/jacket cuffs & dress shirt parts so Dad wears a fitted short-sleeve henley!
+	-- Strip old long-sleeve wrist cuffs & jacket lapels so Dad wears a clean warm-navy rolled-cuff henley sweater!
 	local stripNames: { [string]: boolean } = {
 		RoundedElbowCuff_L = true,
 		RoundedElbowCuff_R = true,
@@ -2462,9 +2521,12 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 		DadShirtCollarWing_R = true,
 		DadJacketLapel_L = true,
 		DadJacketLapel_R = true,
+		DadKnitJacketLapel_L = true,
+		DadKnitJacketLapel_R = true,
 		DadJacketButton_1 = true,
 		DadJacketButton_2 = true,
 		DadJacketButton_3 = true,
+		DadPocketWelt = true,
 	}
 	for _, desc in ipairs(rigModel:GetDescendants()) do
 		if desc:IsA("BasePart") and stripNames[desc.Name] then
@@ -2623,19 +2685,7 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 		"Ellipsoid"
 	)
 
-	-- Subtle Neck Tattoo Band peeking cleanly above collar (welded to Head neck base + UpperTorso neck column)
-	addWeldedFamilyCosmeticPart(
-		dadFolder,
-		head,
-		"DadNeckTattooBandHead",
-		Vector3.new(0.10 * s, 0.50 * s, 0.50 * s),
-		tattooInkDark,
-		Enum.Material.SmoothPlastic,
-		CFrame.new(0, -0.56 * s, 0.02 * s) * CFrame.Angles(0, 0, math.rad(90)),
-		"Cylinder"
-	)
-
-	-- 4. Fitted Short-Sleeve Muscular Henley Torso & Neck Tattoo Collar Peek
+	-- 4. Clean Warm-Navy Fitted Rolled-Cuff Henley/Sweater Torso & Clean Natural Skin Neck
 	local upperTorso = rigModel:FindFirstChild("UpperTorso")
 	if upperTorso and upperTorso:IsA("BasePart") then
 		upperTorso.Color = henleyCol
@@ -2647,38 +2697,15 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 		local neckColPart = rigModel:FindFirstChild("NeckSkinColumn", true)
 		if neckColPart and neckColPart:IsA("BasePart") then
 			neckColPart.Color = skinCol
+			neckColPart.Material = Enum.Material.SmoothPlastic
 		end
 
-		-- Neck tattoo geometric band + side chevrons on muscular neck column
-		addWeldedFamilyCosmeticPart(
-			dadFolder,
-			upperTorso,
-			"DadNeckTattooBandTorso",
-			Vector3.new(0.09 * s, 0.485 * s, 0.485 * s),
-			tattooInkDark,
-			Enum.Material.SmoothPlastic,
-			CFrame.new(0, 0.84 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
-			"Cylinder"
-		)
-		for _, sx in ipairs({ -1, 1 }) do
-			local tag = if sx < 0 then "L" else "R"
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				upperTorso,
-				"DadNeckTattooChevron_" .. tag,
-				Vector3.new(0.05 * s, 0.16 * s, 0.14 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(sx * 0.23 * s, 0.83 * s, -0.08 * s) * CFrame.Angles(math.rad(22), 0, 0)
-			)
-		end
-
-		-- Broad muscular pectoral contour + fitted short-sleeve henley collar & 3-button placket
+		-- Fitted chest contour + henley collar ring & 3-button placket
 		addWeldedFamilyCosmeticPart(
 			dadFolder,
 			upperTorso,
 			"DadBroadChestMuscle",
-			Vector3.new(1.82 * s, 0.68 * s, 1.02 * s),
+			Vector3.new(1.80 * s, 0.66 * s, 1.00 * s),
 			henleyCol,
 			Enum.Material.Fabric,
 			CFrame.new(0, 0.26 * s, -0.02 * s),
@@ -2717,15 +2744,14 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 		end
 	end
 
-	-- 5. Muscular Bare Skin Arms, Short-Sleeve Cuffs & Detailed 3D Bicep + Forearm Tattoos
+	-- 5. Fitted Warm-Navy Rolled-Cuff Upper Sleeves + Clean Natural Skin-Tone Forearms & Hands (zero bands or patches!)
 	for _, side in ipairs({
-		{ Tag = "L", Sign = -1, UArm = "LeftUpperArm", LArm = "LeftLowerArm", Hand = "LeftHand" },
-		{ Tag = "R", Sign = 1, UArm = "RightUpperArm", LArm = "RightLowerArm", Hand = "RightHand" },
+		{ Tag = "L", UArm = "LeftUpperArm", LArm = "LeftLowerArm", Hand = "LeftHand" },
+		{ Tag = "R", UArm = "RightUpperArm", LArm = "RightLowerArm", Hand = "RightHand" },
 	}) do
 		local uArm = rigModel:FindFirstChild(side.UArm)
 		local lArm = rigModel:FindFirstChild(side.LArm)
 		local hand = rigModel:FindFirstChild(side.Hand)
-		local outX = side.Sign
 
 		if hand and hand:IsA("BasePart") then
 			hand.Color = skinCol
@@ -2733,197 +2759,48 @@ local function applyDadBaldBeardMuscleTattooVisuals(rigModel: Model)
 		end
 
 		if uArm and uArm:IsA("BasePart") then
-			uArm.Color = skinCol
-			uArm.Material = Enum.Material.SmoothPlastic
+			uArm.Color = henleyCol
+			uArm.Material = Enum.Material.Fabric
 
-			-- Short-sleeve cap & ribbed hem covering ONLY top deltoid (exposing muscular tattooed bicep!)
 			addWeldedFamilyCosmeticPart(
 				dadFolder,
 				uArm,
-				"DadShortSleeveCap_" .. side.Tag,
-				Vector3.new(0.70 * s, 0.48 * s, 0.70 * s),
+				"DadSleeveShoulderCap_" .. side.Tag,
+				Vector3.new(0.64 * s, 0.50 * s, 0.64 * s),
 				henleyCol,
 				Enum.Material.Fabric,
-				CFrame.new(0, 0.28 * s, 0),
+				CFrame.new(0, 0.30 * s, 0),
 				"Ellipsoid"
 			)
 			addWeldedFamilyCosmeticPart(
 				dadFolder,
 				uArm,
-				"DadShortSleeveBody_" .. side.Tag,
-				Vector3.new(0.32 * s, 0.67 * s, 0.67 * s),
-				henleyCol,
-				Enum.Material.Fabric,
-				CFrame.new(0, 0.22 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadShortSleeveHem_" .. side.Tag,
-				Vector3.new(0.08 * s, 0.685 * s, 0.685 * s),
+				"DadRolledSleeveCuff_" .. side.Tag,
+				Vector3.new(0.16 * s, 0.65 * s, 0.65 * s),
 				henleyTrimCol,
 				Enum.Material.Fabric,
-				CFrame.new(0, 0.06 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
+				CFrame.new(0, -0.36 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
 				"Cylinder"
-			)
-
-			-- Sculpted muscular bicep & tricep contour on lower UpperArm
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadMuscularBicep_" .. side.Tag,
-				Vector3.new(0.64 * s, 0.56 * s, 0.66 * s),
-				skinCol,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.18 * s, -0.02 * s),
-				"Ellipsoid"
-			)
-
-			-- Flush 3D Geometric/Tribal Upper Arm & Bicep Tattoos welded to UpperArm
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepBandTop_" .. side.Tag,
-				Vector3.new(0.075 * s, 0.645 * s, 0.645 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.07 * s, -0.01 * s) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepBandMid_" .. side.Tag,
-				Vector3.new(0.055 * s, 0.652 * s, 0.652 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.19 * s, -0.015 * s) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepBandLow_" .. side.Tag,
-				Vector3.new(0.065 * s, 0.625 * s, 0.625 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.31 * s, -0.01 * s) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			-- Outer bicep diamond tribal crest + front bicep spearline strip
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepDiamond_" .. side.Tag,
-				Vector3.new(0.04 * s, 0.24 * s, 0.24 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(outX * 0.318 * s, -0.19 * s, -0.01 * s) * CFrame.Angles(math.rad(45), 0, 0)
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepInnerCore_" .. side.Tag,
-				Vector3.new(0.045 * s, 0.13 * s, 0.13 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(outX * 0.322 * s, -0.19 * s, -0.01 * s) * CFrame.Angles(math.rad(45), 0, 0)
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				uArm,
-				"DadTattooBicepFrontBar_" .. side.Tag,
-				Vector3.new(0.11 * s, 0.32 * s, 0.04 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.20 * s, -0.322 * s)
 			)
 		end
 
 		if lArm and lArm:IsA("BasePart") then
 			lArm.Color = skinCol
 			lArm.Material = Enum.Material.SmoothPlastic
+			local wristSkin = lArm:FindFirstChild("WristSkin_" .. side.Tag)
+			if wristSkin and wristSkin:IsA("BasePart") then
+				wristSkin.Color = skinCol
+			end
 
-			-- Sculpted muscular forearm contour
 			addWeldedFamilyCosmeticPart(
 				dadFolder,
 				lArm,
-				"DadMuscularForearm_" .. side.Tag,
-				Vector3.new(0.58 * s, 0.56 * s, 0.58 * s),
+				"DadCleanForearmContour_" .. side.Tag,
+				Vector3.new(0.55 * s, 0.54 * s, 0.55 * s),
 				skinCol,
 				Enum.Material.SmoothPlastic,
 				CFrame.new(0, 0.10 * s, 0),
 				"Ellipsoid"
-			)
-
-			-- Flush 3D Forearm Sleeve Tattoos (tribal bands + diagonal geometric wrap + dorsal strips) welded to LowerArm!
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmBandUpper_" .. side.Tag,
-				Vector3.new(0.075 * s, 0.592 * s, 0.592 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, 0.22 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmBandMid_" .. side.Tag,
-				Vector3.new(0.06 * s, 0.578 * s, 0.578 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, 0.04 * s, 0) * CFrame.Angles(0, 0, math.rad(82)),
-				"Cylinder"
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmBandWrist_" .. side.Tag,
-				Vector3.new(0.07 * s, 0.556 * s, 0.556 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0, -0.24 * s, 0) * CFrame.Angles(0, 0, math.rad(90)),
-				"Cylinder"
-			)
-			-- Outer & front forearm tribal sleeve strips & chevrons
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmOuterStrip_" .. side.Tag,
-				Vector3.new(0.04 * s, 0.50 * s, 0.13 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(outX * 0.282 * s, -0.02 * s, 0) * CFrame.Angles(math.rad(14), 0, 0)
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmChevron_" .. side.Tag,
-				Vector3.new(0.045 * s, 0.20 * s, 0.20 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(outX * 0.286 * s, 0.04 * s, -0.02 * s) * CFrame.Angles(math.rad(45), 0, 0)
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmFrontLineL_" .. side.Tag,
-				Vector3.new(0.085 * s, 0.46 * s, 0.04 * s),
-				tattooInkDark,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(-0.08 * s, -0.01 * s, -0.278 * s) * CFrame.Angles(0, 0, math.rad(10))
-			)
-			addWeldedFamilyCosmeticPart(
-				dadFolder,
-				lArm,
-				"DadTattooForearmFrontLineR_" .. side.Tag,
-				Vector3.new(0.075 * s, 0.44 * s, 0.04 * s),
-				tattooInkTeal,
-				Enum.Material.SmoothPlastic,
-				CFrame.new(0.08 * s, -0.02 * s, -0.278 * s) * CFrame.Angles(0, 0, math.rad(-10))
 			)
 		end
 	end
@@ -3475,16 +3352,13 @@ local function buildFamilyDiningChair(
 	return chair
 end
 
--- Ensures Dad is bald/bearded/muscular/tattooed, Mom is golden blonde, and Leo + his Blonde Little Sister
--- are both seated in their own dining chairs with their own plates & cups around the family lunch table!
-local function ensureFamilyStageFourSeatSetup(stageRoot: Instance, tablePos: Vector3, ufoPos: Vector3)
-	local toWindow = horizontalUnit(ufoPos - tablePos, Vector3.new(0, 0, -1))
-	local roomBack = -toWindow
-	local roomRight = Vector3.new(-toWindow.Z, 0, toWindow.X)
-
-	-- Resolve exact stage floor Y & tabletop Y
+-- Ensures Dad is cleanly bald/bearded in a warm-navy rolled-cuff sweater, Mom is golden blonde, and all 4 family
+-- members sit in their own individual dining chairs with plates & cups around the bright family lunch table!
+local function resolveDiningFloorY(stageRoot: Instance, tablePos: Vector3): number
 	local floorY = tablePos.Y - 1.70
-	local floorPart = stageRoot:FindFirstChild("DiningFloor", true) or stageRoot:FindFirstChild("ApartmentOakFloor", true)
+	local floorPart = stageRoot:FindFirstChild("DiningFloor", true)
+		or stageRoot:FindFirstChild("LivingRoomFloor", true)
+		or stageRoot:FindFirstChild("ApartmentOakFloor", true)
 	if floorPart and floorPart:IsA("BasePart") then
 		floorY = floorPart.Position.Y + floorPart.Size.Y * 0.5
 	elseif math.abs(tablePos.Y - 381.7) <= 1.2 then
@@ -3492,7 +3366,15 @@ local function ensureFamilyStageFourSeatSetup(stageRoot: Instance, tablePos: Vec
 	elseif math.abs(tablePos.Y - 446.7) <= 2.0 then
 		floorY = 445.0
 	end
+	return floorY
+end
 
+local function ensureFamilyStageFourSeatSetup(stageRoot: Instance, tablePos: Vector3, ufoPos: Vector3)
+	local toWindow = horizontalUnit(ufoPos - tablePos, Vector3.new(0, 0, -1))
+	local roomBack = -toWindow
+	local roomRight = Vector3.new(-toWindow.Z, 0, toWindow.X)
+
+	local floorY = resolveDiningFloorY(stageRoot, tablePos)
 	local tabletopY = floorY + 2.74
 	local runnerPart = stageRoot:FindFirstChild("DiningTableLinenRunner", true)
 	if runnerPart and runnerPart:IsA("BasePart") then
@@ -3503,15 +3385,21 @@ local function ensureFamilyStageFourSeatSetup(stageRoot: Instance, tablePos: Vec
 
 	-- 1. Upgrade Dad & Mom on BOTH server-streamed LeoFamilyStoryStage and client fallback stage
 	local dadModel = stageRoot:FindFirstChild("FamilyDad", true)
+	local dadSeatFloor = tableFlatCenter + roomRight * 2.82
 	if dadModel and dadModel:IsA("Model") then
-		applyDadBaldBeardMuscleTattooVisuals(dadModel)
+		applyDadBaldBeardVisuals(dadModel)
+		local dp = dadModel:GetPivot().Position
+		dadSeatFloor = Vector3.new(dp.X, floorY, dp.Z)
 	end
 	local momModel = stageRoot:FindFirstChild("FamilyMom", true)
+	local momSeatFloor = tableFlatCenter - roomRight * 3.05
 	if momModel and momModel:IsA("Model") then
 		applyMomGoldenBlondeHairVisuals(momModel)
+		local mp = momModel:GetPivot().Position
+		momSeatFloor = Vector3.new(mp.X, floorY, mp.Z)
 	end
 
-	-- 2. Arrange Kid Leo & Blonde Little Sister side-by-side on the camera-facing (-Z window) side of the table
+	-- 2. Arrange Kid Leo & Blonde Little Sister side-by-side on the window (-Z) side of the table facing +Z camera!
 	local leoSeatFloor = tableFlatCenter - roomRight * 1.02 + toWindow * 2.54
 	local leoSeatCF = CFrame.lookAt(
 		leoSeatFloor + Vector3.new(0, 2.22, 0),
@@ -3573,7 +3461,23 @@ local function ensureFamilyStageFourSeatSetup(stageRoot: Instance, tablePos: Vec
 		end
 	end
 
-	-- 3. Individual Dining Chairs under Little Sister & Kid Leo so neither child ever floats!
+	-- 3. Individual Dining Chairs under Dad, Mom, Kid Leo & Little Sister so chairs slide back cleanly when standing!
+	buildFamilyDiningChair(
+		stageRoot,
+		"FamilyDadChair",
+		dadSeatFloor + roomRight * 0.14,
+		tableFlatCenter,
+		1.64,
+		Color3.fromRGB(186, 174, 156)
+	)
+	buildFamilyDiningChair(
+		stageRoot,
+		"FamilyMomChair",
+		momSeatFloor - roomRight * 0.14,
+		tableFlatCenter,
+		1.60,
+		Color3.fromRGB(186, 174, 156)
+	)
 	buildFamilyDiningChair(
 		stageRoot,
 		"FamilyLittleGirlChair",
@@ -3818,14 +3722,76 @@ local function ensureClientFallbackDiningStage(): Model
 		Color3.fromRGB(166, 154, 140),
 		Enum.Material.Fabric
 	)
-	makeSimplePart(
+	local skyBackdropPart = makeSimplePart(
 		stage,
 		"ExteriorSkyBackdrop",
-		Vector3.new(88, 50, 1),
+		Vector3.new(92, 52, 1),
 		CFrame.new(origin + Vector3.new(0, 12, -52)),
-		Color3.fromRGB(24, 34, 50),
-		Enum.Material.Slate
+		Color3.fromRGB(162, 188, 216),
+		Enum.Material.SmoothPlastic
 	)
+	do
+		local skyGui = Instance.new("SurfaceGui")
+		skyGui.Name = "ExteriorDaylightSkyMatte"
+		skyGui.Face = Enum.NormalId.Back
+		skyGui.LightInfluence = 0
+		skyGui.Brightness = 1.05
+		skyGui.AlwaysOnTop = false
+		skyGui.Parent = skyBackdropPart
+		local skyFrame = Instance.new("Frame")
+		skyFrame.Size = UDim2.fromScale(1, 1)
+		skyFrame.BackgroundColor3 = Color3.fromRGB(162, 188, 216)
+		skyFrame.BorderSizePixel = 0
+		skyFrame.Parent = skyGui
+		local skyGrad = Instance.new("UIGradient")
+		skyGrad.Rotation = 90
+		skyGrad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(134, 172, 214)),
+			ColorSequenceKeypoint.new(0.58, Color3.fromRGB(168, 196, 224)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 226, 240)),
+		})
+		skyGrad.Parent = skyFrame
+	end
+
+	-- 4 Clean Distant Daytime Skyline Building Silhouettes outside the panoramic window!
+	for sIdx, towerSpec in ipairs({
+		{ x = -16.5, z = -39.0, w = 7.2, h = 25.0, col = Color3.fromRGB(92, 112, 136), spire = true },
+		{ x = -6.8, z = -42.5, w = 6.6, h = 29.0, col = Color3.fromRGB(104, 124, 148), spire = true },
+		{ x = 6.8, z = -41.5, w = 7.0, h = 27.5, col = Color3.fromRGB(100, 120, 144), spire = false },
+		{ x = 16.4, z = -38.0, w = 6.8, h = 23.5, col = Color3.fromRGB(90, 110, 134), spire = true },
+	}) do
+		local baseH = towerSpec.h
+		makeSimplePart(
+			stage,
+			"ExteriorSkylineTower_" .. tostring(sIdx),
+			Vector3.new(towerSpec.w, baseH, 4.6),
+			CFrame.new(origin + Vector3.new(towerSpec.x, -8.0 + baseH * 0.5, towerSpec.z)),
+			towerSpec.col,
+			Enum.Material.SmoothPlastic
+		)
+		local crownH = 3.4
+		makeSimplePart(
+			stage,
+			"ExteriorSkylineCrown_" .. tostring(sIdx),
+			Vector3.new(towerSpec.w * 0.66, crownH, 3.2),
+			CFrame.new(origin + Vector3.new(towerSpec.x, -8.0 + baseH + crownH * 0.5, towerSpec.z)),
+			towerSpec.col:Lerp(Color3.fromRGB(132, 152, 176), 0.25),
+			Enum.Material.SmoothPlastic
+		)
+		if towerSpec.spire then
+			makeSimplePart(
+				stage,
+				"ExteriorSkylineSpire_" .. tostring(sIdx),
+				Vector3.new(4.8, 0.28, 0.28),
+				CFrame.new(origin + Vector3.new(towerSpec.x, -8.0 + baseH + crownH + 2.4, towerSpec.z))
+					* CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(172, 192, 214),
+				Enum.Material.Metal,
+				0,
+				Enum.PartType.Cylinder
+			)
+		end
+	end
 
 	-- Modern hanging bronze & warm-linen pendant lamp (`ApartmentPendantLamp`) over Home_LunchTableSet
 	local pendantModel = Instance.new("Model")
@@ -3862,19 +3828,19 @@ local function ensureClientFallbackDiningStage(): Model
 	pendantModel.PrimaryPart = lampBulb
 	local warmLight = Instance.new("PointLight")
 	warmLight.Name = "WarmChandelierLight"
-	warmLight.Color = Color3.fromRGB(255, 218, 160)
-	warmLight.Brightness = 1.45
-	warmLight.Range = 18
+	warmLight.Color = Color3.fromRGB(255, 228, 184)
+	warmLight.Brightness = 1.60
+	warmLight.Range = 26
 	warmLight.Shadows = false
 	warmLight.Parent = lampBulb
 
 	local poolSpot = Instance.new("SpotLight")
 	poolSpot.Name = "DiningTablePoolSpot"
 	poolSpot.Face = Enum.NormalId.Bottom
-	poolSpot.Color = Color3.fromRGB(255, 222, 166)
+	poolSpot.Color = Color3.fromRGB(255, 232, 196)
 	poolSpot.Brightness = 1.85
-	poolSpot.Range = 16
-	poolSpot.Angle = 58
+	poolSpot.Range = 20
+	poolSpot.Angle = 62
 	poolSpot.Shadows = false
 	poolSpot.Parent = makeSimplePart(
 		stage,
@@ -3885,6 +3851,31 @@ local function ensureClientFallbackDiningStage(): Model
 		Enum.Material.SmoothPlastic,
 		1.0
 	)
+
+	-- 4 Bright Shadowless Warm Interior Fill PointLights on the camera & window sides of the family table!
+	for fillIdx, fillOff in ipairs({
+		Vector3.new(-4.2, 5.6, 5.6),
+		Vector3.new(4.2, 5.6, 5.6),
+		Vector3.new(0.0, 6.2, 2.8),
+		Vector3.new(0.0, 5.8, -5.8),
+	}) do
+		local fillHost = makeSimplePart(
+			stage,
+			"FallbackInteriorFillHost_" .. tostring(fillIdx),
+			Vector3.new(0.3, 0.3, 0.3),
+			CFrame.new(origin + fillOff),
+			Color3.fromRGB(255, 238, 210),
+			Enum.Material.SmoothPlastic,
+			1.0
+		)
+		local fillLight = Instance.new("PointLight")
+		fillLight.Name = "FallbackInteriorFillLight_" .. tostring(fillIdx)
+		fillLight.Color = Color3.fromRGB(255, 238, 210)
+		fillLight.Brightness = 1.65
+		fillLight.Range = 32
+		fillLight.Shadows = false
+		fillLight.Parent = fillHost
+	end
 
 	-- 3D Home_ModernSofaLamp against left -X wall facing +X into the room
 	local sofaMesh = cloneMeshTemplate("Home_ModernSofaLamp")
@@ -4073,7 +4064,7 @@ local function ensureClientFallbackDiningStage(): Model
 			Name = "FamilyDad",
 			Preset = "Dad",
 			Scale = 1.04,
-			Shirt = Color3.fromRGB(38, 52, 70),
+			Shirt = Color3.fromRGB(46, 68, 96),
 			Pants = Color3.fromRGB(168, 146, 114),
 			Skin = Color3.fromRGB(234, 186, 148),
 			Hair = Color3.fromRGB(40, 30, 24),
@@ -4322,7 +4313,7 @@ local function attachBreakingNewsOverlay(
 	headlineMain.Position = UDim2.fromScale(0.05, 0.31)
 	headlineMain.BackgroundTransparency = 1
 	headlineMain.Font = Enum.Font.GothamBlack
-	headlineMain.Text = "BREAKING NEWS: COLOSSAL ALIEN MOTHERSHIP OVER LEO PLAZA"
+	headlineMain.Text = "BREAKING NEWS: ALIEN MOTHERSHIP OVER LEO'S CITY!"
 	headlineMain.TextScaled = true
 	headlineMain.TextWrapped = true
 	headlineMain.TextColor3 = COL_WARM_LUNCH
@@ -4356,6 +4347,14 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 	local origPivot = rigModel:GetPivot()
 	local origAnchored: { [BasePart]: boolean } = {}
 
+	local headPart = rigModel:FindFirstChild("Head")
+	local resolvedScale = if headPart and headPart:IsA("BasePart")
+		then resolveRigScale(rigModel, headPart)
+		elseif role == "Sister" then 0.70
+		elseif role == "Leo" then 0.78
+		elseif role == "Mom" then 0.96
+		else 1.03
+
 	local hrp = (
 		rigModel:FindFirstChild("HumanoidRootPart")
 		or rigModel.PrimaryPart
@@ -4366,7 +4365,7 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 		hrp.Anchored = true
 	end
 
-	-- Ensure Motor6D child limbs are unanchored while HumanoidRootPart stays anchored so R15 tracks animate every limb!
+	-- Ensure Motor6D child limbs are unanchored while HumanoidRootPart stays anchored so R15 joints animate every limb!
 	for _, d in ipairs(rigModel:GetDescendants()) do
 		if d:IsA("Motor6D") and d.Part0 and d.Part1 and d.Part1 ~= hrp then
 			local limb = d.Part1
@@ -4378,10 +4377,6 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 		end
 	end
 
-	local chosenShockAnimId = if role == "Mom" or role == "Sister"
-		then ANIM_FAMILY_NEWS_SHOCK
-		else ANIM_FAMILY_PROTECTIVE_SHOCK
-
 	local function findRigMotor(motorName: string): (Motor6D?, CFrame)
 		local found = rigModel:FindFirstChild(motorName, true)
 		if found and found:IsA("Motor6D") then
@@ -4390,16 +4385,19 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 		return nil, CFrame.identity
 	end
 
+	local waistMotor, waistOrigC0 = findRigMotor("Waist")
 	local neckMotor, neckOrigC0 = findRigMotor("Neck")
 	local leftShoulderMotor, leftShoulderOrigC0 = findRigMotor("LeftShoulder")
 	local rightShoulderMotor, rightShoulderOrigC0 = findRigMotor("RightShoulder")
 	local leftElbowMotor, leftElbowOrigC0 = findRigMotor("LeftElbow")
 	local rightElbowMotor, rightElbowOrigC0 = findRigMotor("RightElbow")
+	local leftHipMotor, leftHipOrigC0 = findRigMotor("LeftHip")
+	local rightHipMotor, rightHipOrigC0 = findRigMotor("RightHip")
+	local leftKneeMotor, leftKneeOrigC0 = findRigMotor("LeftKnee")
+	local rightKneeMotor, rightKneeOrigC0 = findRigMotor("RightKnee")
+	local leftAnkleMotor, leftAnkleOrigC0 = findRigMotor("LeftAnkle")
+	local rightAnkleMotor, rightAnkleOrigC0 = findRigMotor("RightAnkle")
 
-	local sitTrack: AnimationTrack? = nil
-	local dinnerConvoTrack: AnimationTrack? = nil
-	local shockTrack: AnimationTrack? = nil
-	local urgentEvacTrack: AnimationTrack? = nil
 	local hum = rigModel:FindFirstChildOfClass("Humanoid")
 	if hum then
 		local animator = hum:FindFirstChildOfClass("Animator")
@@ -4409,72 +4407,12 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 			animator = createdAnim
 		end
 		if animator then
+			-- Stop server/idle tracks during the cutscene so 60-FPS full-body R15 procedural seated-to-standing
+			-- hip/knee/waist/arm/neck Motor6Ds drive exact limb angles with zero double-rotation or streaming delay!
 			for _, oldTrack in ipairs(animator:GetPlayingAnimationTracks()) do
 				pcall(function()
-					oldTrack:Stop(0.05)
+					oldTrack:Stop(0)
 				end)
-			end
-			local okSit, loadedSit = pcall(function()
-				local anim = Instance.new("Animation")
-				anim.AnimationId = ANIM_R15_SIT
-				local tr = animator:LoadAnimation(anim)
-				anim:Destroy()
-				return tr
-			end)
-			if okSit and loadedSit then
-				loadedSit.Priority = Enum.AnimationPriority.Movement
-				loadedSit.Looped = true
-				sitTrack = loadedSit
-				pcall(function()
-					loadedSit:Play(0.08, 1.0, 0.82)
-				end)
-			end
-
-			local okConvo, loadedConvo = pcall(function()
-				local anim = Instance.new("Animation")
-				anim.AnimationId = ANIM_FAMILY_DINNER_CONVO
-				local tr = animator:LoadAnimation(anim)
-				anim:Destroy()
-				return tr
-			end)
-			if okConvo and loadedConvo then
-				loadedConvo.Priority = Enum.AnimationPriority.Action
-				loadedConvo.Looped = true
-				dinnerConvoTrack = loadedConvo
-				pcall(function()
-					loadedConvo:Play(0.12, 0.72, 0.84)
-					if loadedConvo.Length > 0.2 then
-						loadedConvo.TimePosition = (phase * 0.75) % loadedConvo.Length
-					end
-				end)
-			end
-
-			local okShock, loadedShock = pcall(function()
-				local anim = Instance.new("Animation")
-				anim.AnimationId = chosenShockAnimId
-				local tr = animator:LoadAnimation(anim)
-				anim:Destroy()
-				return tr
-			end)
-			if okShock and loadedShock then
-				loadedShock.Priority = Enum.AnimationPriority.Action3
-				loadedShock.Looped = false
-				shockTrack = loadedShock
-			end
-
-			if role == "Dad" or role == "Mom" then
-				local okEvac, loadedEvac = pcall(function()
-					local anim = Instance.new("Animation")
-					anim.AnimationId = ANIM_PARENT_URGENT_EVAC
-					local tr = animator:LoadAnimation(anim)
-					anim:Destroy()
-					return tr
-				end)
-				if okEvac and loadedEvac then
-					loadedEvac.Priority = Enum.AnimationPriority.Action4
-					loadedEvac.Looped = true
-					urgentEvacTrack = loadedEvac
-				end
 			end
 		end
 	end
@@ -4482,12 +4420,15 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 	return {
 		model = rigModel,
 		role = role,
+		scale = resolvedScale,
 		origPivot = origPivot,
 		origAnchored = origAnchored,
-		sitTrack = sitTrack,
-		dinnerConvoTrack = dinnerConvoTrack,
-		shockTrack = shockTrack,
-		urgentEvacTrack = urgentEvacTrack,
+		sitTrack = nil,
+		dinnerConvoTrack = nil,
+		shockTrack = nil,
+		urgentEvacTrack = nil,
+		waistMotor = waistMotor,
+		waistOrigC0 = waistOrigC0,
 		neckMotor = neckMotor,
 		neckOrigC0 = neckOrigC0,
 		leftShoulderMotor = leftShoulderMotor,
@@ -4498,6 +4439,18 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 		leftElbowOrigC0 = leftElbowOrigC0,
 		rightElbowMotor = rightElbowMotor,
 		rightElbowOrigC0 = rightElbowOrigC0,
+		leftHipMotor = leftHipMotor,
+		leftHipOrigC0 = leftHipOrigC0,
+		rightHipMotor = rightHipMotor,
+		rightHipOrigC0 = rightHipOrigC0,
+		leftKneeMotor = leftKneeMotor,
+		leftKneeOrigC0 = leftKneeOrigC0,
+		rightKneeMotor = rightKneeMotor,
+		rightKneeOrigC0 = rightKneeOrigC0,
+		leftAnkleMotor = leftAnkleMotor,
+		leftAnkleOrigC0 = leftAnkleOrigC0,
+		rightAnkleMotor = rightAnkleMotor,
+		rightAnkleOrigC0 = rightAnkleOrigC0,
 		curNeckYaw = 0,
 		curNeckPitch = 0,
 		curArmPoseBlend = 0,
@@ -4508,6 +4461,13 @@ local function prepareFamilyActorRig(rigModel: Model, role: string, phase: numbe
 end
 
 local function restorePreparedStage()
+	local function resetActorMotor6D(m: Motor6D?, origC0: CFrame)
+		if m and m.Parent then
+			m.C0 = origC0
+			m.Transform = CFrame.identity
+		end
+	end
+
 	for part, prevMod in pairs(fadedStageParts) do
 		if part and part.Parent then
 			part.LocalTransparencyModifier = prevMod
@@ -4545,6 +4505,11 @@ local function restorePreparedStage()
 				pivotInstance(savedPendant.inst, savedPendant.origCF)
 			end
 		end
+		for _, savedChair in ipairs(st.diningChairs) do
+			if savedChair.inst and savedChair.inst.Parent then
+				pivotInstance(savedChair.inst, savedChair.origCF)
+			end
+		end
 		if st.stageModel and st.stageModel.Parent then
 			for _, d in ipairs(st.stageModel:GetDescendants()) do
 				if d:IsA("SurfaceGui") and string.find(d.Name, "BreakingNews", 1, true) ~= nil then
@@ -4558,41 +4523,18 @@ local function restorePreparedStage()
 			pivotInstance(st.ufoInst, st.ufoRestPivot)
 		end
 		for _, actor in ipairs(st.actors) do
-			if actor.sitTrack then
-				pcall(function()
-					actor.sitTrack:Stop(0.05)
-				end)
-			end
-			if actor.dinnerConvoTrack then
-				pcall(function()
-					actor.dinnerConvoTrack:Stop(0.05)
-				end)
-			end
-			if actor.shockTrack then
-				pcall(function()
-					actor.shockTrack:Stop(0.05)
-				end)
-			end
-			if actor.urgentEvacTrack then
-				pcall(function()
-					actor.urgentEvacTrack:Stop(0.05)
-				end)
-			end
-			if actor.neckMotor and actor.neckMotor.Parent then
-				actor.neckMotor.C0 = actor.neckOrigC0
-			end
-			if actor.leftShoulderMotor and actor.leftShoulderMotor.Parent then
-				actor.leftShoulderMotor.C0 = actor.leftShoulderOrigC0
-			end
-			if actor.rightShoulderMotor and actor.rightShoulderMotor.Parent then
-				actor.rightShoulderMotor.C0 = actor.rightShoulderOrigC0
-			end
-			if actor.leftElbowMotor and actor.leftElbowMotor.Parent then
-				actor.leftElbowMotor.C0 = actor.leftElbowOrigC0
-			end
-			if actor.rightElbowMotor and actor.rightElbowMotor.Parent then
-				actor.rightElbowMotor.C0 = actor.rightElbowOrigC0
-			end
+			resetActorMotor6D(actor.waistMotor, actor.waistOrigC0)
+			resetActorMotor6D(actor.neckMotor, actor.neckOrigC0)
+			resetActorMotor6D(actor.leftShoulderMotor, actor.leftShoulderOrigC0)
+			resetActorMotor6D(actor.rightShoulderMotor, actor.rightShoulderOrigC0)
+			resetActorMotor6D(actor.leftElbowMotor, actor.leftElbowOrigC0)
+			resetActorMotor6D(actor.rightElbowMotor, actor.rightElbowOrigC0)
+			resetActorMotor6D(actor.leftHipMotor, actor.leftHipOrigC0)
+			resetActorMotor6D(actor.rightHipMotor, actor.rightHipOrigC0)
+			resetActorMotor6D(actor.leftKneeMotor, actor.leftKneeOrigC0)
+			resetActorMotor6D(actor.rightKneeMotor, actor.rightKneeOrigC0)
+			resetActorMotor6D(actor.leftAnkleMotor, actor.leftAnkleOrigC0)
+			resetActorMotor6D(actor.rightAnkleMotor, actor.rightAnkleOrigC0)
 			if actor.model and actor.model.Parent then
 				if NPCAppearanceFactory and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
 					pcall(NPCAppearanceFactory.ApplyEmotionalExpression, actor.model, "Calm")
@@ -4690,6 +4632,30 @@ local function fadeBlockingRoomWalls(stageRoot: Instance, camPos: Vector3, subje
 end
 
 local function prepareOpeningStoryStage(): PreparedStoryStage
+	local function isServerStoryStageFullyStreamed(candidateStage: Instance?): boolean
+		if not candidateStage then
+			return false
+		end
+		local hasFloor = (candidateStage:FindFirstChild("LivingRoomFloor", true) ~= nil)
+			or (candidateStage:FindFirstChild("DiningFloor", true) ~= nil)
+		local hasTable = (candidateStage:FindFirstChild("Home_LunchTableSet", true) ~= nil)
+			or (candidateStage:FindFirstChild("FallbackLunchTable", true) ~= nil)
+		local hasTV = (candidateStage:FindFirstChild("BreakingNewsScreenPanel", true) ~= nil)
+		if not (hasFloor and hasTable and hasTV) then
+			return false
+		end
+		for _, memberName in ipairs({ "FamilyDad", "FamilyMom", "FamilyKidLeo" }) do
+			local m = candidateStage:FindFirstChild(memberName, true)
+			if not (m and m:IsA("Model")) then
+				return false
+			end
+			if m:FindFirstChild("Head") == nil or m:FindFirstChild("UpperTorso") == nil or m:FindFirstChild("LeftUpperLeg") == nil then
+				return false
+			end
+		end
+		return true
+	end
+
 	restorePreparedStage()
 
 	local fxFolder = Instance.new("Folder")
@@ -4697,22 +4663,11 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 	fxFolder.Parent = Workspace
 	tempCutsceneFolder = fxFolder
 
-	-- Prefer Agent 3's `Workspace.LeoFamilyStoryStage` whenever streamed; otherwise seamlessly use client 3D stage!
+	-- Use server's `Workspace.LeoFamilyStoryStage` ONLY when completely streamed (floor, table, TV, and R15 family rigs!);
+	-- otherwise immediately use the bright 100%-client 3D apartment stage with zero streaming delay!
 	local serverStage = Workspace:FindFirstChild("LeoFamilyStoryStage")
-	local streamedPartCount = 0
-	if serverStage then
-		for _, d in ipairs(serverStage:GetDescendants()) do
-			if d:IsA("BasePart") then
-				streamedPartCount += 1
-				if streamedPartCount >= 4 then
-					break
-				end
-			end
-		end
-	end
-
 	local stageRoot: Instance
-	if serverStage and streamedPartCount >= 4 then
+	if isServerStoryStageFullyStreamed(serverStage) and serverStage ~= nil then
 		if clientFallbackStage then
 			clientFallbackStage:Destroy()
 			clientFallbackStage = nil
@@ -4720,6 +4675,31 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 		stageRoot = serverStage
 	else
 		stageRoot = ensureClientFallbackDiningStage()
+	end
+
+	-- Ensure any exterior sky backdrop outside the panoramic window is bright overcast daylight (never night-black!)
+	for _, skyName in ipairs({ "WindowSkyBackdrop", "ExteriorSkyBackdrop" }) do
+		local skyPart = stageRoot:FindFirstChild(skyName, true)
+		if skyPart and skyPart:IsA("BasePart") then
+			skyPart.Color = Color3.fromRGB(162, 188, 216)
+			skyPart.Material = Enum.Material.SmoothPlastic
+			local matteGui = skyPart:FindFirstChild("WindowSkyDuskMatte")
+			if matteGui and matteGui:IsA("SurfaceGui") then
+				matteGui.Brightness = 1.05
+				local fr = matteGui:FindFirstChildOfClass("Frame")
+				if fr then
+					fr.BackgroundColor3 = Color3.fromRGB(162, 188, 216)
+					local ug = fr:FindFirstChildOfClass("UIGradient")
+					if ug then
+						ug.Color = ColorSequence.new({
+							ColorSequenceKeypoint.new(0, Color3.fromRGB(134, 172, 214)),
+							ColorSequenceKeypoint.new(0.58, Color3.fromRGB(168, 196, 224)),
+							ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 226, 240)),
+						})
+					end
+				end
+			end
+		end
 	end
 
 	local stageOrigin = getInstanceWorldPosition(stageRoot, STORY_STAGE_ORIGIN)
@@ -4734,6 +4714,7 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 		end
 	end
 	local tablePos = if tableInst then getInstanceWorldPosition(tableInst, stageOrigin + Vector3.new(0, 2.5, 0)) else (stageOrigin + Vector3.new(0, 2.5, 0))
+	local floorY = resolveDiningFloorY(stageRoot, tablePos)
 
 	-- Query BreakingNewsScreenPanel FIRST; resolve SurfaceGui.Adornee/Parent if needed; NEVER spawn FallbackTVScreen when BreakingNewsScreenPanel exists!
 	local tvInst: Instance? = stageRoot:FindFirstChild("BreakingNewsScreenPanel", true)
@@ -4802,16 +4783,47 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 	if rawUfoPivot.Position.Y > tablePos.Y + 7.2 then
 		ufoRestPivot = CFrame.new(rawUfoPivot.Position.X, tablePos.Y + 4.95, rawUfoPivot.Position.Z) * rawUfoPivot.Rotation
 	end
-	-- Keep UFO parked high out of frame during peaceful Scene 1 & Scene 2 (`0.0s - 11.8s`)
+	-- Keep UFO parked high out of frame during peaceful Shot 1 (`0.0s - 4.2s`)
 	pivotInstance(resolvedUfo, ufoRestPivot + Vector3.new(0, 42, 0))
 
-	-- Soft Volumetric Blue-Violet Searchlight Cone & Exterior-Only Rim Light (NEVER blowing out interior walls pink!)
+	local toWindow = horizontalUnit(ufoRestPivot.Position - tablePos, Vector3.new(0, 0, -1))
+	local roomBack = -toWindow
+	local roomRight = Vector3.new(-toWindow.Z, 0, toWindow.X)
+
+	-- 4 Bright Shadowless Warm Interior Fill PointLights inside the apartment (especially on the camera side!)
+	local fillLights: { PointLight } = {}
+	for fillIdx, fillWorldPos in ipairs({
+		tablePos + roomBack * 5.2 - roomRight * 4.0 + Vector3.new(0, 4.0, 0),
+		tablePos + roomBack * 5.2 + roomRight * 4.0 + Vector3.new(0, 4.0, 0),
+		tablePos + roomBack * 2.6 + Vector3.new(0, 4.6, 0),
+		tablePos + toWindow * 3.4 + roomRight * 1.8 + Vector3.new(0, 4.2, 0),
+	}) do
+		local fillHost = makeSimplePart(
+			fxFolder,
+			"CutsceneWarmInteriorFillHost_" .. tostring(fillIdx),
+			Vector3.new(0.3, 0.3, 0.3),
+			CFrame.new(fillWorldPos),
+			Color3.fromRGB(255, 238, 210),
+			Enum.Material.SmoothPlastic,
+			1.0
+		)
+		local fl = Instance.new("PointLight")
+		fl.Name = "CutsceneWarmInteriorFillLight_" .. tostring(fillIdx)
+		fl.Color = Color3.fromRGB(255, 238, 210)
+		fl.Range = 32
+		fl.Brightness = 1.65
+		fl.Shadows = false
+		fl.Parent = fillHost
+		table.insert(fillLights, fl)
+	end
+
+	-- Vivid Cyan-Emerald Searchlight Cone & Exterior-Only Rim Light outside the panoramic window!
 	local beamPart = makeSimplePart(
 		fxFolder,
 		"CutsceneWindowSearchlightCone",
 		Vector3.new(26, 3.6, 3.6),
 		CFrame.new(ufoRestPivot.Position),
-		Color3.fromRGB(110, 136, 236),
+		Color3.fromRGB(58, 248, 186),
 		Enum.Material.Neon,
 		1.0,
 		Enum.PartType.Cylinder
@@ -4821,7 +4833,7 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 		"CutsceneWindowSearchlightSheath",
 		Vector3.new(26, 7.6, 7.6),
 		CFrame.new(ufoRestPivot.Position),
-		Color3.fromRGB(76, 98, 204),
+		Color3.fromRGB(72, 224, 255),
 		Enum.Material.ForceField,
 		1.0,
 		Enum.PartType.Cylinder
@@ -4830,15 +4842,15 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 	-- Positioned OUTSIDE the panoramic glass (`0.74` toward exterior UFO) with restrained range/brightness
 	local lightHost = makeSimplePart(
 		fxFolder,
-		"WindowExteriorBlueVioletRimHost",
+		"WindowExteriorCyanEmeraldRimHost",
 		Vector3.new(0.5, 0.5, 0.5),
 		CFrame.new(tablePos:Lerp(ufoRestPivot.Position, 0.74) + Vector3.new(0, 2.4, 0)),
-		Color3.fromRGB(88, 108, 218),
+		Color3.fromRGB(64, 236, 198),
 		Enum.Material.SmoothPlastic,
 		1.0
 	)
 	local blueVioletLight = Instance.new("PointLight")
-	blueVioletLight.Color = Color3.fromRGB(88, 108, 218)
+	blueVioletLight.Color = Color3.fromRGB(64, 236, 198)
 	blueVioletLight.Range = 20
 	blueVioletLight.Brightness = 0
 	blueVioletLight.Shadows = false
@@ -4882,21 +4894,21 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 	local steamEmitter = Instance.new("ParticleEmitter")
 	steamEmitter.Name = "WarmLunchSteamEmitter"
 	steamEmitter.Color = ColorSequence.new(Color3.fromRGB(255, 248, 236))
-	steamEmitter.LightEmission = 0.15
+	steamEmitter.LightEmission = 0
 	steamEmitter.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.28),
-		NumberSequenceKeypoint.new(0.5, 0.62),
-		NumberSequenceKeypoint.new(1, 0.95),
+		NumberSequenceKeypoint.new(0, 0.14),
+		NumberSequenceKeypoint.new(0.5, 0.22),
+		NumberSequenceKeypoint.new(1, 0.30),
 	})
 	steamEmitter.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.72),
-		NumberSequenceKeypoint.new(0.35, 0.58),
+		NumberSequenceKeypoint.new(0, 0.88),
+		NumberSequenceKeypoint.new(0.35, 0.84),
 		NumberSequenceKeypoint.new(1, 1.0),
 	})
-	steamEmitter.Lifetime = NumberRange.new(1.1, 1.7)
-	steamEmitter.Rate = 11
-	steamEmitter.Speed = NumberRange.new(0.85, 1.45)
-	steamEmitter.SpreadAngle = Vector2.new(14, 14)
+	steamEmitter.Lifetime = NumberRange.new(0.9, 1.3)
+	steamEmitter.Rate = 2
+	steamEmitter.Speed = NumberRange.new(0.65, 1.05)
+	steamEmitter.SpreadAngle = Vector2.new(10, 10)
 	steamEmitter.EmissionDirection = Enum.NormalId.Top
 	steamEmitter.Parent = steamHost
 
@@ -4992,8 +5004,29 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 		end
 	end
 
-	-- Upgrade Dad (bald, bearded, muscular, tattooed) & Mom (golden blonde), and seat Blonde Little Sister in her chair with plate/cup!
+	-- Upgrade Dad (bald, bearded, warm-navy rolled-cuff sweater) & Mom (golden blonde), and seat all 4 in individual chairs!
 	ensureFamilyStageFourSeatSetup(stageRoot, tablePos, ufoRestPivot.Position)
+
+	local diningChairs: { SavedDiningChair } = {}
+	for _, chairSpec in ipairs({
+		{ Name = "FamilyDadChair", FallbackDir = roomRight },
+		{ Name = "FamilyMomChair", FallbackDir = -roomRight },
+		{ Name = "FamilyKidLeoChair", FallbackDir = horizontalUnit(toWindow * 0.78 - roomRight * 0.62, toWindow) },
+		{ Name = "FamilyLittleGirlChair", FallbackDir = horizontalUnit(toWindow * 0.78 + roomRight * 0.62, toWindow) },
+	}) do
+		local chairInst = stageRoot:FindFirstChild(chairSpec.Name, true)
+		if chairInst and (chairInst:IsA("Model") or chairInst:IsA("BasePart")) then
+			local origCF = getInstancePivot(chairInst, CFrame.new(tablePos))
+			local awayDir = if chairSpec.Name == "FamilyDadChair" or chairSpec.Name == "FamilyMomChair"
+				then horizontalUnit(origCF.Position - tablePos, chairSpec.FallbackDir)
+				else chairSpec.FallbackDir
+			table.insert(diningChairs, {
+				inst = chairInst,
+				origCF = origCF,
+				slideDir = awayDir,
+			})
+		end
+	end
 
 	local actors: { FamilyActorRig } = {}
 	for idx, spec in ipairs({
@@ -5010,6 +5043,7 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 
 	local prepared: PreparedStoryStage = {
 		stageModel = stageRoot,
+		floorY = floorY,
 		tablePos = tablePos,
 		tvPos = tvPos,
 		tvFrontNormal = tvFrontNormal,
@@ -5025,6 +5059,8 @@ local function prepareOpeningStoryStage(): PreparedStoryStage
 		lunchSteamPuffs = steamPuffs,
 		pendantSwingItems = pendantSwingItems,
 		pendantHingePos = pendantHingePos,
+		diningChairs = diningChairs,
+		fillLights = fillLights,
 		roomLights = roomLights,
 		windowRimParts = windowRimParts,
 		tvPeacefulLayer = tvPeacefulLayer,
@@ -5196,7 +5232,7 @@ local function buildCutsceneEvacCitizen(
 
 	local rig = builtModel :: Model
 	if preset == "Dad" then
-		applyDadBaldBeardMuscleTattooVisuals(rig)
+		applyDadBaldBeardVisuals(rig)
 	elseif preset == "Mom" then
 		applyMomGoldenBlondeHairVisuals(rig)
 	elseif preset == "LittleGirl" then
@@ -5737,34 +5773,27 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 
 	local groundY = resolveGrandAvenueGroundY(fxFolder)
 
-	-- Primary 3D `Alien_ArmoredDropPod` 45 studs down Grand Avenue (`(0, groundY, -45)`) + 3 distant background pods
+	-- Primary 3D `Alien_ArmoredDropPod` 34 studs down Grand Avenue (`(0, groundY, -34)`) + 2 flanking background pods
 	local dropSpecs = {
 		{
-			startPos = Vector3.new(-4, groundY + 118, -54),
-			endPos = Vector3.new(0, groundY + 2.4, -45),
+			startPos = Vector3.new(-3, groundY + 104, -42),
+			endPos = Vector3.new(0, groundY + 2.4, -34),
 			delaySec = 0.0,
 			size = Vector3.new(7.8, 11.4, 7.8),
 			primary = true,
 		},
 		{
-			startPos = Vector3.new(-24, groundY + 132, -68),
-			endPos = Vector3.new(-17, groundY + 1.8, -60),
-			delaySec = 0.42,
+			startPos = Vector3.new(-22, groundY + 124, -58),
+			endPos = Vector3.new(-16, groundY + 1.8, -50),
+			delaySec = 0.25,
 			size = Vector3.new(5.8, 8.6, 5.8),
 			primary = false,
 		},
 		{
-			startPos = Vector3.new(26, groundY + 140, -78),
-			endPos = Vector3.new(18, groundY + 1.8, -70),
-			delaySec = 0.85,
+			startPos = Vector3.new(24, groundY + 132, -66),
+			endPos = Vector3.new(17, groundY + 1.8, -58),
+			delaySec = 0.48,
 			size = Vector3.new(5.6, 8.4, 5.6),
-			primary = false,
-		},
-		{
-			startPos = Vector3.new(-14, groundY + 148, -92),
-			endPos = Vector3.new(-10, groundY + 1.8, -82),
-			delaySec = 1.25,
-			size = Vector3.new(5.4, 8.0, 5.4),
 			primary = false,
 		},
 	}
@@ -5817,20 +5846,20 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		})
 	end
 
-	-- Smoking 3D Alien_CrashPodCrater + shockwave rings + 4 Armored Pod Petals at 45 studs down-avenue `(0, groundY, -45)`
-	local craterImpactPos = Vector3.new(0, groundY, -45)
+	-- Smoking 3D Alien_CrashPodCrater + shockwave rings + 4 Armored Pod Petals at 34 studs down-avenue `(0, groundY, -34)`
+	local craterImpactPos = Vector3.new(0, groundY, -34)
 	local craterPart = cloneMeshTemplate("Alien_CrashPodCrater")
 	if craterPart then
 		craterPart.Name = "CutsceneCrashPodCrater"
 		craterPart.Size = Vector3.new(16.5, 2.4, 16.5)
-		craterPart.CFrame = CFrame.new(0, -85, -45)
+		craterPart.CFrame = CFrame.new(0, -85, -34)
 		craterPart.Parent = fxFolder
 	else
 		craterPart = makeSimplePart(
 			fxFolder,
 			"CutsceneCrashPodCrater",
 			Vector3.new(1.4, 16.0, 16.0),
-			CFrame.new(0, -85, -45) * CFrame.Angles(0, 0, math.rad(90)),
+			CFrame.new(0, -85, -34) * CFrame.Angles(0, 0, math.rad(90)),
 			Color3.fromRGB(36, 40, 46),
 			Enum.Material.Slate,
 			0,
@@ -5843,7 +5872,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneCraterEmeraldCore",
 		Vector3.new(0.45, 8.2, 8.2),
-		CFrame.new(0, -85, -45) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(0, -85, -34) * CFrame.Angles(0, 0, math.rad(90)),
 		COL_BOSS_PURPLE,
 		Enum.Material.Neon,
 		1.0,
@@ -5854,7 +5883,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneCraterEmeraldShockRing",
 		Vector3.new(0.55, 8.5, 8.5),
-		CFrame.new(0, groundY + 0.25, -45) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(0, groundY + 0.25, -34) * CFrame.Angles(0, 0, math.rad(90)),
 		COL_BOSS_PURPLE,
 		Enum.Material.Neon,
 		1.0,
@@ -5864,7 +5893,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneSecondaryShockRingL",
 		Vector3.new(0.4, 6.5, 6.5),
-		CFrame.new(-17, groundY + 0.22, -60) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(-16, groundY + 0.22, -50) * CFrame.Angles(0, 0, math.rad(90)),
 		COL_ALIEN_GREEN,
 		Enum.Material.Neon,
 		1.0,
@@ -5874,7 +5903,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneSecondaryShockRingR",
 		Vector3.new(0.4, 6.5, 6.5),
-		CFrame.new(18, groundY + 0.22, -70) * CFrame.Angles(0, 0, math.rad(90)),
+		CFrame.new(17, groundY + 0.22, -58) * CFrame.Angles(0, 0, math.rad(90)),
 		COL_ALIEN_GREEN,
 		Enum.Material.Neon,
 		1.0,
@@ -5887,7 +5916,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneCraterSmokeHost",
 		Vector3.new(4.0, 0.3, 4.0),
-		CFrame.new(0, groundY + 0.45, -45),
+		CFrame.new(0, groundY + 0.45, -34),
 		Color3.fromRGB(36, 42, 52),
 		Enum.Material.SmoothPlastic,
 		1.0
@@ -5934,7 +5963,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		fxFolder,
 		"CutsceneMistyAvenueHost",
 		Vector3.new(26, 0.4, 38),
-		CFrame.new(0, groundY + 0.65, -36),
+		CFrame.new(0, groundY + 0.65, -28),
 		Color3.fromRGB(142, 168, 196),
 		Enum.Material.SmoothPlastic,
 		1.0
@@ -5961,18 +5990,18 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 	avenueMist.EmissionDirection = Enum.NormalId.Top
 	avenueMist.Parent = mistHost
 
-	-- Bald bearded tattooed Dad & golden-blonde Mom escorting Kid Leo & his Blonde Little Sister
-	-- along right-center Grand Avenue lane (`X = +2.85..+5.42`) at natural `~11 studs/sec`!
+	-- Bald bearded Dad (warm-navy rolled-cuff sweater, clean arms) & golden-blonde Mom escorting Kid Leo & Blonde Little Sister
+	-- together into HQ Safe House (`Z = -18 -> +24`) at brisk ~10 studs/sec!
 	local evacDad = buildCutsceneEvacCitizen(
 		fxFolder,
 		"CutsceneEvacDad",
 		"Dad",
 		1.04,
-		Color3.fromRGB(38, 52, 70),
+		Color3.fromRGB(46, 68, 96),
 		Color3.fromRGB(44, 52, 68),
-		1.15,
-		-34.0,
-		29.8
+		1.35,
+		-19.2,
+		23.4
 	)
 	local evacKid = buildCutsceneEvacCitizen(
 		fxFolder,
@@ -5981,9 +6010,9 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		0.78,
 		Color3.fromRGB(236, 72, 64),
 		Color3.fromRGB(54, 98, 172),
-		2.95,
-		-32.8,
-		31.0
+		2.90,
+		-18.0,
+		24.2
 	)
 	local evacSister = buildCutsceneEvacCitizen(
 		fxFolder,
@@ -5992,9 +6021,9 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		0.70,
 		Color3.fromRGB(244, 156, 182),
 		Color3.fromRGB(244, 238, 232),
-		4.75,
-		-32.1,
-		31.7
+		4.45,
+		-17.3,
+		24.8
 	)
 	local evacMom = buildCutsceneEvacCitizen(
 		fxFolder,
@@ -6003,17 +6032,17 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 		0.96,
 		Color3.fromRGB(46, 184, 142),
 		Color3.fromRGB(224, 214, 198),
-		6.65,
-		-31.4,
-		32.4
+		5.95,
+		-16.6,
+		25.4
 	)
 
-	-- Unfolding Alien Goliath (`AlienRig_GoliathBrute`) at `(0, groundY, -45)` with segmented tail & Wave 18 predator tracks!
+	-- Unfolding Alien Goliath (`AlienRig_GoliathBrute`) at `(0, groundY, -34)` with segmented tail & predator tracks!
 	local monsterRig, monsterRoarTrack, monsterFadeParts, monsterStalkTrack, monsterLeapComboTrack, monsterTailMotor, monsterTailOrigC0 =
 		buildCutsceneUnfoldingGoliath(fxFolder, false)
 
-	-- Scene 5 Hero Armored Defender Car, Sandbagged HQ Forward Operating Base & Armed Defender Showcase
-	local heroCarPos = Vector3.new(6.6, groundY + 1.9, 14.8)
+	-- Optional side vehicle / sandbags at HQ Plaza (kept well clear of the player's `(0, 4.85, 20)` first-person camera lane!)
+	local heroCarPos = Vector3.new(7.4, groundY + 1.9, 14.8)
 	local heroShowcaseFadeParts: { [BasePart]: number } = {}
 	do
 		local hasNearbyPlayerCar = false
@@ -6030,8 +6059,8 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 
 		if not hasNearbyPlayerCar then
 			local heroChassisCF = CFrame.lookAt(
-				Vector3.new(6.6, groundY + 1.65, 14.8),
-				Vector3.new(2.2, groundY + 1.65, -24.0)
+				Vector3.new(7.8, groundY + 1.65, 14.2),
+				Vector3.new(3.2, groundY + 1.65, -26.0)
 			)
 			local carMesh = cloneMeshTemplate("CarBody_CyberHoverInterceptor")
 				or cloneMeshTemplate("CarBody_ArmoredSUV")
@@ -6039,7 +6068,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 			local carBodyPart: BasePart
 			if carMesh then
 				carMesh.Name = "CutsceneHeroDefenderCar"
-				carMesh.Size = Vector3.new(6.6, 3.2, 12.8)
+				carMesh.Size = Vector3.new(6.4, 3.1, 12.4)
 				carMesh.Color = Color3.fromRGB(28, 38, 54)
 				carMesh.Material = Enum.Material.Metal
 				carMesh.CFrame = heroChassisCF
@@ -6049,7 +6078,7 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 				carBodyPart = makeSimplePart(
 					fxFolder,
 					"CutsceneHeroDefenderCar",
-					Vector3.new(6.4, 2.4, 12.4),
+					Vector3.new(6.2, 2.4, 12.0),
 					heroChassisCF,
 					Color3.fromRGB(28, 38, 54),
 					Enum.Material.Metal,
@@ -6057,117 +6086,6 @@ local function prepareSkyMothershipPodsAndStreetDrama(
 				)
 			end
 			heroShowcaseFadeParts[carBodyPart] = 0
-
-			local neonTrim = makeSimplePart(
-				fxFolder,
-				"CutsceneHeroCarCyanTrim",
-				Vector3.new(6.65, 0.22, 12.5),
-				heroChassisCF * CFrame.new(0, -0.45, 0),
-				COL_DEFEND_CYAN,
-				Enum.Material.Neon,
-				0.10
-			)
-			heroShowcaseFadeParts[neonTrim] = 0.10
-
-			local turretMount = makeSimplePart(
-				fxFolder,
-				"CutsceneHeroRoofTurretMount",
-				Vector3.new(1.8, 0.9, 2.2),
-				heroChassisCF * CFrame.new(0, 1.95, 0.4),
-				Color3.fromRGB(44, 58, 78),
-				Enum.Material.Metal,
-				0
-			)
-			heroShowcaseFadeParts[turretMount] = 0
-
-			local turretGun = cloneMeshTemplate("Weapon_RotaryMinigun")
-				or cloneMeshTemplate("Weapon_HeavyPlasmaCannon")
-				or cloneMeshTemplate("Weapon_PulseRifle")
-			if turretGun then
-				turretGun.Name = "CutsceneHeroRoofTurretWeapon"
-				turretGun.Size = Vector3.new(1.3, 1.2, 4.2)
-				turretGun.CFrame = heroChassisCF * CFrame.new(0, 2.55, -0.9)
-				turretGun.Parent = fxFolder
-				heroShowcaseFadeParts[turretGun] = 0
-			else
-				local barrel = makeSimplePart(
-					fxFolder,
-					"CutsceneHeroRoofTurretBarrel",
-					Vector3.new(4.0, 0.45, 0.45),
-					(heroChassisCF * CFrame.new(0, 2.55, -1.2)) * CFrame.Angles(0, math.rad(90), 0),
-					COL_DEFEND_CYAN,
-					Enum.Material.Neon,
-					0.08,
-					Enum.PartType.Cylinder
-				)
-				heroShowcaseFadeParts[barrel] = 0.08
-			end
-		end
-
-		-- Sandbagged HQ Forward Operating Base tactical parapet beside the Defender
-		for sbIdx, sbSpec in ipairs({
-			{ pos = Vector3.new(-2.1, groundY + 0.55, 15.2), yaw = 10 },
-			{ pos = Vector3.new(0.4, groundY + 0.55, 14.8), yaw = -4 },
-			{ pos = Vector3.new(-0.9, groundY + 1.35, 15.0), yaw = 3 },
-		}) do
-			local bag = makeSimplePart(
-				fxFolder,
-				"CutsceneHQSandbag_" .. tostring(sbIdx),
-				Vector3.new(2.5, 0.88, 1.25),
-				CFrame.new(sbSpec.pos) * CFrame.Angles(0, math.rad(sbSpec.yaw), 0),
-				Color3.fromRGB(148, 134, 104),
-				Enum.Material.Fabric,
-				0
-			)
-			heroShowcaseFadeParts[bag] = 0
-		end
-
-		-- Armed Defender Hero stand-in at HQ FOB if live Character is not already standing within 16 studs of HQ
-		local liveChar = localPlayer.Character
-		local liveHrp = liveChar and liveChar:FindFirstChild("HumanoidRootPart") :: BasePart?
-		local charAtHQ = (liveHrp ~= nil)
-			and (Vector3.new(liveHrp.Position.X, 0, liveHrp.Position.Z - 19.0).Magnitude <= 16.0)
-		if not charAtHQ then
-			local defCF = CFrame.lookAt(
-				Vector3.new(0.2, groundY + 2.98, 18.2),
-				Vector3.new(0.0, groundY + 2.98, -32.0)
-			)
-			local defenderStandIn = buildFallbackR15FamilyMember(
-				fxFolder,
-				"CutsceneHQArmedDefender",
-				Color3.fromRGB(28, 62, 92),
-				Color3.fromRGB(32, 40, 52),
-				Color3.fromRGB(238, 198, 166),
-				Color3.fromRGB(42, 48, 58),
-				1.02,
-				defCF
-			)
-			for _, d in ipairs(defenderStandIn:GetDescendants()) do
-				if d:IsA("BasePart") and d.Transparency < 0.99 then
-					heroShowcaseFadeParts[d] = d.Transparency
-				end
-			end
-			local heldRifle = cloneMeshTemplate("Weapon_PulseRifle") or cloneMeshTemplate("Weapon_StarterBlaster")
-			if heldRifle then
-				heldRifle.Name = "CutsceneDefenderHeldRifle"
-				heldRifle.Size = Vector3.new(0.75, 0.95, 3.1)
-				heldRifle.CFrame = defCF * CFrame.new(0.65, 0.25, -1.25)
-				heldRifle.Parent = fxFolder
-				heroShowcaseFadeParts[heldRifle] = 0
-			end
-		end
-
-		-- Glowing tactical weapon loadout holo-rack beside the player's HQ deployment spot
-		local rackGun = cloneMeshTemplate("Weapon_PulseRifle") or cloneMeshTemplate("Weapon_StarterBlaster")
-		if rackGun then
-			rackGun.Name = "CutsceneHQWeaponLoadoutPreview"
-			rackGun.Size = Vector3.new(0.9, 1.1, 3.4)
-			rackGun.CFrame = CFrame.lookAt(
-				Vector3.new(2.8, groundY + 3.4, 17.6),
-				Vector3.new(0, groundY + 3.4, -30.0)
-			)
-			rackGun.Parent = fxFolder
-			heroShowcaseFadeParts[rackGun] = 0
 		end
 	end
 
@@ -6393,9 +6311,17 @@ local function cleanupCutscene(wasSkipped: boolean?)
 
 	local cam = Workspace.CurrentCamera
 	if cam and localPlayer:GetAttribute("HomeMenuActive") ~= true then
-		local dissolveAlpha = if wasSkipped then 0.52 else math.max(0.76, lastVeilAlpha)
-		local dissolveDur = if wasSkipped then 0.16 else 0.30
-		triggerPostCutsceneDissolve(dissolveAlpha, dissolveDur)
+		if wasOpening or wasFrontlineArrival then
+			-- Keep screen 100% bright on Opening & Frontline Arrival handoff (NEVER darken screen as gameplay starts!)
+			postFadeToken += 1
+			postCutsceneFadeVeil.Visible = false
+			postCutsceneFadeVeil.BackgroundTransparency = 1
+			cinemaCrossfadeVeil.BackgroundTransparency = 1
+		else
+			local dissolveAlpha = if wasSkipped then 0.32 else math.min(0.45, lastVeilAlpha)
+			local dissolveDur = if wasSkipped then 0.14 else 0.22
+			triggerPostCutsceneDissolve(dissolveAlpha, dissolveDur)
+		end
 
 		if not isSeatedInVehicle() then
 			if wasOpening or wasFrontlineArrival then
@@ -6472,16 +6398,42 @@ end
 skipIntroBtn.Activated:Connect(function()
 	skipStoryCutscene()
 end)
+skipIntroBtn.MouseButton1Click:Connect(function()
+	skipStoryCutscene()
+end)
 
 --------------------------------------------------------------------------------
--- 7. BREATHABLE, EMOTIONAL 5-SCENE WAVE 17 OPENING FILM (`28.0s` + `29.0s` FAILSAFE)
+-- 7. BRIGHT, BRISK, FLUID 3-SHOT OPENING STORY FILM (`12.5s` + `13.5s` FAILSAFE)
+--    Shot 1 (`0.0s - 4.2s`): Bright Family Lunch & Live `2.0s` TV Breaking News
+--    Shot 2 (`4.2s - 8.2s`): Mothership & Scout Saucers Outside Panoramic Window;
+--                            Dad & Mom Stand Smoothly (`LeftHip/RightHip/LeftKnee/RightKnee`
+--                            `90 deg -> 0 deg` + `0.85`-stud Chair Slide-Back) & Shield Kids!
+--    Shot 3 (`8.2s - 12.5s`): Family Runs Into HQ Safe House (`Z = -18 -> +24`) as
+--                             `Alien_ArmoredDropPod` Slams Into `(0, gY, -34)` & Alien Roars;
+--                             `11.3s -> 12.5s` Seamless `CFrame:Lerp` + `FOV` Gameplay Handoff!
 --------------------------------------------------------------------------------
-local OPENING_SCENE_CUT_SPECS = {
-	{ time = 6.0, halfWindow = 0.40 },
-	{ time = 11.8, halfWindow = 0.40 },
-	{ time = 18.0, halfWindow = 0.45 },
-	{ time = 23.8, halfWindow = 0.40 },
-}
+do
+local OPENING_TOTAL_DURATION = 12.5
+local OPENING_FAILSAFE_DURATION = 13.5
+
+local function computeBrightOpeningWhipAlpha(elapsed: number): number
+	-- Zero blackouts! Tiny soft 0.16s open (max 0.18 alpha) and subtle 0.16s 0.24-alpha whip at 8.2s apartment->street cut!
+	if elapsed < 0.16 then
+		return (1.0 - smoothStep(elapsed / 0.16)) * 0.18
+	end
+	local deltaStreetCut = math.abs(elapsed - 8.20)
+	if deltaStreetCut < 0.08 then
+		return (1.0 - smoothStep(deltaStreetCut / 0.08)) * 0.24
+	end
+	return 0.0
+end
+
+local function poseActorMotor(m: Motor6D?, origC0: CFrame, rotOffset: CFrame)
+	if m and m.Parent then
+		m.C0 = origC0 * rotOffset
+		m.Transform = CFrame.identity
+	end
+end
 
 startOpeningFamilyStoryMovie = function()
 	if localPlayer:GetAttribute("HomeMenuActive") == true then
@@ -6513,14 +6465,13 @@ startOpeningFamilyStoryMovie = function()
 	localPlayer:SetAttribute("StoryCutscenePlaying", true)
 	localPlayer:SetAttribute("WODIntroCamActive", true)
 
-	-- Derive natural room orientation vectors from the actual 3D dining table, mullioned window, and TV screen
+	-- Derive natural room orientation vectors from the actual 3D dining table and mullioned panoramic window
 	local toWindow = horizontalUnit(stage.ufoRestPivot.Position - stage.tablePos, Vector3.new(0, 0, -1))
 	local roomBack = -toWindow
 	local roomRight = Vector3.new(-toWindow.Z, 0, toWindow.X)
-	local tvRight = Vector3.new(-stage.tvFrontNormal.Z, 0, stage.tvFrontNormal.X)
 
 	local dadBasePos = stage.tablePos + roomRight * 2.85
-	local momBasePos = stage.tablePos - roomRight * 3.25
+	local momBasePos = stage.tablePos - roomRight * 3.10
 	local leoBasePos = stage.tablePos - roomRight * 1.02 + toWindow * 2.54
 	local sisterBasePos = stage.tablePos + roomRight * 1.06 + toWindow * 2.50
 	for _, actor in ipairs(stage.actors) do
@@ -6535,27 +6486,34 @@ startOpeningFamilyStoryMovie = function()
 		end
 	end
 
-	-- Distant looming Mothership silhouette outside the panoramic window skyline for Scene 3 rack-focus depth!
-	-- Hidden during peaceful Scene 1 Lunch & Scene 2 TV Broadcast (`elapsed < 11.2s`), descending into view for Scene 3!
-	local windowVistaMothershipPos = stage.tablePos + toWindow * 74.0 + roomRight * 5.0 + Vector3.new(0, 17.5, 0)
+	-- Colossal 3D Alien Mothership + Cyan-Emerald Mother-Beam + 2 Flanking Scout Saucers outside the panoramic window for Shot 2!
+	local windowVistaMothershipPos = stage.tablePos + toWindow * 62.0 + roomRight * 1.5 + Vector3.new(0, 15.5, 0)
 	local vistaMothershipPart: BasePart? = nil
 	local vistaMothershipCorePart: BasePart? = nil
+	local vistaMothershipBeamPart: BasePart? = nil
+	type WindowScoutSaucer = {
+		hull: BasePart,
+		beam: BasePart,
+		restOffset: Vector3,
+		phase: number,
+	}
+	local windowScoutSaucers: { WindowScoutSaucer } = {}
 	do
 		local vistaMothership = cloneMeshTemplate("UFO_AlienMothership")
 		if vistaMothership then
 			vistaMothership.Name = "CutsceneWindowSkylineMothership"
-			vistaMothership.Size = Vector3.new(44, 15, 44)
+			vistaMothership.Size = Vector3.new(46, 16, 46)
 			vistaMothership.Transparency = 1
-			vistaMothership.CFrame = CFrame.lookAt(windowVistaMothershipPos + Vector3.new(0, 32.0, 0), stage.tablePos + Vector3.new(0, 5.0, 0))
+			vistaMothership.CFrame = CFrame.lookAt(windowVistaMothershipPos + Vector3.new(0, 26.0, 0), stage.tablePos + Vector3.new(0, 5.0, 0))
 			vistaMothership.Parent = fxFolder
 			vistaMothershipPart = vistaMothership
 		else
 			vistaMothershipPart = makeSimplePart(
 				fxFolder,
 				"CutsceneWindowSkylineMothership",
-				Vector3.new(8.5, 42, 42),
-				CFrame.new(windowVistaMothershipPos + Vector3.new(0, 32.0, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-				Color3.fromRGB(40, 48, 66),
+				Vector3.new(9.0, 44, 44),
+				CFrame.new(windowVistaMothershipPos + Vector3.new(0, 26.0, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(46, 56, 74),
 				Enum.Material.Metal,
 				1,
 				Enum.PartType.Cylinder
@@ -6564,121 +6522,149 @@ startOpeningFamilyStoryMovie = function()
 		vistaMothershipCorePart = makeSimplePart(
 			fxFolder,
 			"CutsceneWindowSkylineMothershipCore",
-			Vector3.new(13, 4.5, 13),
-			CFrame.new(windowVistaMothershipPos + Vector3.new(0, 27.8, 0)),
-			COL_BOSS_PURPLE,
+			Vector3.new(14, 4.8, 14),
+			CFrame.new(windowVistaMothershipPos + Vector3.new(0, 21.8, 0)),
+			Color3.fromRGB(64, 252, 188),
 			Enum.Material.Neon,
 			1,
 			Enum.PartType.Ball
 		)
+		vistaMothershipBeamPart = makeSimplePart(
+			fxFolder,
+			"CutsceneWindowSkylineMothershipBeam",
+			Vector3.new(38, 8.5, 8.5),
+			CFrame.new(windowVistaMothershipPos - Vector3.new(0, 18.0, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+			Color3.fromRGB(64, 244, 206),
+			Enum.Material.Neon,
+			1,
+			Enum.PartType.Cylinder
+		)
+
+		for sIdx, sSpec in ipairs({
+			{ side = -11.5, depth = 38.0, yOff = 10.2, ph = 0.4 },
+			{ side = 12.2, depth = 41.0, yOff = 11.4, ph = 2.1 },
+		}) do
+			local saucerRest = stage.tablePos + toWindow * sSpec.depth + roomRight * sSpec.side + Vector3.new(0, sSpec.yOff, 0)
+			local saucerHull = cloneMeshTemplate("UFO_ScoutSaucer") or cloneMeshTemplate("UFO_TacticalGunship")
+			local hullPart: BasePart
+			if saucerHull then
+				saucerHull.Name = "CutsceneWindowScoutSaucer_" .. tostring(sIdx)
+				saucerHull.Size = Vector3.new(10.8, 4.2, 10.8)
+				saucerHull.Transparency = 1
+				saucerHull.CFrame = CFrame.new(saucerRest + Vector3.new(0, 22, 0))
+				saucerHull.Parent = fxFolder
+				hullPart = saucerHull
+			else
+				hullPart = makeSimplePart(
+					fxFolder,
+					"CutsceneWindowScoutSaucer_" .. tostring(sIdx),
+					Vector3.new(2.8, 10.8, 10.8),
+					CFrame.new(saucerRest + Vector3.new(0, 22, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(58, 70, 88),
+					Enum.Material.Metal,
+					1,
+					Enum.PartType.Cylinder
+				)
+			end
+			local saucerBeam = makeSimplePart(
+				fxFolder,
+				"CutsceneWindowScoutBeam_" .. tostring(sIdx),
+				Vector3.new(22, 2.8, 2.8),
+				CFrame.new(saucerRest) * CFrame.Angles(0, 0, math.rad(90)),
+				Color3.fromRGB(58, 248, 192),
+				Enum.Material.Neon,
+				1,
+				Enum.PartType.Cylinder
+			)
+			table.insert(windowScoutSaucers, {
+				hull = hullPart,
+				beam = saucerBeam,
+				restOffset = saucerRest,
+				phase = sSpec.ph,
+			})
+		end
 	end
 
-	-- Scene 1 (`0.0s - 6.0s` -- Warm Sunday Lunch): 4-point Catmull-Rom semicircular dolly (`FOV 52 -> 49`)
-	local scene1CamSpline = {
-		stage.tablePos + roomBack * 10.4 - roomRight * 6.8 + Vector3.new(0, 2.72, 0),
-		stage.tablePos + roomBack * 10.8 - roomRight * 2.1 + Vector3.new(0, 2.60, 0),
-		stage.tablePos + roomBack * 9.9 + roomRight * 2.9 + Vector3.new(0, 2.48, 0),
-		stage.tablePos + roomBack * 8.6 + roomRight * 7.4 + Vector3.new(0, 2.38, 0),
+	-- Shot 1 (`0.0s - 4.2s` -- Bright Family Lunch & Live TV Breaking News):
+	-- Completely inside the room (`7.3..8.1` studs from table, >6 studs inside walls!) framing ALL 4 family members + TV + window!
+	local shot1CamSpline = {
+		stage.tablePos + roomBack * 8.1 - roomRight * 2.4 + Vector3.new(0, 2.20, 0),
+		stage.tablePos + roomBack * 7.9 - roomRight * 1.8 + Vector3.new(0, 2.14, 0),
+		stage.tablePos + roomBack * 7.6 - roomRight * 1.0 + Vector3.new(0, 2.08, 0),
+		stage.tablePos + roomBack * 7.3 - roomRight * 0.5 + Vector3.new(0, 2.04, 0),
 	}
-	local scene1LookSpline = {
-		stage.tablePos + toWindow * 1.1 - roomRight * 1.1 + Vector3.new(0, 1.32, 0),
-		stage.tablePos + toWindow * 1.25 - roomRight * 0.25 + Vector3.new(0, 1.36, 0),
-		stage.tablePos + toWindow * 1.28 + roomRight * 0.55 + Vector3.new(0, 1.30, 0),
-		stage.tablePos + toWindow * 1.3 + roomRight * 1.2 + Vector3.new(0, 1.26, 0),
-	}
-
-	-- Scene 2 (`6.0s - 11.8s` -- Emergency Broadcast TV): 4-point Catmull-Rom curved push-in (`FOV 48 -> 44`)
-	local scene2CamSpline = {
-		stage.tvPos + stage.tvFrontNormal * 13.6 - tvRight * 1.7 + Vector3.new(0, 0.44, 0),
-		stage.tvPos + stage.tvFrontNormal * 10.8 - tvRight * 0.85 + Vector3.new(0, 0.28, 0),
-		stage.tvPos + stage.tvFrontNormal * 8.1 - tvRight * 0.22 + Vector3.new(0, 0.13, 0),
-		stage.tvPos + stage.tvFrontNormal * 6.1 + Vector3.new(0, 0.04, 0),
-	}
-	local scene2LookSpline = {
-		stage.tvPos - tvRight * 0.48 + Vector3.new(0, 0.08, 0),
-		stage.tvPos - tvRight * 0.24 + Vector3.new(0, 0.05, 0),
-		stage.tvPos - tvRight * 0.08 + Vector3.new(0, 0.02, 0),
-		stage.tvPos,
+	local shot1LookSpline = {
+		stage.tablePos + roomRight * 1.0 + toWindow * 1.3 + Vector3.new(0, 1.18, 0),
+		stage.tablePos + roomRight * 1.5 + toWindow * 1.4 + Vector3.new(0, 1.22, 0),
+		stage.tablePos + roomRight * 3.0 + toWindow * 1.8 + Vector3.new(0, 1.38, 0),
+		stage.tablePos + roomRight * 3.3 + toWindow * 2.0 + Vector3.new(0, 1.44, 0),
 	}
 
-	-- Scene 3 (`11.8s - 18.0s` -- Shadow Over Window & Dad Shields Leo): 4-point Catmull-Rom wide interior arc (`FOV 52 -> 49.5`)
-	local scene3CamSpline = {
-		stage.tablePos + roomBack * 11.6 + roomRight * 5.8 + Vector3.new(0, 2.64, 0),
-		stage.tablePos + roomBack * 10.6 + roomRight * 1.9 + Vector3.new(0, 2.52, 0),
-		stage.tablePos + roomBack * 9.2 - roomRight * 1.9 + Vector3.new(0, 2.34, 0),
-		stage.tablePos + roomBack * 7.8 - roomRight * 5.2 + Vector3.new(0, 2.18, 0),
+	-- Shot 2 (`4.2s - 8.2s` -- Colossal Alien Mothership & Scout Saucers Outside Panoramic Window; Dad & Mom Stand & Shield Kids):
+	local shot2CamSpline = {
+		stage.tablePos + roomBack * 8.3 + roomRight * 3.4 + Vector3.new(0, 2.25, 0),
+		stage.tablePos + roomBack * 8.0 + roomRight * 1.2 + Vector3.new(0, 2.18, 0),
+		stage.tablePos + roomBack * 7.6 - roomRight * 1.2 + Vector3.new(0, 2.10, 0),
+		stage.tablePos + roomBack * 7.2 - roomRight * 2.6 + Vector3.new(0, 2.02, 0),
 	}
-	local scene3LookSpline = {
-		stage.tablePos + toWindow * 5.2 + Vector3.new(0, 2.45, 0),
-		stage.tablePos + toWindow * 4.0 + roomRight * 0.35 + Vector3.new(0, 2.10, 0),
-		leoBasePos + toWindow * 2.4 + roomRight * 0.30 + Vector3.new(0, 1.68, 0),
-		leoBasePos + toWindow * 1.8 + roomRight * 0.25 + Vector3.new(0, 1.45, 0),
+	local shot2LookSpline = {
+		stage.tablePos + toWindow * 4.4 - roomRight * 0.3 + Vector3.new(0, 2.38, 0),
+		stage.tablePos + toWindow * 4.8 - roomRight * 0.1 + Vector3.new(0, 2.28, 0),
+		stage.tablePos + toWindow * 3.8 + roomRight * 0.2 + Vector3.new(0, 2.04, 0),
+		stage.tablePos + toWindow * 3.2 + roomRight * 0.4 + Vector3.new(0, 1.88, 0),
 	}
 
-	-- Scene 4 (`18.0s - 23.8s` -- Street Evacuation & Orbital Drop-Pod Landfall): 4-point Catmull-Rom tracking arc
+	-- Shot 3 (`8.2s - 12.5s` -- Street-Level Family Runs Into HQ Safe House & Drop-Pod Lands at `(0, gY, -34)` + `11.3..12.5s` Handoff):
 	local gY = streetDrama.groundY
-	local scene4CamSpline = {
-		Vector3.new(-6.8, gY + 4.40, 7.5),
-		Vector3.new(-6.4, gY + 4.22, 11.6),
-		Vector3.new(-5.8, gY + 4.32, 15.8),
-		Vector3.new(-5.2, gY + 4.45, 19.5),
+	local shot3CamSpline = {
+		Vector3.new(-5.6, gY + 4.35, -2.5),
+		Vector3.new(-4.6, gY + 4.45, 5.5),
+		Vector3.new(-3.0, gY + 4.55, 13.0),
+		Vector3.new(-1.0, gY + 4.65, 17.8),
 	}
-	local scene4LookSpline = {
-		Vector3.new(2.2, gY + 3.70, -28.0),
-		Vector3.new(1.1, gY + 4.10, -37.5),
-		Vector3.new(0.6, gY + 4.30, -43.0),
-		Vector3.new(0.4, gY + 4.35, -45.0),
-	}
-
-	-- Scene 5 (`23.8s - 28.0s` -- Defender Call to Arms at Sandbagged HQ FOB): 4-point Catmull-Rom low-angle hero arc
-	local scene5CamSpline = {
-		Vector3.new(9.8, gY + 3.35, 11.8),
-		Vector3.new(11.2, gY + 3.55, 15.2),
-		Vector3.new(12.0, gY + 3.85, 18.7),
-		Vector3.new(11.8, gY + 4.10, 21.8),
-	}
-	local scene5LookSpline = {
-		Vector3.new(2.2, gY + 3.20, 17.2),
-		Vector3.new(1.8, gY + 3.32, 8.5),
-		Vector3.new(1.4, gY + 3.42, -3.0),
-		Vector3.new(1.0, gY + 3.50, -14.0),
+	local shot3LookSpline = {
+		Vector3.new(2.2, gY + 3.15, -25.0),
+		Vector3.new(1.5, gY + 3.55, -31.5),
+		Vector3.new(0.8, gY + 3.70, -33.5),
+		Vector3.new(0.2, gY + 3.60, -35.0),
 	}
 
 	local startClock = os.clock()
 	local lastFrameClock = startClock
-	local wHoldDuration = 0.0
+	local holdSkipDuration = 0.0
 
-	local scene2StaticTriggered = false
-	local scene2BroadcastTriggered = false
-	local scene2ParentEvacTriggered = false
-	local scene3Triggered = false
-	local scene3ParentPointTriggered = false
-	local scene4Triggered = false
-	local scene4CraterSlammed = false
-	local scene5Triggered = false
+	local tvStaticTriggered = false
+	local tvBroadcastTriggered = false
+	local shot2Triggered = false
+	local shot3Triggered = false
+	local shot3CraterSlammed = false
 	local lastRackSceneIdx = 0
 
-	-- Warm natural 2900K indoor cream-amber lighting (`Color3.fromRGB(255, 224, 176)`) -- NEVER harsh neon-pink!
-	local warm2900KCreamAmber = Color3.fromRGB(255, 224, 176)
-	local coolDuskInteriorTint = Color3.fromRGB(192, 204, 228)
+	local warmDaylightIndoor = Color3.fromRGB(255, 234, 202)
 
 	activeSkipLabelMode = "INTRO"
 	skipBtnLabel.Text = resolveSkipButtonPrompt()
 	skipIntroBtn.Visible = false
-	task.delay(0.20, function()
+	task.delay(0.05, function()
 		if cutsceneActive and cutsceneRunToken == myRunToken then
 			skipIntroBtn.Visible = true
 		end
 	end)
-	cinemaCrossfadeVeil.BackgroundTransparency = 0
+
+	-- Start immediately bright (NEVER start with BackgroundTransparency = 0 solid black screen!)
+	cinemaCrossfadeVeil.BackgroundTransparency = 1
+	postFadeToken += 1
+	postCutsceneFadeVeil.Visible = false
+	postCutsceneFadeVeil.BackgroundTransparency = 1
+
 	setCinemaCaption(
 		"LUNCH",
 		"SUNDAY LUNCH IN LEO'S CITY...",
 		COL_AMBER_PRIMARY,
 		COL_TEXT_WHITE,
-		380,
-		"CINEMA // SCENE 01  |  LEO'S HOME  12:14",
-		"Dad, Mom, Leo, and his little sister share warm conversation around the lunch table."
+		390,
+		"LEO'S HOME  |  SUNNY FAMILY LUNCH",
+		"Dad, Mom, Leo, and his little sister share lunch before an urgent broadcast breaks in!"
 	)
 	cutsceneLayer.Visible = true
 	playPeacefulLunchChime()
@@ -6695,8 +6681,8 @@ startOpeningFamilyStoryMovie = function()
 		evacGroundRayParams.RespectCanCollide = true
 	end)
 
-	-- Guaranteed wall-clock `29.0s` failsafe unbind (even if Studio window is minimized!)
-	task.delay(29.0, function()
+	-- Guaranteed wall-clock `13.5s` failsafe unbind (even if Studio window is minimized!)
+	task.delay(OPENING_FAILSAFE_DURATION, function()
 		if cutsceneActive and cutsceneRunToken == myRunToken then
 			cleanupCutscene(false)
 		end
@@ -6707,7 +6693,6 @@ startOpeningFamilyStoryMovie = function()
 			return
 		end
 		local ramp = smoothStep(math.clamp(rumbleAge / math.max(0.2, rampSec), 0, 1))
-		-- Natural 3.2 rad/s heavy ceiling pendulum period (zero frantic 8-Hz jitter!)
 		local swingZ = math.sin(rumbleAge * 3.2) * math.rad(maxDegZ) * ramp
 		local swingX = math.cos(rumbleAge * 2.4) * math.rad(maxDegX) * ramp
 		local hinge = stage.pendantHingePos
@@ -6732,30 +6717,33 @@ startOpeningFamilyStoryMovie = function()
 		lastFrameClock = now
 		local elapsed = now - startClock
 
-		if elapsed >= 0.20 and not skipIntroBtn.Visible then
+		if elapsed >= 0.05 and not skipIntroBtn.Visible then
 			skipIntroBtn.Visible = true
 		end
 
-		-- Hold-[W] skip threshold = `1.40s` so residual [W] from `DEPLOY [W]` NEVER auto-skips Scene 1 after 0.4s!
-		local gasHeld = (not UserInputService:GetFocusedTextBox())
-			and (UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up))
-		if gasHeld then
-			wHoldDuration += dt
+		-- Skippable via holding W / Up / Space for 0.6s (in addition to 1-click SKIP >> or instant Space/Enter/Esc/ButtonA/ButtonB press!)
+		local skipKeyHeld = (not UserInputService:GetFocusedTextBox())
+			and (
+				UserInputService:IsKeyDown(Enum.KeyCode.W)
+				or UserInputService:IsKeyDown(Enum.KeyCode.Up)
+				or UserInputService:IsKeyDown(Enum.KeyCode.Space)
+			)
+		if skipKeyHeld then
+			holdSkipDuration += dt
 		else
-			wHoldDuration = 0.0
+			holdSkipDuration = 0.0
 		end
-		if wHoldDuration > 1.40 then
-			cleanupCutscene(true)
+		if holdSkipDuration >= 0.60 then
+			skipStoryCutscene()
 			return
 		end
 
-		if elapsed >= 28.0 then
+		if elapsed >= OPENING_TOTAL_DURATION then
 			cleanupCutscene(false)
 			return
 		end
 
-		-- Smooth `CinemaCrossfadeVeil` (`0.40s` / `0.45s` fade-out & fade-in across every scene cut for zero jump-cuts)
-		local veilAlpha = computeSceneCrossfadeAlpha(elapsed, OPENING_SCENE_CUT_SPECS, 28.0, 0.40, 0.40)
+		local veilAlpha = computeBrightOpeningWhipAlpha(elapsed)
 		cinemaCrossfadeVeil.BackgroundTransparency = 1.0 - veilAlpha
 
 		local cam = Workspace.CurrentCamera
@@ -6764,31 +6752,72 @@ startOpeningFamilyStoryMovie = function()
 		end
 		cam.CameraType = Enum.CameraType.Scriptable
 
-		-- Reveal & descend the distant window Mothership ONLY once Scene 2 ends / Scene 3 begins (`elapsed >= 11.2s`)!
+		-- Exterior Mothership & 2 Flanking Scout Saucers descend outside the panoramic window during Shot 2 (`4.0s - 8.2s`)!
 		if vistaMothershipPart and vistaMothershipPart.Parent then
-			if elapsed < 11.2 or elapsed >= 18.2 then
+			if elapsed < 3.95 or elapsed >= 8.25 then
 				vistaMothershipPart.Transparency = 1
 				if vistaMothershipCorePart and vistaMothershipCorePart.Parent then
 					vistaMothershipCorePart.Transparency = 1
 				end
+				if vistaMothershipBeamPart and vistaMothershipBeamPart.Parent then
+					vistaMothershipBeamPart.Transparency = 1
+				end
+				for _, sc in ipairs(windowScoutSaucers) do
+					if sc.hull.Parent then
+						sc.hull.Transparency = 1
+					end
+					if sc.beam.Parent then
+						sc.beam.Transparency = 1
+					end
+				end
 			else
-				local descU = smoothStep(math.clamp((elapsed - 11.2) / 1.8, 0, 1))
-				local curVistaPos = windowVistaMothershipPos + Vector3.new(0, (1.0 - descU) * 26.0, 0)
-				vistaMothershipPart.Transparency = (1.0 - descU) * 0.85
+				local descU = smoothStep(math.clamp((elapsed - 3.95) / 1.45, 0, 1))
+				local hoverBob = math.sin(elapsed * 1.6) * 0.45
+				local curVistaPos = windowVistaMothershipPos + Vector3.new(0, (1.0 - descU) * 20.0 + hoverBob, 0)
+				vistaMothershipPart.Transparency = (1.0 - descU) * 0.72
 				if vistaMothershipPart:IsA("Part") and vistaMothershipPart.Shape == Enum.PartType.Cylinder then
-					vistaMothershipPart.CFrame = CFrame.new(curVistaPos) * CFrame.Angles(0, 0, math.rad(90))
+					vistaMothershipPart.CFrame = CFrame.new(curVistaPos) * CFrame.Angles(0, elapsed * 0.28, math.rad(90))
 				else
 					vistaMothershipPart.CFrame = CFrame.lookAt(curVistaPos, stage.tablePos + Vector3.new(0, 5.0, 0))
+						* CFrame.Angles(0, elapsed * 0.22, 0)
 				end
 				if vistaMothershipCorePart and vistaMothershipCorePart.Parent then
-					vistaMothershipCorePart.Transparency = 0.18 + (1.0 - descU) * 0.82
+					vistaMothershipCorePart.Transparency = 0.08 + (1.0 - descU) * 0.85
 					vistaMothershipCorePart.CFrame = CFrame.new(curVistaPos - Vector3.new(0, 4.2, 0))
+				end
+				if vistaMothershipBeamPart and vistaMothershipBeamPart.Parent then
+					local beamPulse = 0.5 + 0.5 * math.sin(elapsed * 4.2)
+					vistaMothershipBeamPart.Transparency = 1.0 - descU * (0.44 + beamPulse * 0.10)
+					vistaMothershipBeamPart.CFrame = CFrame.new(curVistaPos - Vector3.new(0, 21.0, 0))
+						* CFrame.Angles(0, 0, math.rad(90))
+				end
+				for idx, sc in ipairs(windowScoutSaucers) do
+					local scU = smoothStep(math.clamp((elapsed - (4.10 + (idx - 1) * 0.20)) / 1.25, 0, 1))
+					local lateralDrift = roomRight * (math.sin(elapsed * 1.35 + sc.phase) * 3.2)
+					local scPos = sc.restOffset + lateralDrift + Vector3.new(0, (1.0 - scU) * 16.0 + math.cos(elapsed * 2.2 + sc.phase) * 0.35, 0)
+					local bankAng = math.cos(elapsed * 1.35 + sc.phase) * math.rad(8.0)
+					if sc.hull.Parent then
+						sc.hull.Transparency = (1.0 - scU) * 0.85
+						if sc.hull:IsA("Part") and sc.hull.Shape == Enum.PartType.Cylinder then
+							sc.hull.CFrame = CFrame.new(scPos) * CFrame.Angles(bankAng, 0, math.rad(90))
+						else
+							sc.hull.CFrame = CFrame.lookAt(scPos, stage.tablePos + Vector3.new(0, 3.0, 0))
+								* CFrame.Angles(0, 0, bankAng)
+						end
+					end
+					if sc.beam.Parent then
+						sc.beam.Transparency = 1.0 - scU * 0.42
+						sc.beam.CFrame = CFrame.new(scPos - Vector3.new(0, 11.5, 0) + lateralDrift * 0.15)
+							* CFrame.Angles(0, 0, math.rad(90))
+					end
 				end
 			end
 		end
 
-		if elapsed < 6.0 then
-			-- SCENE 1 (`0.0s - 6.0s` -- Warm Sunday Lunch in Leo's Home)
+		if elapsed < 4.2 then
+			--------------------------------------------------------------------
+			-- SHOT 1 (`0.0s - 4.2s` -- Bright Family Lunch & `2.0s` Live TV Breaking News)
+			--------------------------------------------------------------------
 			pivotInstance(stage.ufoInst, stage.ufoRestPivot + Vector3.new(0, 44, 0))
 			stage.tractorBeamPart.Transparency = 1
 			stage.tractorBeamSheathPart.Transparency = 1
@@ -6801,167 +6830,64 @@ startOpeningFamilyStoryMovie = function()
 					savedRim.part.Transparency = 1
 				end
 			end
-			for _, d in ipairs(stage.stageModel:GetDescendants()) do
-				if d:IsA("SurfaceGui") and string.find(d.Name, "BreakingNews", 1, true) ~= nil then
-					d.Enabled = false
-				elseif (d.Name == "CutsceneUFOInvasionBeam" or d.Name == "CutsceneUFOSearchBeamSheath") and d:IsA("BasePart") then
-					d.Transparency = 1
+			for _, fl in ipairs(stage.fillLights) do
+				if fl.Parent then
+					fl.Brightness = 0.28
 				end
 			end
 			for _, saved in ipairs(stage.roomLights) do
 				if saved.light and saved.light.Parent then
-					saved.light.Color = saved.origColor:Lerp(warm2900KCreamAmber, 0.55)
-					saved.light.Brightness = saved.origBrightness * 1.02
+					saved.light.Color = saved.origColor:Lerp(warmDaylightIndoor, 0.35)
+					saved.light.Brightness = math.clamp(saved.origBrightness * 0.32, 0.18, 0.42)
 				end
 			end
 
-			-- Rising warm soup steam puffs above Home_LunchTableSet
-			for puffIdx, puff in ipairs(stage.lunchSteamPuffs) do
-				if puff.Parent then
-					local cyc = ((elapsed * 0.46) + (puffIdx - 1) * 0.33) % 1.0
-					local rise = cyc * 1.65
-					local sway = math.sin(elapsed * 1.5 + puffIdx * 1.6) * 0.16
-					local sz = 0.42 + cyc * 0.52
-					puff.Size = Vector3.new(sz, sz * 0.82, sz)
-					puff.CFrame = CFrame.new(stage.tablePos + Vector3.new((puffIdx - 2) * 0.72 + sway, 0.95 + rise, 0))
-					puff.Transparency = 0.68 + cyc * 0.32
-				end
-			end
-
-			-- Calm `0.84x` FamilyDinnerConversation + procedural Neck eye-contact head turns across Dad, Mom, Little Sister & Leo!
-			-- Conversation focus schedule: 0..1.55s Dad; 1.55..3.05s Mom; 3.05..4.55s Little Sister happily chats/eats; 4.55..6.0s Leo!
-			local activeSpeakerTarget = if elapsed < 1.55
-				then dadBasePos
-				elseif elapsed < 3.05 then momBasePos
-				elseif elapsed < 4.55 then sisterBasePos
-				else leoBasePos
-			local activeSpeakerRole = if elapsed < 1.55
-				then "Dad"
-				elseif elapsed < 3.05 then "Mom"
-				elseif elapsed < 4.55 then "Sister"
-				else "Leo"
-
-			for _, actor in ipairs(stage.actors) do
-				if actor.model.Parent then
-					local isSister = (actor.role == "Sister")
-					local bobRate = if isSister then 1.85 else 1.35
-					local nodPitch = math.sin(elapsed * bobRate + actor.phase) * (if isSister then 0.044 else 0.032)
-					local nodYaw = math.sin(elapsed * 0.96 + actor.phase) * (if isSister then 0.058 else 0.048)
-					local leanRoll = math.cos(elapsed * 0.88 + actor.phase) * (if isSister then 0.024 else 0.016)
-					local curBodyCF = actor.origPivot * CFrame.Angles(nodPitch, nodYaw, leanRoll)
-					actor.model:PivotTo(curBodyCF)
-
-					if actor.neckMotor and actor.neckMotor.Parent then
-						local lookWorldPos = if actor.role == activeSpeakerRole
-							then (if actor.role == "Dad"
-								then sisterBasePos
-								elseif actor.role == "Mom" then leoBasePos
-								elseif actor.role == "Sister" then momBasePos
-								else dadBasePos)
-							else activeSpeakerTarget
-						local localToPeer = curBodyCF:PointToObjectSpace(lookWorldPos + Vector3.new(0, 1.30, 0))
-						local goalNeckYaw = math.clamp(math.atan2(-localToPeer.X, -localToPeer.Z) * 0.68, -math.rad(26), math.rad(26))
-						local talkNod = if actor.role == activeSpeakerRole
-							then math.sin(elapsed * 5.6 + actor.phase) * math.rad(4.6)
-							else math.sin(elapsed * 2.2 + actor.phase) * math.rad(1.9)
-						local goalNeckPitch = math.clamp(talkNod - math.rad(2.2), -math.rad(11), math.rad(11))
-						local neckAlpha = math.min(1, dt * 4.8)
-						actor.curNeckYaw += (goalNeckYaw - actor.curNeckYaw) * neckAlpha
-						actor.curNeckPitch += (goalNeckPitch - actor.curNeckPitch) * neckAlpha
-						actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
-					end
-
-					-- Happy eating & chatting hand/cup gestures for Blonde Little Sister at her place setting!
-					if isSister then
-						local eatWave = 0.5 + 0.5 * math.sin(elapsed * 3.4 + 0.4)
-						local chatWave = math.sin(elapsed * 4.6) * (if activeSpeakerRole == "Sister" then 1.0 else 0.35)
-						if actor.rightShoulderMotor and actor.rightShoulderMotor.Parent then
-							actor.rightShoulderMotor.C0 = actor.rightShoulderOrigC0
-								* CFrame.Angles(math.rad(34 + eatWave * 28), math.rad(-10), math.rad(8 + chatWave * 8))
-						end
-						if actor.rightElbowMotor and actor.rightElbowMotor.Parent then
-							actor.rightElbowMotor.C0 = actor.rightElbowOrigC0
-								* CFrame.Angles(math.rad(24 + eatWave * 36), 0, 0)
-						end
-						if actor.leftShoulderMotor and actor.leftShoulderMotor.Parent then
-							actor.leftShoulderMotor.C0 = actor.leftShoulderOrigC0
-								* CFrame.Angles(math.rad(26 + chatWave * 14), math.rad(8), math.rad(-6))
-						end
-						if actor.leftElbowMotor and actor.leftElbowMotor.Parent then
-							actor.leftElbowMotor.C0 = actor.leftElbowOrigC0
-								* CFrame.Angles(math.rad(22 + math.max(0, chatWave) * 18), 0, 0)
-						end
-					end
-				end
-			end
-
-			local splineCF, camPos, _ = catmullRomCFrame(scene1CamSpline, scene1LookSpline, elapsed / 6.0, 1.8)
-			local u = smoothStep(elapsed / 6.0)
-			cam.FieldOfView = 52 - 3.0 * u
-			fadeBlockingRoomWalls(stage.stageModel, camPos, stage.tablePos + Vector3.new(0, 1.4, 0))
-			-- Warm intimate cinema rack-focus locked on the family lunch table
-			stepCinemaRackFocus(
-				cam,
-				dt,
-				(stage.tablePos - camPos).Magnitude,
-				9.5,
-				0.24,
-				0.08,
-				lastRackSceneIdx ~= 1
-			)
-			lastRackSceneIdx = 1
-			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 0.85)
-		elseif elapsed < 11.8 then
-			-- SCENE 2 (`6.0s - 11.8s` -- Emergency Broadcast Interrupts the Living-Room TV, holding > 5 full seconds!)
-			for part, prevMod in pairs(fadedStageParts) do
-				if part and part.Parent then
-					part.LocalTransparencyModifier = prevMod
-				end
-			end
-			table.clear(fadedStageParts)
-
-			pivotInstance(stage.ufoInst, stage.ufoRestPivot + Vector3.new(0, 44, 0))
-			stage.tractorBeamPart.Transparency = 1
-			stage.tractorBeamSheathPart.Transparency = 1
-			stage.windowBlueVioletLight.Brightness = 0
-			stage.stormLightningSheet.Transparency = 1
-			stage.stormLightningLight.Brightness = 0
-
-			-- Keep interior exposure warm and natural 2900K so TV broadcast reads with crisp contrast
-			for _, saved in ipairs(stage.roomLights) do
-				if saved.light and saved.light.Parent then
-					saved.light.Color = saved.origColor:Lerp(warm2900KCreamAmber, 0.45)
-					saved.light.Brightness = saved.origBrightness * 0.92
-				end
-			end
-
-			if elapsed < 6.45 then
+			-- Live TV Breaking News Flash at `2.0s` (with brief `1.86s - 2.00s` static flicker)
+			if elapsed < 1.86 then
 				stage.tvPeacefulLayer.Visible = true
 				stage.tvStaticLayer.Visible = false
 				stage.tvBreakingLayer.Visible = false
-			elseif elapsed < 6.60 then
-				-- Brief TV static flicker (`6.45s - 6.60s`) right before Emergency Broadcast cut!
-				if not scene2StaticTriggered then
-					scene2StaticTriggered = true
+				for _, d in ipairs(stage.stageModel:GetDescendants()) do
+					if d:IsA("SurfaceGui") and string.find(d.Name, "BreakingNews", 1, true) ~= nil then
+						d.Enabled = false
+					elseif (d.Name == "CutsceneUFOInvasionBeam" or d.Name == "CutsceneUFOSearchBeamSheath") and d:IsA("BasePart") then
+						d.Transparency = 1
+					end
+				end
+
+				-- Subtle warm soup steam wisps above Home_LunchTableSet (never obscuring faces)
+				for puffIdx, puff in ipairs(stage.lunchSteamPuffs) do
+					if puff.Parent then
+						local cyc = ((elapsed * 0.55) + (puffIdx - 1) * 0.33) % 1.0
+						local rise = cyc * 0.95
+						local sway = math.sin(elapsed * 1.6 + puffIdx * 1.6) * 0.10
+						local sz = 0.20 + cyc * 0.18
+						puff.Size = Vector3.new(sz, sz * 0.82, sz)
+						puff.CFrame = CFrame.new(stage.tablePos + Vector3.new((puffIdx - 2) * 0.55 + sway, 0.88 + rise, 0))
+						puff.Transparency = 0.86 + cyc * 0.14
+					end
+				end
+			elseif elapsed < 2.00 then
+				if not tvStaticTriggered then
+					tvStaticTriggered = true
+					playCutsceneSound("rbxasset://sounds/electronicpingshort.wav", 0.20, 1.48, 0.18, 0.88, true)
+				end
+				stage.tvPeacefulLayer.Visible = false
+				stage.tvStaticLayer.Visible = true
+				stage.tvBreakingLayer.Visible = false
+				for bIdx, sBar in ipairs(stage.tvStaticBars) do
+					local jitter = ((math.sin(now * 64.0 + bIdx * 2.3) + 1) * 0.5)
+					sBar.BackgroundTransparency = 0.10 + jitter * 0.58
+				end
+			else
+				if not tvBroadcastTriggered then
+					tvBroadcastTriggered = true
 					stage.lunchSteamEmitter.Enabled = false
 					for _, puff in ipairs(stage.lunchSteamPuffs) do
 						if puff.Parent then
 							puff.Transparency = 1
 						end
 					end
-					playCutsceneSound("rbxasset://sounds/electronicpingshort.wav", 0.16, 1.45, 0.18, 0.85, true)
-				end
-				stage.tvPeacefulLayer.Visible = false
-				stage.tvStaticLayer.Visible = true
-				stage.tvBreakingLayer.Visible = false
-				for bIdx, sBar in ipairs(stage.tvStaticBars) do
-					local jitter = ((math.sin(now * 62.0 + bIdx * 2.3) + 1) * 0.5)
-					sBar.BackgroundTransparency = 0.12 + jitter * 0.62
-				end
-			else
-				-- High-Contrast Emergency Broadcast (`6.60s - 11.80s` = `5.20 full seconds` readable hold!)
-				if not scene2BroadcastTriggered then
-					scene2BroadcastTriggered = true
 					for _, d in ipairs(stage.stageModel:GetDescendants()) do
 						if d:IsA("SurfaceGui") and string.find(d.Name, "BreakingNews", 1, true) ~= nil then
 							d.Enabled = true
@@ -6973,102 +6899,166 @@ startOpeningFamilyStoryMovie = function()
 					playUfoInvasionThunderAndNewsAlert()
 					setCinemaCaption(
 						"UFO_NEWS",
-						"BREAKING NEWS: MOTHERSHIP OVER LEO PLAZA!",
+						"BREAKING NEWS: ALIEN MOTHERSHIP OVER LEO'S CITY!",
 						COL_NEWS_CRIMSON,
 						COL_NEWS_BRIGHT,
-						418,
-						"EMERGENCY BROADCAST // CH-07 LIVE  |  RED ALERT",
-						"All Ironhaven families: proceed immediately to the nearest Safe Shelter!"
+						442,
+						"LIVE CH-07 EMERGENCY BROADCAST  |  RED ALERT",
+						"All families in Leo's City: proceed immediately to the nearest Safe Shelter!"
 					)
 				end
-
-				if not scene2ParentEvacTriggered and elapsed >= 9.85 then
-					scene2ParentEvacTriggered = true
-					for _, actor in ipairs(stage.actors) do
-						if actor.dinnerConvoTrack and actor.dinnerConvoTrack.IsPlaying then
-							pcall(function()
-								actor.dinnerConvoTrack:Stop(0.25)
-							end)
-						end
-						if actor.role == "Mom" and actor.urgentEvacTrack and not actor.evacGestureTriggered then
-							actor.evacGestureTriggered = true
-							pcall(function()
-								actor.urgentEvacTrack:Play(0.28, 0.72, 0.85)
-							end)
-						end
-					end
-				end
-
-				local rumbleAge = elapsed - 6.60
-				local bannerPulse = (math.floor(rumbleAge * 2.2) % 2) == 0
-				stage.tvAlertBanner.BackgroundColor3 = if bannerPulse then COL_NEWS_CRIMSON else Color3.fromRGB(172, 24, 40)
-
-				-- Ceiling pendant lamp slowly begins to sway like a real heavy pendulum (`3.2 rad/s` natural period!)
-				applyHeavyPendulumSway(rumbleAge, 6.2, 2.8, 1.65)
+				local alertAge = elapsed - 2.00
+				local bannerPulse = (math.floor(alertAge * 3.2) % 2) == 0
+				stage.tvAlertBanner.BackgroundColor3 = if bannerPulse then COL_NEWS_CRIMSON else Color3.fromRGB(178, 22, 40)
+				applyHeavyPendulumSway(alertAge, 4.5, 2.0, 1.4)
 			end
 
-			-- Seated family turns both body and procedural Neck eye-line toward the Emergency Broadcast TV
-			local turnAlpha = smoothStep(math.clamp((elapsed - 6.45) / 1.85, 0, 1))
-			local shockHandAlpha = smoothStep(math.clamp((elapsed - 6.66) / 0.85, 0, 1))
+			-- Seated conversation (`0.0s - 2.0s`) blending smoothly into surprised TV & window reaction (`2.0s - 4.2s`) across ALL 4 family members!
+			local surpriseAlpha = smoothStep(math.clamp((elapsed - 2.00) / 0.55, 0, 1))
+			local windowGlanceAlpha = smoothStep(math.clamp((elapsed - 3.25) / 0.85, 0, 1))
+
+			local activeSpeakerTarget = if elapsed < 0.70
+				then dadBasePos
+				elseif elapsed < 1.35 then momBasePos
+				else sisterBasePos
+			local activeSpeakerRole = if elapsed < 0.70
+				then "Dad"
+				elseif elapsed < 1.35 then "Mom"
+				else "Sister"
+
 			for _, actor in ipairs(stage.actors) do
 				if actor.model.Parent then
-					if elapsed >= 6.65 and NPCAppearanceFactory and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
-						pcall(NPCAppearanceFactory.ApplyEmotionalExpression, actor.model, "Shock")
+					if elapsed >= 2.02 and not actor.shockTriggered then
+						actor.shockTriggered = true
+						if NPCAppearanceFactory and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
+							pcall(NPCAppearanceFactory.ApplyEmotionalExpression, actor.model, "Shock")
+						end
 					end
-					local turnYaw = (if actor.role == "Dad" then -0.26 elseif actor.role == "Sister" then 0.34 else 0.28) * turnAlpha
-					local curBodyCF = actor.origPivot * CFrame.Angles(-0.03 * turnAlpha, turnYaw, 0)
+
+					local isKid = (actor.role == "Leo" or actor.role == "Sister")
+					-- Seated 90-deg hips & knees on all 4 family members (with playful gentle foot swing on kids before 2.0s)
+					local kidKick = if isKid then math.sin(elapsed * 3.4 + actor.phase) * math.rad(5.0) * (1.0 - surpriseAlpha) else 0
+					poseActorMotor(actor.leftHipMotor, actor.leftHipOrigC0, CFrame.Angles(math.rad(88), math.rad(4), 0))
+					poseActorMotor(actor.rightHipMotor, actor.rightHipOrigC0, CFrame.Angles(math.rad(88), math.rad(-4), 0))
+					poseActorMotor(actor.leftKneeMotor, actor.leftKneeOrigC0, CFrame.Angles(math.rad(-88) + kidKick, 0, 0))
+					poseActorMotor(actor.rightKneeMotor, actor.rightKneeOrigC0, CFrame.Angles(math.rad(-88) - kidKick, 0, 0))
+					poseActorMotor(actor.leftAnkleMotor, actor.leftAnkleOrigC0, CFrame.identity)
+					poseActorMotor(actor.rightAnkleMotor, actor.rightAnkleOrigC0, CFrame.identity)
+
+					-- Upper-body breathing + conversational sway -> surprised turn toward TV & panoramic window
+					local breathPitch = math.sin(elapsed * 2.4 + actor.phase) * math.rad(2.6)
+					local convoYaw = math.sin(elapsed * 1.3 + actor.phase) * math.rad(3.2) * (1.0 - surpriseAlpha)
+					local shockTurnYaw = (if actor.role == "Dad"
+						then -0.22
+						elseif actor.role == "Mom" then 0.30
+						elseif actor.role == "Sister" then 0.32
+						else 0.28) * surpriseAlpha * (1.0 - windowGlanceAlpha * 0.45)
+
+					local curBodyCF = actor.origPivot * CFrame.Angles(0, shockTurnYaw * 0.45, 0)
 					actor.model:PivotTo(curBodyCF)
+
+					poseActorMotor(
+						actor.waistMotor,
+						actor.waistOrigC0,
+						CFrame.Angles(breathPitch - math.rad(4.0) * surpriseAlpha, convoYaw + shockTurnYaw * 0.55, 0)
+					)
+
+					-- Smooth eye-contact Neck head turns -> TV alert -> panoramic window
 					if actor.neckMotor and actor.neckMotor.Parent then
-						local localToTV = curBodyCF:PointToObjectSpace(stage.tvPos)
-						local goalYaw = math.clamp(math.atan2(-localToTV.X, -localToTV.Z) * 0.76, -math.rad(36), math.rad(36)) * turnAlpha
-						local goalPitch = math.rad(4.5) * turnAlpha
-						local neckEase = math.min(1, dt * 5.2)
+						local convoPeerPos = if actor.role == activeSpeakerRole
+							then (if actor.role == "Dad"
+								then leoBasePos
+								elseif actor.role == "Mom" then sisterBasePos
+								else momBasePos)
+							else activeSpeakerTarget
+						local windowFocusPos = stage.tablePos + toWindow * 22.0 + Vector3.new(0, 8.0, 0)
+						local alertFocusPos = stage.tvPos:Lerp(windowFocusPos, windowGlanceAlpha)
+						local finalLookPos = convoPeerPos:Lerp(alertFocusPos, surpriseAlpha)
+
+						local localTarget = curBodyCF:PointToObjectSpace(finalLookPos + Vector3.new(0, 0.9 * (1.0 - surpriseAlpha), 0))
+						local goalYaw = math.clamp(math.atan2(-localTarget.X, -localTarget.Z) * 0.72, -math.rad(36), math.rad(36))
+						local talkNod = math.sin(elapsed * 5.8 + actor.phase) * math.rad(4.2) * (1.0 - surpriseAlpha)
+						local goalPitch = math.clamp(talkNod + math.rad(5.0) * surpriseAlpha, -math.rad(12), math.rad(14))
+						local neckEase = math.min(1, dt * 7.5)
 						actor.curNeckYaw += (goalYaw - actor.curNeckYaw) * neckEase
 						actor.curNeckPitch += (goalPitch - actor.curNeckPitch) * neckEase
-						actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
+						poseActorMotor(actor.neckMotor, actor.neckOrigC0, CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0))
 					end
-					-- Little Sister raises/covers her hands in startled shock at the red Emergency Broadcast!
-					if actor.role == "Sister" then
-						actor.curArmPoseBlend += (shockHandAlpha - actor.curArmPoseBlend) * math.min(1, dt * 6.0)
-						local b = actor.curArmPoseBlend
-						local tremble = math.sin(elapsed * 14.0) * math.rad(2.2) * b
-						if actor.leftShoulderMotor and actor.leftShoulderMotor.Parent then
-							actor.leftShoulderMotor.C0 = actor.leftShoulderOrigC0
-								* CFrame.Angles(math.rad(88) * b + tremble, math.rad(16) * b, math.rad(14) * b)
-						end
-						if actor.rightShoulderMotor and actor.rightShoulderMotor.Parent then
-							actor.rightShoulderMotor.C0 = actor.rightShoulderOrigC0
-								* CFrame.Angles(math.rad(88) * b - tremble, math.rad(-16) * b, math.rad(-14) * b)
-						end
-						if actor.leftElbowMotor and actor.leftElbowMotor.Parent then
-							actor.leftElbowMotor.C0 = actor.leftElbowOrigC0 * CFrame.Angles(math.rad(68) * b, 0, 0)
-						end
-						if actor.rightElbowMotor and actor.rightElbowMotor.Parent then
-							actor.rightElbowMotor.C0 = actor.rightElbowOrigC0 * CFrame.Angles(math.rad(68) * b, 0, 0)
-						end
+
+					-- Natural 2-arm seated conversation gestures -> surprised raised hands at 2.0s for ALL 4 family members!
+					local g1 = 0.5 + 0.5 * math.sin(elapsed * 3.6 + actor.phase)
+					local g2 = math.sin(elapsed * 4.4 + actor.phase * 1.3)
+					local tremble = math.sin(elapsed * 13.0 + actor.phase) * math.rad(2.0) * surpriseAlpha
+
+					local lShoP, lShoY, lShoR, lElbP
+					local rShoP, rShoY, rShoR, rElbP
+					if actor.role == "Dad" then
+						-- Warm storytelling hand gestures -> alert protective raised hands
+						lShoP = math.rad(38 + g1 * 12) * (1 - surpriseAlpha) + math.rad(62) * surpriseAlpha
+						lShoY = math.rad(10) * (1 - surpriseAlpha) + math.rad(-14) * surpriseAlpha
+						lShoR = math.rad(-6)
+						lElbP = math.rad(44 + g1 * 14) * (1 - surpriseAlpha) + math.rad(38) * surpriseAlpha
+
+						rShoP = math.rad(44 + g1 * 20) * (1 - surpriseAlpha) + math.rad(72) * surpriseAlpha + tremble
+						rShoY = math.rad(-12 + g2 * 8) * (1 - surpriseAlpha) + math.rad(-18) * surpriseAlpha
+						rShoR = math.rad(8 + g2 * 6)
+						rElbP = math.rad(42 + g1 * 22) * (1 - surpriseAlpha) + math.rad(48) * surpriseAlpha
+					elseif actor.role == "Mom" then
+						-- Warm lunch gesture -> startled hand to heart/cheek + protective reach toward kids
+						lShoP = math.rad(36 + g1 * 18) * (1 - surpriseAlpha) + math.rad(84) * surpriseAlpha + tremble
+						lShoY = math.rad(10 + g2 * 6) * (1 - surpriseAlpha) + math.rad(18) * surpriseAlpha
+						lShoR = math.rad(-6) * (1 - surpriseAlpha) + math.rad(14) * surpriseAlpha
+						lElbP = math.rad(40 + g1 * 18) * (1 - surpriseAlpha) + math.rad(74) * surpriseAlpha
+
+						rShoP = math.rad(40 + (1 - g1) * 14) * (1 - surpriseAlpha) + math.rad(64) * surpriseAlpha
+						rShoY = math.rad(-10) * (1 - surpriseAlpha) + math.rad(14) * surpriseAlpha
+						rShoR = math.rad(6)
+						rElbP = math.rad(48 + g1 * 14) * (1 - surpriseAlpha) + math.rad(34) * surpriseAlpha
+					elseif actor.role == "Leo" then
+						-- Enthusiastic kid table talk -> both hands raised in wide-eyed surprise
+						lShoP = math.rad(36 + g1 * 20) * (1 - surpriseAlpha) + math.rad(76) * surpriseAlpha + tremble
+						lShoY = math.rad(10) * (1 - surpriseAlpha) + math.rad(14) * surpriseAlpha
+						lShoR = math.rad(-8 + g2 * 6)
+						lElbP = math.rad(38 + g1 * 20) * (1 - surpriseAlpha) + math.rad(56) * surpriseAlpha
+
+						rShoP = math.rad(40 + (1 - g1) * 22) * (1 - surpriseAlpha) + math.rad(80) * surpriseAlpha - tremble
+						rShoY = math.rad(-10) * (1 - surpriseAlpha) + math.rad(-14) * surpriseAlpha
+						rShoR = math.rad(8 - g2 * 6)
+						rElbP = math.rad(42 + (1 - g1) * 20) * (1 - surpriseAlpha) + math.rad(58) * surpriseAlpha
+					else
+						-- Little Sister cheerful eating/cup waves -> startled hands raised near cheeks
+						lShoP = math.rad(30 + g1 * 16) * (1 - surpriseAlpha) + math.rad(88) * surpriseAlpha + tremble
+						lShoY = math.rad(8) * (1 - surpriseAlpha) + math.rad(16) * surpriseAlpha
+						lShoR = math.rad(-6) * (1 - surpriseAlpha) + math.rad(14) * surpriseAlpha
+						lElbP = math.rad(28 + g1 * 18) * (1 - surpriseAlpha) + math.rad(68) * surpriseAlpha
+
+						rShoP = math.rad(36 + g1 * 26) * (1 - surpriseAlpha) + math.rad(88) * surpriseAlpha - tremble
+						rShoY = math.rad(-10) * (1 - surpriseAlpha) + math.rad(-16) * surpriseAlpha
+						rShoR = math.rad(8 + g2 * 7) * (1 - surpriseAlpha) + math.rad(-14) * surpriseAlpha
+						rElbP = math.rad(30 + g1 * 32) * (1 - surpriseAlpha) + math.rad(68) * surpriseAlpha
 					end
+
+					poseActorMotor(actor.leftShoulderMotor, actor.leftShoulderOrigC0, CFrame.Angles(lShoP, lShoY, lShoR))
+					poseActorMotor(actor.leftElbowMotor, actor.leftElbowOrigC0, CFrame.Angles(lElbP, 0, 0))
+					poseActorMotor(actor.rightShoulderMotor, actor.rightShoulderOrigC0, CFrame.Angles(rShoP, rShoY, rShoR))
+					poseActorMotor(actor.rightElbowMotor, actor.rightElbowOrigC0, CFrame.Angles(rElbP, 0, 0))
 				end
 			end
 
-			local rawS2 = (elapsed - 6.0) / 5.8
-			local splineCF, camPos, _ = catmullRomCFrame(scene2CamSpline, scene2LookSpline, rawS2, 1.4)
-			local s2Norm = smoothStep(rawS2)
-			cam.FieldOfView = 48 - 4.0 * s2Norm
-			stepCinemaRackFocus(
-				cam,
-				dt,
-				(stage.tvPos - camPos).Magnitude,
-				8.0,
-				0.20,
-				0.06,
-				lastRackSceneIdx ~= 2
-			)
-			lastRackSceneIdx = 2
-			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 0.90)
-		elseif elapsed < 18.0 then
-			-- SCENE 3 (`11.8s - 18.0s` -- Shadow Over the Window & Dad Protects Leo)
-			if not scene3Triggered then
-				scene3Triggered = true
+			local shot1U = elapsed / 4.2
+			local splineCF, camPos, _ = catmullRomCFrame(shot1CamSpline, shot1LookSpline, shot1U, 1.4)
+			cam.FieldOfView = 58 - 3.0 * smoothStep(shot1U)
+			fadeBlockingRoomWalls(stage.stageModel, camPos, stage.tablePos + Vector3.new(0, 1.4, 0))
+			stepCinemaRackFocus(cam, dt, (stage.tablePos - camPos).Magnitude, 14.0, 0.16, 0.04, lastRackSceneIdx ~= 1)
+			lastRackSceneIdx = 1
+			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 0.75)
+		elseif elapsed < 8.2 then
+			--------------------------------------------------------------------
+			-- SHOT 2 (`4.2s - 8.2s` -- Colossal Alien Mothership & Scout Saucers Descend Outside Window;
+			--          Dad & Mom Stand Smoothly (`LeftHip/RightHip/LeftKnee/RightKnee` 90->0 deg + 0.85 Chair Slide))
+			--------------------------------------------------------------------
+			if not shot2Triggered then
+				shot2Triggered = true
 				stage.lunchSteamEmitter.Enabled = false
 				for _, puff in ipairs(stage.lunchSteamPuffs) do
 					if puff.Parent then
@@ -7086,222 +7076,296 @@ startOpeningFamilyStoryMovie = function()
 				playOminousWindowGunshipHum()
 				setCinemaCaption(
 					"UFO_NEWS",
-					"SHADOW OVER LEO'S HOME - STAY BEHIND DAD!",
+					"MOTHERSHIP OVERHEAD - TO THE SAFE SHELTER!",
 					COL_DEFEND_CYAN,
 					COL_DEFEND_TEXT,
-					416,
-					"CINEMA // SCENE 03  |  SKYLINE DREADNOUGHT SHADOW",
-					"Dad & Mom shield Leo and his little sister, pointing urgently toward the Safe Shelter!"
+					432,
+					"SKYLINE INVASION  |  PROTECT THE FAMILY",
+					"Alien saucers descend outside the window as Dad & Mom shield Leo and his sister!"
 				)
+			end
 
-				-- Trigger FamilyProtectiveShock at `0.78x` emotional weight, then ParentUrgentEvacGesture pointing to Safe Shelter!
-				for idx, actor in ipairs(stage.actors) do
-					if actor.dinnerConvoTrack and actor.dinnerConvoTrack.IsPlaying then
-						pcall(function()
-							actor.dinnerConvoTrack:Stop(0.15)
-						end)
-					end
-					if not actor.shockTriggered then
-						actor.shockTriggered = true
-						local stagger = if actor.role == "Dad" then 0.35 else (0.55 + idx * 0.14)
-						local playbackSpeed = if actor.role == "Dad" then 0.78 else 0.80
-						task.delay(stagger, function()
-							if not cutsceneActive or cutsceneRunToken ~= myRunToken then
-								return
-							end
-							if actor.sitTrack then
-								pcall(function()
-									actor.sitTrack:Stop(0.24)
-								end)
-							end
-							if actor.shockTrack then
-								pcall(function()
-									actor.shockTrack:Play(0.24, 1.0, playbackSpeed)
-								end)
-							end
-						end)
-					end
+			local s2Elapsed = elapsed - 4.2
+			local s2Norm = math.clamp(s2Elapsed / 4.0, 0, 1)
+
+			-- Balanced sunlit indoor exposure (crisp faces & hair without overexposed white glare!)
+			for _, fl in ipairs(stage.fillLights) do
+				if fl.Parent then
+					fl.Brightness = 0.24
+				end
+			end
+			for _, saved in ipairs(stage.roomLights) do
+				if saved.light and saved.light.Parent then
+					saved.light.Color = saved.origColor:Lerp(warmDaylightIndoor, 0.32)
+					saved.light.Brightness = math.clamp(saved.origBrightness * 0.30, 0.16, 0.38)
 				end
 			end
 
-			local s3Elapsed = elapsed - 11.8
-			local s3Norm = math.clamp(s3Elapsed / 6.2, 0, 1)
+			applyHeavyPendulumSway(2.20 + s2Elapsed, 6.8, 3.0, 0.5)
 
-			-- At `s3Elapsed >= 2.85s`: Parents trigger ParentUrgentEvacGesture shielding Leo & pointing toward Safe Shelter!
-			if not scene3ParentPointTriggered and s3Elapsed >= 2.85 then
-				scene3ParentPointTriggered = true
-				for _, actor in ipairs(stage.actors) do
-					if (actor.role == "Dad" or actor.role == "Mom") and actor.urgentEvacTrack then
-						actor.evacGestureTriggered = true
-						pcall(function()
-							actor.urgentEvacTrack:Play(0.28, 0.84, 0.88)
-						end)
-					end
-				end
-			end
-
-			-- Continued natural `3.2 rad/s` heavy pendulum sway on ApartmentPendantLamp
-			applyHeavyPendulumSway(5.20 + s3Elapsed, 8.2, 3.8, 0.6)
-
-			-- Subtle distant blue-white lightning flash OUTSIDE the window (never pink/magenta!)
-			local flashAlpha = 0.0
-			if s3Elapsed >= 1.10 and s3Elapsed <= 1.38 then
-				flashAlpha = math.sin(((s3Elapsed - 1.10) / 0.28) * math.pi) * 0.55
-			elseif s3Elapsed >= 3.45 and s3Elapsed <= 3.70 then
-				flashAlpha = math.sin(((s3Elapsed - 3.45) / 0.25) * math.pi) * 0.42
-			end
-			stage.stormLightningSheet.Color = Color3.fromRGB(164, 192, 248)
-			stage.stormLightningSheet.Transparency = 1.0 - flashAlpha * 0.42
-			stage.stormLightningLight.Color = Color3.fromRGB(132, 162, 238)
-			stage.stormLightningLight.Brightness = flashAlpha * 1.45
-
-			-- `CutsceneWindowUFO` (`UFO_TacticalGunship`) descends SLOWLY and OMINOUSLY over the full 6.2 seconds!
-			local ufoDescentAlpha = smoothStep(s3Norm)
-			local ufoSlowHover = math.sin(s3Elapsed * 1.35) * 0.28
-			local currentUfoPos = stage.ufoRestPivot.Position + Vector3.new(0, 19.5 * (1 - ufoDescentAlpha) + ufoSlowHover, 0)
-			local sweepOffset = roomRight * (math.sin(s3Elapsed * 0.72) * 3.8)
+			-- `CutsceneWindowUFO` Gunship/Saucer descends vividly outside the panoramic window with exterior searchlight!
+			local ufoDescentAlpha = smoothStep(math.clamp(s2Elapsed / 1.85, 0, 1))
+			local ufoHover = math.sin(s2Elapsed * 2.1) * 0.30
+			local currentUfoPos = stage.ufoRestPivot.Position + Vector3.new(0, 16.5 * (1 - ufoDescentAlpha) + ufoHover, 0)
+			local sweepOffset = roomRight * (math.sin(s2Elapsed * 1.15) * 4.5)
 			local gunshipLookTarget = leoBasePos + sweepOffset * 0.35 + Vector3.new(0, 1.3, 0)
-			local gunshipBank = math.sin(s3Elapsed * 0.90) * math.rad(3.8)
+			local gunshipBank = math.sin(s2Elapsed * 1.35) * math.rad(4.5)
 			pivotInstance(
 				stage.ufoInst,
 				CFrame.lookAt(currentUfoPos, gunshipLookTarget) * CFrame.Angles(math.rad(-3), 0, gunshipBank)
 			)
 
-			-- Interior lights gently brown out while keeping natural warm/neutral exposure (ZERO pink wall blowout!)
-			local brownoutProgress = smoothStep(math.clamp(s3Elapsed / 2.6, 0, 1))
-			local gentleDim = 0.92 - brownoutProgress * 0.44 + math.sin(s3Elapsed * 2.8) * 0.03
-			local cleanInteriorColor = warm2900KCreamAmber:Lerp(coolDuskInteriorTint, brownoutProgress * 0.28)
-			for _, saved in ipairs(stage.roomLights) do
-				if saved.light and saved.light.Parent then
-					saved.light.Color = saved.origColor:Lerp(cleanInteriorColor, 0.55)
-					saved.light.Brightness = saved.origBrightness * gentleDim
+			-- Keep searchlight beam strictly OUTSIDE the panoramic glass (`toWindow * 18.0`) so it never clips inside the room!
+			local coneAppear = smoothStep(math.clamp((s2Elapsed - 0.20) / 0.85, 0, 1))
+			local beamTarget = stage.tablePos + toWindow * 18.0 + sweepOffset + Vector3.new(0, -2.5, 0)
+			local beamMid = currentUfoPos:Lerp(beamTarget, 0.5)
+			local beamLen = (beamTarget - currentUfoPos).Magnitude
+			local beamPulse = 0.5 + 0.5 * math.sin(s2Elapsed * 3.6)
+			local beamAlignCF = CFrame.lookAt(beamMid, beamTarget) * CFrame.Angles(0, math.rad(90), 0)
+			stage.tractorBeamPart.Size = Vector3.new(beamLen, 1.8 + beamPulse * 0.3, 1.8 + beamPulse * 0.3)
+			stage.tractorBeamPart.CFrame = beamAlignCF
+			stage.tractorBeamPart.Transparency = 1.0 - coneAppear * (0.30 + beamPulse * 0.06)
+			stage.tractorBeamSheathPart.Transparency = 1.0
+			stage.windowBlueVioletLight.Brightness = coneAppear * (0.18 + beamPulse * 0.06)
+
+			-- Slide all 4 dining chairs smoothly back `0.85` studs as the family rises at `4.6s` (`s2Elapsed = 0.40s`)!
+			local chairSlideAlpha = smoothStep(math.clamp((elapsed - 4.55) / 0.85, 0, 1))
+			for _, savedChair in ipairs(stage.diningChairs) do
+				if savedChair.inst and savedChair.inst.Parent then
+					pivotInstance(savedChair.inst, savedChair.origCF + savedChair.slideDir * (0.85 * chairSlideAlpha))
 				end
 			end
 
-			-- Slow sweeping searchlight cone + subtle exterior-only deep blue-violet rim light outside the glass
-			local coneAppear = smoothStep(math.clamp((s3Elapsed - 0.55) / 1.4, 0, 1))
-			local beamTarget = stage.tablePos + toWindow * 2.2 + sweepOffset + Vector3.new(0, 0.35, 0)
-			local beamMid = currentUfoPos:Lerp(beamTarget, 0.5)
-			local beamLen = (beamTarget - currentUfoPos).Magnitude
-			local slowPulse = 0.5 + 0.5 * math.sin(s3Elapsed * 2.4)
-			local beamAlignCF = CFrame.lookAt(beamMid, beamTarget) * CFrame.Angles(0, math.rad(90), 0)
-			stage.tractorBeamPart.Size = Vector3.new(beamLen, 3.4 + slowPulse * 0.5, 3.4 + slowPulse * 0.5)
-			stage.tractorBeamPart.CFrame = beamAlignCF
-			stage.tractorBeamPart.Transparency = 1.0 - coneAppear * (0.28 + slowPulse * 0.05)
-			stage.tractorBeamSheathPart.Size = Vector3.new(beamLen, 7.4 + slowPulse * 0.9, 7.4 + slowPulse * 0.9)
-			stage.tractorBeamSheathPart.CFrame = beamAlignCF
-			stage.tractorBeamSheathPart.Transparency = 1.0 - coneAppear * 0.16
-			stage.windowBlueVioletLight.Brightness = coneAppear * (0.85 + slowPulse * 0.28)
-
-			-- Dad rises smoothly (`+1.18` Y offset so feet plant cleanly on wood floor!) and steps protectively between the window and Leo, his Little Sister & Mom!
-			local standAlpha = smoothStep(math.clamp((s3Elapsed - 0.30) / 1.35, 0, 1))
-			local stepAlpha = smoothStep(math.clamp((s3Elapsed - 0.45) / 2.15, 0, 1))
-			local tableClearArc = roomRight * (math.sin(stepAlpha * math.pi) * 1.15)
-			local kidsMidBasePos = leoBasePos:Lerp(sisterBasePos, 0.45)
+			local kidsMidBasePos = leoBasePos:Lerp(sisterBasePos, 0.50)
+			local pointUrgentAlpha = smoothStep(math.clamp((elapsed - 6.00) / 0.70, 0, 1))
 
 			for _, actor in ipairs(stage.actors) do
 				if actor.model.Parent then
 					local origPos = actor.origPivot.Position
+					local isParent = (actor.role == "Dad" or actor.role == "Mom")
+					local standStart = if actor.role == "Dad"
+						then 4.60
+						elseif actor.role == "Mom" then 4.66
+						else 4.82
+					local standRaw = math.clamp((elapsed - standStart) / 0.92, 0, 1)
+					local standAlpha = smoothStep(standRaw)
+
+					local stepStart = standStart + 0.32
+					local stepRaw = math.clamp((elapsed - stepStart) / 1.45, 0, 1)
+					local stepAlpha = smoothStep(stepRaw)
+
+					-- Natural walking step cycle while moving horizontally into protective huddle (ZERO stiff sliding!)
+					local walkEnv = math.sin(stepRaw * math.pi)
+					local walkPhase = elapsed * 9.2 + actor.phase
+					local walkHipSwing = math.sin(walkPhase) * math.rad(24) * walkEnv
+					local walkKneeFlexL = -math.max(0, -math.cos(walkPhase)) * math.rad(34) * walkEnv
+					local walkKneeFlexR = -math.max(0, math.cos(walkPhase)) * math.rad(34) * walkEnv
+
+					-- Smoothly straighten LeftHip, RightHip, LeftKnee, RightKnee from seated (88 deg) -> standing (0 deg)!
+					local seatedHip = math.rad(88) * (1.0 - standAlpha)
+					local seatedKnee = -math.rad(88) * (1.0 - standAlpha)
+					local seatedSplay = math.rad(4) * (1.0 - standAlpha)
+					poseActorMotor(
+						actor.leftHipMotor,
+						actor.leftHipOrigC0,
+						CFrame.Angles(seatedHip + walkHipSwing, seatedSplay, 0)
+					)
+					poseActorMotor(
+						actor.rightHipMotor,
+						actor.rightHipOrigC0,
+						CFrame.Angles(seatedHip - walkHipSwing, -seatedSplay, 0)
+					)
+					poseActorMotor(
+						actor.leftKneeMotor,
+						actor.leftKneeOrigC0,
+						CFrame.Angles(seatedKnee + walkKneeFlexL, 0, 0)
+					)
+					poseActorMotor(
+						actor.rightKneeMotor,
+						actor.rightKneeOrigC0,
+						CFrame.Angles(seatedKnee + walkKneeFlexR, 0, 0)
+					)
+					poseActorMotor(actor.leftAnkleMotor, actor.leftAnkleOrigC0, CFrame.identity)
+					poseActorMotor(actor.rightAnkleMotor, actor.rightAnkleOrigC0, CFrame.identity)
+
+					-- Natural forward torso push-up lean while rising out of chair!
+					local riseLeanPitch = math.sin(standRaw * math.pi) * math.rad(-15)
+					poseActorMotor(
+						actor.waistMotor,
+						actor.waistOrigC0,
+						CFrame.Angles(riseLeanPitch - math.rad(4) * stepAlpha, 0, 0)
+					)
+
+					-- Exact floor-planted standing HRP Y height (`floorY + 2.96 * scale`)
+					local standingHrpY = stage.floorY + 2.96 * actor.scale
+					local walkBobY = math.abs(math.sin(walkPhase)) * 0.04 * walkEnv
+					local curY = origPos.Y + (standingHrpY - origPos.Y) * standAlpha + walkBobY
+
+					local curBodyCF: CFrame
 					if actor.role == "Dad" then
-						if actor.neckMotor and actor.neckMotor.Parent then
-							actor.curNeckYaw += (0 - actor.curNeckYaw) * math.min(1, dt * 6.0)
-							actor.curNeckPitch += (0 - actor.curNeckPitch) * math.min(1, dt * 6.0)
-							actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
-						end
-						local dadTargetXZ = kidsMidBasePos + toWindow * 1.32 + roomRight * 0.15
+						local clearArc = roomRight * (math.sin(stepAlpha * math.pi) * 0.45)
+						local dadTargetXZ = stage.tablePos + roomRight * 2.65 + toWindow * 1.45
 						local curPos = Vector3.new(
-							origPos.X + (dadTargetXZ.X - origPos.X) * stepAlpha + tableClearArc.X,
-							origPos.Y + 1.18 * standAlpha,
-							origPos.Z + (dadTargetXZ.Z - origPos.Z) * stepAlpha + tableClearArc.Z
+							origPos.X + (dadTargetXZ.X - origPos.X) * stepAlpha + clearArc.X,
+							curY,
+							origPos.Z + (dadTargetXZ.Z - origPos.Z) * stepAlpha + clearArc.Z
 						)
-						local shieldFacing = curPos + (roomBack * 0.62 - roomRight * 0.32)
-						local targetCF = CFrame.lookAt(curPos, Vector3.new(shieldFacing.X, curPos.Y, shieldFacing.Z))
-						local baseStanding = CFrame.new(curPos) * actor.origPivot.Rotation
-						actor.model:PivotTo(baseStanding:Lerp(targetCF, stepAlpha * 0.88))
+						local shieldFace = curPos + roomBack * 0.78 - roomRight * 0.42
+						local targetCF = CFrame.lookAt(curPos, Vector3.new(shieldFace.X, curPos.Y, shieldFace.Z))
+						curBodyCF = (CFrame.new(curPos) * actor.origPivot.Rotation):Lerp(targetCF, stepAlpha * 0.90)
+
+						-- Dad's left arm sweeps protectively toward Leo & Sister; right arm points urgently toward Safe Shelter exit!
+						poseActorMotor(
+							actor.leftShoulderMotor,
+							actor.leftShoulderOrigC0,
+							CFrame.Angles(math.rad(64 * standAlpha), math.rad(-24 * standAlpha), math.rad(-18 * standAlpha))
+						)
+						poseActorMotor(
+							actor.leftElbowMotor,
+							actor.leftElbowOrigC0,
+							CFrame.Angles(math.rad(34 * standAlpha), 0, 0)
+						)
+						poseActorMotor(
+							actor.rightShoulderMotor,
+							actor.rightShoulderOrigC0,
+							CFrame.Angles(
+								math.rad(56 * standAlpha + 30 * pointUrgentAlpha),
+								math.rad(-16 * standAlpha - 18 * pointUrgentAlpha),
+								math.rad(14 * standAlpha)
+							)
+						)
+						poseActorMotor(
+							actor.rightElbowMotor,
+							actor.rightElbowOrigC0,
+							CFrame.Angles(math.rad(44 * (1 - pointUrgentAlpha) + 12 * pointUrgentAlpha) * standAlpha, 0, 0)
+						)
+					elseif actor.role == "Mom" then
+						local clearArc = -roomRight * (math.sin(stepAlpha * math.pi) * 0.45)
+						local momTargetXZ = stage.tablePos - roomRight * 2.75 + toWindow * 1.45
+						local curPos = Vector3.new(
+							origPos.X + (momTargetXZ.X - origPos.X) * stepAlpha + clearArc.X,
+							curY,
+							origPos.Z + (momTargetXZ.Z - origPos.Z) * stepAlpha + clearArc.Z
+						)
+						local momFace = curPos + roomRight * 0.48 + roomBack * 0.76
+						local targetCF = CFrame.lookAt(curPos, Vector3.new(momFace.X, curPos.Y, momFace.Z))
+						curBodyCF = (CFrame.new(curPos) * actor.origPivot.Rotation):Lerp(targetCF, stepAlpha * 0.88)
+
+						-- Mom wraps right arm lovingly toward the kids & gestures toward the exit with her left arm!
+						poseActorMotor(
+							actor.rightShoulderMotor,
+							actor.rightShoulderOrigC0,
+							CFrame.Angles(math.rad(62 * standAlpha), math.rad(20 * standAlpha), math.rad(14 * standAlpha))
+						)
+						poseActorMotor(
+							actor.rightElbowMotor,
+							actor.rightElbowOrigC0,
+							CFrame.Angles(math.rad(44 * standAlpha), 0, 0)
+						)
+						poseActorMotor(
+							actor.leftShoulderMotor,
+							actor.leftShoulderOrigC0,
+							CFrame.Angles(
+								math.rad(54 * standAlpha + 24 * pointUrgentAlpha),
+								math.rad(18 * standAlpha + 14 * pointUrgentAlpha),
+								math.rad(-12 * standAlpha)
+							)
+						)
+						poseActorMotor(
+							actor.leftElbowMotor,
+							actor.leftElbowOrigC0,
+							CFrame.Angles(math.rad(46 * (1 - pointUrgentAlpha) + 18 * pointUrgentAlpha) * standAlpha, 0, 0)
+						)
 					elseif actor.role == "Leo" then
-						if actor.neckMotor and actor.neckMotor.Parent then
-							actor.curNeckYaw += (0 - actor.curNeckYaw) * math.min(1, dt * 6.0)
-							actor.curNeckPitch += (0 - actor.curNeckPitch) * math.min(1, dt * 6.0)
-							actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
-						end
-						local leoShelterPos = origPos + roomBack * (0.42 * stepAlpha) - roomRight * (0.30 * stepAlpha)
-							+ Vector3.new(0, 0.52 * standAlpha, 0)
-						local lookTowardsDad = leoShelterPos + toWindow * 0.65 + roomRight * 0.45
-						local baseStanding = CFrame.new(leoShelterPos) * actor.origPivot.Rotation
-						local targetCF = CFrame.lookAt(leoShelterPos, Vector3.new(lookTowardsDad.X, leoShelterPos.Y, lookTowardsDad.Z))
-						actor.model:PivotTo(baseStanding:Lerp(targetCF, standAlpha * 0.62))
-					elseif actor.role == "Sister" then
-						-- Blonde Little Sister looks toward the window UFO in shock & raises/covers her hands while huddling beside Leo & Mom!
-						local sisShelterPos = origPos + roomBack * (0.48 * stepAlpha) - roomRight * (0.48 * stepAlpha)
-							+ Vector3.new(0, 0.44 * standAlpha, 0)
-						local lookWindowAndDad = sisShelterPos + toWindow * 0.78 - roomRight * 0.18
-						local baseStanding = CFrame.new(sisShelterPos) * actor.origPivot.Rotation
-						local targetCF = CFrame.lookAt(sisShelterPos, Vector3.new(lookWindowAndDad.X, sisShelterPos.Y, lookWindowAndDad.Z))
-						local curSisCF = baseStanding:Lerp(targetCF, standAlpha * 0.72)
-						actor.model:PivotTo(curSisCF)
+						local leoPos = Vector3.new(
+							origPos.X - roomRight.X * (0.18 * stepAlpha) + toWindow.X * (0.28 * stepAlpha),
+							curY,
+							origPos.Z - roomRight.Z * (0.18 * stepAlpha) + toWindow.Z * (0.28 * stepAlpha)
+						)
+						local leoFace = leoPos + roomBack * 0.85 + roomRight * 0.25
+						local targetCF = CFrame.lookAt(leoPos, Vector3.new(leoFace.X, leoPos.Y, leoFace.Z))
+						curBodyCF = (CFrame.new(leoPos) * actor.origPivot.Rotation):Lerp(targetCF, standAlpha * 0.82)
 
-						if actor.neckMotor and actor.neckMotor.Parent then
-							local localToUfo = curSisCF:PointToObjectSpace(currentUfoPos)
-							local goalYaw = math.clamp(math.atan2(-localToUfo.X, -localToUfo.Z) * 0.55, -math.rad(28), math.rad(28))
-							local goalPitch = math.clamp(math.rad(9.0) * (1.0 - stepAlpha * 0.35), 0, math.rad(12))
-							actor.curNeckYaw += (goalYaw - actor.curNeckYaw) * math.min(1, dt * 5.4)
-							actor.curNeckPitch += (goalPitch - actor.curNeckPitch) * math.min(1, dt * 5.4)
-							actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
-						end
-
-						local coverAlpha = smoothStep(math.clamp(s3Elapsed / 0.75, 0, 1))
-						actor.curArmPoseBlend += (coverAlpha - actor.curArmPoseBlend) * math.min(1, dt * 6.5)
-						local b = actor.curArmPoseBlend
-						local pulseCover = math.sin(s3Elapsed * 8.5) * math.rad(3.2) * b
-						if actor.leftShoulderMotor and actor.leftShoulderMotor.Parent then
-							actor.leftShoulderMotor.C0 = actor.leftShoulderOrigC0
-								* CFrame.Angles(math.rad(104) * b + pulseCover, math.rad(18) * b, math.rad(16) * b)
-						end
-						if actor.rightShoulderMotor and actor.rightShoulderMotor.Parent then
-							actor.rightShoulderMotor.C0 = actor.rightShoulderOrigC0
-								* CFrame.Angles(math.rad(104) * b - pulseCover, math.rad(-18) * b, math.rad(-16) * b)
-						end
-						if actor.leftElbowMotor and actor.leftElbowMotor.Parent then
-							actor.leftElbowMotor.C0 = actor.leftElbowOrigC0 * CFrame.Angles(math.rad(64) * b, 0, 0)
-						end
-						if actor.rightElbowMotor and actor.rightElbowMotor.Parent then
-							actor.rightElbowMotor.C0 = actor.rightElbowOrigC0 * CFrame.Angles(math.rad(64) * b, 0, 0)
-						end
+						poseActorMotor(
+							actor.leftShoulderMotor,
+							actor.leftShoulderOrigC0,
+							CFrame.Angles(math.rad(54), math.rad(12), math.rad(-8))
+						)
+						poseActorMotor(actor.leftElbowMotor, actor.leftElbowOrigC0, CFrame.Angles(math.rad(48), 0, 0))
+						poseActorMotor(
+							actor.rightShoulderMotor,
+							actor.rightShoulderOrigC0,
+							CFrame.Angles(math.rad(58), math.rad(-14), math.rad(10))
+						)
+						poseActorMotor(actor.rightElbowMotor, actor.rightElbowOrigC0, CFrame.Angles(math.rad(52), 0, 0))
 					else
-						if actor.neckMotor and actor.neckMotor.Parent then
-							actor.curNeckYaw += (0 - actor.curNeckYaw) * math.min(1, dt * 6.0)
-							actor.curNeckPitch += (0 - actor.curNeckPitch) * math.min(1, dt * 6.0)
-							actor.neckMotor.C0 = actor.neckOrigC0 * CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0)
-						end
-						local momShelterPos = origPos + toWindow * (1.15 * stepAlpha) + roomRight * (1.20 * stepAlpha)
-							+ Vector3.new(0, 1.08 * standAlpha, 0)
-						local lookLeoAndWindow = momShelterPos + toWindow * 0.55 + roomRight * 0.55
-						local baseStanding = CFrame.new(momShelterPos) * actor.origPivot.Rotation
-						local targetCF = CFrame.lookAt(momShelterPos, Vector3.new(lookLeoAndWindow.X, momShelterPos.Y, lookLeoAndWindow.Z))
-						actor.model:PivotTo(baseStanding:Lerp(targetCF, stepAlpha * 0.76))
+						local sisPos = Vector3.new(
+							origPos.X + roomRight.X * (0.18 * stepAlpha) + toWindow.X * (0.28 * stepAlpha),
+							curY,
+							origPos.Z + roomRight.Z * (0.18 * stepAlpha) + toWindow.Z * (0.28 * stepAlpha)
+						)
+						local sisFace = sisPos + roomBack * 0.85 - roomRight * 0.25
+						local targetCF = CFrame.lookAt(sisPos, Vector3.new(sisFace.X, sisPos.Y, sisFace.Z))
+						curBodyCF = (CFrame.new(sisPos) * actor.origPivot.Rotation):Lerp(targetCF, standAlpha * 0.82)
+
+						local pulse = math.sin(s2Elapsed * 8.0) * math.rad(3.0)
+						poseActorMotor(
+							actor.leftShoulderMotor,
+							actor.leftShoulderOrigC0,
+							CFrame.Angles(math.rad(82) + pulse, math.rad(16), math.rad(12))
+						)
+						poseActorMotor(actor.leftElbowMotor, actor.leftElbowOrigC0, CFrame.Angles(math.rad(62), 0, 0))
+						poseActorMotor(
+							actor.rightShoulderMotor,
+							actor.rightShoulderOrigC0,
+							CFrame.Angles(math.rad(82) - pulse, math.rad(-16), math.rad(-12))
+						)
+						poseActorMotor(actor.rightElbowMotor, actor.rightElbowOrigC0, CFrame.Angles(math.rad(62), 0, 0))
+					end
+
+					actor.model:PivotTo(curBodyCF)
+
+					if actor.neckMotor and actor.neckMotor.Parent then
+						local exitLookTarget = stage.tablePos + roomBack * 8.0 + roomRight * 5.0 + Vector3.new(0, 2.2, 0)
+						local lookGoal = if isParent
+							then currentUfoPos:Lerp(kidsMidBasePos + Vector3.new(0, 1.8, 0), stepAlpha * 0.65):Lerp(exitLookTarget, pointUrgentAlpha * 0.55)
+							else currentUfoPos:Lerp(dadBasePos + Vector3.new(0, 2.2, 0), pointUrgentAlpha * 0.65)
+						local localToGoal = curBodyCF:PointToObjectSpace(lookGoal)
+						local goalYaw = math.clamp(math.atan2(-localToGoal.X, -localToGoal.Z) * 0.65, -math.rad(34), math.rad(34))
+						local goalPitch = math.clamp(math.rad(7.0) * (1.0 - pointUrgentAlpha * 0.5), -math.rad(8), math.rad(12))
+						actor.curNeckYaw += (goalYaw - actor.curNeckYaw) * math.min(1, dt * 6.5)
+						actor.curNeckPitch += (goalPitch - actor.curNeckPitch) * math.min(1, dt * 6.5)
+						poseActorMotor(actor.neckMotor, actor.neckOrigC0, CFrame.Angles(actor.curNeckPitch, actor.curNeckYaw, 0))
 					end
 				end
 			end
 
-			local splineCF, camPos, _ = catmullRomCFrame(scene3CamSpline, scene3LookSpline, s3Norm, 2.0)
-			local u = smoothStep(s3Norm)
+			local splineCF, camPos, _ = catmullRomCFrame(shot2CamSpline, shot2LookSpline, s2Norm, 1.8)
 			fadeBlockingRoomWalls(stage.stageModel, camPos, leoBasePos + Vector3.new(0, 1.4, 0))
-			cam.FieldOfView = 52 - 2.5 * u
+			cam.FieldOfView = 58 - 4.0 * smoothStep(s2Norm)
 
-			-- Cinematic Rack-Focus: first 2.3s focuses out onto the looming Mothership & Gunship over the 3D skyline,
-			-- then pulls focus sharply inward onto Dad & Mom shielding young Leo!
-			local rackPullToFamily = smoothStep(math.clamp((s3Elapsed - 2.15) / 1.35, 0, 1))
-			local exteriorFocusDist = (currentUfoPos:Lerp(windowVistaMothershipPos, 0.38) - camPos).Magnitude
-			local familyFocusDist = (leoBasePos - camPos).Magnitude
-			local s3FocusDist = exteriorFocusDist + (familyFocusDist - exteriorFocusDist) * rackPullToFamily
-			local s3FocusRadius = 28.0 + (11.5 - 28.0) * rackPullToFamily
-			stepCinemaRackFocus(cam, dt, s3FocusDist, s3FocusRadius, 0.22, 0.06, lastRackSceneIdx ~= 3)
-			lastRackSceneIdx = 3
-			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 1.05)
-		elseif elapsed < 23.8 then
-			-- SCENE 4 (`18.0s - 23.8s` -- Street-Level Family Evacuation & Orbital `Alien_ArmoredDropPod` Landfall)
-			if not scene4Triggered then
-				scene4Triggered = true
+			local rackPull = smoothStep(math.clamp((s2Elapsed - 1.45) / 1.15, 0, 1))
+			local extDist = (currentUfoPos:Lerp(windowVistaMothershipPos, 0.35) - camPos).Magnitude
+			local famDist = (kidsMidBasePos - camPos).Magnitude
+			stepCinemaRackFocus(
+				cam,
+				dt,
+				extDist + (famDist - extDist) * rackPull,
+				26.0 + (13.0 - 26.0) * rackPull,
+				0.18,
+				0.05,
+				lastRackSceneIdx ~= 2
+			)
+			lastRackSceneIdx = 2
+			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 0.90)
+		else
+			--------------------------------------------------------------------
+			-- SHOT 3 (`8.2s - 12.5s` -- Family Runs Into HQ Safe House (`Z = -18 -> +24`),
+			--          `Alien_ArmoredDropPod` Slams Into `(0, gY, -34)` & Alien Roars;
+			--          `11.3s -> 12.5s` Seamless `CFrame:Lerp` + `FOV` Handoff to Gameplay!)
+			--------------------------------------------------------------------
+			if not shot3Triggered then
+				shot3Triggered = true
 				for part, prevMod in pairs(fadedStageParts) do
 					if part and part.Parent then
 						part.LocalTransparencyModifier = prevMod
@@ -7314,72 +7378,69 @@ startOpeningFamilyStoryMovie = function()
 				stage.stormLightningSheet.Transparency = 1
 				stage.stormLightningLight.Brightness = 0
 
-				streetDrama.shelterPerimeterArc.Transparency = 0.36
+				streetDrama.shelterPerimeterArc.Transparency = 0.34
 				streetDrama.avenueMistEmitter.Enabled = true
-				-- Scale-matched running cadence (`~1.18x` for 0.70x Little Sister, `~1.09x` for 0.78x Leo, `~0.88x` for Dad) + ParentUrgentEvacGesture!
 				for _, cit in ipairs(streetDrama.evacCitizens) do
 					if NPCAppearanceFactory and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
 						pcall(NPCAppearanceFactory.ApplyEmotionalExpression, cit.model, "Panic")
 					end
 					if cit.runTrack then
 						pcall(function()
-							cit.runTrack:Play(0.12, 1.0, cit.runSpeedMult)
-						end)
-					end
-					if cit.urgentEvacTrack then
-						pcall(function()
-							cit.urgentEvacTrack:Play(0.18, 0.68, 0.92)
+							cit.runTrack:Play(0.08, 1.0, cit.runSpeedMult)
 						end)
 					end
 				end
 
-				playCutsceneSound("rbxasset://sounds/bass.mp3", 0.42, 0.48, 2.2, 0.62, true)
+				playHeroicCallToArmsSting()
 				setCinemaCaption(
 					"DEFEND",
-					"EVACUATE CITIZENS TO SAFE SHELTER!",
+					"FAMILY SAFE IN HQ - DEFEND GRAND AVENUE!",
 					COL_DEFEND_CYAN,
 					COL_DEFEND_TEXT,
-					392,
-					"CINEMA // SCENE 04  |  GRAND AVENUE ORBITAL LANDFALL",
-					"Dad & Mom run with Leo and his little sister to the Safe Shelter as a drop-pod hits!"
+					432,
+					"HQ SAFE SHELTER  |  ALIEN VANGUARD LANDFALL",
+					"The family reaches HQ Safe House as an armored alien drop-pod lands ahead!"
 				)
 			end
 
-			local s4Elapsed = elapsed - 18.0
-			local s4Norm = math.clamp(s4Elapsed / 5.8, 0, 1)
+			local s3Elapsed = elapsed - 8.2
+			local s3Norm = math.clamp(s3Elapsed / 4.3, 0, 1)
+			local handoffAlpha = smoothStep(math.clamp((elapsed - 11.3) / 1.2, 0, 1))
+			local endPropFade = smoothStep(math.clamp((elapsed - 11.92) / 0.54, 0, 1))
 
-			-- 3D `Alien_ArmoredDropPod` streaks into `(0, gY, -45)` at `1.35s` alongside distant background pods
+			-- 3D `Alien_ArmoredDropPod` streaks into `(0, gY, -34)` at `0.85s` (`elapsed = 9.05s`)!
 			for _, ep in ipairs(droppingPods) do
-				local dropDuration = if ep.isPrimary then 1.35 else 1.55
-				local tPod = math.clamp((s4Elapsed - ep.delaySec) / dropDuration, 0, 1)
+				local dropDuration = if ep.isPrimary then 0.85 else 1.15
+				local tPod = math.clamp((s3Elapsed - ep.delaySec) / dropDuration, 0, 1)
 				local dropCurve = tPod * tPod
 				local pos = ep.startPos:Lerp(ep.endPos, dropCurve)
-				local spinRate = if ep.isPrimary then 0.55 else 0.95
-				ep.pod.CFrame = CFrame.new(pos) * CFrame.Angles(0, s4Elapsed * spinRate, 0)
+				local spinRate = if ep.isPrimary then 0.65 else 1.05
+				ep.pod.CFrame = CFrame.new(pos) * CFrame.Angles(0, s3Elapsed * spinRate, 0)
 				ep.wake.CFrame = CFrame.new(pos + Vector3.new(0, 15, 0)) * CFrame.Angles(0, 0, math.rad(90))
-				ep.wake.Transparency = if tPod <= 0.01 or tPod >= 0.98 then 1.0 else 0.42
+				ep.wake.Transparency = if tPod <= 0.01 or tPod >= 0.98 then 1.0 else (0.38 + endPropFade * 0.62)
+				if not ep.isPrimary then
+					ep.pod.Transparency = endPropFade
+				end
 			end
 
-			local alienFocusPos = Vector3.new(0, gY + 3.8, -45)
+			local alienFocusPos = Vector3.new(0, gY + 3.8, -34)
 
-			-- At `1.35s`: Pod slams into crater 45 studs down-avenue; petals blow open & Alien unfolds with
-			-- AlienHunchedPredatorStalk + AlienTailWhipWeld + AlienFeralLeapCombo!
-			if s4Elapsed >= 1.35 then
-				if not scene4CraterSlammed then
-					scene4CraterSlammed = true
+			if s3Elapsed >= 0.85 then
+				if not shot3CraterSlammed then
+					shot3CraterSlammed = true
 					if streetDrama.craterPart.Name == "CutsceneCrashPodCrater" and streetDrama.craterPart:IsA("MeshPart") then
-						streetDrama.craterPart.CFrame = CFrame.new(0, gY + 0.55, -45)
+						streetDrama.craterPart.CFrame = CFrame.new(0, gY + 0.55, -34)
 					else
-						streetDrama.craterPart.CFrame = CFrame.new(0, gY + 0.25, -45) * CFrame.Angles(0, 0, math.rad(90))
+						streetDrama.craterPart.CFrame = CFrame.new(0, gY + 0.25, -34) * CFrame.Angles(0, 0, math.rad(90))
 					end
-					streetDrama.craterCoreGlow.CFrame = CFrame.new(0, gY + 0.26, -45) * CFrame.Angles(0, 0, math.rad(90))
-					streetDrama.craterCoreGlow.Transparency = 0.24
+					streetDrama.craterCoreGlow.CFrame = CFrame.new(0, gY + 0.26, -34) * CFrame.Angles(0, 0, math.rad(90))
+					streetDrama.craterCoreGlow.Transparency = 0.22
 					streetDrama.craterSmokeEmitter.Enabled = true
 					streetDrama.podEmberEmitter.Enabled = true
 					pcall(function()
 						streetDrama.podEmberEmitter:Emit(28)
 					end)
-					task.delay(0.85, function()
+					task.delay(0.75, function()
 						if streetDrama.podEmberEmitter and streetDrama.podEmberEmitter.Parent then
 							streetDrama.podEmberEmitter.Enabled = false
 						end
@@ -7387,81 +7448,91 @@ startOpeningFamilyStoryMovie = function()
 					playOrbitalDropPodImpactSFX()
 				end
 
-				local impactAge = s4Elapsed - 1.35
-				local ringAlpha = math.clamp(impactAge / 1.45, 0, 1)
-				local ringDiam = 8.5 + smoothStep(ringAlpha) * 36.0
-				streetDrama.shockwaveRing.Size = Vector3.new(0.55, ringDiam, ringDiam)
-				streetDrama.shockwaveRing.Transparency = 0.20 + ringAlpha * 0.80
-
-				local secAlpha = math.clamp((impactAge - 0.35) / 1.30, 0, 1)
-				local secDiam = 6.5 + smoothStep(secAlpha) * 24.0
-				streetDrama.secondaryRingL.Size = Vector3.new(0.4, secDiam, secDiam)
-				streetDrama.secondaryRingL.Transparency = if impactAge < 0.35 then 1.0 else (0.28 + secAlpha * 0.72)
-				streetDrama.secondaryRingR.Size = Vector3.new(0.4, secDiam, secDiam)
-				streetDrama.secondaryRingR.Transparency = if impactAge < 0.70 then 1.0 else (0.28 + secAlpha * 0.72)
-
-				-- Armored pod petals blow radially outward (`impactAge = 0.25s .. 1.15s`) as primary pod shell opens
-				local petalAlpha = smoothStep(math.clamp((impactAge - 0.22) / 0.92, 0, 1))
-				if droppingPods[1] then
-					droppingPods[1].pod.Transparency = petalAlpha * 0.88
+				if endPropFade > 0.15 then
+					streetDrama.craterSmokeEmitter.Enabled = false
+					streetDrama.avenueMistEmitter.Enabled = false
 				end
+
+				local impactAge = s3Elapsed - 0.85
+				local ringAlpha = math.clamp(impactAge / 1.15, 0, 1)
+				local ringDiam = 8.5 + smoothStep(ringAlpha) * 34.0
+				streetDrama.shockwaveRing.Size = Vector3.new(0.55, ringDiam, ringDiam)
+				streetDrama.shockwaveRing.Transparency = 0.18 + ringAlpha * 0.82
+
+				local secAlpha = math.clamp((impactAge - 0.25) / 1.05, 0, 1)
+				local secDiam = 6.5 + smoothStep(secAlpha) * 22.0
+				streetDrama.secondaryRingL.Size = Vector3.new(0.4, secDiam, secDiam)
+				streetDrama.secondaryRingL.Transparency = if impactAge < 0.25 then 1.0 else (0.28 + secAlpha * 0.72)
+				streetDrama.secondaryRingR.Size = Vector3.new(0.4, secDiam, secDiam)
+				streetDrama.secondaryRingR.Transparency = if impactAge < 0.48 then 1.0 else (0.28 + secAlpha * 0.72)
+
+				-- 4 Armored pod petals burst radially open around `(0, gY, -34)`!
+				local petalAlpha = smoothStep(math.clamp((impactAge - 0.10) / 0.68, 0, 1))
+				if droppingPods[1] then
+					droppingPods[1].pod.Transparency = math.max(petalAlpha * 0.88, endPropFade)
+				end
+				streetDrama.craterPart.Transparency = endPropFade
+				streetDrama.craterCoreGlow.Transparency = 0.22 + endPropFade * 0.78
 				for _, petal in ipairs(streetDrama.podPetals) do
 					if petal.part.Parent then
-						local radialDist = 2.6 + petalAlpha * 7.4
+						local radialDist = 2.5 + petalAlpha * 7.2
 						local petalY = gY + 2.4 - petalAlpha * 1.55
 						local pitchOut = petalAlpha * math.rad(72)
-						local pPos = Vector3.new(petal.dir.X * radialDist, petalY, -45 + petal.dir.Z * radialDist)
+						local pPos = Vector3.new(petal.dir.X * radialDist, petalY, -34 + petal.dir.Z * radialDist)
 						petal.part.CFrame = CFrame.new(pPos)
 							* CFrame.Angles(0, petal.yawRad, 0)
 							* CFrame.Angles(pitchOut, 0, 0)
+						petal.part.Transparency = endPropFade
 					end
 				end
 
-				-- Trigger AlienHunchedPredatorStalk as the monster unfolds from the smoking pod
-				if not streetDrama.stalkTriggered and impactAge >= 0.22 then
+				if not streetDrama.stalkTriggered and impactAge >= 0.12 then
 					streetDrama.stalkTriggered = true
 					if streetDrama.monsterStalkTrack then
 						pcall(function()
-							streetDrama.monsterStalkTrack:Play(0.18, 0.92, 0.86)
+							streetDrama.monsterStalkTrack:Play(0.14, 0.92, 0.92)
 						end)
 					end
 				end
 
-				local unfoldAlpha = smoothStep(math.clamp((impactAge - 0.25) / 1.15, 0, 1))
-				local heavyStrideZ = smoothStep(math.clamp((impactAge - 1.05) / 2.95, 0, 1)) * 6.8
+				local unfoldAlpha = smoothStep(math.clamp((impactAge - 0.12) / 0.82, 0, 1))
+				local heavyStrideZ = smoothStep(math.clamp((impactAge - 0.75) / 2.20, 0, 1)) * 5.2
 				local hrpY = gY + 1.85 + (4.55 - 1.85) * unfoldAlpha
 				local crouchToRoarPitch = math.rad(-18) * (1 - unfoldAlpha)
 					+ (
-						if impactAge > 1.10
-							then math.sin(math.clamp((impactAge - 1.10) / 2.10, 0, 1) * math.pi) * math.rad(11)
+						if impactAge > 0.80
+							then math.sin(math.clamp((impactAge - 0.80) / 1.55, 0, 1) * math.pi) * math.rad(12)
 							else 0
 					)
-				local heavySwayX = math.sin(impactAge * 2.4) * 0.36 * unfoldAlpha
-				local monsterPos = Vector3.new(heavySwayX, hrpY, -45 + heavyStrideZ)
+				local heavySwayX = math.sin(impactAge * 2.8) * 0.34 * unfoldAlpha
+				local monsterPos = Vector3.new(heavySwayX, hrpY, -34 + heavyStrideZ)
 				alienFocusPos = monsterPos + Vector3.new(0, 1.0, 0)
 				streetDrama.monsterModel:PivotTo(
-					CFrame.lookAt(monsterPos, Vector3.new(-1.0, hrpY, 16))
+					CFrame.lookAt(monsterPos, Vector3.new(0.0, hrpY, 18))
 						* CFrame.Angles(crouchToRoarPitch, 0, 0)
 				)
 
-				-- Animate AlienTailWhipWeld: organic S-curve stalk sway -> +48 deg scorpion strike curl -> fast downward snap!
+				for mPart, baseT in pairs(streetDrama.monsterFadeParts) do
+					if mPart.Parent then
+						mPart.Transparency = baseT + (1.0 - baseT) * endPropFade
+					end
+				end
+
 				local tailM6D = streetDrama.monsterTailMotor
 				if tailM6D and tailM6D.Parent then
 					local restTail = streetDrama.monsterTailOrigC0
 					local tailArchDeg = 0.0
 					local swaySuppress = 0.0
-					if s4Elapsed >= 2.25 and s4Elapsed < 3.05 then
-						-- Telegraph coil up to +48 deg overhead scorpion arch
-						local coilU = smoothStep((s4Elapsed - 2.25) / 0.80)
+					if s3Elapsed >= 1.60 and s3Elapsed < 2.25 then
+						local coilU = smoothStep((s3Elapsed - 1.60) / 0.65)
 						tailArchDeg = 48.0 * coilU + math.sin(now * 30.0) * 2.2 * coilU
 						swaySuppress = 0.80 * coilU
-					elseif s4Elapsed >= 3.05 and s4Elapsed < 3.30 then
-						-- Fast downward scorpion whip snap (+48 deg -> -30 deg) synced with AlienFeralLeapCombo!
-						local snapU = smoothStep((s4Elapsed - 3.05) / 0.25)
+					elseif s3Elapsed >= 2.25 and s3Elapsed < 2.48 then
+						local snapU = smoothStep((s3Elapsed - 2.25) / 0.23)
 						tailArchDeg = 48.0 + (-30.0 - 48.0) * snapU
 						swaySuppress = 0.85
-					elseif s4Elapsed >= 3.30 and s4Elapsed < 3.75 then
-						local recU = smoothStep((s4Elapsed - 3.30) / 0.45)
+					elseif s3Elapsed >= 2.48 and s3Elapsed < 2.90 then
+						local recU = smoothStep((s3Elapsed - 2.48) / 0.42)
 						tailArchDeg = -30.0 * (1.0 - recU)
 						swaySuppress = 0.55 * (1.0 - recU)
 					end
@@ -7472,38 +7543,45 @@ startOpeningFamilyStoryMovie = function()
 						* restTail.Rotation
 				end
 
-				if not streetDrama.roarTriggered and s4Elapsed >= 2.45 then
+				if not streetDrama.roarTriggered and s3Elapsed >= 1.72 then
 					streetDrama.roarTriggered = true
 					if streetDrama.monsterRoarTrack then
 						pcall(function()
-							streetDrama.monsterRoarTrack:Play(0.20, 0.88, 0.84)
+							streetDrama.monsterRoarTrack:Play(0.16, 0.90, 0.92)
 						end)
 					end
 					playPredatoryAlienRoarSFX()
 				end
 
-				if not streetDrama.leapTriggered and s4Elapsed >= 2.95 then
+				if not streetDrama.leapTriggered and s3Elapsed >= 2.20 then
 					streetDrama.leapTriggered = true
 					if streetDrama.monsterLeapComboTrack then
 						pcall(function()
-							streetDrama.monsterLeapComboTrack:Play(0.16, 0.94, 0.88)
+							streetDrama.monsterLeapComboTrack:Play(0.14, 0.94, 0.94)
 						end)
 					end
 				end
 			end
 
-			-- Dad & Mom escort Leo and his Blonde Little Sister at natural `~11 studs/sec` into HQ Safe Shelter, staying 100% grounded!
-			local familyCenterPos = Vector3.new(4.1, gY + 2.8, -14.0)
+			streetDrama.shelterPerimeterArc.Transparency = 0.34 + endPropFade * 0.66
+			for part, baseTrans in pairs(streetDrama.heroShowcaseFadeParts) do
+				if part.Parent then
+					part.Transparency = baseTrans + (1.0 - baseTrans) * endPropFade
+				end
+			end
+
+			-- Dad (bald, bearded, clean warm-navy sweater), Mom, Leo & Little Sister run into HQ Safe House (`Z = -18 -> +24`)
+			-- with GUARANTEED active procedural + R15 running leg/knee/arm pumping on EVERY frame!
+			local familyCenterPos = Vector3.new(3.6, gY + 2.8, 2.0)
 			for idx, cit in ipairs(streetDrama.evacCitizens) do
 				if cit.model.Parent then
-					local curZ = cit.startZ + (cit.endZ - cit.startZ) * s4Norm
-					local cadenceFreq = 7.2 * cit.runSpeedMult
-					local stridePhase = s4Elapsed * cadenceFreq + idx * 1.15
-					local strideBob = math.abs(math.sin(stridePhase)) * (0.055 * cit.scale)
-					local lateralWeave = math.sin(s4Elapsed * 2.0 + idx * 1.6) * 0.06
+					local curZ = cit.startZ + (cit.endZ - cit.startZ) * s3Norm
+					local cadenceFreq = 8.4 * cit.runSpeedMult
+					local stridePhase = s3Elapsed * cadenceFreq + idx * 1.15
+					local strideBob = math.abs(math.sin(stridePhase)) * (0.065 * cit.scale)
+					local lateralWeave = math.sin(s3Elapsed * 2.2 + idx * 1.6) * 0.06
 					local curX = cit.laneX + lateralWeave
 
-					-- Sample exact ground Y at (curX, curZ) so Dad, Mom, Leo, and Little Sister never float or sink!
 					local footFloorY = gY
 					local gHit = Workspace:Raycast(Vector3.new(curX, gY + 5.0, curZ), Vector3.new(0, -8.0, 0), evacGroundRayParams)
 					if gHit and math.abs(gHit.Position.Y - gY) <= 0.65 then
@@ -7515,13 +7593,33 @@ startOpeningFamilyStoryMovie = function()
 						familyCenterPos = curPos
 					end
 
-					-- Procedural child/adult R15 running leg & arm swing fallback if Roblox animation asset hasn't streamed yet
-					local animLoadedAndRunning = (cit.runTrack ~= nil and cit.runTrack.IsPlaying and cit.runTrack.Length > 0.02)
-					if not animLoadedAndRunning then
-						local legSwing = math.sin(stridePhase) * math.rad(42)
-						local kneeL = math.max(0, -math.cos(stridePhase)) * math.rad(-54) - math.rad(10)
-						local kneeR = math.max(0, math.cos(stridePhase)) * math.rad(-54) - math.rad(10)
-						local armSwing = math.sin(stridePhase) * math.rad(36)
+					-- Check BOTH track readiness (`runTrack == nil or not runTrack.IsPlaying or runTrack.Length <= 0.05`)
+					-- AND live leg Motor6D.Transform angle so characters NEVER glide stiffly even on frame 1 of instant boot!
+					local trackReady = (cit.runTrack ~= nil and cit.runTrack.IsPlaying and cit.runTrack.Length > 0.05)
+					local maxLegTransformAngle = 0.0
+					if trackReady then
+						for _, legM6D in ipairs({ cit.leftHipMotor, cit.rightHipMotor, cit.leftKneeMotor, cit.rightKneeMotor }) do
+							if legM6D and legM6D.Parent then
+								local _, ang = legM6D.Transform:ToAxisAngle()
+								if ang > maxLegTransformAngle then
+									maxLegTransformAngle = ang
+								end
+							end
+						end
+					end
+
+					if (not trackReady) or (maxLegTransformAngle < 0.045) then
+						local legSwing = math.sin(stridePhase) * math.rad(46)
+						local kneeL = -math.rad(12)
+							- math.max(0, -math.cos(stridePhase)) * math.rad(58)
+							- math.max(0, math.sin(stridePhase)) * math.rad(10)
+						local kneeR = -math.rad(12)
+							- math.max(0, math.cos(stridePhase)) * math.rad(58)
+							- math.max(0, -math.sin(stridePhase)) * math.rad(10)
+						local armSwing = math.sin(stridePhase) * math.rad(42)
+						local elbowFlexL = math.rad(52 + math.max(0, -math.sin(stridePhase)) * 16)
+						local elbowFlexR = math.rad(52 + math.max(0, math.sin(stridePhase)) * 16)
+
 						if cit.leftHipMotor and cit.leftHipMotor.Parent then
 							cit.leftHipMotor.C0 = cit.leftHipOrigC0 * CFrame.Angles(legSwing, 0, 0)
 						end
@@ -7535,106 +7633,107 @@ startOpeningFamilyStoryMovie = function()
 							cit.rightKneeMotor.C0 = cit.rightKneeOrigC0 * CFrame.Angles(kneeR, 0, 0)
 						end
 						if cit.leftShoulderMotor and cit.leftShoulderMotor.Parent then
-							cit.leftShoulderMotor.C0 = cit.leftShoulderOrigC0 * CFrame.Angles(-armSwing + math.rad(10), 0, math.rad(-4))
+							cit.leftShoulderMotor.C0 = cit.leftShoulderOrigC0 * CFrame.Angles(-armSwing + math.rad(12), 0, math.rad(-5))
 						end
 						if cit.rightShoulderMotor and cit.rightShoulderMotor.Parent then
-							cit.rightShoulderMotor.C0 = cit.rightShoulderOrigC0 * CFrame.Angles(armSwing + math.rad(10), 0, math.rad(4))
+							cit.rightShoulderMotor.C0 = cit.rightShoulderOrigC0 * CFrame.Angles(armSwing + math.rad(12), 0, math.rad(5))
 						end
 						if cit.leftElbowMotor and cit.leftElbowMotor.Parent then
-							cit.leftElbowMotor.C0 = cit.leftElbowOrigC0 * CFrame.Angles(math.rad(46), 0, 0)
+							cit.leftElbowMotor.C0 = cit.leftElbowOrigC0 * CFrame.Angles(elbowFlexL, 0, 0)
 						end
 						if cit.rightElbowMotor and cit.rightElbowMotor.Parent then
-							cit.rightElbowMotor.C0 = cit.rightElbowOrigC0 * CFrame.Angles(math.rad(46), 0, 0)
+							cit.rightElbowMotor.C0 = cit.rightElbowOrigC0 * CFrame.Angles(elbowFlexR, 0, 0)
+						end
+					else
+						if cit.leftHipMotor and cit.leftHipMotor.Parent then
+							cit.leftHipMotor.C0 = cit.leftHipOrigC0
+						end
+						if cit.rightHipMotor and cit.rightHipMotor.Parent then
+							cit.rightHipMotor.C0 = cit.rightHipOrigC0
+						end
+						if cit.leftKneeMotor and cit.leftKneeMotor.Parent then
+							cit.leftKneeMotor.C0 = cit.leftKneeOrigC0
+						end
+						if cit.rightKneeMotor and cit.rightKneeMotor.Parent then
+							cit.rightKneeMotor.C0 = cit.rightKneeOrigC0
+						end
+						if cit.leftShoulderMotor and cit.leftShoulderMotor.Parent then
+							cit.leftShoulderMotor.C0 = cit.leftShoulderOrigC0
+						end
+						if cit.rightShoulderMotor and cit.rightShoulderMotor.Parent then
+							cit.rightShoulderMotor.C0 = cit.rightShoulderOrigC0
+						end
+						if cit.leftElbowMotor and cit.leftElbowMotor.Parent then
+							cit.leftElbowMotor.C0 = cit.leftElbowOrigC0
+						end
+						if cit.rightElbowMotor and cit.rightElbowMotor.Parent then
+							cit.rightElbowMotor.C0 = cit.rightElbowOrigC0
 						end
 					end
 
-					if not cit.reliefTriggered and curZ >= 18.5 then
+					if not cit.reliefTriggered and curZ >= 18.0 then
 						cit.reliefTriggered = true
 						if NPCAppearanceFactory and type(NPCAppearanceFactory.ApplyEmotionalExpression) == "function" then
 							pcall(NPCAppearanceFactory.ApplyEmotionalExpression, cit.model, "Relief")
 						end
-						if cit.urgentEvacTrack and cit.urgentEvacTrack.IsPlaying then
-							pcall(function()
-								cit.urgentEvacTrack:Stop(0.18)
-							end)
-						end
-						if cit.shelterReliefTrack then
-							pcall(function()
-								cit.shelterReliefTrack:Play(0.18, 0.78, 0.92)
-							end)
+					end
+
+					-- Smoothly fade family members out once they enter the Safe House threshold (`Z >= 20.5 -> 24.2`)!
+					local safeHouseFade = smoothStep(math.clamp((curZ - 20.5) / 3.6, 0, 1))
+					local finalFade = math.max(safeHouseFade, endPropFade)
+					for fPart, baseT in pairs(cit.fadeParts) do
+						if fPart.Parent then
+							fPart.Transparency = baseT + (1.0 - baseT) * finalFade
 						end
 					end
-					local glanceBack = if idx == 1 and s4Elapsed > 1.90 and s4Elapsed < 3.15
-						then math.sin(((s4Elapsed - 1.90) / 1.25) * math.pi) * math.rad(-22)
-						elseif cit.rolePreset == "LittleGirl" and s4Elapsed > 1.45 and s4Elapsed < 2.55
-						then math.sin(((s4Elapsed - 1.45) / 1.10) * math.pi) * math.rad(18)
+
+					local glanceBack = if idx == 1 and s3Elapsed > 1.05 and s3Elapsed < 2.15
+						then math.sin(((s3Elapsed - 1.05) / 1.10) * math.pi) * math.rad(-22)
+						elseif cit.rolePreset == "LittleGirl" and s3Elapsed > 0.90 and s3Elapsed < 1.85
+						then math.sin(((s3Elapsed - 0.90) / 0.95) * math.pi) * math.rad(18)
 						else 0
 					cit.model:PivotTo(
 						CFrame.lookAt(curPos, curPos + Vector3.new(0, 0, 12))
-							* CFrame.Angles(math.rad(-4), glanceBack, 0)
+							* CFrame.Angles(math.rad(-6), glanceBack, 0)
 					)
 				end
 			end
 
-			-- 4-Point Catmull-Rom Street Dolly + 35mm Handheld Drift + Harmonic Shockwave Shake + Rack-Focus onto Drop-Pod & Alien!
-			local splineCF, camPos, _ = catmullRomCFrame(scene4CamSpline, scene4LookSpline, s4Norm, 2.2)
-			local u = smoothStep(s4Norm)
-			local podShakePos, podShakeRot = computeHarmonicImpactShake(s4Elapsed - 1.35, 0.14, 0.65, 3.6, 13.5)
-			local roarShakePos, roarShakeRot = computeHarmonicImpactShake(s4Elapsed - 2.48, 0.08, 0.42, 2.8, 17.0)
-			cam.FieldOfView = 68 - 2.0 * u
+			-- Street tracking spline (`8.2s -> 11.3s`) smoothly interpolating (`11.3s -> 12.5s`) directly into
+			-- `computeOpeningFirstPersonHandoffState()` with zero camera jump and zero black screen!
+			local trackU = math.clamp(s3Elapsed / 3.1, 0, 1)
+			local splineCF, camPos, _ = catmullRomCFrame(shot3CamSpline, shot3LookSpline, trackU, 2.0 * (1.0 - handoffAlpha))
+			local podShakePos, podShakeRot = computeHarmonicImpactShake(s3Elapsed - 0.85, 0.14, 0.62, 3.8, 13.5)
+			local roarShakePos, roarShakeRot = computeHarmonicImpactShake(s3Elapsed - 1.74, 0.08, 0.40, 3.2, 17.0)
+			local shakeScale = 1.0 - handoffAlpha
+			local driftedCF = applyHandheldCinemaDrift(splineCF, now, 0.95 * shakeScale)
+			local trackingCF = (driftedCF + (podShakePos + roarShakePos) * shakeScale)
+				* CFrame.identity:Lerp(podShakeRot * roarShakeRot, shakeScale)
+			local trackingFov = 66 + 2.0 * smoothStep(trackU)
 
-			local rackToAlien = smoothStep(math.clamp((s4Elapsed - 1.25) / 1.15, 0, 1))
+			local handoffEye, handoffLook, handoffFov = computeOpeningFirstPersonHandoffState()
+			if (handoffLook - handoffEye).Magnitude < 0.05 then
+				handoffLook = handoffEye + Vector3.new(0, 0, -1)
+			end
+			local handoffCF = CFrame.lookAt(handoffEye, handoffLook)
+
+			cam.FieldOfView = trackingFov + (handoffFov - trackingFov) * handoffAlpha
+			cam.CFrame = trackingCF:Lerp(handoffCF, handoffAlpha)
+
+			local rackToAlien = smoothStep(math.clamp((s3Elapsed - 0.80) / 0.85, 0, 1))
 			local famDist = (familyCenterPos - camPos).Magnitude
 			local alienDist = (alienFocusPos - camPos).Magnitude
-			local s4FocusDist = famDist + (alienDist - famDist) * rackToAlien
-			local s4FocusRadius = 12.5 + (15.0 - 12.5) * rackToAlien
-			stepCinemaRackFocus(cam, dt, s4FocusDist, s4FocusRadius, 0.22, 0.06, lastRackSceneIdx ~= 4)
-			lastRackSceneIdx = 4
-
-			local driftedCF = applyHandheldCinemaDrift(splineCF, now, 1.10)
-			cam.CFrame = (driftedCF + podShakePos + roarShakePos) * podShakeRot * roarShakeRot
-		else
-			-- SCENE 5 (`23.8s - 28.0s` -- Defender Call to Arms at Sandbagged HQ Forward Operating Base)
-			if not scene5Triggered then
-				scene5Triggered = true
-				streetDrama.craterSmokeEmitter.Enabled = false
-				streetDrama.podEmberEmitter.Enabled = false
-				streetDrama.avenueMistEmitter.Enabled = false
-				for _, cit in ipairs(streetDrama.evacCitizens) do
-					if cit.model.Parent then
-						cit.model:PivotTo(CFrame.new(cit.laneX, -90, cit.endZ))
-					end
-				end
-				playHeroicCallToArmsSting()
-				setCinemaCaption(
-					"DEFEND",
-					"PROTECT THE CITIZENS - DEFEND LEO'S CITY!",
-					COL_DEFEND_CYAN,
-					COL_DEFEND_TEXT,
-					424,
-					"DEFENDER COMMAND // HQ FORWARD OPERATING BASE",
-					"Man the perimeter, rescue survivors, and push back the alien vanguard!"
-				)
-			end
-
-			local s5Elapsed = elapsed - 23.8
-			local rawS5 = math.clamp(s5Elapsed / 4.2, 0, 1)
-			local u = smoothStep(rawS5)
-
-			local propFade = smoothStep(math.clamp((s5Elapsed - 3.55) / 0.60, 0, 1))
-			streetDrama.shelterPerimeterArc.Transparency = 0.36 + propFade * 0.64
-			for part, baseTrans in pairs(streetDrama.heroShowcaseFadeParts) do
-				if part.Parent then
-					part.Transparency = baseTrans + (1 - baseTrans) * propFade
-				end
-			end
-
-			local splineCF, camPos, _ = catmullRomCFrame(scene5CamSpline, scene5LookSpline, rawS5, 1.8)
-			cam.FieldOfView = 66 + 4.0 * u
-			local heroFocusDist = (Vector3.new(1.2, gY + 3.2, 16.5) - camPos).Magnitude
-			stepCinemaRackFocus(cam, dt, heroFocusDist, 16.5, 0.16, 0.04, lastRackSceneIdx ~= 5)
-			lastRackSceneIdx = 5
-			cam.CFrame = applyHandheldCinemaDrift(splineCF, now, 0.80)
+			local s3FocusDist = famDist + (alienDist - famDist) * rackToAlien
+			stepCinemaRackFocus(
+				cam,
+				dt,
+				s3FocusDist,
+				15.0 + 35.0 * handoffAlpha,
+				0.18 * (1.0 - handoffAlpha),
+				0.04 * (1.0 - handoffAlpha),
+				lastRackSceneIdx ~= 3
+			)
+			lastRackSceneIdx = 3
 		end
 	end
 
@@ -7645,7 +7744,7 @@ startOpeningFamilyStoryMovie = function()
 		end
 	end)
 
-	-- Heartbeat backup runner ensures all 5 scenes progress smoothly even if RenderStepped is throttled
+	-- Heartbeat backup runner ensures all 3 shots progress smoothly even if RenderStepped is throttled
 	local hbConn: RBXScriptConnection? = nil
 	hbConn = RunService.Heartbeat:Connect(function()
 		if not cutsceneActive or cutsceneRunToken ~= myRunToken then
@@ -7662,6 +7761,7 @@ startOpeningFamilyStoryMovie = function()
 			end
 		end
 	end)
+end
 end
 
 --------------------------------------------------------------------------------
@@ -8017,13 +8117,13 @@ startFrontlineArrivalMiniCutscene = function()
 	activeSkipLabelMode = "SHORT"
 	skipBtnLabel.Text = resolveSkipButtonPrompt()
 	skipIntroBtn.Visible = false
-	task.delay(0.20, function()
+	task.delay(0.05, function()
 		if cutsceneActive and cutsceneRunToken == myRunToken then
 			skipIntroBtn.Visible = true
 		end
 	end)
 
-	cinemaCrossfadeVeil.BackgroundTransparency = 0
+	cinemaCrossfadeVeil.BackgroundTransparency = 1
 	setCinemaCaption(
 		"DEFEND",
 		"CHAPTER 1  -  GRAND CENTRAL AVENUE",
@@ -8063,7 +8163,7 @@ startFrontlineArrivalMiniCutscene = function()
 		lastBeatClock = now
 		local elapsed = now - startClock
 
-		if elapsed >= 0.20 and not skipIntroBtn.Visible then
+		if elapsed >= 0.05 and not skipIntroBtn.Visible then
 			skipIntroBtn.Visible = true
 		end
 
@@ -8072,7 +8172,7 @@ startFrontlineArrivalMiniCutscene = function()
 			return
 		end
 
-		local veilAlpha = computeSceneCrossfadeAlpha(elapsed, {}, duration, 0.32, 0.28)
+		local veilAlpha = if elapsed < 0.15 then (1.0 - smoothStep(elapsed / 0.15)) * 0.16 else 0.0
 		cinemaCrossfadeVeil.BackgroundTransparency = 1.0 - veilAlpha
 
 		-- Dynamically locate the actual live Wave 1 / frontline AlienMonster in Workspace every frame!

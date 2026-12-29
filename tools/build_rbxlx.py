@@ -1670,8 +1670,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                     )
 
             if bx == 0 and bz == 0:
-                # Leo Plaza Demolition HQ: Enclosed Launch Chute, 4 Off-Road VehicleShowcasePad Turntables, Fountain, Bull, Speed Shop & Mechanic Bay
-                zones_items.extend(build_spawn_runway_gauntlet_preview(ref, indent=4))
+                # Leo Plaza HQ: Fountain, Bull, Speed Shop & Mechanic Bay (compact EditPreview < 9 MB)
                 landmarks_items.append(build_fountain_preview(ref, (ox - 34.0, 0.30, oz + 52.0), indent=4))
                 landmarks_items.append(build_charging_bull_preview(ref, (ox + 42.0, 0.30, oz + 34.0), yaw_deg=-25.0, indent=4))
                 landmarks_items.append(
@@ -1783,7 +1782,7 @@ def build_leo_city_edit_preview_xml(ref: RefGen) -> str:
                             indent=4,
                         )
                     )
-            elif bx == grid_radius and bz == grid_radius:
+            elif (abs(bx) == grid_radius and abs(bz) >= 1) or (abs(bz) == grid_radius and abs(bx) >= 1):
                 ground_items.append(
                     make_part_xml(
                         ref,
@@ -1981,33 +1980,33 @@ def build_material_service_xml(ref: RefGen, studio_mat_xml: Optional[str] = None
 
 def build_lighting_xml(ref: RefGen) -> str:
     """
-    Cold Grey & Cloudy Overcast Atmosphere ("OvercastCold" canonical default):
-      ClockTime = 14.3 (14:18:00), Brightness = 1.90 (<= 2.0), ExposureCompensation = 0.10,
-      Atmosphere.Density = 0.145 (<= 0.20), Technology = Future (token 4), CelestialBodiesShown = false,
-      SunAngularSize = 0, SunRays.Enabled = false, anti-bloom Threshold = 2.25 / Intensity = 0.10 / Size = 18,
-      Ambient = RGB(96, 104, 118), OutdoorAmbient = RGB(124, 134, 148).
-      Synced 1:1 with Roblox/default.project.json and GraphicsAndAtmosphereService.
+    Bright Daytime Cold Grey & Cloudy Overcast Atmosphere ("OvercastCold" canonical default):
+      ClockTime = 14.3 (14:18:00), Brightness = 1.92 (<= 2.0), ExposureCompensation = 0.14,
+      Atmosphere.Density = 0.130 (<= 0.20), Technology = Future (token 4), CelestialBodiesShown = false,
+      SunAngularSize = 0, SunRays.Enabled = false, anti-bloom Threshold = 2.40 / Intensity = 0.06 / Size = 16,
+      Ambient = RGB(134, 144, 160), OutdoorAmbient = RGB(162, 174, 190).
+      Synced 1:1 with GraphicsAndAtmosphereService and WeatherTimeService.
     """
     return f"""\t<Item class="Lighting" referent="{ref.next()}">
 \t\t<Properties>
 \t\t\t<string name="Name">Lighting</string>
 \t\t\t<token name="Technology">4</token>
-\t\t\t<float name="Brightness">1.48</float>
+\t\t\t<float name="Brightness">1.92</float>
 \t\t\t<float name="ClockTime">14.3</float>
 \t\t\t<string name="TimeOfDay">14:18:00</string>
-\t\t\t<float name="ExposureCompensation">-0.03</float>
+\t\t\t<float name="ExposureCompensation">0.14</float>
 \t\t\t<float name="EnvironmentDiffuseScale">0.95</float>
-\t\t\t<float name="EnvironmentSpecularScale">0.95</float>
-\t\t\t<float name="GeographicLatitude">41.5</float>
+\t\t\t<float name="EnvironmentSpecularScale">1.0</float>
+\t\t\t<float name="GeographicLatitude">58.0</float>
 \t\t\t<bool name="GlobalShadows">true</bool>
 \t\t\t<float name="ShadowSoftness">0.24</float>
-\t\t\t<Color3 name="Ambient"><R>0.3765</R><G>0.4078</G><B>0.4627</B></Color3>
-\t\t\t<Color3 name="OutdoorAmbient"><R>0.4863</R><G>0.5255</G><B>0.5804</B></Color3>
-\t\t\t<Color3 name="ColorShift_Top"><R>0.7294</R><G>0.7686</G><B>0.8235</B></Color3>
-\t\t\t<Color3 name="ColorShift_Bottom"><R>0.3451</R><G>0.3843</G><B>0.4471</B></Color3>
-\t\t\t<Color3 name="FogColor"><R>0.6118</R><G>0.6510</G><B>0.7059</B></Color3>
-\t\t\t<float name="FogStart">750</float>
-\t\t\t<float name="FogEnd">3200</float>
+\t\t\t<Color3 name="Ambient"><R>0.5255</R><G>0.5647</G><B>0.6275</B></Color3>
+\t\t\t<Color3 name="OutdoorAmbient"><R>0.6353</R><G>0.6824</G><B>0.7451</B></Color3>
+\t\t\t<Color3 name="ColorShift_Top"><R>0.8000</R><G>0.8392</G><B>0.8863</B></Color3>
+\t\t\t<Color3 name="ColorShift_Bottom"><R>0.4549</R><G>0.4941</G><B>0.5569</B></Color3>
+\t\t\t<Color3 name="FogColor"><R>0.6980</R><G>0.7451</G><B>0.8078</B></Color3>
+\t\t\t<float name="FogStart">1600</float>
+\t\t\t<float name="FogEnd">5400</float>
 \t\t</Properties>
 \t\t<Item class="Sky" referent="{ref.next()}">
 \t\t\t<Properties>
@@ -2021,31 +2020,31 @@ def build_lighting_xml(ref: RefGen) -> str:
 \t\t<Item class="Atmosphere" referent="{ref.next()}">
 \t\t\t<Properties>
 \t\t\t\t<string name="Name">WoDAtmosphere</string>
-\t\t\t\t<float name="Density">0.145</float>
-\t\t\t\t<float name="Offset">0.16</float>
-\t\t\t\t<float name="Haze">1.15</float>
+\t\t\t\t<float name="Density">0.13</float>
+\t\t\t\t<float name="Offset">0.08</float>
+\t\t\t\t<float name="Haze">0.22</float>
 \t\t\t\t<float name="Glare">0</float>
-\t\t\t\t<Color3 name="Color"><R>0.6118</R><G>0.6510</G><B>0.7059</B></Color3>
-\t\t\t\t<Color3 name="Decay"><R>0.4392</R><G>0.4784</G><B>0.5412</B></Color3>
+\t\t\t\t<Color3 name="Color"><R>0.6980</R><G>0.7451</G><B>0.8078</B></Color3>
+\t\t\t\t<Color3 name="Decay"><R>0.5569</R><G>0.6039</G><B>0.6745</B></Color3>
 \t\t\t</Properties>
 \t\t</Item>
 \t\t<Item class="BloomEffect" referent="{ref.next()}">
 \t\t\t<Properties>
 \t\t\t\t<string name="Name">WoDBloom</string>
 \t\t\t\t<bool name="Enabled">true</bool>
-\t\t\t\t<float name="Intensity">0.1</float>
-\t\t\t\t<float name="Size">18</float>
-\t\t\t\t<float name="Threshold">2.25</float>
+\t\t\t\t<float name="Intensity">0.06</float>
+\t\t\t\t<float name="Size">16</float>
+\t\t\t\t<float name="Threshold">2.4</float>
 \t\t\t</Properties>
 \t\t</Item>
 \t\t<Item class="ColorCorrectionEffect" referent="{ref.next()}">
 \t\t\t<Properties>
 \t\t\t\t<string name="Name">WoDColorCorrection</string>
 \t\t\t\t<bool name="Enabled">true</bool>
-\t\t\t\t<float name="Brightness">0</float>
-\t\t\t\t<float name="Contrast">0.14</float>
-\t\t\t\t<float name="Saturation">-0.06</float>
-\t\t\t\t<Color3 name="TintColor"><R>0.9255</R><G>0.9490</G><B>0.9804</B></Color3>
+\t\t\t\t<float name="Brightness">0.04</float>
+\t\t\t\t<float name="Contrast">0.12</float>
+\t\t\t\t<float name="Saturation">-0.04</float>
+\t\t\t\t<Color3 name="TintColor"><R>0.9804</R><G>0.9882</G><B>1.0000</B></Color3>
 \t\t\t</Properties>
 \t\t</Item>
 \t\t<Item class="SunRaysEffect" referent="{ref.next()}">
@@ -2053,7 +2052,7 @@ def build_lighting_xml(ref: RefGen) -> str:
 \t\t\t\t<string name="Name">WoDSunRays</string>
 \t\t\t\t<bool name="Enabled">false</bool>
 \t\t\t\t<float name="Intensity">0</float>
-\t\t\t\t<float name="Spread">0.5</float>
+\t\t\t\t<float name="Spread">0</float>
 \t\t\t</Properties>
 \t\t</Item>
 \t\t<Item class="DepthOfFieldEffect" referent="{ref.next()}">

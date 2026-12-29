@@ -1271,6 +1271,12 @@ local function isPlayerInSkyCommandLobby(player: Player): boolean
 end
 
 local function resolveSkyCommandLobbySpawnCFrame(player: Player, character: Model): CFrame
+	if player:GetAttribute("HangarWalkMode") ~= true then
+		return CFrame.lookAt(
+			Vector3.new(155.2, SKY_COMMAND_LOBBY_SPAWN_Y, 441.2),
+			Vector3.new(160.0, SKY_COMMAND_LOBBY_SPAWN_Y, 456.0)
+		)
+	end
 	local chosenX = SKY_COMMAND_LOBBY_SLOTS_X[1]
 	local foundClear = false
 	for _, slotX in ipairs(SKY_COMMAND_LOBBY_SLOTS_X) do
@@ -2970,11 +2976,25 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 
 	local hasAutoFireEnabled = (vType ~= "Compact") or isCompactRoofTurretUnlocked(player, veh)
 
+	if
+		player:GetAttribute("InCommandLobby") == true
+		or player:GetAttribute("StoryCutscenePlaying") == true
+		or player:GetAttribute("WODIntroCamActive") == true
+		or player:GetAttribute("TutorialPauseActive") == true
+	then
+		if turret:GetAttribute("TargetAimPos") ~= nil then
+			turret:SetAttribute("TargetAimPos", nil)
+		end
+		return
+	end
+
 	local driver = getDriverFromVehicle(veh)
 	local hasHumanDriver = (driver ~= nil)
 	if driver ~= player then
-		-- When parked, only keep passive perimeter defense active if owner is within 48 studs and vehicle has auto-turret
-		if not hasAutoFireEnabled then
+		-- Never auto-fire an unoccupied parked vehicle turret during Wave 1 / onboarding tutorial
+		-- so the player's parked car at HQ never steals their starter Wave 1 kills!
+		local curWaveNum = tonumber(player:GetAttribute("MissionNumber")) or 1
+		if not hasAutoFireEnabled or curWaveNum <= 1 or player:GetAttribute("CoachV15Completed") ~= true then
 			if turret:GetAttribute("TargetAimPos") ~= nil then
 				turret:SetAttribute("TargetAimPos", nil)
 			end
@@ -3138,7 +3158,10 @@ local function aimAndAutoFireArmoredRoofTurret(player: Player, veh: Model, now: 
 		Debris:AddItem(zap, 0.55)
 	end
 
-	AlienWeaponDamageBindable:Fire(player, bestAlien, dealt, weaponId, 0, bestPos)
+	AlienWeaponDamageBindable:Fire(player, bestAlien, dealt, weaponId, 0, bestPos, {
+		FromRoofTurret = true,
+		UnoccupiedAutoTurret = (not hasHumanDriver),
+	})
 	if bestAlien:GetAttribute("IsRoamingPatrolAlien") == true then
 		RoamingAlienDamageBindable:Fire(player, bestAlien, dealt, bestPos)
 	end

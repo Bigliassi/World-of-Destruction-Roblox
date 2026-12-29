@@ -129,6 +129,22 @@ local CRYO_ICE_CYAN = Color3.fromRGB(115, 238, 255)
 local HIVE_CHITIN_DARK = Color3.fromRGB(24, 30, 36)
 local HIVE_CHITIN_ARMOR = Color3.fromRGB(28, 36, 44)
 
+local WAVE1_CHEVRON_Z_POSITIONS: { number } = { -4.0, -12.0, -20.0, -28.0, -36.0, -44.0 }
+local CHEVRON_GOLD_BASE = Color3.fromRGB(255, 208, 54)
+local CHEVRON_GOLD_PEAK = Color3.fromRGB(255, 240, 136)
+local CHEVRON_CYAN_BASE = Color3.fromRGB(58, 214, 255)
+local CHEVRON_CYAN_PEAK = Color3.fromRGB(172, 252, 255)
+local CHEVRON_BORDER_DARK = Color3.fromRGB(16, 22, 32)
+
+local function isPlayerInLobbyOrIntroCutscene(plr: Player?): boolean
+	if plr == nil then
+		return false
+	end
+	return plr:GetAttribute("InCommandLobby") == true
+		or plr:GetAttribute("StoryCutscenePlaying") == true
+		or plr:GetAttribute("WODIntroCamActive") == true
+end
+
 local DEBRIS_COLLISION_GROUP: string = if GameConfig
 		and type(GameConfig.CollisionGroups) == "table"
 		and type(GameConfig.CollisionGroups.Debris) == "string"
@@ -251,6 +267,13 @@ local CRATE_COLORS: { Color3 } = {
 --------------------------------------------------------------------------------
 -- Per-Player Wave 1 Boss / Tutorial Chest State
 --------------------------------------------------------------------------------
+type GuidanceChevronVisual = {
+	root: BasePart,
+	goldParts: { BasePart },
+	cyanParts: { BasePart },
+	borderParts: { BasePart },
+}
+
 type TutorialState = {
 	active: boolean,
 	isFirstRunOnboarding: boolean,
@@ -259,6 +282,9 @@ type TutorialState = {
 	claimedCardAcked: boolean,
 	lastGrantedCash: number,
 	container: Model?,
+	guidanceChevronsFolder: Folder?,
+	guidanceChevrons: { GuidanceChevronVisual },
+	chevronsFading: boolean,
 	chestModel: Model?,
 	chestBasePart: BasePart?,
 	chestPlinthPart: BasePart?,
@@ -343,6 +369,9 @@ local function getState(player: Player): TutorialState
 		claimedCardAcked = false,
 		lastGrantedCash = 0,
 		container = nil,
+		guidanceChevronsFolder = nil,
+		guidanceChevrons = {},
+		chevronsFading = false,
 		chestModel = nil,
 		chestBasePart = nil,
 		chestPlinthPart = nil,
@@ -1795,8 +1824,143 @@ local function hasWorldBuilderStarterRunway(): boolean
 	return Workspace:FindFirstChild("StarterSmashRunway", true) ~= nil
 end
 
+local function fadeAndRemoveGuidanceChevrons(st: TutorialState)
+	local folder = st.guidanceChevronsFolder
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	if not folder or not folder.Parent then
+		st.chevronsFading = false
+		return
+	end
+	if st.chevronsFading then
+		return
+	end
+	st.chevronsFading = true
+	folder.Parent = Workspace
+	for _, desc in ipairs(folder:GetDescendants()) do
+		if desc:IsA("BasePart") then
+			playAndCleanupTween(
+				desc,
+				TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+				{ Transparency = 1.0 }
+			)
+		end
+	end
+	Debris:AddItem(folder, 0.45)
+	task.delay(0.46, function()
+		st.chevronsFading = false
+	end)
+end
+
+local function buildWave1GuidanceChevrons(container: Model, st: TutorialState)
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
+	if st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent then
+		st.guidanceChevronsFolder:Destroy()
+	end
+
+	local chevronsFolder = Instance.new("Folder")
+	chevronsFolder.Name = "Wave1GuidanceChevrons"
+	chevronsFolder.Parent = container
+	st.guidanceChevronsFolder = chevronsFolder
+
+	for idx, zPos in ipairs(WAVE1_CHEVRON_Z_POSITIONS) do
+		local groundY = sampleRoadGroundY(0, zPos, container)
+		local chevronY = groundY + 0.08
+		local borderY = groundY + 0.052
+
+		-- Primary Neon chevron spearhead at exact (0, groundY + 0.08, zPos) pointing straight toward -Z
+		local chevronRoot = makeDecorPart(
+			chevronsFolder,
+			"Wave1GuidanceChevron_" .. tostring(idx),
+			Vector3.new(1.16, 0.08, 1.16),
+			CFrame.new(0, chevronY, zPos) * CFrame.Angles(0, math.rad(45), 0),
+			CHEVRON_GOLD_BASE,
+			Enum.Material.Neon,
+			nil
+		)
+		chevronRoot.Transparency = 0.08
+
+		local goldParts: { BasePart } = { chevronRoot }
+		local cyanParts: { BasePart } = {}
+		local borderParts: { BasePart } = {}
+
+		local borderApex = makeDecorPart(
+			chevronRoot,
+			"ChevronDarkBorderApex",
+			Vector3.new(1.66, 0.05, 1.66),
+			CFrame.new(0, borderY, zPos) * CFrame.Angles(0, math.rad(45), 0),
+			CHEVRON_BORDER_DARK,
+			Enum.Material.SmoothPlastic,
+			nil
+		)
+		borderApex.Transparency = 0.06
+		table.insert(borderParts, borderApex)
+
+		local apexPoint = Vector3.new(0, chevronY, zPos - 0.28)
+		local cyanApexPoint = Vector3.new(0, chevronY + 0.008, zPos - 0.46)
+		local borderApexPoint = Vector3.new(0, borderY, zPos - 0.34)
+
+		for _, sideSign in ipairs({ -1, 1 }) do
+			local sideTag = if sideSign < 0 then "L" else "R"
+			local wingMid = Vector3.new(sideSign * 1.42, chevronY, zPos + 1.14)
+			local wingCF = CFrame.lookAt(wingMid, apexPoint)
+
+			local borderMid = Vector3.new(sideSign * 1.44, borderY, zPos + 1.16)
+			local borderCF = CFrame.lookAt(borderMid, borderApexPoint)
+			local borderPlate = makeDecorPart(
+				chevronRoot,
+				"ChevronDarkBorder_" .. sideTag,
+				Vector3.new(1.38, 0.05, 3.92),
+				borderCF,
+				CHEVRON_BORDER_DARK,
+				Enum.Material.SmoothPlastic,
+				nil
+			)
+			borderPlate.Transparency = 0.06
+			table.insert(borderParts, borderPlate)
+
+			local goldWing = makeDecorPart(
+				chevronRoot,
+				"ChevronGoldWing_" .. sideTag,
+				Vector3.new(0.88, 0.08, 3.46),
+				wingCF,
+				CHEVRON_GOLD_BASE,
+				Enum.Material.Neon,
+				nil
+			)
+			goldWing.Transparency = 0.08
+			table.insert(goldParts, goldWing)
+
+			local cyanMid = Vector3.new(sideSign * 1.54, chevronY + 0.008, zPos + 0.90)
+			local cyanCF = CFrame.lookAt(cyanMid, cyanApexPoint)
+			local cyanEdge = makeDecorPart(
+				chevronRoot,
+				"ChevronCyanEdge_" .. sideTag,
+				Vector3.new(0.28, 0.082, 3.24),
+				cyanCF,
+				CHEVRON_CYAN_BASE,
+				Enum.Material.Neon,
+				nil
+			)
+			cyanEdge.Transparency = 0.14
+			table.insert(cyanParts, cyanEdge)
+		end
+
+		table.insert(st.guidanceChevrons, {
+			root = chevronRoot,
+			goldParts = goldParts,
+			cyanParts = cyanParts,
+			borderParts = borderParts,
+		})
+	end
+end
+
 local function buildRunwayGauntlet(player: Player, st: TutorialState)
 	if st.container and st.container.Parent and st.chestModel and st.chestModel.Parent and not st.chestOpened then
+		if (tonumber(player:GetAttribute("MissionNumber")) or 1) <= 1 and (#st.guidanceChevrons == 0 or not (st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent)) then
+			buildWave1GuidanceChevrons(st.container, st)
+		end
 		return
 	end
 	if st.container and st.container.Parent then
@@ -1809,6 +1973,9 @@ local function buildRunwayGauntlet(player: Player, st: TutorialState)
 	container.Parent = Workspace
 
 	st.container = container
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
 	st.crateBySlot = {}
 	st.hiveLeaderRig = nil
 	st.hiveLeaderRoot = nil
@@ -1830,6 +1997,9 @@ local function buildRunwayGauntlet(player: Player, st: TutorialState)
 		end
 		ensureStarterLaunchRamp(container)
 	end
+	if (tonumber(player:GetAttribute("MissionNumber")) or 1) <= 1 then
+		buildWave1GuidanceChevrons(container, st)
+	end
 	buildGoldenLandingChest(container, st, player.UserId)
 end
 
@@ -1839,6 +2009,9 @@ local function destroyCluster(playerUserId: number?, st: TutorialState)
 	end
 	st.connections = {}
 	st.crateBySlot = {}
+	st.guidanceChevronsFolder = nil
+	table.clear(st.guidanceChevrons)
+	st.chevronsFading = false
 	st.chestModel = nil
 	st.chestBasePart = nil
 	st.chestPlinthPart = nil
@@ -2506,6 +2679,7 @@ local function finalizeTutorialOnboarding(player: Player, skipped: boolean)
 	player:SetAttribute("TutorialStep", 0)
 	player:SetAttribute("TutorialTargetPos", nil)
 
+	fadeAndRemoveGuidanceChevrons(st)
 	persistCompletion(player)
 	TutorialRemote:FireClient(player, {
 		Kind = "Complete",
@@ -2729,19 +2903,22 @@ local function handleChestTriggered(player: Player, st: TutorialState)
 	end
 
 	if Workspace:GetAttribute("MissionServiceAuthoritative") == true then
-		st.active = false
 		Mission1ChestOpenedBindable:Fire(player, bonusAwarded, defeatPos)
 		TutorialRemote:FireClient(player, {
 			Kind = "ChestOpened",
 			BonusCash = bonusAwarded,
 		})
-		local uid = player.UserId
-		task.delay(1.6, function()
-			local cur = states[uid]
-			if cur and cur.chestOpened then
-				destroyCluster(uid, cur)
-			end
-		end)
+		if (tonumber(player:GetAttribute("MissionNumber")) or 1) >= 2 then
+			st.active = false
+			fadeAndRemoveGuidanceChevrons(st)
+			local uid = player.UserId
+			task.delay(1.6, function()
+				local cur = states[uid]
+				if cur and cur.chestOpened then
+					destroyCluster(uid, cur)
+				end
+			end)
+		end
 	else
 		finalizeTutorialOnboarding(player, false)
 	end
@@ -2764,6 +2941,22 @@ local function activateMission1Chest(player: Player, isFirstRun: boolean, isBoss
 	end
 
 	buildRunwayGauntlet(player, st)
+	for _, oldConn in ipairs(st.connections) do
+		oldConn:Disconnect()
+	end
+	table.clear(st.connections)
+	table.insert(
+		st.connections,
+		player:GetAttributeChangedSignal("MissionNumber"):Connect(function()
+			local curWave = tonumber(player:GetAttribute("MissionNumber")) or 1
+			if curWave >= 2 then
+				fadeAndRemoveGuidanceChevrons(st)
+				if st.active or st.container ~= nil then
+					finalizeTutorialOnboarding(player, false)
+				end
+			end
+		end)
+	)
 	applyChestHighlightStyle(st, isBossStep)
 	syncBossHPAttributes(player, st)
 
@@ -2810,11 +3003,15 @@ AlienWeaponDamageBindable.Event:Connect(function(
 	if typeof(attacker) ~= "Instance" or not attacker:IsA("Player") or not attacker.Parent then
 		return
 	end
+	if isPlayerInLobbyOrIntroCutscene(attacker) then
+		return
+	end
 	if typeof(alienModel) ~= "Instance" then
 		return
 	end
 	local dmg = math.max(1, math.floor(tonumber(rawDamage) or 24))
 	local wId = tostring(weaponId or "StarterBlaster")
+	local isFriendlyAICruiser = (wId == "AlliedDefenseCruiser")
 	local slow = tonumber(slowFactor) or 0
 	local now = os.clock()
 
@@ -2854,6 +3051,13 @@ AlienWeaponDamageBindable.Event:Connect(function(
 					end
 				end
 
+				if isFriendlyAICruiser then
+					local minRemain = math.max(50, math.floor(st.bossMaxHP * 0.35))
+					if st.bossHP <= minRemain then
+						return
+					end
+					dmg = math.min(dmg, st.bossHP - minRemain)
+				end
 				st.damageByUserId[attacker.UserId] = (st.damageByUserId[attacker.UserId] or 0) + dmg
 				st.bossHP = math.max(0, st.bossHP - dmg)
 				local impactPos = if typeof(hitPos) == "Vector3"
@@ -3192,10 +3396,43 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if isMissionAuthoritative and player and player.Parent then
 				local curWave = tonumber(player:GetAttribute("MissionNumber")) or 1
 				if curWave >= 2 then
+					fadeAndRemoveGuidanceChevrons(st)
 					finalizeTutorialOnboarding(player, false)
 					continue
+				elseif curWave == 1 and not st.chestOpened and st.container and st.container.Parent then
+					if #st.guidanceChevrons == 0 or not (st.guidanceChevronsFolder and st.guidanceChevronsFolder.Parent) then
+						st.chevronsFading = false
+						buildWave1GuidanceChevrons(st.container, st)
+					end
 				end
 			end
+
+			-- Smooth forward golden-cyan chase wave across Wave1GuidanceChevron_1..6 (Z = -4 -> -44)
+			if not st.chevronsFading and #st.guidanceChevrons > 0 then
+				for idx, chev in ipairs(st.guidanceChevrons) do
+					if chev.root and chev.root.Parent then
+						local wave = 0.5 + 0.5 * math.sin(spinClock * 5.2 - idx * 0.85)
+						local sharp = wave * wave
+						local goldCol = CHEVRON_GOLD_BASE:Lerp(CHEVRON_GOLD_PEAK, sharp)
+						local goldTrans = 0.24 - sharp * 0.21
+						for _, gp in ipairs(chev.goldParts) do
+							if gp and gp.Parent then
+								gp.Color = goldCol
+								gp.Transparency = goldTrans
+							end
+						end
+						local cyanCol = CHEVRON_CYAN_BASE:Lerp(CHEVRON_CYAN_PEAK, sharp)
+						local cyanTrans = 0.30 - sharp * 0.28
+						for _, cp in ipairs(chev.cyanParts) do
+							if cp and cp.Parent then
+								cp.Color = cyanCol
+								cp.Transparency = cyanTrans
+							end
+						end
+					end
+				end
+			end
+
 			local playerPos = if player and player.Parent then getPlayerRunwayPos(player) else nil
 
 			if not st.chestOpened then
@@ -3423,7 +3660,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 				-- Vehicle Ram Detection against BOTH EggPod (chestWorldPos) AND patrolling Hive Leader (hiveWorldPos) (any online squadmate!)
 				if now >= st.invulnUntil then
 					for _, rammer in ipairs(Players:GetPlayers()) do
-						if rammer.Parent == Players and not st.chestOpened then
+						if rammer.Parent == Players and not st.chestOpened and not isPlayerInLobbyOrIntroCutscene(rammer) then
 							local rammerPos = if rammer == player then playerPos else getPlayerRunwayPos(rammer)
 							if rammerPos then
 								local flatPlr = Vector3.new(rammerPos.X, 0, rammerPos.Z)

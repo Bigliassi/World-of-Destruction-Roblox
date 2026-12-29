@@ -15235,6 +15235,9 @@ local function buildLeoFamilyStoryStage()
 
 	local stage = Instance.new("Model")
 	stage.Name = "LeoFamilyStoryStage"
+	pcall(function()
+		stage.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	end)
 
 	local stageCenter = Vector3.new(650, 380, 650)
 	local warmPlaster = Color3.fromRGB(226, 218, 206)
@@ -15247,8 +15250,8 @@ local function buildLeoFamilyStoryStage()
 	local darkBronze = Color3.fromRGB(50, 42, 38)
 	local drapeLinen = Color3.fromRGB(174, 162, 148)
 	local drapeShadow = Color3.fromRGB(146, 134, 120)
-	local skyBackdropCol = Color3.fromRGB(12, 18, 30)
-	local warm2900K = Color3.fromRGB(255, 214, 156)
+	local skyBackdropCol = Color3.fromRGB(162, 188, 216)
+	local warm2900K = Color3.fromRGB(255, 228, 186)
 
 	local function stagePart(name: string, size: Vector3, cf: CFrame, col: Color3, mat: Enum.Material, castShadow: boolean?): Part
 		local p = Instance.new("Part")
@@ -15875,20 +15878,45 @@ local function buildLeoFamilyStoryStage()
 	local chandLight = Instance.new("PointLight")
 	chandLight.Name = "WarmChandelierLight"
 	chandLight.Color = warm2900K
-	chandLight.Brightness = 1.32
-	chandLight.Range = 20
-	chandLight.Shadows = true
+	chandLight.Brightness = 1.55
+	chandLight.Range = 26
+	chandLight.Shadows = false
 	chandLight.Parent = pendantLampCore
 
 	local tablePoolSpot = Instance.new("SpotLight")
 	tablePoolSpot.Name = "DiningTablePoolSpot"
 	tablePoolSpot.Face = Enum.NormalId.Bottom
-	tablePoolSpot.Color = Color3.fromRGB(255, 218, 164)
+	tablePoolSpot.Color = Color3.fromRGB(255, 232, 196)
 	tablePoolSpot.Brightness = 1.85
-	tablePoolSpot.Range = 17
-	tablePoolSpot.Angle = 60
-	tablePoolSpot.Shadows = true
+	tablePoolSpot.Range = 20
+	tablePoolSpot.Angle = 62
+	tablePoolSpot.Shadows = false
 	tablePoolSpot.Parent = pendantLampCore
+
+	-- 4 Bright Shadowless Warm Interior Fill PointLights so Dad, Mom, Leo & Little Sister are brightly lit on ALL graphics levels!
+	for fillIdx, fillPos in ipairs({
+		Vector3.new(645.8, 385.6, 655.4),
+		Vector3.new(654.2, 385.6, 655.4),
+		Vector3.new(650.0, 386.2, 652.4),
+		Vector3.new(650.0, 385.8, 643.5),
+	}) do
+		local fillHost = stagePart(
+			"StoryInteriorFillHost_" .. tostring(fillIdx),
+			Vector3.new(0.3, 0.3, 0.3),
+			CFrame.new(fillPos),
+			Color3.fromRGB(255, 238, 210),
+			Enum.Material.SmoothPlastic,
+			false
+		)
+		fillHost.Transparency = 1
+		local fillLight = Instance.new("PointLight")
+		fillLight.Name = "StoryInteriorFillLight_" .. tostring(fillIdx)
+		fillLight.Color = Color3.fromRGB(255, 238, 210)
+		fillLight.Brightness = 1.65
+		fillLight.Range = 32
+		fillLight.Shadows = false
+		fillLight.Parent = fillHost
+	end
 
 	-- 3. 3D Cloud Furniture at Crisp Natural 1:1 Aspect Proportions:
 	--    Home_ModernSofaLamp (InitialSize 8.50 x 2.833 x 3.07 -> 1.06x = 9.01 x 3.00 x 3.25)
@@ -15942,27 +15970,27 @@ local function buildLeoFamilyStoryStage()
 		stagePart("FallbackDiningBookshelfHutch", hutchSize, hutchCF, warmWalnut, Enum.Material.Wood, true)
 	end
 
-	-- 4. Multi-Layered 3D Lit City Skyline Backdrop + Art-Deco Spires + Drifting Storm Mist + CutsceneWindowUFO!
-	local skyBackdrop = stagePart("WindowSkyBackdrop", Vector3.new(96, 56, 0.8), CFrame.new(650, 392, 570), skyBackdropCol, Enum.Material.Slate, false)
+	-- 4. Multi-Layered 3D Daytime Overcast-Skyline Backdrop + Art-Deco Spires + Drifting Mist + CutsceneWindowUFO!
+	local skyBackdrop = stagePart("WindowSkyBackdrop", Vector3.new(96, 56, 0.8), CFrame.new(650, 392, 570), skyBackdropCol, Enum.Material.SmoothPlastic, false)
 	skyBackdrop.Reflectance = 0
 	local skyMatteGui = Instance.new("SurfaceGui")
 	skyMatteGui.Name = "WindowSkyDuskMatte"
 	skyMatteGui.Face = Enum.NormalId.Back
 	skyMatteGui.LightInfluence = 0
-	skyMatteGui.Brightness = 0.58
+	skyMatteGui.Brightness = 1.05
 	skyMatteGui.AlwaysOnTop = false
 	skyMatteGui.Parent = skyBackdrop
 	local skyGradFrame = Instance.new("Frame")
 	skyGradFrame.Size = UDim2.fromScale(1, 1)
-	skyGradFrame.BackgroundColor3 = Color3.fromRGB(22, 34, 52)
+	skyGradFrame.BackgroundColor3 = Color3.fromRGB(162, 188, 216)
 	skyGradFrame.BorderSizePixel = 0
 	skyGradFrame.Parent = skyMatteGui
 	local skyGrad = Instance.new("UIGradient")
 	skyGrad.Rotation = 90
 	skyGrad.Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Color3.fromRGB(12, 18, 30)),
-		ColorSequenceKeypoint.new(0.58, Color3.fromRGB(24, 36, 54)),
-		ColorSequenceKeypoint.new(1, Color3.fromRGB(42, 58, 78)),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(134, 172, 214)),
+		ColorSequenceKeypoint.new(0.58, Color3.fromRGB(168, 196, 224)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(210, 226, 240)),
 	})
 	skyGrad.Parent = skyGradFrame
 
@@ -15978,30 +16006,30 @@ local function buildLeoFamilyStoryStage()
 		return p
 	end
 
-	-- 13 Multi-Layered Midground (Z=606..615) & Far-Horizon (Z=583..596) Stepped Architectural Skyscrapers
+	-- 14 Multi-Layered Midground (Z=606..615) & Far-Horizon (Z=583..596) Daytime Skyline Skyscrapers
 	local skylineSpecs = {
-		-- Midground architectural towers (closer, darker stone/steel contrast, crisp lit window bays)
-		{ x = 621.0, z = 612.0, w = 5.4, h = 19.5, d = 4.6, style = "Setback", col = Color3.fromRGB(28, 36, 50), cols = 3, rows = 6 },
-		{ x = 628.2, z = 609.0, w = 6.2, h = 23.5, d = 5.0, style = "Spire", col = Color3.fromRGB(32, 42, 58), cols = 4, rows = 7 },
-		{ x = 635.6, z = 613.5, w = 5.0, h = 18.0, d = 4.4, style = "Crown", col = Color3.fromRGB(26, 34, 48), cols = 3, rows = 5 },
-		{ x = 642.4, z = 608.5, w = 5.6, h = 22.0, d = 4.8, style = "Spire", col = Color3.fromRGB(30, 40, 56), cols = 3, rows = 7 },
-		{ x = 657.8, z = 609.0, w = 5.8, h = 21.5, d = 4.8, style = "Setback", col = Color3.fromRGB(30, 40, 56), cols = 3, rows = 6 },
-		{ x = 664.6, z = 613.0, w = 5.2, h = 18.5, d = 4.5, style = "Crown", col = Color3.fromRGB(26, 34, 48), cols = 3, rows = 5 },
-		{ x = 672.2, z = 608.0, w = 6.4, h = 24.5, d = 5.2, style = "Spire", col = Color3.fromRGB(32, 42, 58), cols = 4, rows = 7 },
-		{ x = 679.5, z = 612.5, w = 5.4, h = 19.0, d = 4.6, style = "Setback", col = Color3.fromRGB(28, 36, 50), cols = 3, rows = 6 },
-		-- Far horizon towering Art-Deco & glass skyscrapers (atmospheric steel-navy depth)
-		{ x = 624.5, z = 591.0, w = 7.4, h = 31.0, d = 6.2, style = "Spire", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 8 },
-		{ x = 634.0, z = 586.0, w = 8.0, h = 35.5, d = 6.6, style = "Spire", col = Color3.fromRGB(40, 52, 72), cols = 4, rows = 9 },
-		{ x = 646.5, z = 584.0, w = 7.2, h = 30.0, d = 6.0, style = "Setback", col = Color3.fromRGB(42, 54, 74), cols = 4, rows = 8 },
-		{ x = 654.5, z = 585.5, w = 7.6, h = 33.0, d = 6.4, style = "Spire", col = Color3.fromRGB(40, 52, 72), cols = 4, rows = 9 },
-		{ x = 666.5, z = 587.0, w = 8.2, h = 36.0, d = 6.6, style = "Spire", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 9 },
-		{ x = 676.5, z = 592.0, w = 7.2, h = 29.5, d = 6.0, style = "Crown", col = Color3.fromRGB(38, 50, 68), cols = 4, rows = 8 },
+		-- Midground architectural towers (crisp overcast-daylight stone/steel silhouettes)
+		{ x = 621.0, z = 612.0, w = 5.4, h = 19.5, d = 4.6, style = "Setback", col = Color3.fromRGB(86, 104, 126), cols = 3, rows = 6 },
+		{ x = 628.2, z = 609.0, w = 6.2, h = 23.5, d = 5.0, style = "Spire", col = Color3.fromRGB(92, 112, 134), cols = 4, rows = 7 },
+		{ x = 635.6, z = 613.5, w = 5.0, h = 18.0, d = 4.4, style = "Crown", col = Color3.fromRGB(84, 102, 124), cols = 3, rows = 5 },
+		{ x = 642.4, z = 608.5, w = 5.6, h = 22.0, d = 4.8, style = "Spire", col = Color3.fromRGB(90, 110, 132), cols = 3, rows = 7 },
+		{ x = 657.8, z = 609.0, w = 5.8, h = 21.5, d = 4.8, style = "Setback", col = Color3.fromRGB(90, 110, 132), cols = 3, rows = 6 },
+		{ x = 664.6, z = 613.0, w = 5.2, h = 18.5, d = 4.5, style = "Crown", col = Color3.fromRGB(84, 102, 124), cols = 3, rows = 5 },
+		{ x = 672.2, z = 608.0, w = 6.4, h = 24.5, d = 5.2, style = "Spire", col = Color3.fromRGB(92, 112, 134), cols = 4, rows = 7 },
+		{ x = 679.5, z = 612.5, w = 5.4, h = 19.0, d = 4.6, style = "Setback", col = Color3.fromRGB(86, 104, 126), cols = 3, rows = 6 },
+		-- Far horizon towering Art-Deco & glass skyscrapers (atmospheric daylight steel-blue depth)
+		{ x = 624.5, z = 591.0, w = 7.4, h = 31.0, d = 6.2, style = "Spire", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 8 },
+		{ x = 634.0, z = 586.0, w = 8.0, h = 35.5, d = 6.6, style = "Spire", col = Color3.fromRGB(112, 132, 156), cols = 4, rows = 9 },
+		{ x = 646.5, z = 584.0, w = 7.2, h = 30.0, d = 6.0, style = "Setback", col = Color3.fromRGB(116, 136, 160), cols = 4, rows = 8 },
+		{ x = 654.5, z = 585.5, w = 7.6, h = 33.0, d = 6.4, style = "Spire", col = Color3.fromRGB(112, 132, 156), cols = 4, rows = 9 },
+		{ x = 666.5, z = 587.0, w = 8.2, h = 36.0, d = 6.6, style = "Spire", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 9 },
+		{ x = 676.5, z = 592.0, w = 7.2, h = 29.5, d = 6.0, style = "Crown", col = Color3.fromRGB(108, 128, 152), cols = 4, rows = 8 },
 	}
 
-	local warmWinAmber = Color3.fromRGB(244, 204, 134)
-	local warmWinIvory = Color3.fromRGB(236, 222, 184)
-	local coolWinIce = Color3.fromRGB(142, 204, 238)
-	local trimSlateCol = Color3.fromRGB(52, 66, 88)
+	local warmWinAmber = Color3.fromRGB(244, 214, 154)
+	local warmWinIvory = Color3.fromRGB(238, 232, 212)
+	local coolWinIce = Color3.fromRGB(182, 222, 246)
+	local trimSlateCol = Color3.fromRGB(122, 140, 162)
 
 	for idx, sp in ipairs(skylineSpecs) do
 		local baseY = 368.0
@@ -16319,6 +16347,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyKidLeo",
 				Preset = "KidLeo",
 				Scale = 0.78,
+				SweaterColor = nil :: Color3?,
+				HairColor = nil :: Color3?,
 				SeatPos = Vector3.new(649.68, floorY + 2.22, 647.42),
 				LookTarget = Vector3.new(649.85, floorY + 2.22, 657.5),
 			},
@@ -16326,6 +16356,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyMom",
 				Preset = "Mom",
 				Scale = 0.96,
+				SweaterColor = Color3.fromRGB(46, 184, 142),
+				HairColor = Color3.fromRGB(238, 198, 88),
 				SeatPos = Vector3.new(647.05, floorY + 2.30, 649.85),
 				LookTarget = Vector3.new(651.5, floorY + 2.30, 655.0),
 			},
@@ -16333,6 +16365,8 @@ local function buildLeoFamilyStoryStage()
 				Name = "FamilyDad",
 				Preset = "Dad",
 				Scale = 1.02,
+				SweaterColor = Color3.fromRGB(46, 68, 96),
+				HairColor = Color3.fromRGB(40, 30, 24),
 				SeatPos = Vector3.new(652.75, floorY + 2.38, 650.0),
 				LookTarget = Vector3.new(648.0, floorY + 2.38, 655.0),
 			},
@@ -16342,6 +16376,8 @@ local function buildLeoFamilyStoryStage()
 				Name = fs.Name,
 				Preset = fs.Preset,
 				Scale = fs.Scale,
+				SweaterColor = fs.SweaterColor,
+				HairColor = fs.HairColor,
 				Anchored = true,
 				CFrame = CFrame.lookAt(fs.SeatPos, fs.LookTarget),
 				Parent = stage,

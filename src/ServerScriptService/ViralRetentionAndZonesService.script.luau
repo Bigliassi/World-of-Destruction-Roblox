@@ -4725,6 +4725,9 @@ local function buildSkyCommandLobbyShopBooths(lobbyModel: Model, meshTemplates: 
 
 		local modalTarget = spec.ModalTarget
 		prompt.Triggered:Connect(function(player: Player)
+			if player:GetAttribute("InCommandLobby") == true and player:GetAttribute("HangarWalkMode") ~= true then
+				return
+			end
 			if removePlayerFromAllSquadBoothsRef then
 				removePlayerFromAllSquadBoothsRef(player)
 			end
@@ -6441,25 +6444,34 @@ local function buildCommandLobbyBase(): Model
 		lobbyModel:SetAttribute("HangarStageCFrame", stageCenterCF)
 		Workspace:SetAttribute("HangarStageCFrame", stageCenterCF)
 
-		local charcoalConcrete = Color3.fromRGB(48, 52, 60)
-		local seamDarkSteel = Color3.fromRGB(32, 36, 44)
-		local hangarWallDark = Color3.fromRGB(24, 28, 36)
-		local hangarRibSteel = Color3.fromRGB(36, 42, 52)
-		local hazardGold = Color3.fromRGB(244, 186, 36)
-		local turntableOuterAmber = Color3.fromRGB(198, 122, 58)
-		local turntableInnerAmber = Color3.fromRGB(224, 150, 74)
+		local warmTanConcrete = Color3.fromRGB(118, 108, 96)
+		local floorJointSteel = Color3.fromRGB(88, 84, 78)
+		local hangarWallSlate = Color3.fromRGB(76, 90, 112)
+		local hangarPilasterSteel = Color3.fromRGB(98, 112, 134)
+		local ceilingTrussSteel = Color3.fromRGB(112, 124, 142)
+		local skylightGlassCol = Color3.fromRGB(214, 228, 244)
+		local ceilingLedWarmWhite = Color3.fromRGB(255, 246, 224)
+		local bunkerConcrete = Color3.fromRGB(142, 150, 162)
+		local bunkerConcreteTrim = Color3.fromRGB(164, 172, 184)
+		local hazardStripeRed = Color3.fromRGB(228, 62, 54)
+		local hazardStripeWhite = Color3.fromRGB(236, 240, 246)
+		local hazardGold = Color3.fromRGB(248, 194, 42)
+		local turntableCollarSteel = Color3.fromRGB(116, 126, 140)
+		local turntableOuterAmber = Color3.fromRGB(228, 148, 68)
+		local turntableInnerAmber = Color3.fromRGB(248, 182, 92)
 		local spotlightCream = Color3.fromRGB(255, 242, 208)
 
-		-- 1) Void-Proof Matte Dark-Charcoal Hangar Concrete Floor + Enclosure Walls & Industrial Ceiling
+		-- 1) Bright, Warm Industrial Tan-Concrete Hangar Floor + Illuminated Steel-Slate Walls + Architectural Glass Skylight Roof
 		local bayFloor = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseFloor",
 			Vector3.new(bayWidth, 3.2, bayDepth),
 			CFrame.new(bayCenterX, floorTopY - 1.6, bayCenterZ),
-			charcoalConcrete,
+			warmTanConcrete,
 			Enum.Material.Concrete
 		)
 		bayFloor.CanCollide = true
+		bayFloor.CastShadow = false
 		stageModel.PrimaryPart = bayFloor
 		leoLobbyModel.PrimaryPart = bayFloor
 
@@ -6467,9 +6479,9 @@ local function buildCommandLobbyBase(): Model
 			makeDecorPart(
 				stageModel,
 				"HangarFloorJointZ_" .. tostring(math.round(gx)),
-				Vector3.new(0.32, 0.016, bayDepth - 6.0),
+				Vector3.new(0.30, 0.016, bayDepth - 6.0),
 				CFrame.new(gx, floorTopY + 0.006, bayCenterZ),
-				seamDarkSteel,
+				floorJointSteel,
 				Enum.Material.Metal
 			)
 		end
@@ -6477,103 +6489,238 @@ local function buildCommandLobbyBase(): Model
 			makeDecorPart(
 				stageModel,
 				"HangarFloorJointX_" .. tostring(math.round(gz)),
-				Vector3.new(bayWidth - 6.0, 0.016, 0.32),
+				Vector3.new(bayWidth - 6.0, 0.016, 0.30),
 				CFrame.new(bayCenterX, floorTopY + 0.006, gz),
-				seamDarkSteel,
+				floorJointSteel,
 				Enum.Material.Metal
 			)
 		end
 
-		-- Raised concrete service curb apron along the rear wall (matching IMG_1949 & IMG_1950!)
+		-- Bright architectural concrete service apron & stepped/sloped bunker doorway along rear wall (matching IMG_1950.HEIC!)
 		makeDecorPart(
 			stageModel,
 			"HangarRearServiceApron",
-			Vector3.new(bayWidth - 4.0, 0.36, 16.0),
-			CFrame.new(bayCenterX, floorTopY + 0.18, 393.5),
-			Color3.fromRGB(64, 70, 80),
+			Vector3.new(bayWidth - 4.0, 0.40, 16.5),
+			CFrame.new(bayCenterX, floorTopY + 0.20, 393.8),
+			bunkerConcrete,
 			Enum.Material.Concrete
 		)
 		makeDecorPart(
 			stageModel,
 			"HangarRearApronCurbLip",
-			Vector3.new(bayWidth - 4.0, 0.40, 0.55),
-			CFrame.new(bayCenterX, floorTopY + 0.20, 401.6),
-			Color3.fromRGB(88, 96, 108),
+			Vector3.new(bayWidth - 4.0, 0.44, 0.62),
+			CFrame.new(bayCenterX, floorTopY + 0.22, 402.1),
+			bunkerConcreteTrim,
 			Enum.Material.Concrete
 		)
 
 		local stageWallMidY = floorTopY + stageWallH * 0.5
-		makeAnchoredPart(
+		local wallNorth = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseWallNorthRear",
 			Vector3.new(bayWidth, stageWallH, 1.8),
 			CFrame.new(bayCenterX, stageWallMidY, 384.9),
-			hangarWallDark,
+			hangarWallSlate,
 			Enum.Material.Slate
 		)
-		makeAnchoredPart(
+		wallNorth.CastShadow = false
+
+		local wallSouth = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseWallSouth",
 			Vector3.new(bayWidth, stageWallH, 1.8),
 			CFrame.new(bayCenterX, stageWallMidY, 495.1),
-			hangarWallDark,
+			hangarWallSlate,
 			Enum.Material.Slate
 		)
-		makeAnchoredPart(
+		wallSouth.CastShadow = false
+
+		local wallWest = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseWallWest",
 			Vector3.new(1.8, stageWallH, bayDepth),
 			CFrame.new(bayCenterX - bayWidth * 0.5 + 0.9, stageWallMidY, bayCenterZ),
-			hangarWallDark,
+			hangarWallSlate,
 			Enum.Material.Slate
 		)
-		makeAnchoredPart(
+		wallWest.CastShadow = false
+
+		local wallEast = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseWallEast",
 			Vector3.new(1.8, stageWallH, bayDepth),
 			CFrame.new(bayCenterX + bayWidth * 0.5 - 0.9, stageWallMidY, bayCenterZ),
-			hangarWallDark,
+			hangarWallSlate,
 			Enum.Material.Slate
 		)
-		makeAnchoredPart(
+		wallEast.CastShadow = false
+
+		-- Wide Architectural Glass Skylight Roof (Transparency = 0.72, CastShadow = false) so OutdoorAmbient & sky flood the Hangar evenly even on Graphics Quality 1!
+		local skylightCeiling = makeAnchoredPart(
 			stageModel,
 			"HangarShowcaseCeiling",
-			Vector3.new(bayWidth, 2.0, bayDepth),
-			CFrame.new(bayCenterX, bayCeilingY + 1.0, bayCenterZ),
-			seamDarkSteel,
-			Enum.Material.Metal
+			Vector3.new(bayWidth, 1.2, bayDepth),
+			CFrame.new(bayCenterX, bayCeilingY + 0.6, bayCenterZ),
+			skylightGlassCol,
+			Enum.Material.Glass
 		)
+		skylightCeiling.Transparency = 0.72
+		skylightCeiling.Reflectance = 0.08
+		skylightCeiling.CastShadow = false
+		skylightCeiling.CanCollide = true
 
-		for pIdx, px in ipairs({ 112.0, 136.0, 160.0, 184.0, 208.0 }) do
+		-- Warm-lit Steel Ceiling Trusses & Longitudinal Purlins framing the Skylight Roof (all CastShadow = false!)
+		for tIdx, tz in ipairs({ 396.0, 418.0, 440.0, 462.0, 484.0 }) do
+			local trussChord = makeDecorPart(
+				stageModel,
+				"HangarSkylightTruss_" .. tostring(tIdx),
+				Vector3.new(bayWidth - 3.6, 1.35, 1.65),
+				CFrame.new(bayCenterX, bayCeilingY - 0.72, tz),
+				ceilingTrussSteel,
+				Enum.Material.Metal
+			)
+			trussChord.Reflectance = 0.12
+		end
+		for pIdx, px in ipairs({ 112.0, 144.0, 176.0, 208.0 }) do
+			local purlin = makeDecorPart(
+				stageModel,
+				"HangarSkylightPurlin_" .. tostring(pIdx),
+				Vector3.new(1.25, 1.05, bayDepth - 3.6),
+				CFrame.new(px, bayCeilingY - 0.55, bayCenterZ),
+				ceilingTrussSteel,
+				Enum.Material.Metal
+			)
+			purlin.Reflectance = 0.10
+		end
+
+		-- 4 Glowing Warm-White Neon LED Ceiling Strip Fixtures across the Skylight Bays
+		for lIdx, lz in ipairs({ 407.0, 429.0, 451.0, 473.0 }) do
+			local housing = makeDecorPart(
+				stageModel,
+				"HangarCeilingLEDHousing_" .. tostring(lIdx),
+				Vector3.new(86.0, 0.42, 2.15),
+				CFrame.new(bayCenterX, bayCeilingY - 1.55, lz),
+				ceilingTrussSteel,
+				Enum.Material.Metal
+			)
+			housing.Reflectance = 0.14
+
+			local ledStrip = makeDecorPart(
+				stageModel,
+				"HangarCeilingLEDStrip_" .. tostring(lIdx),
+				Vector3.new(84.4, 0.18, 1.45),
+				CFrame.new(bayCenterX, bayCeilingY - 1.82, lz),
+				ceilingLedWarmWhite,
+				Enum.Material.Neon
+			)
+			ledStrip.Transparency = 0.08
+		end
+
+		-- Illuminated Steel-Slate Wall Pilasters (Rear + West/East Side Walls, CastShadow = false)
+		for pIdx, px in ipairs({ 112.0, 136.0, 192.0, 208.0 }) do
 			makeDecorPart(
 				stageModel,
 				"HangarRearPilaster_" .. tostring(pIdx),
-				Vector3.new(2.2, stageWallH, 1.6),
+				Vector3.new(2.4, stageWallH, 1.6),
 				CFrame.new(px, stageWallMidY, 386.4),
-				hangarRibSteel,
+				hangarPilasterSteel,
 				Enum.Material.Metal
 			)
 		end
-		makeDecorPart(
-			stageModel,
-			"HangarRearBlastDoorPanel",
-			Vector3.new(22.0, 18.0, 0.8),
-			CFrame.new(166.5, floorTopY + 9.2, 386.2),
-			Color3.fromRGB(34, 40, 50),
-			Enum.Material.Metal
-		)
-		for sIdx = 1, 5 do
+		for sIdx, sz in ipairs({ 404.0, 428.0, 452.0, 476.0 }) do
 			makeDecorPart(
 				stageModel,
-				"HangarRearPostHazardStripe_" .. tostring(sIdx),
-				Vector3.new(0.95, 0.75, 0.95),
-				CFrame.new(157.2, floorTopY + 9.5 + sIdx * 1.65, 387.0),
-				if sIdx % 2 == 1 then Color3.fromRGB(198, 52, 44) else Color3.fromRGB(44, 48, 58),
-				Enum.Material.SmoothPlastic
+				"HangarWestPilaster_" .. tostring(sIdx),
+				Vector3.new(1.6, stageWallH, 2.4),
+				CFrame.new(bayCenterX - bayWidth * 0.5 + 2.2, stageWallMidY, sz),
+				hangarPilasterSteel,
+				Enum.Material.Metal
+			)
+			makeDecorPart(
+				stageModel,
+				"HangarEastPilaster_" .. tostring(sIdx),
+				Vector3.new(1.6, stageWallH, 2.4),
+				CFrame.new(bayCenterX + bayWidth * 0.5 - 2.2, stageWallMidY, sz),
+				hangarPilasterSteel,
+				Enum.Material.Metal
 			)
 		end
 
-		-- 2) Circular Amber-Orange Turntable Pad (24 studs diameter) + Golden-Yellow Hazard Stripes & Corner Chevrons
+		-- Rear Sloped/Stepped Architectural Concrete Bunker Doorway & Crisp Red-and-White Hazard Pillar Stripes
+		local doorCenterX = 166.5
+		makeDecorPart(
+			stageModel,
+			"HangarBunkerPortalOuterFrame",
+			Vector3.new(31.2, 23.4, 2.6),
+			CFrame.new(doorCenterX, floorTopY + 11.9, 387.1),
+			bunkerConcrete,
+			Enum.Material.Concrete
+		)
+		makeDecorPart(
+			stageModel,
+			"HangarBunkerPortalSteppedHeader",
+			Vector3.new(34.0, 3.2, 3.4),
+			CFrame.new(doorCenterX, floorTopY + 22.8, 387.5),
+			bunkerConcreteTrim,
+			Enum.Material.Concrete
+		)
+		for _, sideSign in ipairs({ -1, 1 }) do
+			local sideTag = if sideSign < 0 then "Left" else "Right"
+			local jambX = doorCenterX + sideSign * 13.2
+			makeDecorPart(
+				stageModel,
+				"HangarBunkerDoorJamb_" .. sideTag,
+				Vector3.new(3.8, 21.4, 3.6),
+				CFrame.new(jambX, floorTopY + 10.9, 387.6),
+				bunkerConcreteTrim,
+				Enum.Material.Concrete
+			)
+
+			local slopedButtress = Instance.new("WedgePart")
+			slopedButtress.Name = "HangarBunkerSlopedButtress_" .. sideTag
+			slopedButtress.Size = Vector3.new(3.4, 14.5, 6.2)
+			slopedButtress.CFrame = CFrame.new(jambX, floorTopY + 7.65, 392.4)
+			slopedButtress.Color = bunkerConcrete
+			slopedButtress.Material = Enum.Material.Concrete
+			slopedButtress.Anchored = true
+			slopedButtress.CanCollide = false
+			slopedButtress.CanQuery = false
+			slopedButtress.CanTouch = false
+			slopedButtress.CastShadow = false
+			slopedButtress.Parent = stageModel
+
+			-- Crisp Red-and-White Hazard Pillar Stripes on Both Bunker Doorway Jamb Pillars
+			local stripeX = doorCenterX + sideSign * 11.8
+			for sIdx = 1, 8 do
+				makeDecorPart(
+					stageModel,
+					string.format("HangarRearPostHazardStripe_%s_%d", sideTag, sIdx),
+					Vector3.new(1.35, 1.15, 1.35),
+					CFrame.new(stripeX, floorTopY + 2.2 + (sIdx - 1) * 2.15, 389.2),
+					if sIdx % 2 == 1 then hazardStripeRed else hazardStripeWhite,
+					Enum.Material.SmoothPlastic
+				)
+			end
+		end
+
+		makeDecorPart(
+			stageModel,
+			"HangarRearBlastDoorPanel",
+			Vector3.new(22.4, 19.2, 1.0),
+			CFrame.new(doorCenterX, floorTopY + 9.9, 388.0),
+			Color3.fromRGB(98, 110, 126),
+			Enum.Material.Metal
+		)
+		makeDecorPart(
+			stageModel,
+			"HangarRearBlastDoorCenterSeam",
+			Vector3.new(0.45, 19.0, 1.16),
+			CFrame.new(doorCenterX, floorTopY + 9.9, 388.05),
+			hangarWallSlate,
+			Enum.Material.Metal
+		)
+
+		-- 2) Circular Vibrant Amber-Orange & Sunny Golden-Amber Turntable Pad (24 studs diameter) + Hazard Stripes & Corner Chevrons
 		local padFrameCF = CFrame.new(bayCenterX, floorTopY, bayCenterZ) * CFrame.Angles(0, math.rad(-16), 0)
 		local boxSpan = 27.6
 		local halfBox = boxSpan * 0.5
@@ -6644,7 +6791,7 @@ local function buildCommandLobbyBase(): Model
 			"HangarTurntableSteelCollar",
 			Vector3.new(0.05, 24.9, 24.9),
 			CFrame.new(bayCenterX, floorTopY + 0.022, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
-			seamDarkSteel,
+			turntableCollarSteel,
 			Enum.Material.Metal
 		)
 		turntableCollar.Shape = Enum.PartType.Cylinder
@@ -6672,14 +6819,14 @@ local function buildCommandLobbyBase(): Model
 		)
 		turntableInner.Shape = Enum.PartType.Cylinder
 
-		-- 3) Dramatic Overhead Volumetric Spotlight Cone (Transparency = 0.86, CanCollide = false) + Warm SpotLight & Key PointLight
+		-- 3) Overhead Volumetric Spotlight Rig + 6 Wide-Range Shadowless Fill PointLights (Range = 56..60, Brightness = 1.45..1.95)
 		local spotRigY = floorTopY + 21.6
 		local spotHousing = makeDecorPart(
 			stageModel,
 			"HangarOverheadSpotlightHousing",
 			Vector3.new(1.8, 5.4, 5.4),
 			CFrame.new(bayCenterX, spotRigY, bayCenterZ) * CFrame.Angles(0, 0, math.rad(90)),
-			seamDarkSteel,
+			ceilingTrussSteel,
 			Enum.Material.Metal
 		)
 		spotHousing.Shape = Enum.PartType.Cylinder
@@ -6693,16 +6840,16 @@ local function buildCommandLobbyBase(): Model
 			Enum.Material.Neon
 		)
 		spotLens.Shape = Enum.PartType.Cylinder
-		spotLens.Transparency = 0.35
+		spotLens.Transparency = 0.28
 
 		local downSpot = Instance.new("SpotLight")
 		downSpot.Name = "HangarShowroomMainSpotLight"
 		downSpot.Face = Enum.NormalId.Left -- Cylinder -X axis points straight down after +90 deg Z rotation
-		downSpot.Color = Color3.fromRGB(255, 232, 188)
-		downSpot.Brightness = 2.65
-		downSpot.Range = 44
-		downSpot.Angle = 58
-		downSpot.Shadows = true
+		downSpot.Color = Color3.fromRGB(255, 238, 202)
+		downSpot.Brightness = 2.15
+		downSpot.Range = 52
+		downSpot.Angle = 68
+		downSpot.Shadows = false
 		downSpot.Parent = spotHousing
 
 		local coneHeight = spotRigY - floorTopY - 1.0
@@ -6715,7 +6862,7 @@ local function buildCommandLobbyBase(): Model
 			Enum.Material.Neon
 		)
 		spotVolumeCone.Shape = Enum.PartType.Cylinder
-		spotVolumeCone.Transparency = 0.86
+		spotVolumeCone.Transparency = 0.88
 		spotVolumeCone.CanCollide = false
 
 		local beamAnchorTop = Instance.new("Attachment")
@@ -6739,29 +6886,81 @@ local function buildCommandLobbyBase(): Model
 		spotBeam.LightInfluence = 0.0
 		spotBeam.Color = ColorSequence.new(spotlightCream)
 		spotBeam.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0.0, 0.80),
-			NumberSequenceKeypoint.new(0.55, 0.86),
+			NumberSequenceKeypoint.new(0.0, 0.82),
+			NumberSequenceKeypoint.new(0.55, 0.88),
 			NumberSequenceKeypoint.new(1.0, 0.97),
 		})
 		spotBeam.Parent = stageModel
 
-		local keyLightHost = makeDecorPart(
-			stageModel,
-			"HangarFrontKeyLightHost",
-			Vector3.new(0.5, 0.5, 0.5),
-			CFrame.new(bayCenterX + 2.0, floorTopY + 7.2, bayCenterZ + 10.5),
-			spotlightCream,
-			Enum.Material.SmoothPlastic
-		)
-		keyLightHost.Transparency = 1
+		local FILL_LIGHT_SPECS = {
+			{
+				HostName = "HangarFrontLeftKeyLightHost",
+				LightName = "HangarFrontLeftHeroKeyLight",
+				Pos = Vector3.new(150.0, floorTopY + 9.5, 452.0),
+				Color = Color3.fromRGB(255, 240, 214),
+				Brightness = 1.78,
+				Range = 58,
+			},
+			{
+				HostName = "HangarFrontRightKeyLightHost",
+				LightName = "HangarFrontRightHeroKeyLight",
+				Pos = Vector3.new(170.0, floorTopY + 9.5, 452.0),
+				Color = Color3.fromRGB(255, 240, 214),
+				Brightness = 1.78,
+				Range = 58,
+			},
+			{
+				HostName = "HangarRearLeftWashLightHost",
+				LightName = "HangarRearLeftWallWashLight",
+				Pos = Vector3.new(136.0, floorTopY + 12.0, 398.0),
+				Color = Color3.fromRGB(228, 236, 252),
+				Brightness = 1.65,
+				Range = 58,
+			},
+			{
+				HostName = "HangarRearRightWashLightHost",
+				LightName = "HangarRearRightWallWashLight",
+				Pos = Vector3.new(184.0, floorTopY + 12.0, 398.0),
+				Color = Color3.fromRGB(228, 236, 252),
+				Brightness = 1.65,
+				Range = 58,
+			},
+			{
+				HostName = "HangarCenterOverheadFillHost",
+				LightName = "HangarCenterOverheadFillLight",
+				Pos = Vector3.new(160.0, floorTopY + 16.0, 438.0),
+				Color = Color3.fromRGB(255, 244, 224),
+				Brightness = 1.85,
+				Range = 60,
+			},
+			{
+				HostName = "HangarPineCornerFillHost",
+				LightName = "HangarPineCornerWarmFillLight",
+				Pos = Vector3.new(149.0, floorTopY + 6.5, 408.0),
+				Color = Color3.fromRGB(255, 234, 198),
+				Brightness = 1.55,
+				Range = 56,
+			},
+		}
+		for _, fSpec in ipairs(FILL_LIGHT_SPECS) do
+			local lightHost = makeDecorPart(
+				stageModel,
+				fSpec.HostName,
+				Vector3.new(0.5, 0.5, 0.5),
+				CFrame.new(fSpec.Pos),
+				fSpec.Color,
+				Enum.Material.SmoothPlastic
+			)
+			lightHost.Transparency = 1
 
-		local keyPointLight = Instance.new("PointLight")
-		keyPointLight.Name = "HangarShowroomKeyPointLight"
-		keyPointLight.Color = Color3.fromRGB(255, 236, 206)
-		keyPointLight.Brightness = 1.25
-		keyPointLight.Range = 30
-		keyPointLight.Shadows = false
-		keyPointLight.Parent = keyLightHost
+			local fillLight = Instance.new("PointLight")
+			fillLight.Name = fSpec.LightName
+			fillLight.Color = fSpec.Color
+			fillLight.Brightness = fSpec.Brightness
+			fillLight.Range = fSpec.Range
+			fillLight.Shadows = false
+			fillLight.Parent = lightHost
+		end
 
 		-- 4) Festive Rear Hangar Bokeh Lights (Red, Gold, Emerald, Cyan) + Pine Tree Accent + Hangar Props
 		local bokehFolder = Instance.new("Folder")
@@ -6932,7 +7131,7 @@ local function buildCommandLobbyBase(): Model
 					string.format("HangarBgTire_%d_%d", tStackIdx, layer),
 					Vector3.new(0.92, 2.55, 2.55),
 					CFrame.new(tCoord + Vector3.new(0, (layer - 0.5) * 0.92, 0)) * CFrame.Angles(0, 0, math.rad(90)),
-					Color3.fromRGB(30, 34, 40),
+					Color3.fromRGB(54, 60, 70),
 					Enum.Material.SmoothPlastic
 				)
 				tire.Shape = Enum.PartType.Cylinder
@@ -8059,6 +8258,12 @@ local function parkPlayerVehicleAtCFrame(player: Player, carParkCF: CFrame)
 end
 
 local function resolveLobbyOnFootSpawnCFrame(player: Player, character: Model?): CFrame
+	if player:GetAttribute("HangarWalkMode") ~= true then
+		return CFrame.lookAt(
+			Vector3.new(155.2, 323.55, 441.2),
+			Vector3.new(160.0, 323.55, 456.0)
+		)
+	end
 	local candidateXs = { 0.0, -5.0, 5.0, -10.0, 10.0 }
 	local chosenX = candidateXs[1]
 	local foundClear = false
@@ -8489,6 +8694,16 @@ local function deploySquadMembers(members: { Player }, boothIndex: number)
 				plr:SetAttribute("InsideAlienSpaceship", false)
 				plr:SetAttribute("SpaceshipEscapeStage", "")
 			end
+			local isFirstSessionDeploy = (plr:GetAttribute("HasDeployedOnce") ~= true)
+			if isFirstSessionDeploy then
+				plr:SetAttribute("StoryCutscenePlaying", true)
+				local deployPlr = plr
+				task.delay(16.0, function()
+					if deployPlr and deployPlr.Parent == Players and deployPlr:GetAttribute("StoryCutscenePlaying") == true then
+						deployPlr:SetAttribute("StoryCutscenePlaying", false)
+					end
+				end)
+			end
 			plr:SetAttribute("InCommandLobby", false)
 			resetPlayerSquadBoothAttributes(plr)
 			plr:SetAttribute("ActiveSquadId", squadId)
@@ -8560,7 +8775,7 @@ local function tryEnrollPlayerInSquadBooth(
 	booth: SquadMatchmakingBoothRuntime,
 	allowClientTolerance: boolean
 ): boolean
-	if player:GetAttribute("InCommandLobby") ~= true then
+	if player:GetAttribute("InCommandLobby") ~= true or player:GetAttribute("HangarWalkMode") ~= true then
 		return false
 	end
 	local now = os.clock()
@@ -8631,6 +8846,10 @@ local function tryEnrollPlayerInSquadBooth(
 end
 
 local function findPlayerActiveSquadBooth(player: Player): (number?, SquadMatchmakingBoothRuntime?)
+	if player:GetAttribute("InCommandLobby") == true and player:GetAttribute("HangarWalkMode") ~= true then
+		removePlayerFromAllSquadBooths(player)
+		return nil, nil
+	end
 	for bIdx, booth in ipairs(activeSquadBooths) do
 		for _, occ in ipairs(booth.Occupants) do
 			if occ == player then
@@ -8694,12 +8913,43 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 		return
 	end
 
-	-- A) Structured Squad Booth Party Actions ("EnterBooth", "TouchShopPad", "ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow")
-	if type(actionOrBoothId) == "string" and actionOrBoothId ~= "" and actionOrBoothId ~= "InstantSoloDeploy" and actionOrBoothId ~= "InstantDeploy" then
+	-- Guaranteed 1-Press Instant Solo Deploy ("InstantSoloDeploy" / "InstantDeploy"): NEVER blocked by any booth state!
+	if actionOrBoothId == "InstantSoloDeploy" or actionOrBoothId == "InstantDeploy" then
+		local char = player.Character
+		local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+		if
+			player:GetAttribute("InCommandLobby") == true
+			or (player:GetAttribute("HasDeployedOnce") ~= true)
+			or (hrp ~= nil and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0)
+		then
+			removePlayerFromAllSquadBooths(player)
+			deploySquadMembers({ player }, 1)
+		end
+		return
+	end
+
+	-- A) Structured Squad Booth & Hangar Walk-Mode Actions ("SetHangarWalkMode", "EnterBooth", "TouchShopPad", "ConfigureBooth", "LeaveBooth", "StartNow", "DeployNow")
+	if type(actionOrBoothId) == "string" and actionOrBoothId ~= "" then
 		local action = actionOrBoothId
 
-		if action == "EnterBooth" then
+		if action == "SetHangarWalkMode" or action == "HangarWalkMode" or action == "ToggleHangarWalkMode" then
+			local nextWalk = if action == "ToggleHangarWalkMode"
+				then (player:GetAttribute("HangarWalkMode") ~= true)
+				else (arg2 == true)
+			player:SetAttribute("HangarWalkMode", nextWalk)
+			return
+		elseif action == "EnterBooth" then
 			if #activeSquadBooths == 0 then
+				return
+			end
+			local char = player.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if player:GetAttribute("InCommandLobby") == true and hrp and hrp:IsA("BasePart") and math.abs(hrp.Position.X) <= 94.0 then
+				if player:GetAttribute("HangarWalkMode") ~= true then
+					player:SetAttribute("HangarWalkMode", true)
+				end
+			end
+			if player:GetAttribute("HangarWalkMode") ~= true then
 				return
 			end
 			local boothIdx = math.clamp(math.floor(tonumber(arg2) or 1), 1, #activeSquadBooths)
@@ -8720,6 +8970,12 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			end
 			local pos = hrp.Position
 			local inLobby = (player:GetAttribute("InCommandLobby") == true)
+			if inLobby and math.abs(pos.X) <= 94.0 and player:GetAttribute("HangarWalkMode") ~= true then
+				player:SetAttribute("HangarWalkMode", true)
+			end
+			if inLobby and player:GetAttribute("HangarWalkMode") ~= true then
+				return
+			end
 			local requestedTarget = if type(arg2) == "string" then arg2 else ""
 			if requestedTarget ~= "" and CANONICAL_SHOP_PAD_KEY[requestedTarget] == nil then
 				local matchedById = false
@@ -8758,6 +9014,16 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 			end
 			return
 		elseif action == "ConfigureBooth" then
+			local char = player.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if player:GetAttribute("InCommandLobby") == true and hrp and hrp:IsA("BasePart") and math.abs(hrp.Position.X) <= 94.0 then
+				if player:GetAttribute("HangarWalkMode") ~= true then
+					player:SetAttribute("HangarWalkMode", true)
+				end
+			end
+			if player:GetAttribute("HangarWalkMode") ~= true then
+				return
+			end
 			local bIdx, booth = findPlayerActiveSquadBooth(player)
 			if not booth then
 				local reqId = if arg3 ~= nil then math.floor(tonumber(arg2) or 0) else 0
@@ -8809,31 +9075,36 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 				end
 			end
 			removePlayerFromAllSquadBooths(player)
-			if targetBooth then
+			if targetBooth and player:GetAttribute("HangarWalkMode") == true then
 				teleportPlayerOutsideSquadBooth(player, targetBooth, 8.4, false)
 			end
 			return
 		elseif action == "StartNow" or action == "DeployNow" then
-			local bIdx, booth = findPlayerActiveSquadBooth(player)
-			if booth and bIdx then
-				if booth.HostUserId == 0 then
-					booth.HostUserId = player.UserId
-				end
-				if booth.HostUserId == player.UserId or #booth.Occupants <= 1 then
-					if booth.State == "Configuring" then
-						configureSquadBoothParty(booth, 1)
+			if player:GetAttribute("HangarWalkMode") == true then
+				local bIdx, booth = findPlayerActiveSquadBooth(player)
+				if booth and bIdx and #booth.Occupants >= 2 then
+					if booth.HostUserId == 0 then
+						booth.HostUserId = player.UserId
 					end
-					deploySquadBoothGroup(booth)
+					if booth.HostUserId == player.UserId then
+						if booth.State == "Configuring" then
+							configureSquadBoothParty(booth, #booth.Occupants)
+						end
+						deploySquadBoothGroup(booth)
+						return
+					end
 				end
-				return
 			end
-			local reqId = math.floor(tonumber(arg2) or 1)
+			local reqId = math.max(1, math.floor(tonumber(arg2) or 1))
 			local char = player.Character
 			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-			local inLobby = (player:GetAttribute("InCommandLobby") == true)
+			if
+				player:GetAttribute("InCommandLobby") == true
+				or (player:GetAttribute("HasDeployedOnce") ~= true)
 				or (hrp ~= nil and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0)
-			if inLobby then
-				deploySquadMembers({ player }, math.max(1, reqId))
+			then
+				removePlayerFromAllSquadBooths(player)
+				deploySquadMembers({ player }, reqId)
 			end
 			return
 		else
@@ -8844,69 +9115,40 @@ SquadDeployNowRemote.OnServerEvent:Connect(function(player: Player, actionOrBoot
 	-- B) Backwards Compatibility for Direct Numeric Booth Deploy Calls: SquadDeployNow:FireServer(1) / (boothId)
 	if type(actionOrBoothId) == "number" then
 		local reqIdx = math.clamp(math.floor(actionOrBoothId), 1, math.max(1, #activeSquadBooths))
-		local curIdx, curBooth = findPlayerActiveSquadBooth(player)
-		if curIdx and curBooth then
-			if curBooth.State == "Configuring" then
-				configureSquadBoothParty(curBooth, 1)
-			end
-			deploySquadBoothGroup(curBooth)
-			return
-		end
-		local reqBooth = activeSquadBooths[reqIdx]
-		if reqBooth and #reqBooth.Occupants > 0 then
-			local inList = false
-			for _, occ in ipairs(reqBooth.Occupants) do
-				if occ == player then
-					inList = true
-					break
+		if player:GetAttribute("HangarWalkMode") == true then
+			local curIdx, curBooth = findPlayerActiveSquadBooth(player)
+			if curIdx and curBooth and #curBooth.Occupants >= 2 and (curBooth.HostUserId == 0 or curBooth.HostUserId == player.UserId) then
+				if curBooth.State == "Configuring" then
+					configureSquadBoothParty(curBooth, #curBooth.Occupants)
 				end
+				deploySquadBoothGroup(curBooth)
+				return
 			end
-			if not inList and #reqBooth.Occupants < 4 then
-				table.insert(reqBooth.Occupants, player)
-			end
-			deploySquadBoothGroup(reqBooth)
-			return
 		end
+		removePlayerFromAllSquadBooths(player)
 		deploySquadMembers({ player }, reqIdx)
 		return
 	end
 
-	-- C) Empty-Arg / PS5 Square ButtonX / InstantSoloDeploy / InstantDeploy Fallback:
-	--    Handles nil, "", "InstantSoloDeploy", and "InstantDeploy" cleanly so PS5 / Tablet / PC players NEVER get stuck!
-	local bIdx, booth = findPlayerActiveSquadBooth(player)
-	if not booth then
-		local attrBoothId = math.floor(tonumber(player:GetAttribute("InSquadBoothId")) or 0)
-		if attrBoothId >= 1 and activeSquadBooths[attrBoothId] then
-			if tryEnrollPlayerInSquadBooth(player, activeSquadBooths[attrBoothId], true) then
-				bIdx = attrBoothId
-				booth = activeSquadBooths[attrBoothId]
+	-- C) Empty-Arg / PS5 Square ButtonX Fallback: ALWAYS deploys on the very first press!
+	if player:GetAttribute("HangarWalkMode") == true then
+		local bIdx, booth = findPlayerActiveSquadBooth(player)
+		if booth and bIdx and #booth.Occupants >= 2 and (booth.HostUserId == 0 or booth.HostUserId == player.UserId) then
+			if booth.State == "Configuring" then
+				configureSquadBoothParty(booth, #booth.Occupants)
 			end
+			deploySquadBoothGroup(booth)
+			return
 		end
 	end
 
-	if booth and bIdx then
-		if booth.HostUserId == 0 then
-			booth.HostUserId = player.UserId
-		end
-		local isLeader = (booth.HostUserId == player.UserId) or (#booth.Occupants <= 1)
-		if booth.State == "Configuring" and isLeader then
-			configureSquadBoothParty(booth, 1)
-			deploySquadBoothGroup(booth)
-		elseif booth.State == "Countdown" and isLeader then
-			deploySquadBoothGroup(booth)
-		elseif not isLeader and (actionOrBoothId == "InstantSoloDeploy" or actionOrBoothId == "InstantDeploy") then
-			removePlayerFromAllSquadBooths(player)
-			deploySquadMembers({ player }, bIdx)
-		end
-		return
-	end
-
-	-- Player is in the Sky Command Lobby outside any Squad Pod: deploy solo immediately!
 	local char = player.Character
 	local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
-	local inLobby = (player:GetAttribute("InCommandLobby") == true)
+	if
+		player:GetAttribute("InCommandLobby") == true
+		or (player:GetAttribute("HasDeployedOnce") ~= true)
 		or (hrp ~= nil and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0)
-	if inLobby then
+	then
 		removePlayerFromAllSquadBooths(player)
 		deploySquadMembers({ player }, 1)
 	end
@@ -9038,6 +9280,32 @@ local function setupPlayer(player: Player)
 			triggerShelterVictoryCheer(5.5)
 		end
 	end)
+	player:GetAttributeChangedSignal("HangarWalkMode"):Connect(function()
+		if player:GetAttribute("InCommandLobby") ~= true then
+			return
+		end
+		local walkMode = (player:GetAttribute("HangarWalkMode") == true)
+		if not walkMode then
+			clientEnteredBoothHoldUntil[player.UserId] = nil
+			playerActiveShopPad[player.UserId] = nil
+			removePlayerFromAllSquadBooths(player)
+			local char = player.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if char and hrp and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0 and hrp.Position.X < 95.0 then
+				char:PivotTo(resolveLobbyOnFootSpawnCFrame(player, char))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+		else
+			local char = player.Character
+			local hrp = if char then char:FindFirstChild("HumanoidRootPart") else nil
+			if char and hrp and hrp:IsA("BasePart") and hrp.Position.Y >= 240.0 and hrp.Position.X >= 95.0 then
+				char:PivotTo(resolveLobbyOnFootSpawnCFrame(player, char))
+				hrp.AssemblyLinearVelocity = Vector3.zero
+				hrp.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+	end)
 
 	local function onLobbyCharacterSpawned(character: Model)
 		local function ensureSkyLobbyPlacement(forcePivot: boolean)
@@ -9149,6 +9417,10 @@ do
 
 				local pos = hrp.Position
 				local plrInLobby = (plr:GetAttribute("InCommandLobby") == true)
+				if plrInLobby and plr:GetAttribute("HangarWalkMode") ~= true then
+					playerActiveShopPad[uid] = nil
+					continue
+				end
 				local curLatched = playerActiveShopPad[uid]
 				local latchedDistXZ = math.huge
 
@@ -9228,6 +9500,7 @@ do
 						occ
 						and occ.Parent == Players
 						and not assignedBoothByPlayer[occ]
+						and not (occ:GetAttribute("InCommandLobby") == true and occ:GetAttribute("HangarWalkMode") ~= true)
 						and playerActiveShopPad[occ.UserId] == nil
 						and now >= (leaveBoothGraceUntil[occ.UserId] or 0)
 					then
@@ -9271,6 +9544,7 @@ do
 			for _, plr in ipairs(onlinePlayers) do
 				if
 					not assignedBoothByPlayer[plr]
+					and not (plr:GetAttribute("InCommandLobby") == true and plr:GetAttribute("HangarWalkMode") ~= true)
 					and playerActiveShopPad[plr.UserId] == nil
 					and now >= (leaveBoothGraceUntil[plr.UserId] or 0)
 				then

@@ -88,6 +88,11 @@ type WeatherPreset = {
 	name: string,
 	displayName: string,
 	timeOfDayState: string,
+	clockTime: number,
+	brightness: number,
+	exposureCompensation: number,
+	ambient: Color3,
+	outdoorAmbient: Color3,
 	dwellSeconds: number,
 	gripMultiplier: number,
 	isSnowing: boolean,
@@ -115,6 +120,11 @@ local PRESETS: { WeatherPreset } = {
 		name = "OvercastCold",
 		displayName = "Cold Nordic Grey Overcast",
 		timeOfDayState = "OvercastDay",
+		clockTime = 14.3,
+		brightness = 1.92,
+		exposureCompensation = 0.14,
+		ambient = Color3.fromRGB(134, 144, 160),
+		outdoorAmbient = Color3.fromRGB(162, 174, 190),
 		dwellSeconds = 185.0,
 		gripMultiplier = 1.0,
 		isSnowing = false,
@@ -140,6 +150,11 @@ local PRESETS: { WeatherPreset } = {
 		name = "SnowFlurry",
 		displayName = "Cold Grey Sky & Swirling Snow Flurries",
 		timeOfDayState = "OvercastFlurry",
+		clockTime = 14.1,
+		brightness = 1.82,
+		exposureCompensation = 0.12,
+		ambient = Color3.fromRGB(128, 138, 154),
+		outdoorAmbient = Color3.fromRGB(156, 168, 184),
 		dwellSeconds = 185.0,
 		gripMultiplier = 0.96,
 		isSnowing = true,
@@ -165,6 +180,11 @@ local PRESETS: { WeatherPreset } = {
 		name = "HeavySnowCover",
 		displayName = "Winter Snowfall & Snow-Covered Streets",
 		timeOfDayState = "OvercastWinter",
+		clockTime = 13.9,
+		brightness = 1.76,
+		exposureCompensation = 0.10,
+		ambient = Color3.fromRGB(126, 136, 152),
+		outdoorAmbient = Color3.fromRGB(154, 166, 182),
 		dwellSeconds = 185.0,
 		gripMultiplier = 0.91,
 		isSnowing = true,
@@ -190,6 +210,11 @@ local PRESETS: { WeatherPreset } = {
 		name = "ColdRainStorm",
 		displayName = "Cold Grey Rain & Storm Puddles",
 		timeOfDayState = "OvercastStorm",
+		clockTime = 14.6,
+		brightness = 1.70,
+		exposureCompensation = 0.09,
+		ambient = Color3.fromRGB(120, 130, 146),
+		outdoorAmbient = Color3.fromRGB(148, 160, 176),
 		dwellSeconds = 185.0,
 		gripMultiplier = 0.89,
 		isSnowing = false,
@@ -261,7 +286,7 @@ local manualHoldUntil = 0.0
 local SNOW_ACCUM_COLOR = Color3.fromRGB(212, 220, 230)
 local SNOW_STREET_COLOR = Color3.fromRGB(204, 212, 224)
 local TIRE_GROOVE_SNOW_COLOR = Color3.fromRGB(54, 58, 66)
-local STORM_PUDDLE_COLOR = Color3.fromRGB(48, 60, 76)
+local STORM_PUDDLE_COLOR = Color3.fromRGB(68, 82, 102)
 
 -- Anti-glare interior window colors (warm amber vs cool blue-grey contrast)
 local WINDOW_LIT_WARM = Color3.fromRGB(224, 192, 138)
@@ -948,7 +973,23 @@ local function applyPreset(preset: WeatherPreset, instant: boolean, customDurati
 		local clockTime = requestLightingPreset(preset.name, instant, dur)
 		if clockTime then
 			Workspace:SetAttribute("ClockTime", clockTime)
+		else
+			-- Bright daytime safety fallback if WoDSetLightingPreset is still booting
+			Workspace:SetAttribute("ClockTime", preset.clockTime)
+			if instant then
+				Lighting.ClockTime = math.clamp(preset.clockTime, 13.5, 15.2)
+				Lighting.Brightness = math.clamp(preset.brightness, 1.68, 1.96)
+				Lighting.ExposureCompensation = preset.exposureCompensation
+				Lighting.Ambient = Color3.new(
+					math.max(preset.ambient.R, 118 / 255),
+					math.max(preset.ambient.G, 128 / 255),
+					math.max(preset.ambient.B, 144 / 255)
+				)
+				Lighting.OutdoorAmbient = preset.outdoorAmbient
+			end
 		end
+	else
+		Workspace:SetAttribute("ClockTime", preset.clockTime)
 	end
 
 	applyWeatherSurfacesForPreset(preset, instant, dur)
@@ -990,10 +1031,19 @@ task.spawn(function()
 		if active and active.puddlesActive and os.clock() >= (transEnd + 0.25) then
 			cancelCloudFlashTween()
 			local myFlashGen = cloudFlashGeneration
-			local baseBright = math.clamp(Lighting.Brightness, 1.0, 1.78)
-			local baseOutdoor = Lighting.OutdoorAmbient
-			local peakBright = math.clamp(baseBright + 0.22, 1.50, 1.90)
-			local flashOutdoor = Color3.fromRGB(146, 162, 184)
+			local baseBright = math.clamp(Lighting.Brightness, 1.68, 1.92)
+			local baseAmbient = Color3.new(
+				math.max(Lighting.Ambient.R, 118 / 255),
+				math.max(Lighting.Ambient.G, 128 / 255),
+				math.max(Lighting.Ambient.B, 144 / 255)
+			)
+			local baseOutdoor = Color3.new(
+				math.max(Lighting.OutdoorAmbient.R, 146 / 255),
+				math.max(Lighting.OutdoorAmbient.G, 158 / 255),
+				math.max(Lighting.OutdoorAmbient.B, 174 / 255)
+			)
+			local peakBright = math.clamp(baseBright + 0.20, 1.76, 1.96)
+			local flashOutdoor = Color3.fromRGB(182, 194, 212)
 
 			local riseTw = TweenService:Create(
 				Lighting,
@@ -1019,6 +1069,7 @@ task.spawn(function()
 				TweenInfo.new(0.75, Enum.EasingStyle.Sine, Enum.EasingDirection.Out),
 				{
 					Brightness = baseBright,
+					Ambient = baseAmbient,
 					OutdoorAmbient = baseOutdoor,
 				}
 			)
