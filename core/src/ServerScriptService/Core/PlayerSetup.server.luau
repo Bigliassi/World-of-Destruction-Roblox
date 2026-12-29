@@ -1,8 +1,11 @@
 --!strict
--- Puts every player on one co-op team, lets blaster shots pass through teammates,
--- and keeps respawns quick.
-local Players = game:GetService("Players")
+-- Configures the co-op Defenders team and PhysicsService collision groups:
+--   * Defenders <-> Defenders : false (teammates never block each other's bodies or blaster shots)
+--   * Defenders <-> Aliens    : true  (blaster Spherecasts in Defenders group hit 100% of alien & core parts)
+--   * Defenders <-> Vehicles  : false (cars never fling teammates or snag on seated driver limbs)
+--   * Vehicles  <-> Aliens    : false (cars never snag or shake on alien rigs; bumper sweep handles ramming)
 local PhysicsService = game:GetService("PhysicsService")
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Teams = game:GetService("Teams")
 
@@ -12,11 +15,16 @@ local TEAM_NAME = Config.Player.TeamName
 
 Players.RespawnTime = Config.Player.RespawnTime
 
--- The FPS System casts rays in the shooter's team collision group, so teammates never block each other's shots.
-if not PhysicsService:IsCollisionGroupRegistered(TEAM_NAME) then
-	PhysicsService:RegisterCollisionGroup(TEAM_NAME)
+for _, groupName in { TEAM_NAME, "Aliens", "Vehicles" } do
+	if not PhysicsService:IsCollisionGroupRegistered(groupName) then
+		PhysicsService:RegisterCollisionGroup(groupName)
+	end
 end
+
 PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, TEAM_NAME, false)
+PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, "Aliens", true)
+PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, "Vehicles", false)
+PhysicsService:CollisionGroupSetCollidable("Vehicles", "Aliens", false)
 
 local team = Teams:FindFirstChild(TEAM_NAME) :: Team?
 if not team then

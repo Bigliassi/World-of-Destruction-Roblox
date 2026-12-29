@@ -96,7 +96,7 @@ function BlasterController:shoot()
 
 	local spread = self.blaster:GetAttribute(Constants.SPREAD_ATTRIBUTE)
 	local raysPerShot = self.blaster:GetAttribute(Constants.RAYS_PER_SHOT_ATTRIBUTE)
-	local range = self.blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)
+	local range = math.min(tonumber(self.blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)) or 900, 1000)
 	local rayRadius = self.blaster:GetAttribute(Constants.RAY_RADIUS_ATTRIBUTE)
 
 	self.viewModelController:playShootAnimation()
@@ -382,6 +382,15 @@ function BlasterController:initialize()
 	self.touchInputController:setReloadCallback(function()
 		self:reload()
 	end)
+
+	-- If the server already equipped this blaster into player.Character before replication completed, equip immediately
+	if self.blaster.Parent and player.Character and self.blaster.Parent == player.Character then
+		task.defer(function()
+			if self.blaster.Parent == player.Character then
+				self:equip()
+			end
+		end)
+	end
 end
 
 function BlasterController:destroy()
