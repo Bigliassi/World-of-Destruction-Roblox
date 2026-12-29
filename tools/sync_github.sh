@@ -22,6 +22,11 @@ fi
 # Ensure large binary packs (place XML, 3D photos, trailer videos) push cleanly over HTTPS
 git -C "${ROBLOX_DIR}" config http.postBuffer 524288000
 
+# Refresh compressed backup of core/WorldOfDestructionCore.rbxlx (raw XML is >240 MB, exceeding GitHub's 100 MB file limit)
+if [[ -f "${ROBLOX_DIR}/core/WorldOfDestructionCore.rbxlx" ]]; then
+  gzip -c "${ROBLOX_DIR}/core/WorldOfDestructionCore.rbxlx" > "${ROBLOX_DIR}/core/WorldOfDestructionCore.rbxlx.gz"
+fi
+
 # Stage all modifications, new files, and deletions inside Roblox/
 git -C "${ROBLOX_DIR}" add -A
 

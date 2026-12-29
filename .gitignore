@@ -21,3 +21,6 @@ DevPackages/
 *.log
 *.tmp
 *.bak
+
+# Raw 246 MB XML core place (tracked in GitHub as compressed core/WorldOfDestructionCore.rbxlx.gz under GitHub's 100 MB limit)
+core/WorldOfDestructionCore.rbxlx
