@@ -1,8 +1,10 @@
 --!strict
--- Shared server state & 3D physical builder for Workspace.Core.ShelterBase on Grand Avenue.
--- Builds Lv.1..4 3D Barricade Walls (Sandbags -> PBR Concrete Jersey Barriers -> Steel Bastion -> Cyan Forcefield),
--- Lv.1..3 Left & Right 3D Auto-Sentry Turrets, and Lv.1..3 Electric Shock Grid + Medic Beacon,
--- and tracks live ShelterHP / breach state for zombie siege combat.
+-- Physical 3D builder & live state manager for the 54-Level Elevated 360° Multi-Story Fortress Base
+-- in Leo's Leo's Plaza Plaza (284, 1.76, 198):
+--   1. 4 Directional Perimeter Walls (North, South, West, East) evolving across Lv. 1..15 (never above Y=6.2 so Y=10.2 Rooftop never gets covered!)
+--   2. 4 Rooftop Corner Segmented Auto-Turrets (NW, NE, SW, SE) across Lv. 0..15
+--   3. 360° Electric & Cryo Shock Moat Ring across Lv. 0..12
+--   4. Ground-Floor Crystal Reactor Vault holding 5..8 physical glowing 3D Power Crystals that Aliens try to steal!
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -17,47 +19,151 @@ local coreShared = ReplicatedStorage:WaitForChild("Core")
 local coreWorld = Workspace:WaitForChild("Core")
 local shelterBase = coreWorld:WaitForChild("ShelterBase")
 local dynamicFolder = shelterBase:WaitForChild("DynamicUpgrades") :: Folder
+local socketsFolder = shelterBase:WaitForChild("CrystalSockets") :: Folder
 local shelterAssets = ServerStorage:WaitForChild("ShelterAssets")
+
+local BASE_X = Config.Fortress.CenterX
+local BASE_Z = Config.Fortress.CenterZ
+local GROUND_Y = Config.Fortress.GroundY
+local WALL_HALF = Config.Fortress.WallHalfSpan -- 25 studs
 
 local ShelterState = {}
 
 export type ActiveLevels = {
 	WallLevel: number,
-	LeftTurret: number,
-	RightTurret: number,
-	ShockTrap: number,
+	TurretLevel: number,
+	TrapLevel: number,
+	CoreLevel: number,
 	TechLevel: number,
 }
 
+export type CrystalState = "InVault" | "Carried" | "Lost"
+
 local currentLevels: ActiveLevels = {
 	WallLevel = 1,
-	LeftTurret = 0,
-	RightTurret = 0,
-	ShockTrap = 0,
+	TurretLevel = 0,
+	TrapLevel = 0,
+	CoreLevel = 1,
 	TechLevel = 0,
 }
 
-local maxHP = Config.ShelterWallHP[1]
-local currentHP = maxHP
+local ALL_DIRS: { Config.AttackDirection } = { "North", "South", "West", "East" }
+
+local sideMaxHP = Config.getWallSideMaxHP(1, 0)
+local sideHP: { [string]: number } = {
+	North = sideMaxHP,
+	South = sideMaxHP,
+	West = sideMaxHP,
+	East = sideMaxHP,
+}
+
+local wallModelsByDir: { [string]: Model } = {}
+local turretModels: { Model } = {}
+
+local maxCrystals = 5
+local crystalStates: { [number]: CrystalState } = {}
+local vaultCrystalModels: { [number]: Model } = {}
+
 local builtSignature = ""
 
-local leftTurretModel: Model? = nil
-local rightTurretModel: Model? = nil
-
--- Barricade line is at Z = 299.2 across Grand Avenue (X = 337..367); Shelter interior is Z = 300..323
-ShelterState.BARRICADE_Z = 299.2
-ShelterState.ATTACK_STOP_Z = 296.6
-ShelterState.SHOCK_MAX_Z = 298.8
-ShelterState.SHOCK_MIN_Z = 291.5
+local function countCrystals(): (number, number, number)
+	local inVault = 0
+	local carried = 0
+	local lost = 0
+	for i = 1, maxCrystals do
+		local st = crystalStates[i] or "InVault"
+		if st == "InVault" then
+			inVault += 1
+		elseif st == "Carried" then
+			carried += 1
+		else
+			lost += 1
+		end
+	end
+	return inVault, carried, lost
+end
 
 local function syncAttributes()
-	coreShared:SetAttribute("ShelterHP", math.max(0, math.floor(currentHP + 0.5)))
-	coreShared:SetAttribute("ShelterMaxHP", math.max(1, math.floor(maxHP + 0.5)))
+	local totalHP = 0
+	local lowestRatio = 1.0
+	local anyBreached = false
+	for _, dir in ALL_DIRS do
+		local hp = math.max(0, sideHP[dir] or 0)
+		totalHP += hp
+		local r = hp / math.max(1, sideMaxHP)
+		if r < lowestRatio then
+			lowestRatio = r
+		end
+		local b = (hp <= 0)
+		if b then
+			anyBreached = true
+		end
+		coreShared:SetAttribute("Breached_" .. dir, b)
+	end
+
+	local totalMax = sideMaxHP * 4
+	local inVault, carried, _ = countCrystals()
+
+	coreShared:SetAttribute("ShelterHP", math.floor(totalHP + 0.5))
+	coreShared:SetAttribute("ShelterMaxHP", math.max(1, math.floor(totalMax + 0.5)))
+	coreShared:SetAttribute("ShelterLowestWallPct", math.floor(lowestRatio * 100 + 0.5))
 	coreShared:SetAttribute("ShelterWallLevel", currentLevels.WallLevel)
-	coreShared:SetAttribute("ShelterLeftTurret", currentLevels.LeftTurret)
-	coreShared:SetAttribute("ShelterRightTurret", currentLevels.RightTurret)
-	coreShared:SetAttribute("ShelterShockTrap", currentLevels.ShockTrap)
-	coreShared:SetAttribute("ShelterBreached", currentHP <= 0)
+	coreShared:SetAttribute("ShelterTurretLevel", currentLevels.TurretLevel)
+	coreShared:SetAttribute("ShelterTrapLevel", currentLevels.TrapLevel)
+	coreShared:SetAttribute("ShelterCoreLevel", currentLevels.CoreLevel)
+	coreShared:SetAttribute("ShelterTotalLevel", currentLevels.WallLevel + currentLevels.TurretLevel + currentLevels.TrapLevel + currentLevels.CoreLevel)
+	coreShared:SetAttribute("ShelterBreached", anyBreached)
+
+	coreShared:SetAttribute("CrystalsInVault", inVault)
+	coreShared:SetAttribute("CrystalsCarried", carried)
+	coreShared:SetAttribute("CrystalsRemaining", inVault + carried)
+	coreShared:SetAttribute("CrystalsMax", maxCrystals)
+end
+
+local function refreshVaultCrystalVisuals()
+	local template = shelterAssets:FindFirstChild("PowerCrystal")
+	for i = 1, 8 do
+		local existing = vaultCrystalModels[i]
+		local shouldShow = (i <= maxCrystals) and ((crystalStates[i] or "InVault") == "InVault")
+		if shouldShow then
+			if not existing or not existing.Parent then
+				local sock = socketsFolder:FindFirstChild("Socket_" .. tostring(i)) :: BasePart?
+				if sock and template and template:IsA("Model") then
+					local c = template:Clone()
+					c.Name = "VaultCrystal_" .. tostring(i)
+					for _, p in c:GetDescendants() do
+						if p:IsA("BasePart") then
+							p.Anchored = true
+							p.CanCollide = false
+							p.CanQuery = false
+							p.CanTouch = false
+							CollectionService:AddTag(p, "RayExclude")
+						end
+					end
+					c:PivotTo(CFrame.new(sock.Position + Vector3.new(0, 1.55, 0)) * CFrame.Angles(0, math.rad(i * 45), 0))
+					c.Parent = dynamicFolder
+					vaultCrystalModels[i] = c
+				end
+			end
+		else
+			if existing then
+				existing:Destroy()
+				vaultCrystalModels[i] = nil
+			end
+		end
+	end
+end
+
+local function ensureCrystalSlots(targetMax: number, fullReset: boolean)
+	local prevMax = maxCrystals
+	maxCrystals = math.clamp(targetMax, 5, 8)
+	for i = 1, maxCrystals do
+		if fullReset or crystalStates[i] == nil or i > prevMax then
+			crystalStates[i] = "InVault"
+		end
+	end
+	refreshVaultCrystalVisuals()
+	syncAttributes()
 end
 
 function ShelterState.getLevels(): ActiveLevels
@@ -65,257 +171,397 @@ function ShelterState.getLevels(): ActiveLevels
 end
 
 function ShelterState.getHP(): (number, number)
-	return currentHP, maxHP
+	local total = 0
+	for _, dir in ALL_DIRS do
+		total += math.max(0, sideHP[dir] or 0)
+	end
+	return total, sideMaxHP * 4
 end
 
-function ShelterState.isBreached(): boolean
-	return currentHP <= 0
+function ShelterState.isSideBreached(dir: Config.AttackDirection): boolean
+	return (sideHP[dir] or 0) <= 0
 end
 
-function ShelterState.getTurretModels(): (Model?, Model?)
-	return leftTurretModel, rightTurretModel
+function ShelterState.getWallAttackSpot(dir: Config.AttackDirection, slotIndex: number): (Vector3, Vector3)
+	local spread = ((slotIndex % 7) - 3) * 5.8 -- -17.4 .. +17.4 along the 48-stud wall!
+	local stopDist = WALL_HALF + 2.4
+	local wallDist = WALL_HALF
+	if dir == "North" then
+		return Vector3.new(BASE_X + spread, GROUND_Y, BASE_Z - stopDist), Vector3.new(BASE_X + spread, GROUND_Y + 1.5, BASE_Z - wallDist)
+	elseif dir == "South" then
+		return Vector3.new(BASE_X + spread, GROUND_Y, BASE_Z + stopDist), Vector3.new(BASE_X + spread, GROUND_Y + 1.5, BASE_Z + wallDist)
+	elseif dir == "West" then
+		return Vector3.new(BASE_X - stopDist, GROUND_Y, BASE_Z + spread), Vector3.new(BASE_X - wallDist, GROUND_Y + 1.5, BASE_Z + spread)
+	else
+		return Vector3.new(BASE_X + stopDist, GROUND_Y, BASE_Z + spread), Vector3.new(BASE_X + wallDist, GROUND_Y + 1.5, BASE_Z + spread)
+	end
 end
 
-local function makeSandbagSegment(parent: Instance, centerCF: CFrame)
+function ShelterState.getTurretModels(): { Model }
+	return turretModels
+end
+
+function ShelterState.aimTurret(turretModel: Model, targetPos: Vector3): Vector3
+	local head = turretModel:FindFirstChild("TurretHead") :: BasePart?
+	if head then
+		local origin = head.Position
+		local aimVec = targetPos - origin
+		if aimVec.Magnitude > 0.25 then
+			-- Rotate ONLY TurretHead (keeping PedestalBase stationary on the rooftop mount!)
+			local flatTarget = Vector3.new(targetPos.X, origin.Y + math.clamp(aimVec.Y * 0.38, -1.6, 1.2), targetPos.Z)
+			head.CFrame = CFrame.lookAt(origin, flatTarget)
+			return origin + head.CFrame.LookVector * 1.85
+		end
+		return origin
+	end
+	local p = turretModel:GetPivot().Position
+	return p + Vector3.new(0, 0.5, 0)
+end
+
+-- Crystal Vault Theft & Recovery APIs
+function ShelterState.getAvailableVaultCrystal(): number?
+	for i = 1, maxCrystals do
+		if (crystalStates[i] or "InVault") == "InVault" then
+			return i
+		end
+	end
+	return nil
+end
+
+function ShelterState.getTotalRemainingCrystals(): number
+	local inVault, carried, _ = countCrystals()
+	return inVault + carried
+end
+
+function ShelterState.stealCrystal(socketIdx: number, thiefModel: Model): boolean
+	if socketIdx < 1 or socketIdx > maxCrystals then
+		return false
+	end
+	if crystalStates[socketIdx] ~= "InVault" then
+		return false
+	end
+	local upperTorso = (thiefModel:FindFirstChild("UpperTorso") or thiefModel:FindFirstChild("HumanoidRootPart")) :: BasePart?
+	local template = shelterAssets:FindFirstChild("PowerCrystal")
+	if not upperTorso or not template or not template:IsA("Model") then
+		return false
+	end
+
+	crystalStates[socketIdx] = "Carried"
+	refreshVaultCrystalVisuals()
+
+	-- Attach visible glowing 3D Power Crystal + tall vertical crimson-gold Thief Beacon Beam onto the fleeing Alien!
+	local carried = template:Clone()
+	carried.Name = "StolenPowerCrystal"
+	carried:ScaleTo(carried:GetScale() * 0.88)
+	carried.Parent = thiefModel
+
+	for _, p in carried:GetDescendants() do
+		if p:IsA("BasePart") then
+			p.Anchored = false
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Massless = true
+			CollectionService:AddTag(p, "RayExclude")
+			local offset = CFrame.new(0, 1.35, 0.55)
+			p.CFrame = upperTorso.CFrame * offset
+			local motor = Instance.new("Motor6D")
+			motor.Name = "StolenCrystalMotor"
+			motor.Part0 = upperTorso
+			motor.Part1 = p
+			motor.C0 = offset
+			motor.Parent = p
+		elseif p:IsA("PointLight") then
+			p.Color = Color3.fromRGB(255, 92, 92)
+			p.Brightness = 2.6
+			p.Range = 18
+		end
+	end
+
+	local beacon = Instance.new("Part")
+	beacon.Name = "ThiefAlertBeam"
+	beacon.Shape = Enum.PartType.Cylinder
+	beacon.Size = Vector3.new(26, 0.85, 0.85)
+	beacon.Material = Enum.Material.Neon
+	beacon.Color = Color3.fromRGB(255, 84, 84)
+	beacon.Transparency = 0.35
+	beacon.Anchored = false
+	beacon.CanCollide = false
+	beacon.CanQuery = false
+	beacon.CanTouch = false
+	beacon.Massless = true
+	CollectionService:AddTag(beacon, "RayExclude")
+	local beamOffset = CFrame.new(0, 14, 0) * CFrame.Angles(0, 0, math.rad(90))
+	beacon.CFrame = upperTorso.CFrame * beamOffset
+	beacon.Parent = carried
+
+	local bm = Instance.new("Motor6D")
+	bm.Part0 = upperTorso
+	bm.Part1 = beacon
+	bm.C0 = beamOffset
+	bm.Parent = beacon
+
+	syncAttributes()
+	return true
+end
+
+function ShelterState.returnCrystal(socketIdx: number)
+	if socketIdx < 1 or socketIdx > 8 then
+		return
+	end
+	if crystalStates[socketIdx] == "Carried" then
+		crystalStates[socketIdx] = "InVault"
+		refreshVaultCrystalVisuals()
+		syncAttributes()
+	end
+end
+
+function ShelterState.loseCrystalEscaped(socketIdx: number): number
+	if socketIdx >= 1 and socketIdx <= 8 then
+		crystalStates[socketIdx] = "Lost"
+		refreshVaultCrystalVisuals()
+		syncAttributes()
+	end
+	return ShelterState.getTotalRemainingCrystals()
+end
+
+local function makeSandbagCluster(parent: Instance, segCF: CFrame, collide: boolean)
 	for row = 0, 2 do
 		for col = -1, 1 do
 			local bag = Instance.new("Part")
 			bag.Name = "Sandbag"
-			bag.Size = Vector3.new(1.72, 0.76, 1.25)
+			bag.Size = Vector3.new(2.05, 0.80, 1.30)
 			bag.Material = Enum.Material.Sand
-			bag.Color = if (row + col) % 2 == 0 then Color3.fromRGB(168, 152, 114) else Color3.fromRGB(154, 140, 104)
+			bag.Color = if (row + col) % 2 == 0 then Color3.fromRGB(168, 152, 114) else Color3.fromRGB(152, 138, 102)
 			bag.Anchored = true
-			bag.CanCollide = (currentHP > 0)
-			bag.CanQuery = false -- defender bullets never clip friendly cover!
+			bag.CanCollide = collide
+			bag.CanQuery = false
 			bag.CanTouch = false
-			local stagger = if row % 2 == 1 then 0.42 else 0
-			bag.CFrame = centerCF * CFrame.new(col * 1.65 + stagger * 0.35, 0.38 + row * 0.70, 0) * CFrame.Angles(0, math.rad((row * 3) - 2), 0)
+			bag.CFrame = segCF * CFrame.new(col * 2.02, 0.40 + row * 0.74, 0)
 			CollectionService:AddTag(bag, "RayExclude")
 			bag.Parent = parent
-
-			local mesh = Instance.new("SpecialMesh")
-			mesh.MeshType = Enum.MeshType.Brick
-			mesh.Scale = Vector3.new(0.96, 0.88, 0.94)
-			mesh.Parent = bag
 		end
 	end
 end
 
-local function buildBarricadeWall(wallLevel: number)
-	local wallGroup = Instance.new("Model")
-	wallGroup.Name = "BarricadeWall"
-	wallGroup.Parent = dynamicFolder
+-- Builds all 4 sides (North, South, West, East) of the 50x50 Perimeter Fortress Wall across Lv. 1..15 (max height Y = 6.0!)
+local function buildFourPerimeterWalls(wallLevel: number)
+	wallModelsByDir = {}
+	local barrierTemplate = shelterAssets:FindFirstChild("ConcreteBarrier")
+	local offsets = { -19.5, -13.0, -6.5, 0, 6.5, 13.0, 19.5 }
 
-	local xCenters = { 340.2, 346.1, 352.0, 357.9, 363.8 }
-	local groundY = 1.12
+	local dirSpecs: { { Dir: Config.AttackDirection, Center: Vector3, Outward: Vector3 } } = {
+		{ Dir = "North", Center = Vector3.new(BASE_X, GROUND_Y, BASE_Z - WALL_HALF), Outward = Vector3.new(0, 0, -1) },
+		{ Dir = "South", Center = Vector3.new(BASE_X, GROUND_Y, BASE_Z + WALL_HALF), Outward = Vector3.new(0, 0, 1) },
+		{ Dir = "West", Center = Vector3.new(BASE_X - WALL_HALF, GROUND_Y, BASE_Z), Outward = Vector3.new(-1, 0, 0) },
+		{ Dir = "East", Center = Vector3.new(BASE_X + WALL_HALF, GROUND_Y, BASE_Z), Outward = Vector3.new(1, 0, 0) },
+	}
 
-	if wallLevel == 1 then
-		for _, x in xCenters do
-			makeSandbagSegment(wallGroup, CFrame.new(x, groundY, ShelterState.BARRICADE_Z))
-		end
-	else
-		local barrierTemplate = shelterAssets:FindFirstChild("ConcreteBarrier")
-		for idx, x in xCenters do
-			if barrierTemplate and barrierTemplate:IsA("Model") then
-				local b = barrierTemplate:Clone()
-				b.Name = "JerseyBarrier_" .. tostring(idx)
-				local cf, sz = b:GetBoundingBox()
-				b.WorldPivot = CFrame.new(cf.Position)
-				b:PivotTo(CFrame.new(x, groundY + sz.Y * 0.5, ShelterState.BARRICADE_Z))
-				for _, p in b:GetDescendants() do
-					if p:IsA("BasePart") then
-						p.Anchored = true
-						p.CanCollide = (currentHP > 0)
-						p.CanQuery = false
-						p.CanTouch = false
-						CollectionService:AddTag(p, "RayExclude")
+	for _, ds in dirSpecs do
+		local sideModel = Instance.new("Model")
+		sideModel.Name = "PerimeterWall_" .. ds.Dir
+		sideModel.Parent = dynamicFolder
+		wallModelsByDir[ds.Dir] = sideModel
+
+		local intact = (sideHP[ds.Dir] or 0) > 0
+		local basisCF = CFrame.lookAt(ds.Center, ds.Center + ds.Outward)
+
+		for idx, along in offsets do
+			local segCF = basisCF * CFrame.new(along, 0, 0)
+			if wallLevel <= 3 then
+				makeSandbagCluster(sideModel, segCF, intact)
+			else
+				if barrierTemplate and barrierTemplate:IsA("Model") then
+					local b = barrierTemplate:Clone()
+					b.Name = "Barrier_" .. tostring(idx)
+					local cf, sz = b:GetBoundingBox()
+					b.WorldPivot = CFrame.new(cf.Position)
+					b:PivotTo(segCF * CFrame.new(0, sz.Y * 0.5, 0))
+					for _, p in b:GetDescendants() do
+						if p:IsA("BasePart") then
+							p.Anchored = true
+							p.CanCollide = intact
+							p.CanQuery = false
+							p.CanTouch = false
+							CollectionService:AddTag(p, "RayExclude")
+						end
 					end
+					b.Parent = sideModel
+				else
+					makeSandbagCluster(sideModel, segCF, intact)
 				end
-				b.Parent = wallGroup
-			end
 
-			if wallLevel >= 3 then
-				-- Heavy angled steel armor plating + yellow hazard trim bolted across the front of the PBR barriers
-				local plate = Instance.new("Part")
-				plate.Name = "SteelBastionPlate"
-				plate.Size = Vector3.new(5.55, 1.85, 0.32)
-				plate.Material = Enum.Material.Metal
-				plate.Color = Color3.fromRGB(54, 64, 80)
-				plate.Anchored = true
-				plate.CanCollide = false
-				plate.CanQuery = false
-				plate.CanTouch = false
-				plate.CFrame = CFrame.new(x, groundY + 1.45, ShelterState.BARRICADE_Z - 0.85) * CFrame.Angles(math.rad(10), 0, 0)
-				CollectionService:AddTag(plate, "RayExclude")
-				plate.Parent = wallGroup
+				if wallLevel >= 7 then
+					local plate = Instance.new("Part")
+					plate.Name = "ArmorPlate"
+					plate.Size = Vector3.new(6.3, 2.2, 0.34)
+					plate.Material = Enum.Material.Metal
+					plate.Color = if wallLevel >= 13 then Color3.fromRGB(72, 64, 38) else Color3.fromRGB(48, 58, 76)
+					plate.Anchored = true
+					plate.CanCollide = false
+					plate.CanQuery = false
+					plate.CanTouch = false
+					plate.CFrame = segCF * CFrame.new(0, 1.55, -0.78) * CFrame.Angles(math.rad(8), 0, 0)
+					CollectionService:AddTag(plate, "RayExclude")
+					plate.Parent = sideModel
 
-				local stripe = Instance.new("Part")
-				stripe.Name = "BastionHazardStripe"
-				stripe.Size = Vector3.new(5.45, 0.22, 0.35)
-				stripe.Material = Enum.Material.SmoothPlastic
-				stripe.Color = Color3.fromRGB(246, 196, 52)
-				stripe.Anchored = true
-				stripe.CanCollide = false
-				stripe.CanQuery = false
-				stripe.CanTouch = false
-				stripe.CFrame = plate.CFrame * CFrame.new(0, 0.62, -0.02)
-				CollectionService:AddTag(stripe, "RayExclude")
-				stripe.Parent = wallGroup
+					local trim = Instance.new("Part")
+					trim.Name = "HazardStripe"
+					trim.Size = Vector3.new(6.1, 0.22, 0.38)
+					trim.Material = Enum.Material.Neon
+					trim.Color = if wallLevel >= 13 then Color3.fromRGB(255, 212, 68) else Color3.fromRGB(68, 214, 255)
+					trim.Anchored = true
+					trim.CanCollide = false
+					trim.CanQuery = false
+					trim.CanTouch = false
+					trim.CFrame = plate.CFrame * CFrame.new(0, 0.72, -0.02)
+					CollectionService:AddTag(trim, "RayExclude")
+					trim.Parent = sideModel
+				end
 			end
 		end
 
-		if wallLevel >= 4 then
-			-- Translucent cyan plasma energy shield emitter spanning the bastion (one-way defender fire passes freely!)
+		if wallLevel >= 10 then
 			local shield = Instance.new("Part")
 			shield.Name = "EnergyShieldWall"
-			shield.Size = Vector3.new(29.2, 2.35, 0.22)
+			shield.Size = Vector3.new(47.6, 2.1, 0.22)
 			shield.Material = Enum.Material.Neon
-			shield.Color = Color3.fromRGB(64, 224, 255)
-			shield.Transparency = 0.62
+			shield.Color = if wallLevel >= 13 then Color3.fromRGB(255, 216, 84) else Color3.fromRGB(64, 224, 255)
+			shield.Transparency = 0.64
 			shield.Anchored = true
 			shield.CanCollide = false
 			shield.CanQuery = false
 			shield.CanTouch = false
-			shield.Position = Vector3.new(352, groundY + 3.45, ShelterState.BARRICADE_Z - 0.35)
+			shield.CFrame = basisCF * CFrame.new(0, 3.3, -0.35)
 			CollectionService:AddTag(shield, "RayExclude")
-			shield.Parent = wallGroup
+			shield.Parent = sideModel
+		end
+	end
 
-			for _, px in { 337.3, 352.0, 366.7 } do
-				local pylon = Instance.new("Part")
-				pylon.Name = "ShieldPylon"
-				pylon.Size = Vector3.new(0.65, 4.6, 0.65)
-				pylon.Material = Enum.Material.Metal
-				pylon.Color = Color3.fromRGB(46, 56, 72)
-				pylon.Anchored = true
-				pylon.CanCollide = false
-				pylon.CanQuery = false
-				pylon.CanTouch = false
-				pylon.Position = Vector3.new(px, groundY + 2.3, ShelterState.BARRICADE_Z - 0.35)
-				CollectionService:AddTag(pylon, "RayExclude")
-				pylon.Parent = wallGroup
-			end
+	-- 4 Corner Bastion Pylons tying the 50x50 perimeter cleanly together
+	for _, sx in { -WALL_HALF, WALL_HALF } do
+		for _, sz in { -WALL_HALF, WALL_HALF } do
+			local pylon = Instance.new("Part")
+			pylon.Name = "CornerBastionPylon"
+			pylon.Size = Vector3.new(2.6, if wallLevel >= 10 then 4.4 else 3.2, 2.6)
+			pylon.Material = Enum.Material.Metal
+			pylon.Color = Color3.fromRGB(44, 54, 72)
+			pylon.Anchored = true
+			pylon.CanCollide = true
+			pylon.CanQuery = false
+			pylon.CanTouch = false
+			pylon.Position = Vector3.new(BASE_X + sx, GROUND_Y + pylon.Size.Y * 0.5, BASE_Z + sz)
+			CollectionService:AddTag(pylon, "RayExclude")
+			pylon.Parent = dynamicFolder
 		end
 	end
 end
 
-local function buildTurretOnPedestal(pedestalName: string, level: number, accentColor: Color3): Model?
-	if level <= 0 then
-		return nil
+local function buildCornerTurrets(turretLevel: number)
+	turretModels = {}
+	local activeCount = Config.getActiveTurretCount(turretLevel)
+	if activeCount <= 0 then
+		return
 	end
-	local pedestal = shelterBase:FindFirstChild(pedestalName) :: BasePart?
+	local mountOrder = { "TurretMount_NW", "TurretMount_NE", "TurretMount_SW", "TurretMount_SE" }
 	local template = shelterAssets:FindFirstChild("SentryTurret")
-	if not pedestal or not template or not template:IsA("Model") then
-		return nil
+	if not template or not template:IsA("Model") then
+		return
 	end
 
-	local turret = template:Clone()
-	turret.Name = pedestalName .. "_Active"
-	local cf, sz = turret:GetBoundingBox()
-	turret.WorldPivot = CFrame.new(cf.Position)
-	local basePos = pedestal.Position + Vector3.new(0, pedestal.Size.Y * 0.5 + sz.Y * 0.46, 0)
-	turret:PivotTo(CFrame.lookAt(basePos, basePos + Vector3.new(0, 0, -1)))
+	local tierTint = if turretLevel >= 14
+		then Color3.fromRGB(255, 198, 92)
+		elseif turretLevel >= 9 then Color3.fromRGB(168, 224, 255)
+		else Color3.fromRGB(220, 232, 248)
 
-	for _, p in turret:GetDescendants() do
-		if p:IsA("BasePart") then
-			p.Anchored = true
-			p.CanCollide = false
-			p.CanQuery = false
-			p.CanTouch = false
-			CollectionService:AddTag(p, "RayExclude")
+	for i = 1, activeCount do
+		local mount = shelterBase:FindFirstChild(mountOrder[i]) :: BasePart?
+		if mount then
+			local turret = template:Clone()
+			turret.Name = "ActiveTurret_" .. tostring(i)
+			local cf, sz = turret:GetBoundingBox()
+			turret.WorldPivot = CFrame.new(cf.Position)
+			local basePos = mount.Position + Vector3.new(0, mount.Size.X * 0.5 + sz.Y * 0.46, 0)
+			local outDir = Vector3.new(mount.Position.X - BASE_X, 0, mount.Position.Z - BASE_Z).Unit
+			turret:PivotTo(CFrame.lookAt(basePos, basePos + outDir))
+
+			for _, p in turret:GetDescendants() do
+				if p:IsA("BasePart") then
+					p.Anchored = true
+					p.CanCollide = false
+					p.CanQuery = false
+					p.CanTouch = false
+					if p.Name == "TurretHead" then
+						p.Color = tierTint
+					end
+					CollectionService:AddTag(p, "RayExclude")
+				end
+			end
+			turret.Parent = dynamicFolder
+			table.insert(turretModels, turret)
 		end
 	end
-
-	-- Tier 2/3 glowing barrel coil upgrades so players visually see every turret level upgrade!
-	if level >= 2 then
-		local ring = Instance.new("Part")
-		ring.Name = "UpgradeCoil"
-		ring.Shape = Enum.PartType.Cylinder
-		ring.Size = Vector3.new(0.24, 1.35, 1.35)
-		ring.Material = Enum.Material.Neon
-		ring.Color = if level >= 3 then Color3.fromRGB(255, 208, 68) else accentColor
-		ring.Anchored = true
-		ring.CanCollide = false
-		ring.CanQuery = false
-		ring.CanTouch = false
-		ring.CFrame = CFrame.new(basePos + Vector3.new(0, 0.55, -0.85)) * CFrame.Angles(0, math.rad(90), 0)
-		CollectionService:AddTag(ring, "RayExclude")
-		ring.Parent = turret
-	end
-
-	local tc, _ = turret:GetBoundingBox()
-	turret.WorldPivot = CFrame.new(tc.Position)
-	turret.Parent = dynamicFolder
-	return turret
 end
 
-local function buildShockAndMedic(level: number)
-	if level <= 0 then
+local function build360ShockMoat(trapLevel: number)
+	if trapLevel <= 0 then
 		return
 	end
-	local group = Instance.new("Model")
-	group.Name = "ShockAndMedicSystem"
-	group.Parent = dynamicFolder
+	local moatGroup = Instance.new("Model")
+	moatGroup.Name = "ShockMoat360"
+	moatGroup.Parent = dynamicFolder
 
-	local strip = Instance.new("Part")
-	strip.Name = "ShockGridPlate"
-	strip.Size = Vector3.new(26.5, 0.16, 4.2)
-	strip.Material = Enum.Material.DiamondPlate
-	strip.Color = Color3.fromRGB(48, 58, 74)
-	strip.Anchored = true
-	strip.CanCollide = false
-	strip.CanQuery = false
-	strip.CanTouch = false
-	strip.Position = Vector3.new(352, 1.18, 295.4)
-	CollectionService:AddTag(strip, "RayExclude")
-	strip.Parent = group
+	local _, _, outerR = Config.getMoatStats(trapLevel, currentLevels.TechLevel)
+	local ringColor = if trapLevel >= 9
+		then Color3.fromRGB(152, 248, 255)
+		elseif trapLevel >= 5 then Color3.fromRGB(76, 218, 255)
+		else Color3.fromRGB(72, 184, 248)
 
-	local barCount = 2 + level
-	for i = 1, barCount do
-		local rail = Instance.new("Part")
-		rail.Name = "ElectricCoil_" .. tostring(i)
-		rail.Size = Vector3.new(25.2, 0.12, 0.22)
-		rail.Material = Enum.Material.Neon
-		rail.Color = if level >= 3 then Color3.fromRGB(118, 248, 255) else Color3.fromRGB(68, 198, 255)
-		rail.Anchored = true
-		rail.CanCollide = false
-		rail.CanQuery = false
-		rail.CanTouch = false
-		local zOff = -1.5 + (i - 1) * (3.0 / math.max(1, barCount - 1))
-		rail.Position = Vector3.new(352, 1.26, 295.4 + zOff)
-		CollectionService:AddTag(rail, "RayExclude")
-		rail.Parent = group
+	-- 4 Glowing Electric Moat Strips outside North, South, West, East walls!
+	local stripWidth = outerR - Config.Fortress.MoatInnerRadius
+	local midDist = (outerR + Config.Fortress.MoatInnerRadius) * 0.5
+	local span = midDist * 2
+
+	local strips = {
+		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.08, BASE_Z - midDist), Size = Vector3.new(span, 0.14, stripWidth) },
+		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.08, BASE_Z + midDist), Size = Vector3.new(span, 0.14, stripWidth) },
+		{ Pos = Vector3.new(BASE_X - midDist, GROUND_Y + 0.08, BASE_Z), Size = Vector3.new(stripWidth, 0.14, span - stripWidth * 2) },
+		{ Pos = Vector3.new(BASE_X + midDist, GROUND_Y + 0.08, BASE_Z), Size = Vector3.new(stripWidth, 0.14, span - stripWidth * 2) },
+	}
+	for idx, st in strips do
+		local plate = Instance.new("Part")
+		plate.Name = "MoatStrip_" .. tostring(idx)
+		plate.Size = st.Size
+		plate.Position = st.Pos
+		plate.Material = Enum.Material.Neon
+		plate.Color = ringColor
+		plate.Transparency = 0.68
+		plate.Anchored = true
+		plate.CanCollide = false
+		plate.CanQuery = false
+		plate.CanTouch = false
+		CollectionService:AddTag(plate, "RayExclude")
+		plate.Parent = moatGroup
 	end
-
-	-- Glowing green Medic Regen Beacon inside the shelter deck
-	local beacon = Instance.new("Part")
-	beacon.Name = "MedicBeaconRing"
-	beacon.Shape = Enum.PartType.Cylinder
-	beacon.Size = Vector3.new(0.14, 7.5, 7.5)
-	beacon.Material = Enum.Material.Neon
-	beacon.Color = Color3.fromRGB(98, 242, 142)
-	beacon.Transparency = 0.35
-	beacon.Anchored = true
-	beacon.CanCollide = false
-	beacon.CanQuery = false
-	beacon.CanTouch = false
-	beacon.CFrame = CFrame.new(352, 1.32, 312.5) * CFrame.Angles(0, 0, math.rad(90))
-	CollectionService:AddTag(beacon, "RayExclude")
-	beacon.Parent = group
 end
 
-local function applyBreachVisualState()
-	local wallGroup = dynamicFolder:FindFirstChild("BarricadeWall")
-	if not wallGroup then
+local function applySideBreachVisual(dir: Config.AttackDirection)
+	local m = wallModelsByDir[dir]
+	if not m then
 		return
 	end
-	local breached = (currentHP <= 0)
-	for _, p in wallGroup:GetDescendants() do
+	local breached = (sideHP[dir] or 0) <= 0
+	for _, p in m:GetDescendants() do
 		if p:IsA("BasePart") then
-			p.CanCollide = not breached
 			if p.Name == "EnergyShieldWall" then
-				p.Transparency = if breached then 0.92 else 0.62
+				p.CanCollide = false
+				p.Transparency = if breached then 0.94 else 0.64
+			elseif p.Name == "ArmorPlate" or p.Name == "HazardStripe" then
+				p.CanCollide = false
+				p.Transparency = if breached then 0.72 else 0
 			else
-				p.Transparency = if breached then 0.58 else 0
+				p.CanCollide = not breached
+				p.Transparency = if breached then 0.65 else 0
 			end
 		end
 	end
@@ -324,51 +570,56 @@ end
 function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 	local best: ActiveLevels = {
 		WallLevel = 1,
-		LeftTurret = 0,
-		RightTurret = 0,
-		ShockTrap = 0,
+		TurretLevel = 0,
+		TrapLevel = 0,
+		CoreLevel = 1,
 		TechLevel = 0,
 	}
 
 	for player, prof in PlayerProfile.getAll() do
 		if player.Parent then
 			best.WallLevel = math.max(best.WallLevel, prof.Shelter.WallLevel or 1)
-			best.LeftTurret = math.max(best.LeftTurret, prof.Shelter.LeftTurret or 0)
-			best.RightTurret = math.max(best.RightTurret, prof.Shelter.RightTurret or 0)
-			best.ShockTrap = math.max(best.ShockTrap, prof.Shelter.ShockTrap or 0)
+			best.TurretLevel = math.max(best.TurretLevel, prof.Shelter.TurretLevel or 0)
+			best.TrapLevel = math.max(best.TrapLevel, prof.Shelter.TrapLevel or 0)
+			best.CoreLevel = math.max(best.CoreLevel, prof.Shelter.CoreLevel or 1)
 			best.TechLevel = math.max(best.TechLevel, prof.Upgrades.ShelterCore or 0)
 		end
 	end
 
-	local prevMax = maxHP
+	local prevSideMax = sideMaxHP
 	currentLevels = best
-	local baseWall = Config.ShelterWallHP[best.WallLevel] or 650
-	maxHP = math.floor(baseWall * (1 + best.TechLevel * 0.25) + 0.5)
-	if maxHP > prevMax then
-		currentHP = math.min(maxHP, currentHP + (maxHP - prevMax))
-	else
-		currentHP = math.min(maxHP, currentHP)
-	end
-	if currentHP <= 0 and playFlash then
-		currentHP = maxHP
+	sideMaxHP = Config.getWallSideMaxHP(best.WallLevel, best.TechLevel)
+	local delta = math.max(0, sideMaxHP - prevSideMax)
+
+	for _, dir in ALL_DIRS do
+		if delta > 0 then
+			sideHP[dir] = math.min(sideMaxHP, (sideHP[dir] or sideMaxHP) + delta)
+		else
+			sideHP[dir] = math.min(sideMaxHP, sideHP[dir] or sideMaxHP)
+		end
+		if (sideHP[dir] or 0) <= 0 and playFlash then
+			sideHP[dir] = sideMaxHP
+		end
 	end
 
-	local sig = string.format("%d_%d_%d_%d", best.WallLevel, best.LeftTurret, best.RightTurret, best.ShockTrap)
+	local targetCrystals = Config.getVaultMaxCrystals(best.CoreLevel)
+
+	local sig = string.format("%d_%d_%d_%d", best.WallLevel, best.TurretLevel, best.TrapLevel, best.CoreLevel)
 	if sig ~= builtSignature then
 		builtSignature = sig
 		for _, child in dynamicFolder:GetChildren() do
 			child:Destroy()
 		end
-		leftTurretModel = nil
-		rightTurretModel = nil
-
-		buildBarricadeWall(best.WallLevel)
-		leftTurretModel = buildTurretOnPedestal("LeftTurretPedestal", best.LeftTurret, Color3.fromRGB(72, 206, 255))
-		rightTurretModel = buildTurretOnPedestal("RightTurretPedestal", best.RightTurret, Color3.fromRGB(255, 132, 92))
-		buildShockAndMedic(best.ShockTrap)
+		vaultCrystalModels = {}
+		buildFourPerimeterWalls(best.WallLevel)
+		buildCornerTurrets(best.TurretLevel)
+		build360ShockMoat(best.TrapLevel)
 	end
 
-	applyBreachVisualState()
+	ensureCrystalSlots(targetCrystals, false)
+	for _, dir in ALL_DIRS do
+		applySideBreachVisual(dir)
+	end
 	syncAttributes()
 
 	if playFlash then
@@ -376,8 +627,8 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 		pulse.Shape = Enum.PartType.Cylinder
 		pulse.Material = Enum.Material.Neon
 		pulse.Color = Color3.fromRGB(255, 214, 78)
-		pulse.Size = Vector3.new(0.35, 8, 8)
-		pulse.CFrame = CFrame.new(352, 1.5, 304) * CFrame.Angles(0, 0, math.rad(90))
+		pulse.Size = Vector3.new(0.4, 14, 14)
+		pulse.CFrame = CFrame.new(BASE_X, Config.Fortress.DeckY + 0.3, BASE_Z) * CFrame.Angles(0, 0, math.rad(90))
 		pulse.Anchored = true
 		pulse.CanCollide = false
 		pulse.CanQuery = false
@@ -385,30 +636,31 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 		pulse.Transparency = 0.25
 		CollectionService:AddTag(pulse, "RayExclude")
 		pulse.Parent = Workspace
-		TweenService:Create(pulse, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.35, 34, 34),
+		TweenService:Create(pulse, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(0.4, 58, 58),
 			Transparency = 1,
 		}):Play()
-		task.delay(0.5, function()
+		task.delay(0.52, function()
 			pulse:Destroy()
 		end)
 	end
 end
 
-function ShelterState.damageWall(amount: number, hitPos: Vector3?)
-	if currentHP <= 0 or amount <= 0 then
+function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number, hitPos: Vector3?)
+	local cur = sideHP[dir] or 0
+	if cur <= 0 or amount <= 0 then
 		return
 	end
-	local wasAlive = (currentHP > 0)
-	currentHP = math.max(0, currentHP - amount)
-	if wasAlive and currentHP <= 0 then
-		applyBreachVisualState()
+	local nextHP = math.max(0, cur - amount)
+	sideHP[dir] = nextHP
+	if nextHP <= 0 then
+		applySideBreachVisual(dir)
 	end
 	syncAttributes()
 
 	if hitPos then
 		local spark = Instance.new("Part")
-		spark.Size = Vector3.new(0.7, 0.7, 0.7)
+		spark.Size = Vector3.new(0.75, 0.75, 0.75)
 		spark.Shape = Enum.PartType.Ball
 		spark.Material = Enum.Material.Neon
 		spark.Color = Color3.fromRGB(255, 164, 72)
@@ -420,24 +672,73 @@ function ShelterState.damageWall(amount: number, hitPos: Vector3?)
 		spark.Transparency = 0.2
 		CollectionService:AddTag(spark, "RayExclude")
 		spark.Parent = Workspace
-		TweenService:Create(spark, TweenInfo.new(0.22), { Size = Vector3.new(2.2, 2.2, 2.2), Transparency = 1 }):Play()
+		TweenService:Create(spark, TweenInfo.new(0.22), { Size = Vector3.new(2.3, 2.3, 2.3), Transparency = 1 }):Play()
 		task.delay(0.25, function()
 			spark:Destroy()
 		end)
 	end
 end
 
+function ShelterState.passiveRegenWalls(amountPerSide: number)
+	if amountPerSide <= 0 then
+		return
+	end
+	local changed = false
+	for _, dir in ALL_DIRS do
+		local cur = sideHP[dir] or 0
+		if cur > 0 and cur < sideMaxHP then
+			sideHP[dir] = math.min(sideMaxHP, cur + amountPerSide)
+			changed = true
+		end
+	end
+	if changed then
+		syncAttributes()
+	end
+end
+
 function ShelterState.repairFull()
-	currentHP = maxHP
-	applyBreachVisualState()
+	for _, dir in ALL_DIRS do
+		sideHP[dir] = sideMaxHP
+		applySideBreachVisual(dir)
+	end
+	syncAttributes()
+end
+
+function ShelterState.resetForNewRun()
+	ShelterState.rebuildFromPlayers(false)
+	for _, dir in ALL_DIRS do
+		sideHP[dir] = sideMaxHP
+		applySideBreachVisual(dir)
+	end
+	ensureCrystalSlots(Config.getVaultMaxCrystals(currentLevels.CoreLevel), true)
+	syncAttributes()
+end
+
+function ShelterState.secondChanceRestore()
+	ShelterState.repairFull()
+	local restored = 0
+	for i = 1, maxCrystals do
+		if crystalStates[i] == "Lost" and restored < 3 then
+			crystalStates[i] = "InVault"
+			restored += 1
+		end
+	end
+	if ShelterState.getTotalRemainingCrystals() == 0 then
+		for i = 1, math.min(3, maxCrystals) do
+			crystalStates[i] = "InVault"
+		end
+	end
+	refreshVaultCrystalVisuals()
 	syncAttributes()
 end
 
 function ShelterState.restoreBetweenStages()
-	if currentHP < maxHP * 0.6 then
-		currentHP = math.floor(maxHP * 0.6 + 0.5)
+	for _, dir in ALL_DIRS do
+		if (sideHP[dir] or 0) < sideMaxHP * 0.65 then
+			sideHP[dir] = math.floor(sideMaxHP * 0.65 + 0.5)
+		end
+		applySideBreachVisual(dir)
 	end
-	applyBreachVisualState()
 	syncAttributes()
 end
 
@@ -451,6 +752,7 @@ Players.PlayerRemoving:Connect(function()
 	end)
 end)
 
+ensureCrystalSlots(5, true)
 ShelterState.rebuildFromPlayers(false)
 
 return ShelterState

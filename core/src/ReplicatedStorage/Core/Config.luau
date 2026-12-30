@@ -1,37 +1,42 @@
 --!strict
--- High-polish configuration for World of Destruction: City Zombie Defense.
--- 5 distinct 3D Blasters, 4 wearable 3D Tactical Armor Vests (with Cash Multipliers & HP),
--- 3 3D Throwables/Grenades, 4 direct Hangar Upgrade tracks (1/5..5/5),
--- 4 upgradable 3D Shelter Base defense tracks, 5 3D Zombie types, Supply Boxes, Rewards,
--- and live Universe 10794658101 Robux GamePasses + automatic shortfall Cash Packs.
+-- High-polish configuration for World of Destruction: Alien Crystal Defense.
+-- 5 high-detail 3D Blasters (with 2.0x-2.2x Headshots), 4 avatar-safe 3D Energy Shield Harnesses,
+-- 3 3D Sci-Fi Grenades, 4 permanent Armory Upgrade tracks, 54 total levels of 360° Elevated Base Upgrades,
+-- 5 Biomechanical 3D Alien Invader species (Crystal-Stealing AI), 5-Stage Boss Checkpoints,
+-- and live Universe 10794658101 Robux GamePasses + Developer Products.
 
 local Config = {}
 
 export type RarityId = "COMMON" | "RARE" | "EPIC" | "GODLY"
 export type ItemCategory = "Weapon" | "Armor" | "Grenade"
+export type AttackDirection = "North" | "South" | "East" | "West"
 
 export type ZombieArchetype = {
 	Id: string,
 	DisplayName: string,
 	MaxHealth: number,
 	WalkSpeed: number,
+	ThiefCarrySpeed: number,
 	AttackRange: number,
 	AttackHitRange: number,
 	AttackDamage: number,
 	WallDamage: number,
+	RangedDamage: number,
+	RangedCooldown: number,
 	AttackWindup: number,
 	AttackCooldown: number,
 	Coins: number,
 	XP: number,
 	IsBoss: boolean,
 	AcidSplash: boolean,
+	CanStealCrystal: boolean,
 }
 
 export type SegmentedStats = {
-	Armor: number, -- 1..14 segments
-	Power: number, -- 1..14 segments
-	FireRate: number, -- 1..14 segments
-	Speed: number, -- 1..14 segments
+	Armor: number,
+	Power: number,
+	FireRate: number,
+	Speed: number,
 }
 
 export type WeaponDef = {
@@ -44,6 +49,7 @@ export type WeaponDef = {
 	PriceRobux: number?,
 	BaseDamage: number,
 	BaseRateOfFire: number,
+	HeadshotMultiplier: number,
 	Stats: SegmentedStats,
 }
 
@@ -81,7 +87,7 @@ export type UpgradeTrackDef = {
 	Name: string,
 	ShortLabel: string,
 	Color: Color3,
-	MaxLevel: number, -- internal 0..4 => displayed 1/5..5/5
+	MaxLevel: number,
 	Costs: { number },
 	PerLevelLabel: string,
 }
@@ -90,11 +96,12 @@ export type ShelterTrackDef = {
 	Id: string,
 	Name: string,
 	IconTag: string,
+	PreviewAsset: string,
 	Color: Color3,
 	StartLevel: number,
 	MaxLevel: number,
-	Costs: { number }, -- indexed by next upgrade step (1..MaxLevel-StartLevel)
-	TierNames: { string }, -- indexed by (level - StartLevel + 1)
+	BaseCost: number,
+	CostGrowth: number,
 	Summary: string,
 }
 
@@ -146,96 +153,131 @@ Config.RarityColors = {
 	GODLY = Color3.fromRGB(252, 88, 88),
 } :: { [string]: Color3 }
 
-Config.AlienDefaults = {
-	AggroRange = 340,
-	DirectChaseRange = 130,
-	RepathInterval = 0.6,
-	HitReactCooldown = 0.35,
-	CorpseTime = 1.8,
-	FadeTime = 0.6,
+-- Leo's Plaza Plaza 360° Elevated Fortress Coordinates
+Config.Fortress = {
+	CenterX = 284.0,
+	CenterZ = 198.0,
+	GroundY = 1.76,
+	DeckY = 10.20,
+	WallHalfSpan = 25.0, -- 50x50 perimeter square around (284, 198)
+	VaultGrabRadius = 6.8,
+	CrystalEscapeRadius = 66.0, -- 41 studs outside the 25-stud wall line!
+	MoatInnerRadius = 25.6,
+	MoatOuterBase = 31.5,
+	SecondChanceProductId = 3752829129,
+	SecondChanceRobux = 49,
 }
 
--- 5 Visually & Mechanically Distinct 3D R15 Zombie Types
+Config.AlienDefaults = {
+	AggroRange = 360,
+	DirectChaseRange = 150,
+	RepathInterval = 0.55,
+	HitReactCooldown = 0.35,
+	CorpseTime = 1.6,
+	FadeTime = 0.5,
+}
+
+-- 5 Biomechanical 3D Alien Invader Species (Crystal-Stealing Horde!)
 Config.Zombies = {
 	WalkerZombie = {
 		Id = "WalkerZombie",
-		DisplayName = "Infected Walker",
-		MaxHealth = 65,
-		WalkSpeed = 8.2,
+		DisplayName = "Alien Drone",
+		MaxHealth = 68,
+		WalkSpeed = 8.4,
+		ThiefCarrySpeed = 7.4,
 		AttackRange = 5.4,
 		AttackHitRange = 6.8,
-		AttackDamage = 7,
-		WallDamage = 11,
-		AttackWindup = 0.42,
-		AttackCooldown = 1.65,
+		AttackDamage = 8,
+		WallDamage = 13,
+		RangedDamage = 0,
+		RangedCooldown = 99,
+		AttackWindup = 0.38,
+		AttackCooldown = 1.50,
 		Coins = 55,
-		XP = 30,
+		XP = 32,
 		IsBoss = false,
 		AcidSplash = false,
+		CanStealCrystal = true,
 	},
 	RunnerZombie = {
 		Id = "RunnerZombie",
-		DisplayName = "Crimson Runner",
-		MaxHealth = 95,
-		WalkSpeed = 13.6,
-		AttackRange = 5.5,
-		AttackHitRange = 7.0,
-		AttackDamage = 11,
-		WallDamage = 15,
-		AttackWindup = 0.30,
-		AttackCooldown = 1.20,
-		Coins = 75,
-		XP = 42,
+		DisplayName = "Raptor Thief",
+		MaxHealth = 96,
+		WalkSpeed = 13.8,
+		ThiefCarrySpeed = 10.4,
+		AttackRange = 5.4,
+		AttackHitRange = 6.8,
+		AttackDamage = 10,
+		WallDamage = 16,
+		RangedDamage = 0,
+		RangedCooldown = 99,
+		AttackWindup = 0.28,
+		AttackCooldown = 1.15,
+		Coins = 80,
+		XP = 45,
 		IsBoss = false,
 		AcidSplash = false,
+		CanStealCrystal = true,
 	},
 	ArmoredZombie = {
 		Id = "ArmoredZombie",
-		DisplayName = "SWAT Brute",
-		MaxHealth = 250,
-		WalkSpeed = 8.3,
+		DisplayName = "Alien Vanguard",
+		MaxHealth = 260,
+		WalkSpeed = 8.2,
+		ThiefCarrySpeed = 6.8,
 		AttackRange = 6.2,
 		AttackHitRange = 7.8,
 		AttackDamage = 18,
-		WallDamage = 25,
-		AttackWindup = 0.45,
-		AttackCooldown = 1.65,
-		Coins = 135,
-		XP = 75,
+		WallDamage = 32,
+		RangedDamage = 0,
+		RangedCooldown = 99,
+		AttackWindup = 0.44,
+		AttackCooldown = 1.55,
+		Coins = 140,
+		XP = 78,
 		IsBoss = false,
 		AcidSplash = false,
+		CanStealCrystal = true,
 	},
 	ToxicZombie = {
 		Id = "ToxicZombie",
-		DisplayName = "Hazmat Spitter",
-		MaxHealth = 175,
-		WalkSpeed = 9.8,
-		AttackRange = 6.0,
-		AttackHitRange = 7.5,
-		AttackDamage = 15,
+		DisplayName = "Venom Spitter",
+		MaxHealth = 180,
+		WalkSpeed = 9.6,
+		ThiefCarrySpeed = 8.0,
+		AttackRange = 5.8,
+		AttackHitRange = 7.4,
+		AttackDamage = 14,
 		WallDamage = 20,
-		AttackWindup = 0.38,
+		RangedDamage = 9,
+		RangedCooldown = 4.6,
+		AttackWindup = 0.36,
 		AttackCooldown = 1.45,
-		Coins = 120,
-		XP = 68,
+		Coins = 125,
+		XP = 70,
 		IsBoss = false,
 		AcidSplash = true,
+		CanStealCrystal = true,
 	},
 	MutantBoss = {
 		Id = "MutantBoss",
-		DisplayName = "MUTANT JUGGERNAUT",
-		MaxHealth = 980,
-		WalkSpeed = 9.2,
+		DisplayName = "ALIEN OVERLORD",
+		MaxHealth = 1150,
+		WalkSpeed = 9.0,
+		ThiefCarrySpeed = 7.2,
 		AttackRange = 8.4,
 		AttackHitRange = 10.8,
-		AttackDamage = 28,
-		WallDamage = 46,
-		AttackWindup = 0.50,
-		AttackCooldown = 1.95,
-		Coins = 650,
-		XP = 320,
+		AttackDamage = 26,
+		WallDamage = 65,
+		RangedDamage = 16,
+		RangedCooldown = 4.0,
+		AttackWindup = 0.48,
+		AttackCooldown = 1.85,
+		Coins = 750,
+		XP = 360,
 		IsBoss = true,
 		AcidSplash = false,
+		CanStealCrystal = true,
 	},
 } :: { [string]: ZombieArchetype }
 
@@ -245,8 +287,8 @@ Config.Player = {
 	RespawnTime = 2.5,
 	TeamName = "Defenders",
 	StartingCoins = 250,
-	BaseHealth = 115,
-	BaseWalkSpeed = 16.5,
+	BaseHealth = 120,
+	BaseWalkSpeed = 17.0,
 }
 
 Config.Animations = {
@@ -257,70 +299,75 @@ Config.Animations = {
 	Death = "rbxassetid://118842336357426",
 }
 
--- 5 High-Detail 3D Blasters
+-- 5 Cohesive High-Detail 3D Sci-Fi Blasters (2.0x - 2.2x Headshot Damage!)
 Config.Weapons = {
 	{
 		Id = "AutoBlaster",
-		Name = "Assault Carbine",
+		Name = "Pulse Carbine",
 		Rarity = "COMMON",
-		Tagline = "Tactical red-dot automatic rifle",
+		Tagline = "Tactical cyan-core rifle (2x Headshot)",
 		CostCoins = 0,
 		BaseDamage = 22,
 		BaseRateOfFire = 600,
+		HeadshotMultiplier = 2.0,
 		Stats = { Armor = 5, Power = 5, FireRate = 8, Speed = 9 },
 	},
 	{
 		Id = "PlasmaScattergun",
-		Name = "Combat Shotgun",
+		Name = "Plasma Shotgun",
 		Rarity = "RARE",
-		Tagline = "6-pellet SPAS-12 zombie shredder",
+		Tagline = "6-pellet heavy plasma shredder",
 		CostCoins = 850,
 		BaseDamage = 19,
-		BaseRateOfFire = 145,
+		BaseRateOfFire = 150,
+		HeadshotMultiplier = 2.0,
 		Stats = { Armor = 7, Power = 10, FireRate = 6, Speed = 8 },
 	},
 	{
 		Id = "BurstBlaster",
 		Name = "Cryo Vector",
 		Rarity = "RARE",
-		Tagline = "Suppressed high-RPM tactical SMG",
+		Tagline = "High-RPM frost SMG (2x Headshot)",
 		CostCoins = 1900,
-		BaseDamage = 25,
-		BaseRateOfFire = 780,
+		BaseDamage = 26,
+		BaseRateOfFire = 790,
+		HeadshotMultiplier = 2.0,
 		Stats = { Armor = 8, Power = 8, FireRate = 12, Speed = 11 },
 	},
 	{
 		Id = "HeavyPulseRifle",
-		Name = "Rotary Minigun",
+		Name = "Laser Gatling",
 		Rarity = "EPIC",
-		Tagline = "6-barrel heavy gatling suppressor",
+		Tagline = "Multi-barrel rotary plasma cannon",
 		CostCoins = 4800,
-		BaseDamage = 34,
-		BaseRateOfFire = 840,
+		BaseDamage = 35,
+		BaseRateOfFire = 850,
+		HeadshotMultiplier = 2.0,
 		Stats = { Armor = 11, Power = 12, FireRate = 14, Speed = 8 },
 	},
 	{
 		Id = "OmegaDisruptor",
 		Name = "Omega Railgun",
 		Rarity = "GODLY",
-		Tagline = "Twin-coil godly hyper-rail cannon",
+		Tagline = "Twin-rail sniper cannon (2.2x Headshot!)",
 		CostCoins = 14000,
 		GamePassId = 2133493837,
 		PriceRobux = 399,
-		BaseDamage = 76,
+		BaseDamage = 78,
 		BaseRateOfFire = 560,
+		HeadshotMultiplier = 2.2,
 		Stats = { Armor = 13, Power = 14, FireRate = 13, Speed = 13 },
 	},
 } :: { WeaponDef }
 
--- 4 Wearable 3D Tactical Armor Vests (welded onto character torso + boost HP & Cash Multiplier!)
+-- 4 Sleek Avatar-Safe 3D Energy Shield Harnesses (Waist Belt + Back Reactor — never covers avatar face/clothes!)
 Config.Armors = {
 	{
 		Id = "ScoutVest",
-		Name = "Recon Harness",
+		Name = "Recon Belt",
 		Rarity = "COMMON",
 		CashMultiplier = 1.0,
-		Tagline = "Standard defender chest webbing",
+		Tagline = "Sleek tactical shield belt",
 		CostCoins = 0,
 		BonusHealth = 0,
 		WalkSpeedBonus = 0,
@@ -328,10 +375,10 @@ Config.Armors = {
 	},
 	{
 		Id = "RiotVest",
-		Name = "SWAT Vest",
+		Name = "Pulse Shield",
 		Rarity = "RARE",
 		CashMultiplier = 1.3,
-		Tagline = "+65 Max HP & x1.3 Cash earned",
+		Tagline = "+65 Shield HP & x1.3 Cash",
 		CostCoins = 950,
 		BonusHealth = 65,
 		WalkSpeedBonus = 0.8,
@@ -339,41 +386,41 @@ Config.Armors = {
 	},
 	{
 		Id = "JuggernautVest",
-		Name = "Heavy Plate",
+		Name = "Titan Aegis",
 		Rarity = "EPIC",
 		CashMultiplier = 1.7,
-		Tagline = "+150 Max HP & x1.7 Cash earned",
+		Tagline = "+150 Shield HP & x1.7 Cash",
 		CostCoins = 3600,
 		BonusHealth = 150,
-		WalkSpeedBonus = 1.2,
+		WalkSpeedBonus = 1.4,
 		Stats = { Armor = 12, Power = 10, FireRate = 10, Speed = 10 },
 	},
 	{
 		Id = "ExoArmor",
-		Name = "Apex Exo-Rig",
+		Name = "Apex Exo-Core",
 		Rarity = "GODLY",
 		CashMultiplier = 2.5,
-		Tagline = "+260 Max HP & x2.5 Cash earned",
+		Tagline = "+260 Shield HP & x2.5 Cash",
 		CostCoins = 12500,
 		GamePassId = 2133918623,
 		PriceRobux = 449,
 		BonusHealth = 260,
-		WalkSpeedBonus = 2.2,
+		WalkSpeedBonus = 2.4,
 		Stats = { Armor = 14, Power = 13, FireRate = 13, Speed = 13 },
 	},
 } :: { ArmorDef }
 
--- 3 High-Detail 3D Grenades
+-- 3 High-Detail 3D Sci-Fi Grenades
 Config.Grenades = {
 	{
 		Id = "FragGrenade",
-		Name = "Frag Grenade",
+		Name = "Thermal Frag",
 		Rarity = "COMMON",
-		Tagline = "High-explosive shrapnel blast",
+		Tagline = "Armored high-explosive blast sphere",
 		CostCoins = 0,
-		Damage = 165,
+		Damage = 175,
 		Radius = 15,
-		Cooldown = 7.0,
+		Cooldown = 6.8,
 		SlowPct = 0,
 		SlowDuration = 0,
 		ClusterCount = 0,
@@ -381,35 +428,35 @@ Config.Grenades = {
 	},
 	{
 		Id = "CryoGrenade",
-		Name = "Cryo Bomb",
+		Name = "Cryo Canister",
 		Rarity = "RARE",
-		Tagline = "Freezes & slows horde by 60%",
+		Tagline = "Freezes & slows crystal thieves 60%",
 		CostCoins = 1500,
-		Damage = 220,
+		Damage = 230,
 		Radius = 17,
-		Cooldown = 6.2,
+		Cooldown = 6.0,
 		SlowPct = 0.60,
-		SlowDuration = 4.5,
+		SlowDuration = 4.6,
 		ClusterCount = 0,
 		Stats = { Armor = 9, Power = 10, FireRate = 10, Speed = 11 },
 	},
 	{
 		Id = "PlasmaGrenade",
-		Name = "Plasma Cluster",
+		Name = "Plasma Orb",
 		Rarity = "EPIC",
-		Tagline = "Massive blast + 4 plasma sub-bombs",
+		Tagline = "Singularity blast + 4 plasma sub-orbs",
 		CostCoins = 4200,
-		Damage = 360,
+		Damage = 380,
 		Radius = 19,
-		Cooldown = 5.5,
-		SlowPct = 0.25,
-		SlowDuration = 2.5,
+		Cooldown = 5.4,
+		SlowPct = 0.28,
+		SlowDuration = 2.6,
 		ClusterCount = 4,
 		Stats = { Armor = 11, Power = 14, FireRate = 12, Speed = 12 },
 	},
 } :: { GrenadeDef }
 
--- 4 Direct Hangar Upgrade Tracks (displayed as 1/5 .. 5/5 on top-right of Hangar screen!)
+-- 4 Permanent Armory Upgrade Tracks (never lost on wipe!)
 Config.UpgradeTracks = {
 	{
 		Id = "BlasterPower",
@@ -431,8 +478,8 @@ Config.UpgradeTracks = {
 	},
 	{
 		Id = "DefenderArmor",
-		Name = "VEST ARMOR",
-		ShortLabel = "VEST ARMOR",
+		Name = "SHIELD HP",
+		ShortLabel = "SHIELD HP",
 		Color = Color3.fromRGB(56, 182, 255),
 		MaxLevel = 4,
 		Costs = { 150, 380, 850, 1800 },
@@ -445,72 +492,190 @@ Config.UpgradeTracks = {
 		Color = Color3.fromRGB(116, 228, 104),
 		MaxLevel = 4,
 		Costs = { 150, 380, 850, 1800 },
-		PerLevelLabel = "+25% Base & Turrets",
+		PerLevelLabel = "+25% Base & Start Lv",
 	},
 } :: { UpgradeTrackDef }
 
--- 4 Upgradable 3D Shelter Base Defense Tracks (built physically across Grand Avenue!)
-Config.ShelterWallHP = { 650, 1200, 1950, 3000 }
-Config.ShelterTurretDamage = {
-	LeftTurret = { 18, 30, 48 },
-	RightTurret = { 20, 34, 54 },
-}
-Config.ShelterTurretInterval = {
-	LeftTurret = { 0.62, 0.48, 0.36 },
-	RightTurret = { 0.58, 0.45, 0.34 },
-}
-Config.ShelterShockDps = { 14, 26, 42 }
-Config.ShelterHealPerSec = { 4, 10, 17, 25 } -- index 1 = Lv 0 base shelter heal, 2..4 = Lv 1..3
-Config.ShelterRepairCost = 120
+-- ============================================================================
+-- 54 TOTAL LEVELS OF 360° ELEVATED FORTRESS UPGRADES (15 + 15 + 12 + 12 = 54!)
+-- ============================================================================
+Config.ShelterRepairCost = 140
 
 Config.ShelterTracks = {
 	{
 		Id = "WallLevel",
-		Name = "BARRICADE WALL",
+		Name = "PERIMETER WALLS",
 		IconTag = "WALL",
+		PreviewAsset = "ConcreteBarrier",
 		Color = Color3.fromRGB(82, 176, 255),
 		StartLevel = 1,
-		MaxLevel = 4,
-		Costs = { 350, 950, 2400 },
-		TierNames = { "Lv.1 Sandbag Line", "Lv.2 Concrete Barriers", "Lv.3 Steel Bastion", "Lv.4 Energy Forcefield" },
-		Summary = "Blocks zombies outside your shelter",
+		MaxLevel = 15,
+		BaseCost = 180,
+		CostGrowth = 1.32,
+		Summary = "4-side fortress walls & laser gates blocking aliens from the Crystal Vault",
 	},
 	{
-		Id = "LeftTurret",
-		Name = "WEST SENTRY",
-		IconTag = "GUN 1",
+		Id = "TurretLevel",
+		Name = "360 AUTO-TURRETS",
+		IconTag = "GUNS",
+		PreviewAsset = "SentryTurret",
 		Color = Color3.fromRGB(255, 196, 68),
 		StartLevel = 0,
-		MaxLevel = 3,
-		Costs = { 450, 900, 1900 },
-		TierNames = { "Not Built", "Lv.1 Auto-Sentry", "Lv.2 Twin-Pulse Sentry", "Lv.3 Heavy Laser Sentry" },
-		Summary = "Auto-aims & shoots approaching zombies",
+		MaxLevel = 15,
+		BaseCost = 260,
+		CostGrowth = 1.30,
+		Summary = "Lv.1-4 mounts 4 rooftop plasma turrets; Lv.5-15 boosts fire rate & damage",
 	},
 	{
-		Id = "RightTurret",
-		Name = "EAST SENTRY",
-		IconTag = "GUN 2",
-		Color = Color3.fromRGB(248, 108, 88),
-		StartLevel = 0,
-		MaxLevel = 3,
-		Costs = { 750, 1350, 2500 },
-		TierNames = { "Not Built", "Lv.1 Auto-Sentry", "Lv.2 Twin-Pulse Sentry", "Lv.3 Heavy Laser Sentry" },
-		Summary = "Second 3D auto-turret for crossfire",
-	},
-	{
-		Id = "ShockTrap",
-		Name = "SHOCK & MEDIC",
-		IconTag = "ZAP",
+		Id = "TrapLevel",
+		Name = "360 SHOCK MOAT",
+		IconTag = "MOAT",
+		PreviewAsset = "ShockMedicPod",
 		Color = Color3.fromRGB(98, 236, 168),
 		StartLevel = 0,
-		MaxLevel = 3,
-		Costs = { 550, 1150, 2200 },
-		TierNames = { "Not Built", "Lv.1 Shock Strip + Medic", "Lv.2 High-Volt Grid", "Lv.3 Tesla Defense Field" },
-		Summary = "Zaps & slows zombies + heals defenders",
+		MaxLevel = 12,
+		BaseCost = 240,
+		CostGrowth = 1.34,
+		Summary = "Zaps & slows approaching aliens and fleeing Crystal Thieves on all 4 sides",
+	},
+	{
+		Id = "CoreLevel",
+		Name = "CRYSTAL VAULT",
+		IconTag = "CORE",
+		PreviewAsset = "PowerCrystal",
+		Color = Color3.fromRGB(168, 124, 255),
+		StartLevel = 1,
+		MaxLevel = 12,
+		BaseCost = 280,
+		CostGrowth = 1.35,
+		Summary = "Expands Vault from 5 to 8 Power Crystals, auto-repairs walls & heals squad",
 	},
 } :: { ShelterTrackDef }
 
--- Supply Boxes (SHOP -> BOXES tab: 6 crisp drops across Blasters, Vests, and Grenades; 100% total!)
+function Config.getShelterTierTitle(trackId: string, level: number): string
+	if trackId == "WallLevel" then
+		if level <= 3 then
+			return string.format("Lv.%d Sandbag Perimeter", level)
+		elseif level <= 6 then
+			return string.format("Lv.%d Concrete Bastion", level)
+		elseif level <= 9 then
+			return string.format("Lv.%d Titanium Plating", level)
+		elseif level <= 12 then
+			return string.format("Lv.%d Plasma Forcefield", level)
+		else
+			return string.format("Lv.%d Apex Aegis Wall", level)
+		end
+	elseif trackId == "TurretLevel" then
+		if level == 0 then
+			return "No Turrets Built"
+		elseif level <= 4 then
+			return string.format("Lv.%d (%d / 4 Corner Turrets)", level, level)
+		elseif level <= 9 then
+			return string.format("Lv.%d Twin-Plasma Array", level)
+		elseif level <= 13 then
+			return string.format("Lv.%d Overcharged Lasers", level)
+		else
+			return string.format("Lv.%d Omega Auto-Defense", level)
+		end
+	elseif trackId == "TrapLevel" then
+		if level == 0 then
+			return "No Moat Built"
+		elseif level <= 4 then
+			return string.format("Lv.%d Pulse Shock Ring", level)
+		elseif level <= 8 then
+			return string.format("Lv.%d Cryo-Tesla Moat", level)
+		else
+			return string.format("Lv.%d Storm Grid Field", level)
+		end
+	else
+		local crystals = Config.getVaultMaxCrystals(level)
+		return string.format("Lv.%d (%d Power Crystals)", level, crystals)
+	end
+end
+
+function Config.getWallSideMaxHP(wallLevel: number, techLevel: number): number
+	local lv = math.clamp(wallLevel, 1, 15)
+	local base = math.floor(420 + (lv - 1) * 260 + math.pow(lv - 1, 1.85) * 42)
+	return math.floor(base * (1 + techLevel * 0.25) + 0.5)
+end
+
+function Config.getActiveTurretCount(turretLevel: number): number
+	if turretLevel <= 0 then
+		return 0
+	end
+	return math.clamp(turretLevel, 1, 4)
+end
+
+function Config.getTurretStats(turretLevel: number, techLevel: number): (number, number, number)
+	if turretLevel <= 0 then
+		return 0, 1.0, 90
+	end
+	local bonusSteps = math.max(0, turretLevel - 1)
+	local baseDmg = 15 + bonusSteps * 7.5
+	local dmg = math.floor(baseDmg * (1 + techLevel * 0.25) + 0.5)
+	local interval = math.clamp(0.68 - bonusSteps * 0.032, 0.21, 0.68)
+	local range = math.min(140, 92 + bonusSteps * 3.5)
+	return dmg, interval, range
+end
+
+function Config.getMoatStats(trapLevel: number, techLevel: number): (number, number, number)
+	if trapLevel <= 0 then
+		return 0, 1.0, Config.Fortress.MoatInnerRadius
+	end
+	local dps = (10 + trapLevel * 9.5) * (1 + techLevel * 0.25)
+	local slowMult = math.clamp(0.76 - trapLevel * 0.032, 0.38, 0.76)
+	local outerRadius = Config.Fortress.MoatOuterBase + math.min(9.0, trapLevel * 0.75)
+	return dps, slowMult, outerRadius
+end
+
+function Config.getVaultMaxCrystals(coreLevel: number): number
+	local lv = math.clamp(coreLevel, 1, 12)
+	if lv >= 10 then
+		return 8
+	elseif lv >= 7 then
+		return 7
+	elseif lv >= 4 then
+		return 6
+	end
+	return 5
+end
+
+function Config.getCoreBonuses(coreLevel: number): (number, number, number)
+	local lv = math.clamp(coreLevel, 1, 12)
+	local playerHealPerSec = 5 + (lv - 1) * 2.8
+	local wallRegenPerSec = (lv - 1) * 3.6
+	local thiefTetherMult = math.clamp(1.0 - (lv - 1) * 0.028, 0.68, 1.0)
+	return playerHealPerSec, wallRegenPerSec, thiefTetherMult
+end
+
+function Config.getCheckpointForHighestStage(highestStage: number): number
+	local h = math.max(0, math.floor(highestStage))
+	return 1 + math.floor(h / 5) * 5
+end
+
+function Config.getUnlockedCheckpoints(highestStage: number): { number }
+	local top = Config.getCheckpointForHighestStage(highestStage)
+	local list = {}
+	local s = 1
+	while s <= top do
+		table.insert(list, s)
+		s += 5
+	end
+	return list
+end
+
+function Config.getStageDirections(stage: number): { AttackDirection }
+	local s = math.max(1, math.floor(stage))
+	if s <= 2 then
+		return { "North" }
+	elseif s <= 4 then
+		return { "North", "West", "East" }
+	else
+		return { "North", "South", "West", "East" }
+	end
+end
+
+-- Supply Boxes
 Config.CratePrices = {
 	OneBoxCash = 650,
 	ThreeBoxesCash = 1750,
@@ -521,7 +686,7 @@ Config.CrateDrops = {
 	{
 		Kind = "Weapon",
 		ItemId = "PlasmaScattergun",
-		Name = "Shotgun",
+		Name = "Plasma Gun",
 		Rarity = "RARE",
 		Weight = 32,
 		OddsLabel = "32%",
@@ -530,7 +695,7 @@ Config.CrateDrops = {
 	{
 		Kind = "Armor",
 		ItemId = "RiotVest",
-		Name = "SWAT Vest",
+		Name = "Pulse Shield",
 		Rarity = "RARE",
 		Weight = 28,
 		OddsLabel = "28%",
@@ -548,7 +713,7 @@ Config.CrateDrops = {
 	{
 		Kind = "Weapon",
 		ItemId = "HeavyPulseRifle",
-		Name = "Minigun",
+		Name = "Laser Gatling",
 		Rarity = "EPIC",
 		Weight = 11,
 		OddsLabel = "11%",
@@ -557,7 +722,7 @@ Config.CrateDrops = {
 	{
 		Kind = "Armor",
 		ItemId = "JuggernautVest",
-		Name = "Heavy Plate",
+		Name = "Titan Aegis",
 		Rarity = "EPIC",
 		Weight = 9,
 		OddsLabel = "9%",
@@ -574,7 +739,6 @@ Config.CrateDrops = {
 	},
 } :: { CrateDropDef }
 
--- 7-Card Rewards Modal
 Config.RewardCards = {
 	{ Index = 1, Title = "DAY 1", Subtitle = "$500", RequiredStage = 0, CashReward = 500, CrateReward = 0, IsGrandPrize = false },
 	{ Index = 2, Title = "STAGE 1", Subtitle = "$800", RequiredStage = 1, CashReward = 800, CrateReward = 0, IsGrandPrize = false },
@@ -590,11 +754,10 @@ Config.FreeGift = {
 	CrateReward = 1,
 }
 
--- SHOP -> PREMIUM (live Universe 10794658101 GamePasses & verified Robux prices)
 Config.PremiumCards = {
 	{
 		Id = "ApexCommanderWarRig",
-		Name = "Apex Exo-Rig",
+		Name = "Apex Exo-Core",
 		Rarity = "GODLY",
 		MultiplierTag = "x2.5 Cash",
 		PreviewKind = "Armor",
@@ -607,7 +770,7 @@ Config.PremiumCards = {
 		Id = "OmegaDisruptorPass",
 		Name = "Omega Rail",
 		Rarity = "GODLY",
-		MultiplierTag = "Twin Beam",
+		MultiplierTag = "2.2x Headshot",
 		PreviewKind = "Weapon",
 		PreviewId = "OmegaDisruptor",
 		GamePassId = 2133493837,
@@ -627,7 +790,6 @@ Config.PremiumCards = {
 	},
 } :: { PremiumCardDef }
 
--- SHOP -> CASH (live Universe 10794658101 Developer Products & verified Robux prices)
 Config.CashPacks = {
 	{ Id = "CashPackStarter", Name = "$1,500", CashAmount = 1500, BonusTag = nil, ProductId = 3752829129, PriceRobux = 49 },
 	{ Id = "TacticalSupplyCache", Name = "$3,800", CashAmount = 3800, BonusTag = "+25% MORE", ProductId = 3752829117, PriceRobux = 99 },
@@ -648,6 +810,7 @@ end
 function Config.getStageDefinition(stage: number): {
 	Stage: number,
 	Title: string,
+	DirectionTag: string,
 	TotalZombies: number,
 	MaxAlive: number,
 	ClearBonusCash: number,
@@ -656,19 +819,23 @@ function Config.getStageDefinition(stage: number): {
 }
 	local s = math.max(1, math.floor(stage))
 	local hasBoss = (s % 5 == 0)
-	local total = if s == 1 then 4 elseif s == 2 then 6 elseif s == 3 then 8 else math.min(20, 6 + s * 2)
+	local total = if s == 1 then 4 elseif s == 2 then 6 elseif s == 3 then 9 elseif s == 4 then 11 else math.min(24, 8 + s * 2)
 	if hasBoss then
-		total = math.max(6, math.min(16, 5 + s))
+		total = math.max(8, math.min(20, 6 + s))
 	end
-	local bonusCash = 260 + s * 125 + (if hasBoss then 800 else 0)
-	local bonusXP = 65 + s * 35 + (if hasBoss then 180 else 0)
-	local sectorNames = { "GRAND AVE", "QUARANTINE LINE", "CENTRAL PLAZA", "NORTH BLOCKADE", "MUTANT SIEGE" }
-	local sector = sectorNames[((s - 1) % #sectorNames) + 1]
+	local bonusCash = 280 + s * 135 + (if hasBoss then 850 else 0)
+	local bonusXP = 70 + s * 38 + (if hasBoss then 200 else 0)
+	local dirs = Config.getStageDirections(s)
+	local dirTag = if #dirs == 1 then "NORTH APPROACH" elseif #dirs == 3 then "3-SIDE FLANK" else "360 SIEGE"
+	if hasBoss then
+		dirTag = "OVERLORD 360 SIEGE"
+	end
 	return {
 		Stage = s,
-		Title = string.format("STAGE %d - %s", s, sector),
+		Title = string.format("STAGE %d - %s", s, dirTag),
+		DirectionTag = dirTag,
 		TotalZombies = total,
-		MaxAlive = if s == 1 then 2 elseif s == 2 then 3 else math.min(9, 3 + math.floor(s * 0.85)),
+		MaxAlive = if s == 1 then 2 elseif s == 2 then 3 elseif s <= 4 then 5 else math.min(10, 4 + math.floor(s * 0.85)),
 		ClearBonusCash = bonusCash,
 		ClearBonusXP = bonusXP,
 		HasBoss = hasBoss,
@@ -710,8 +877,12 @@ function Config.getShelterUpgradeCost(trackId: string, currentLevel: number): nu
 	if not t then
 		return 999999
 	end
-	local stepIdx = (currentLevel - t.StartLevel) + 1
-	return t.Costs[stepIdx] or 999999
+	if currentLevel >= t.MaxLevel then
+		return 999999
+	end
+	local step = math.max(0, currentLevel - t.StartLevel)
+	local raw = t.BaseCost * math.pow(t.CostGrowth, step)
+	return math.floor((raw + 5) / 10) * 10
 end
 
 function Config.getWeapon(id: string): WeaponDef?

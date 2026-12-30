@@ -1,7 +1,7 @@
 --!strict
 -- Per-player profile data, DataStore persistence ("User_" .. UserId with RTBF userIds metadata),
--- Hangar upgrade & Blaster/3D Armor Vest/Grenade loadout application, Shelter Base persistence,
--- Supply Box rolling, and Cash/XP rewards.
+-- permanent Blasters, Avatar-Safe 3D Energy Shield Harnesses, Grenades, & Armory Upgrades,
+-- 54-level 360° Fortress Base levels, 5-Stage Boss Checkpoints, Supply Box rolling, and Cash/XP rewards.
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -12,13 +12,14 @@ local ServerStorage = game:GetService("ServerStorage")
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 
-local STORE_NAME = "WODCoreProfile_v3"
+local STORE_NAME = "WODCoreProfile_v4"
+local LEGACY_STORE_NAME = "WODCoreProfile_v3"
 
 export type ShelterLevels = {
-	WallLevel: number, -- 1..4
-	LeftTurret: number, -- 0..3
-	RightTurret: number, -- 0..3
-	ShockTrap: number, -- 0..3
+	WallLevel: number, -- 1..15
+	TurretLevel: number, -- 0..15
+	TrapLevel: number, -- 0..12
+	CoreLevel: number, -- 1..12
 }
 
 export type ProfileData = {
@@ -27,9 +28,10 @@ export type ProfileData = {
 	XP: number,
 	CurrentStage: number,
 	HighestStage: number,
+	UnlockedCheckpoint: number,
 	BoxesOwned: number,
 	FreeGiftClaimed: boolean,
-	TutorialStep: number, -- 0 = tap Play, 1 = first shot, 2 = first upgrade, 3 = complete
+	TutorialStep: number,
 	EquippedWeapon: string,
 	EquippedArmor: string,
 	EquippedGrenade: string,
@@ -48,11 +50,25 @@ local PlayerProfile = {}
 local profiles: { [Player]: ProfileData } = {}
 local dirty: { [Player]: boolean } = {}
 local shelterRefreshListeners: { () -> () } = {}
+local secondChanceCallback: ((Player) -> boolean)? = nil
 
 local dataStore: GlobalDataStore? = nil
+local legacyStore: GlobalDataStore? = nil
 pcall(function()
 	dataStore = DataStoreService:GetDataStore(STORE_NAME)
+	legacyStore = DataStoreService:GetDataStore(LEGACY_STORE_NAME)
 end)
+
+function PlayerProfile.setSecondChanceHandler(fn: (Player) -> boolean)
+	secondChanceCallback = fn
+end
+
+function PlayerProfile.tryConsumeSecondChance(player: Player): boolean
+	if secondChanceCallback then
+		return secondChanceCallback(player)
+	end
+	return false
+end
 
 function PlayerProfile.onShelterChanged(fn: () -> ())
 	table.insert(shelterRefreshListeners, fn)
@@ -64,6 +80,15 @@ function PlayerProfile.notifyShelterChanged()
 	end
 end
 
+local function makeBaselineShelter(techLv: number): ShelterLevels
+	return {
+		WallLevel = math.clamp(1 + math.floor(techLv * 0.5), 1, 15),
+		TurretLevel = if techLv >= 2 then 1 else 0,
+		TrapLevel = if techLv >= 4 then 1 else 0,
+		CoreLevel = math.clamp(1 + math.floor(techLv * 0.5), 1, 12),
+	}
+end
+
 local function makeDefaultProfile(): ProfileData
 	return {
 		Coins = Config.Player.StartingCoins,
@@ -71,6 +96,7 @@ local function makeDefaultProfile(): ProfileData
 		XP = 0,
 		CurrentStage = 1,
 		HighestStage = 0,
+		UnlockedCheckpoint = 1,
 		BoxesOwned = 0,
 		FreeGiftClaimed = false,
 		TutorialStep = 0,
@@ -90,9 +116,9 @@ local function makeDefaultProfile(): ProfileData
 		},
 		Shelter = {
 			WallLevel = 1,
-			LeftTurret = 0,
-			RightTurret = 0,
-			ShockTrap = 0,
+			TurretLevel = 0,
+			TrapLevel = 0,
+			CoreLevel = 1,
 		},
 		ProcessedReceipts = {},
 	}
@@ -112,11 +138,12 @@ local function reconcile(raw: any): ProfileData
 	if type(raw.XP) == "number" then
 		def.XP = math.max(0, math.floor(raw.XP))
 	end
-	if type(raw.CurrentStage) == "number" then
-		def.CurrentStage = math.max(1, math.floor(raw.CurrentStage))
-	end
 	if type(raw.HighestStage) == "number" then
 		def.HighestStage = math.max(0, math.floor(raw.HighestStage))
+	end
+	def.UnlockedCheckpoint = Config.getCheckpointForHighestStage(def.HighestStage)
+	if type(raw.CurrentStage) == "number" then
+		def.CurrentStage = math.clamp(math.floor(raw.CurrentStage), 1, math.max(1, def.HighestStage + 1))
 	end
 	if type(raw.BoxesOwned) == "number" then
 		def.BoxesOwned = math.max(0, math.floor(raw.BoxesOwned))
@@ -171,11 +198,22 @@ local function reconcile(raw: any): ProfileData
 		end
 	end
 	if type(raw.Shelter) == "table" then
-		for _, st in Config.ShelterTracks do
-			local lvl = raw.Shelter[st.Id]
-			if type(lvl) == "number" then
-				(def.Shelter :: any)[st.Id] = math.clamp(math.floor(lvl), st.StartLevel, st.MaxLevel)
-			end
+		if type(raw.Shelter.WallLevel) == "number" then
+			def.Shelter.WallLevel = math.clamp(math.floor(raw.Shelter.WallLevel), 1, 15)
+		end
+		if type(raw.Shelter.TurretLevel) == "number" then
+			def.Shelter.TurretLevel = math.clamp(math.floor(raw.Shelter.TurretLevel), 0, 15)
+		elseif type(raw.Shelter.LeftTurret) == "number" or type(raw.Shelter.RightTurret) == "number" then
+			local migrated = (tonumber(raw.Shelter.LeftTurret) or 0) + (tonumber(raw.Shelter.RightTurret) or 0)
+			def.Shelter.TurretLevel = math.clamp(math.floor(migrated), 0, 15)
+		end
+		if type(raw.Shelter.TrapLevel) == "number" then
+			def.Shelter.TrapLevel = math.clamp(math.floor(raw.Shelter.TrapLevel), 0, 12)
+		elseif type(raw.Shelter.ShockTrap) == "number" then
+			def.Shelter.TrapLevel = math.clamp(math.floor(raw.Shelter.ShockTrap), 0, 12)
+		end
+		if type(raw.Shelter.CoreLevel) == "number" then
+			def.Shelter.CoreLevel = math.clamp(math.floor(raw.Shelter.CoreLevel), 1, 12)
 		end
 	end
 	if type(raw.EquippedWeapon) == "string" and def.OwnedWeapons[raw.EquippedWeapon] then
@@ -217,6 +255,21 @@ function PlayerProfile.markDirty(player: Player)
 	dirty[player] = true
 end
 
+function PlayerProfile.resetRunToCheckpoint(player: Player): number
+	local data = profiles[player]
+	if not data then
+		return 1
+	end
+	data.UnlockedCheckpoint = Config.getCheckpointForHighestStage(data.HighestStage)
+	data.CurrentStage = data.UnlockedCheckpoint
+	local techLv = data.Upgrades.ShelterCore or 0
+	data.Shelter = makeBaselineShelter(techLv)
+	dirty[player] = true
+	PlayerProfile.syncAttributesAndClient(player)
+	PlayerProfile.notifyShelterChanged()
+	return data.UnlockedCheckpoint
+end
+
 function PlayerProfile.applyPassEntitlements(data: ProfileData)
 	if data.OwnedPasses.VIPBundle then
 		data.OwnedPasses.DoubleCash = true
@@ -246,12 +299,14 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	if not data then
 		return
 	end
+	data.UnlockedCheckpoint = Config.getCheckpointForHighestStage(data.HighestStage)
 	player:SetAttribute("Coins", data.Coins)
 	player:SetAttribute("Level", data.Level)
 	player:SetAttribute("XP", data.XP)
 	player:SetAttribute("NextXP", Config.getXpForNextLevel(data.Level))
 	player:SetAttribute("CurrentStage", data.CurrentStage)
 	player:SetAttribute("HighestStage", data.HighestStage)
+	player:SetAttribute("UnlockedCheckpoint", data.UnlockedCheckpoint)
 	player:SetAttribute("TutorialStep", data.TutorialStep)
 	player:SetAttribute("EquippedWeapon", data.EquippedWeapon)
 	player:SetAttribute("EquippedArmor", data.EquippedArmor)
@@ -272,22 +327,26 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	Remotes.ProfileUpdated:FireClient(player, data)
 end
 
+-- Attaches sleek Waist Shield Belt (on LowerTorso) + Compact Back Reactor (on back +Z of UpperTorso).
+-- NEVER touches the player's face, chin, hair, or front shirt so kids play 100% as their own Roblox avatar!
 local function attach3DArmorToCharacter(character: Model, armorId: string)
 	local old = character:FindFirstChild("Equipped3DArmorVest")
 	if old then
 		old:Destroy()
 	end
 	local upperTorso = (character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")) :: BasePart?
+	local lowerTorso = (character:FindFirstChild("LowerTorso") or upperTorso) :: BasePart?
 	local armorTemplates = ServerStorage:FindFirstChild("ArmorTemplates")
 	local template = armorTemplates and (armorTemplates:FindFirstChild(armorId) or armorTemplates:FindFirstChild("ScoutVest"))
-	if not upperTorso or not template then
+	if not upperTorso or not lowerTorso or not template then
 		return
 	end
 
-	local vest = template:Clone()
-	vest.Name = "Equipped3DArmorVest"
-	vest:PivotTo(upperTorso.CFrame * CFrame.new(0, 0.04, 0))
-	for _, part in vest:GetDescendants() do
+	local rig = template:Clone()
+	rig.Name = "Equipped3DArmorVest"
+	rig.Parent = character
+
+	for _, part in rig:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.Anchored = false
 			part.CanCollide = false
@@ -295,13 +354,23 @@ local function attach3DArmorToCharacter(character: Model, armorId: string)
 			part.CanTouch = false
 			part.Massless = true
 			part.CastShadow = false
-			local weld = Instance.new("WeldConstraint")
-			weld.Part0 = upperTorso
-			weld.Part1 = part
-			weld.Parent = part
+
+			local attachTarget = tostring(part:GetAttribute("AttachTarget") or "LowerTorso")
+			local hostPart = if attachTarget == "UpperTorso" then upperTorso else lowerTorso
+			local offsetCF = if attachTarget == "UpperTorso"
+				then CFrame.new(part.Position.X, 0.14, hostPart.Size.Z * 0.56) * part.CFrame.Rotation
+				else CFrame.new(0, 0.04, 0)
+
+			part.CFrame = hostPart.CFrame * offsetCF
+			local motor = Instance.new("Motor6D")
+			motor.Name = "ShieldRigMotor"
+			motor.Part0 = hostPart
+			motor.Part1 = part
+			motor.C0 = offsetCF
+			motor.C1 = CFrame.new()
+			motor.Parent = part
 		end
 	end
-	vest.Parent = character
 end
 
 function PlayerProfile.applyCharacterLoadout(player: Player)
@@ -321,12 +390,12 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.4, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
 	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
-	humanoid.WalkSpeed = Config.Player.BaseWalkSpeed + vestSpeed
+	if player:GetAttribute("IsDowned") ~= true then
+		humanoid.WalkSpeed = Config.Player.BaseWalkSpeed + vestSpeed
+	end
 
-	-- Physically weld the wearable 3D Tactical Armor Vest onto the defender's torso!
 	attach3DArmorToCharacter(character, data.EquippedArmor)
 
-	-- Clear existing tools
 	for _, child in character:GetChildren() do
 		if child:IsA("Tool") then
 			child:Destroy()
@@ -338,8 +407,7 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		end
 	end
 
-	-- Equip upgraded 3D Blaster when deployed in Leo's City
-	if (player:GetAttribute("Location") or "Hangar") ~= "City" then
+	if (player:GetAttribute("Location") or "Hangar") ~= "City" or player:GetAttribute("IsDowned") == true then
 		return
 	end
 
@@ -347,12 +415,15 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("AutoBlaster"))
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
-		local baseDmg = tonumber(tool:GetAttribute("damage")) or 22
-		local baseRof = tonumber(tool:GetAttribute("rateOfFire")) or 600
+		local wDef = Config.getWeapon(data.EquippedWeapon)
+		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 22
+		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 600
+		local hsMult = (wDef and wDef.HeadshotMultiplier) or 2.0
 		local pwrLv = data.Upgrades.BlasterPower or 0
 		local rofLv = data.Upgrades.RapidFire or 0
 		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.20) + 0.5))
 		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
+		tool:SetAttribute("headshotMultiplier", hsMult)
 		local range = tonumber(tool:GetAttribute("range")) or 900
 		if range > 980 then
 			tool:SetAttribute("range", 980)
@@ -477,11 +548,18 @@ function PlayerProfile.load(player: Player): ProfileData
 	coinVal.Parent = leaderstats
 
 	local loadedRaw: any = nil
-	if dataStore and player.UserId > 0 then
+	if player.UserId > 0 then
 		local key = "User_" .. tostring(player.UserId)
-		pcall(function()
-			loadedRaw = dataStore:GetAsync(key)
-		end)
+		if dataStore then
+			pcall(function()
+				loadedRaw = dataStore:GetAsync(key)
+			end)
+		end
+		if loadedRaw == nil and legacyStore then
+			pcall(function()
+				loadedRaw = legacyStore:GetAsync(key)
+			end)
+		end
 	end
 
 	local data = reconcile(loadedRaw)

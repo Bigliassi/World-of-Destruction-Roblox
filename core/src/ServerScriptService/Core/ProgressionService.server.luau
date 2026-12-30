@@ -1,8 +1,8 @@
 --!strict
--- Handles player profile lifecycle, ShopAction purchases/equips (Weapons, Armor Vests, Grenades,
--- Upgrades, Shelter Base Builds & Repairs, Supply Boxes, Rewards, FreeGift),
+-- Handles player profile lifecycle, ShopAction purchases/equips (5 Blasters, 4 Shield Harnesses, 3 Grenades,
+-- 4 Armory Upgrades, 54 levels of 360° Fortress Base Upgrades & Wall Repairs, Supply Boxes, Rewards, FreeGift),
 -- automatic "NEED_CASH:<shortfall>" return for seamless Robux Cash Pack top-up prompts,
--- GamePass unlocks, and Developer Product receipts.
+-- GamePass unlocks, and Developer Product receipts (including 49 R$ Second Chance Revive).
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -104,7 +104,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 	elseif category == "Armor" then
 		local def = Config.getArmor(itemId)
 		if not def then
-			return false, "Unknown armor vest"
+			return false, "Unknown shield rig"
 		end
 		if not data.OwnedArmors[itemId] then
 			if data.Coins < def.CostCoins then
@@ -176,17 +176,20 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return shortfallReply(data.Coins, cost)
 		end
 		data.Coins -= cost
-		;(data.Shelter :: any)[itemId] = cur + 1
+		local nextLv = cur + 1
+		;(data.Shelter :: any)[itemId] = nextLv
+		if data.TutorialStep < 3 then
+			data.TutorialStep = 3
+		end
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		ShelterState.rebuildFromPlayers(true)
-		local tierIdx = (cur + 1 - track.StartLevel) + 1
-		return true, "BUILT: " .. (track.TierNames[tierIdx] or track.Name)
+		return true, "UPGRADED: " .. Config.getShelterTierTitle(itemId, nextLv)
 
 	elseif category == "RepairShelter" then
 		local hp, maxHp = ShelterState.getHP()
 		if hp >= maxHp then
-			return false, "Barricade already full HP!"
+			return false, "Perimeter walls already 100% HP!"
 		end
 		local cost = Config.ShelterRepairCost
 		if data.Coins < cost then
@@ -196,7 +199,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		ShelterState.repairFull()
-		return true, "SHELTER REPAIRED!"
+		return true, "ALL 4 WALLS REPAIRED!"
 
 	elseif category == "BuyCrateCash" then
 		local count = if itemId == "3" then 3 elseif itemId == "10" then 10 else 1
@@ -308,7 +311,7 @@ end)
 
 -- Live Universe 10794658101 Developer Products
 local productRewards: { [number]: { Cash: number, XP: number } } = {
-	[3752829129] = { Cash = 1500, XP = 50 },
+	[3752829129] = { Cash = 1500, XP = 50 }, -- Also powers 49 R$ Second Chance Revive when a Core Wipe prompt is active!
 	[3752829117] = { Cash = 3800, XP = 180 },
 	[3752829378] = { Cash = 9500, XP = 350 },
 	[3752829124] = { Cash = 28000, XP = 1000 },
@@ -335,8 +338,18 @@ MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): En
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	data.Coins += reward.Cash
+	local usedAsSecondChance = false
+	if receiptInfo.ProductId == Config.Fortress.SecondChanceProductId then
+		usedAsSecondChance = PlayerProfile.tryConsumeSecondChance(player)
+	end
+
+	if usedAsSecondChance then
+		data.Coins += 500
+	else
+		data.Coins += reward.Cash
+	end
 	PlayerProfile.awardRewards(player, 0, reward.XP, false)
+
 	table.insert(data.ProcessedReceipts, purchaseId)
 	while #data.ProcessedReceipts > 40 do
 		table.remove(data.ProcessedReceipts, 1)
@@ -344,6 +357,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): En
 	PlayerProfile.markDirty(player)
 	PlayerProfile.syncAttributesAndClient(player)
 	PlayerProfile.save(player, true)
-	Remotes.Toast:FireClient(player, string.format("+$%d CASH ADDED!", reward.Cash), "Gold")
+	if not usedAsSecondChance then
+		Remotes.Toast:FireClient(player, string.format("+$%d CASH ADDED!", reward.Cash), "Gold")
+	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end

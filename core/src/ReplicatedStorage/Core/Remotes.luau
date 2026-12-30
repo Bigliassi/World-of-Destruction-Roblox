@@ -59,6 +59,9 @@ local Remotes = {
 	GrenadeAction = ensureEvent(remotesFolder, "GrenadeAction"),
 	TutorialAction = ensureEvent(remotesFolder, "TutorialAction"),
 	Toast = ensureEvent(remotesFolder, "Toast"),
+	HitFeedback = ensureEvent(remotesFolder, "HitFeedback"),
+	PodState = ensureEvent(remotesFolder, "PodState"),
+	WipePrompt = ensureEvent(remotesFolder, "WipePrompt"),
 }
 
 return Remotes

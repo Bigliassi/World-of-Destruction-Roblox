@@ -77,7 +77,6 @@ function UIStyle.addGradient(parent: Instance, topColor: Color3, bottomColor: Co
 	return g
 end
 
--- Tilted green cash bill icon ("$") — zero Unicode dependency
 function UIStyle.makeCashIcon(parent: Instance, sizePx: number, pos: UDim2, anchor: Vector2?): Frame
 	local badge = Instance.new("Frame")
 	badge.Name = "CashIcon"
@@ -102,32 +101,38 @@ function UIStyle.makeCashIcon(parent: Instance, sizePx: number, pos: UDim2, anch
 	return badge
 end
 
--- Crisp Robux badge ("R$") — zero Unicode dependency
-function UIStyle.makeRobuxBadge(parent: Instance, sizePx: number, pos: UDim2, anchor: Vector2?): Frame
-	local badge = Instance.new("Frame")
-	badge.Name = "RobuxIcon"
-	badge.AnchorPoint = anchor or Vector2.new(0, 0.5)
-	badge.Position = pos
-	badge.Size = UDim2.fromOffset(sizePx, sizePx)
-	badge.BackgroundColor3 = Color3.fromRGB(96, 228, 88)
-	badge.Parent = parent
-	UIStyle.addCorner(badge, 6)
-	UIStyle.addStroke(badge, UIStyle.Colors.StrokeDark, 1.8)
+-- Crisp vector Power Crystal Gem icon (45-deg faceted diamond) for the Crystal Vault HUD
+function UIStyle.makeCrystalGem(parent: Instance, sizePx: number, layoutOrder: number): (Frame, Frame)
+	local slot = Instance.new("Frame")
+	slot.Name = "CrystalGem_" .. tostring(layoutOrder)
+	slot.LayoutOrder = layoutOrder
+	slot.Size = UDim2.fromOffset(sizePx, sizePx)
+	slot.BackgroundTransparency = 1
+	slot.Parent = parent
 
-	local sym = Instance.new("TextLabel")
-	sym.Size = UDim2.fromScale(0.9, 0.9)
-	sym.AnchorPoint = Vector2.new(0.5, 0.5)
-	sym.Position = UDim2.fromScale(0.5, 0.5)
-	sym.BackgroundTransparency = 1
-	sym.Font = Enum.Font.GothamBlack
-	sym.TextScaled = true
-	sym.TextColor3 = Color3.fromRGB(20, 38, 22)
-	sym.Text = "R$"
-	sym.Parent = badge
-	return badge
+	local gem = Instance.new("Frame")
+	gem.Name = "Diamond"
+	gem.AnchorPoint = Vector2.new(0.5, 0.5)
+	gem.Position = UDim2.fromScale(0.5, 0.5)
+	gem.Size = UDim2.fromOffset(math.floor(sizePx * 0.70), math.floor(sizePx * 0.70))
+	gem.Rotation = 45
+	gem.BackgroundColor3 = Color3.fromRGB(74, 230, 255)
+	gem.Parent = slot
+	UIStyle.addCorner(gem, 3)
+	UIStyle.addStroke(gem, UIStyle.Colors.StrokeDark, 1.6)
+
+	local core = Instance.new("Frame")
+	core.AnchorPoint = Vector2.new(0.5, 0.5)
+	core.Position = UDim2.fromScale(0.5, 0.5)
+	core.Size = UDim2.fromScale(0.42, 0.42)
+	core.BackgroundColor3 = Color3.fromRGB(224, 252, 255)
+	core.BorderSizePixel = 0
+	core.Parent = gem
+	UIStyle.addCorner(core, 2)
+
+	return slot, gem
 end
 
--- Signature overhanging coral-red Close button with pure vector X bars
 function UIStyle.makeCloseButton(parent: Instance, onClick: () -> ()): TextButton
 	local btn = Instance.new("TextButton")
 	btn.Name = "CloseButton"
@@ -161,7 +166,6 @@ function UIStyle.makeCloseButton(parent: Instance, onClick: () -> ()): TextButto
 	return btn
 end
 
--- Illustrated golden supply crate icon (pure frames, looks crisp at any resolution)
 function UIStyle.makeCrateGraphic(parent: Instance, sizePx: number, pos: UDim2, anchor: Vector2?): Frame
 	local box = Instance.new("Frame")
 	box.Name = "CrateGraphic"
@@ -211,7 +215,6 @@ function UIStyle.makeCrateGraphic(parent: Instance, sizePx: number, pos: UDim2, 
 	return box
 end
 
--- 14-segment color-coded stat bar with persistent bright-green upgrade delta segments
 function UIStyle.makeSegmentedBar(parent: Instance, pos: UDim2, size: UDim2, baseCount: number, compareCount: number?, fillColor: Color3): Frame
 	local row = Instance.new("Frame")
 	row.Position = pos
@@ -273,8 +276,7 @@ local function computeExactAABB(inst: Instance): (Vector3, Vector3)
 	return (minV + maxV) * 0.5, (maxV - minV)
 end
 
--- Attaches a crisp, tightly framed 3D model preview into a ViewportFrame
--- Supports "Weapon" (5 blasters), "Armor" (4 vests), "Grenade" (3 grenades), and "Shelter" (ConcreteBarrier / SentryTurret)
+-- Tightly framed 3D model preview in a ViewportFrame ("Weapon", "Armor", "Grenade", "Shelter")
 function UIStyle.populateViewport(vp: ViewportFrame, kind: string, itemId: string)
 	for _, c in vp:GetChildren() do
 		if c:IsA("WorldModel") or c:IsA("Model") or c:IsA("Camera") then
@@ -316,34 +318,31 @@ function UIStyle.populateViewport(vp: ViewportFrame, kind: string, itemId: strin
 	cam.FieldOfView = 34
 
 	if kind == "Weapon" then
-		-- All 5 weapons point -Z with height +Y: side-3/4 camera (+X, slight +Y, slight -Z) shows full rifle silhouette with clean margin!
 		local span = math.max(sz.Z * 0.96, sz.Y * 1.5, 2.0)
-		local dist = span * 1.44
-		local offset = Vector3.new(dist * 0.94, dist * 0.16, -dist * 0.30)
+		local dist = span * 1.38
+		local offset = Vector3.new(dist * 0.94, dist * 0.18, -dist * 0.30)
 		cam.CFrame = CFrame.lookAt(center + offset, center + Vector3.new(0, 0.02, -0.04))
 	elseif kind == "Armor" then
-		-- Vests face -Z with shoulders along X: front-3/4 camera (-Z, slight +X, slight +Y) shows chest pouches & pauldrons!
-		local span = math.max(sz.X * 0.98, sz.Y * 1.18, 1.7)
-		local dist = span * 1.46
-		local offset = Vector3.new(dist * 0.34, dist * 0.16, -dist * 0.94)
+		local span = math.max(sz.X * 1.0, sz.Y * 1.25, 1.8)
+		local dist = span * 1.48
+		local offset = Vector3.new(dist * 0.42, dist * 0.34, -dist * 0.88)
 		cam.CFrame = CFrame.lookAt(center + offset, center)
 	elseif kind == "Grenade" then
 		local span = math.max(sz.X, sz.Y, sz.Z, 0.95)
-		local dist = span * 1.66
-		local offset = Vector3.new(dist * 0.68, dist * 0.28, -dist * 0.68)
+		local dist = span * 1.62
+		local offset = Vector3.new(dist * 0.68, dist * 0.30, -dist * 0.68)
 		cam.CFrame = CFrame.lookAt(center + offset, center)
 	else
-		-- Shelter 3D props (ConcreteBarrier, SentryTurret)
 		local span = math.max(sz.X, sz.Y, sz.Z, 2.0)
-		local dist = span * 1.18
-		local offset = Vector3.new(dist * 0.68, dist * 0.42, -dist * 0.78)
+		local dist = span * 1.22
+		local offset = Vector3.new(dist * 0.66, dist * 0.44, -dist * 0.78)
 		cam.CFrame = CFrame.lookAt(center + offset, center)
 	end
 
 	cam.Parent = vp
 	vp.CurrentCamera = cam
-	vp.Ambient = Color3.fromRGB(205, 216, 236)
-	vp.LightColor = Color3.fromRGB(255, 248, 232)
+	vp.Ambient = Color3.fromRGB(210, 222, 242)
+	vp.LightColor = Color3.fromRGB(255, 248, 236)
 	vp.LightDirection = Vector3.new(-0.55, -0.85, 0.55)
 end
 
