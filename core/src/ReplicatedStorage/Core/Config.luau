@@ -153,7 +153,7 @@ Config.RarityColors = {
 	GODLY = Color3.fromRGB(252, 88, 88),
 } :: { [string]: Color3 }
 
--- Leo's Plaza Plaza 360° Elevated Fortress Coordinates
+-- Leo's Plaza 360° Elevated Fortress Coordinates
 Config.Fortress = {
 	CenterX = 284.0,
 	CenterZ = 198.0,
@@ -289,7 +289,16 @@ Config.Player = {
 	StartingCoins = 250,
 	BaseHealth = 120,
 	BaseWalkSpeed = 17.0,
+	SprintMultiplier = 1.48,
 }
+
+function Config.getPlayerMoveSpeed(vestSpeedBonus: number, isSprinting: boolean): number
+	local base = Config.Player.BaseWalkSpeed + vestSpeedBonus
+	if isSprinting then
+		return math.floor((base * Config.Player.SprintMultiplier) * 10 + 0.5) / 10
+	end
+	return base
+end
 
 Config.Animations = {
 	Idle = "rbxassetid://114765919487108",

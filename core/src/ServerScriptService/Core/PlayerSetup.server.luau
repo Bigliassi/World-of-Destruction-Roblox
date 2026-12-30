@@ -15,7 +15,7 @@ local TEAM_NAME = Config.Player.TeamName
 
 Players.RespawnTime = Config.Player.RespawnTime
 
-for _, groupName in { TEAM_NAME, "Aliens", "Vehicles" } do
+for _, groupName in { TEAM_NAME, "Aliens", "DeadAliens", "Vehicles" } do
 	if not PhysicsService:IsCollisionGroupRegistered(groupName) then
 		PhysicsService:RegisterCollisionGroup(groupName)
 	end
@@ -23,6 +23,10 @@ end
 
 PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, TEAM_NAME, false)
 PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, "Aliens", true)
+PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, "DeadAliens", false)
+PhysicsService:CollisionGroupSetCollidable("Aliens", "DeadAliens", false)
+PhysicsService:CollisionGroupSetCollidable("DeadAliens", "DeadAliens", false)
+PhysicsService:CollisionGroupSetCollidable("Vehicles", "DeadAliens", false)
 PhysicsService:CollisionGroupSetCollidable(TEAM_NAME, "Vehicles", false)
 PhysicsService:CollisionGroupSetCollidable("Vehicles", "Aliens", false)
 

@@ -1,10 +1,12 @@
 --!strict
 -- Walkable 3D 4-Player Squad Lobby UI + Elevated 360° Alien Crystal Defense HUD:
---   - Own-Avatar Lobby Dock (Armory, 54-Level Fortress Base, Shop, Rewards, Free Gift, PLAY) + Live 4-Player Squad Pod Popup (with 5-Stage Checkpoint selector!)
---   - Top-Center Crystal Vault HUD (5..8 live glowing Crystal Gem icons + flashing THIEF ALERT when an alien steals a Power Crystal!)
---   - Golden "HEADSHOT! 2x" non-obstructive critical hit popup & reticle flash
---   - 6-Second 49 R$ Second Chance Revival Modal (with fallback to 5-Stage Boss Checkpoints keeping 100% Cash & Gear!)
---   - Automatic Robux Cash-Pack shortfall top-up prompting whenever short on game coins.
+--   - Effortless Option Selection across Tablet (Touch), PC (Keyboard & Mouse + [Alt] cursor), and PS5 (Gamepad D-Pad + Auto-Focus + L1/R1/L2/R2 tabs)!
+--   - Full Menu Access BOTH in Lobby AND During Combat (Armory, 54-Lv Fortress Base, Shop, Rewards, Game Options, 1st/3rd Cam, Lobby/Deploy)!
+--   - Bottom-Center Combat Action Bar (zero overlap with TouchGui thumbstick or Shoot/Jump buttons): 1-Tap RUN, Manual RELOAD (live Ammo/Progress), and GRENADE!
+--   - Top-Center Crystal Vault HUD (5..8 live glowing Crystal Gem icons + flashing THIEF ALERT), Golden "HEADSHOT! 2x" popup, and Crimson Damage Edge Vignette!
+local ContentProvider = game:GetService("ContentProvider")
+local GamepadService = game:GetService("GamepadService")
+local GuiService = game:GetService("GuiService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -48,6 +50,10 @@ local activeShopTab: "Boxes" | "Premium" | "Cash" = "Boxes"
 local activeLoadoutTab: "Weapons" | "Armors" | "Grenades" = "Weapons"
 local busyAction = false
 local latestWipeInfo: any = nil
+local latestPodState: any = nil
+local defaultModalFocus: GuiObject? = nil
+
+local MAIN_MENU_ORDER: { string } = { "Loadout", "Base", "Shop", "Rewards", "Options" }
 
 local screenGui = Instance.new("ScreenGui")
 screenGui.Name = "CoreGameUI"
@@ -57,6 +63,19 @@ screenGui.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
 screenGui.DisplayOrder = 15
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = playerGui
+
+-- High-visibility Golden Selection Frame for PS5 / Console TV Couch Distance
+local gamepadSelectionRing = Instance.new("Frame")
+gamepadSelectionRing.Name = "GamepadSelectionRing"
+gamepadSelectionRing.Size = UDim2.new(1, 8, 1, 8)
+gamepadSelectionRing.Position = UDim2.fromOffset(-4, -4)
+gamepadSelectionRing.BackgroundTransparency = 1
+UIStyle.addCorner(gamepadSelectionRing, 14)
+local selRingStroke = UIStyle.addStroke(gamepadSelectionRing, UIStyle.Colors.GoldTop, 3.6)
+selRingStroke.Transparency = 0
+pcall(function()
+	(playerGui :: any).SelectionImageObject = gamepadSelectionRing
+end)
 
 local uiScale = Instance.new("UIScale")
 uiScale.Parent = screenGui
@@ -69,29 +88,130 @@ local function updateScale()
 	local h = cam.ViewportSize.Y
 	local w = cam.ViewportSize.X
 	local base = math.min(w / 1280, h / 720)
-	uiScale.Scale = math.clamp(base, 0.76, 1.24)
+	uiScale.Scale = math.clamp(base, 0.80, 1.24)
 end
 if Workspace.CurrentCamera then
 	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
 	updateScale()
 end
 
+local function constrainTextSize(lbl: TextLabel | TextButton, maxPx: number, minPx: number?)
+	lbl.TextScaled = true
+	local tc = Instance.new("UITextSizeConstraint")
+	tc.MaxTextSize = maxPx
+	tc.MinTextSize = minPx or 9
+	tc.Parent = lbl
+end
+
+local function attachGamepadGlyph(host: GuiObject, keyCode: Enum.KeyCode, anchor: Vector2, pos: UDim2, sizePx: number): ImageLabel
+	local img = Instance.new("ImageLabel")
+	img.Name = "GamepadGlyph_" .. keyCode.Name
+	img.AnchorPoint = anchor
+	img.Position = pos
+	img.Size = UDim2.fromOffset(sizePx, sizePx)
+	img.BackgroundTransparency = 1
+	img.ScaleType = Enum.ScaleType.Fit
+	img.Visible = false
+	img.ZIndex = host.ZIndex + 3
+	local ok, asset = pcall(function()
+		return UserInputService:GetImageForKeyCode(keyCode)
+	end)
+	if ok and type(asset) == "string" and asset ~= "" then
+		img.Image = asset
+	end
+	img.Parent = host
+	return img
+end
+
+local gamepadGlyphRegistry: { { Image: ImageLabel, KeyCode: Enum.KeyCode } } = {}
+local function registerGlyph(host: GuiObject, keyCode: Enum.KeyCode, anchor: Vector2, pos: UDim2, sizePx: number): ImageLabel
+	local g = attachGamepadGlyph(host, keyCode, anchor, pos, sizePx)
+	table.insert(gamepadGlyphRegistry, { Image = g, KeyCode = keyCode })
+	return g
+end
+
+local function refreshGamepadGlyphs()
+	local isPad = (UserInputService.PreferredInput == Enum.PreferredInput.Gamepad)
+	for _, entry in gamepadGlyphRegistry do
+		if entry.Image.Parent then
+			if isPad then
+				local ok, asset = pcall(function()
+					return UserInputService:GetImageForKeyCode(entry.KeyCode)
+				end)
+				if ok and type(asset) == "string" and asset ~= "" then
+					entry.Image.Image = asset
+				end
+			end
+			entry.Image.Visible = isPad and (entry.Image.Image ~= "")
+		end
+	end
+end
+
 local refreshAll: () -> () = function() end
 local setModal: (name: string?) -> () = function() end
+
+local function triggerManualReload()
+	local n = (tonumber(player:GetAttribute("ReloadTrigger")) or 0) + 1
+	player:SetAttribute("ReloadTrigger", n)
+end
+
+local function triggerToggleSprint()
+	local n = (tonumber(player:GetAttribute("ToggleSprintTrigger")) or 0) + 1
+	player:SetAttribute("ToggleSprintTrigger", n)
+end
+
+local function triggerThrowGrenade()
+	local n = (tonumber(player:GetAttribute("ThrowGrenadeTrigger")) or 0) + 1
+	player:SetAttribute("ThrowGrenadeTrigger", n)
+end
+
+local function toggleCameraView()
+	local cur = tostring(player:GetAttribute("CameraView") or "FirstPerson")
+	player:SetAttribute("CameraView", if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson")
+end
+
+-- Crimson Non-Obstructive Damage Edge Vignette when hit by Alien Attacks!
+local damageVignette = Instance.new("Frame")
+damageVignette.Name = "DamageEdgeVignette"
+damageVignette.Size = UDim2.fromScale(1, 1)
+damageVignette.BackgroundTransparency = 1
+damageVignette.Visible = false
+damageVignette.ZIndex = 50
+damageVignette.Parent = screenGui
+UIStyle.addCorner(damageVignette, 18)
+local damageStroke = UIStyle.addStroke(damageVignette, Color3.fromRGB(255, 62, 74), 9, 0.15)
+
+local dmgToken = 0
+Remotes.PlayerDamaged.OnClientEvent:Connect(function()
+	dmgToken += 1
+	local myToken = dmgToken
+	damageVignette.Visible = true
+	damageStroke.Thickness = 10
+	damageStroke.Transparency = 0.12
+	TweenService:Create(damageStroke, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Thickness = 2,
+		Transparency = 1,
+	}):Play()
+	task.delay(0.30, function()
+		if dmgToken == myToken then
+			damageVignette.Visible = false
+		end
+	end)
+end)
 
 local toastLabel = Instance.new("TextLabel")
 toastLabel.Name = "ToastBanner"
 toastLabel.AnchorPoint = Vector2.new(0.5, 0)
 toastLabel.Position = UDim2.new(0.5, 0, 0, 114)
-toastLabel.Size = UDim2.fromOffset(460, 38)
+toastLabel.Size = UDim2.fromOffset(470, 38)
 toastLabel.BackgroundColor3 = UIStyle.Colors.PanelHeader
 toastLabel.Font = Enum.Font.GothamBlack
-toastLabel.TextSize = 15
 toastLabel.TextColor3 = UIStyle.Colors.TextGold
 toastLabel.Text = ""
 toastLabel.Visible = false
 toastLabel.ZIndex = 60
 toastLabel.Parent = screenGui
+constrainTextSize(toastLabel, 15, 10)
 UIStyle.addCorner(toastLabel, 12)
 UIStyle.addStroke(toastLabel, UIStyle.Colors.GoldTop, 2)
 UIStyle.addTextStroke(toastLabel, 1.6)
@@ -162,48 +282,61 @@ hangarRoot.Size = UDim2.fromScale(1, 1)
 hangarRoot.BackgroundTransparency = 1
 hangarRoot.Parent = screenGui
 
--- Top-left header positioned at Y = 76 below Roblox Unibar
+-- Top-left header positioned at Y = 66 below Roblox Unibar (with 46px tall touch-safe CAM & RUN toggles!)
 local topLeftBox = Instance.new("Frame")
 topLeftBox.Name = "UnitHeader"
-topLeftBox.Position = UDim2.fromOffset(22, 76)
-topLeftBox.Size = UDim2.fromOffset(340, 122)
+topLeftBox.Position = UDim2.fromOffset(20, 66)
+topLeftBox.Size = UDim2.fromOffset(338, 148)
 topLeftBox.BackgroundTransparency = 1
 topLeftBox.Parent = hangarRoot
 
 local hangarViewBtn = Instance.new("TextButton")
 hangarViewBtn.Name = "ViewModeBtn"
 hangarViewBtn.Position = UDim2.fromOffset(0, 0)
-hangarViewBtn.Size = UDim2.fromOffset(172, 28)
+hangarViewBtn.Size = UDim2.fromOffset(172, 52)
 hangarViewBtn.BackgroundColor3 = UIStyle.Colors.CardDark
-hangarViewBtn.BackgroundTransparency = 0.12
+hangarViewBtn.BackgroundTransparency = 0.08
 hangarViewBtn.Font = Enum.Font.GothamBlack
-hangarViewBtn.TextSize = 12
-hangarViewBtn.TextColor3 = UIStyle.Colors.TextMuted
-hangarViewBtn.Text = "COMBAT CAM: 1ST PERSON"
+hangarViewBtn.TextColor3 = UIStyle.Colors.TextWhite
+hangarViewBtn.Text = "CAM: 1ST PERSON"
 hangarViewBtn.Parent = topLeftBox
-UIStyle.addCorner(hangarViewBtn, 8)
-UIStyle.addStroke(hangarViewBtn, UIStyle.Colors.StrokeDark, 1.8)
+constrainTextSize(hangarViewBtn, 13, 10)
+UIStyle.addCorner(hangarViewBtn, 11)
+UIStyle.addStroke(hangarViewBtn, UIStyle.Colors.StrokeDark, 2.0)
+UIStyle.addTextStroke(hangarViewBtn, 1.3)
+hangarViewBtn.Activated:Connect(toggleCameraView)
 
-hangarViewBtn.Activated:Connect(function()
-	local cur = tostring(player:GetAttribute("CameraView") or "FirstPerson")
-	player:SetAttribute("CameraView", if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson")
-end)
+local hangarRunBtn = Instance.new("TextButton")
+hangarRunBtn.Name = "LobbyRunBtn"
+hangarRunBtn.Position = UDim2.fromOffset(180, 0)
+hangarRunBtn.Size = UDim2.fromOffset(152, 52)
+hangarRunBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+hangarRunBtn.Font = Enum.Font.GothamBlack
+hangarRunBtn.TextColor3 = UIStyle.Colors.TextWhite
+hangarRunBtn.Text = "RUN: OFF"
+hangarRunBtn.Parent = topLeftBox
+constrainTextSize(hangarRunBtn, 13, 10)
+UIStyle.addCorner(hangarRunBtn, 11)
+local hangarRunStroke = UIStyle.addStroke(hangarRunBtn, UIStyle.Colors.StrokeDark, 2.0)
+UIStyle.addTextStroke(hangarRunBtn, 1.3)
+registerGlyph(hangarRunBtn, Enum.KeyCode.ButtonL3, Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 0), 20)
+hangarRunBtn.Activated:Connect(triggerToggleSprint)
 
 local unitNameLabel = Instance.new("TextLabel")
-unitNameLabel.Position = UDim2.fromOffset(0, 32)
-unitNameLabel.Size = UDim2.fromOffset(340, 34)
+unitNameLabel.Position = UDim2.fromOffset(0, 56)
+unitNameLabel.Size = UDim2.fromOffset(336, 32)
 unitNameLabel.BackgroundTransparency = 1
 unitNameLabel.Font = Enum.Font.GothamBlack
-unitNameLabel.TextSize = 26
 unitNameLabel.TextXAlignment = Enum.TextXAlignment.Left
 unitNameLabel.TextColor3 = UIStyle.Colors.TextWhite
 unitNameLabel.Text = "PULSE CARBINE"
 unitNameLabel.Parent = topLeftBox
+constrainTextSize(unitNameLabel, 25, 14)
 UIStyle.addTextStroke(unitNameLabel, 2.2)
 
 local unitRarityLabel = Instance.new("TextLabel")
-unitRarityLabel.Position = UDim2.fromOffset(0, 66)
-unitRarityLabel.Size = UDim2.fromOffset(340, 20)
+unitRarityLabel.Position = UDim2.fromOffset(0, 89)
+unitRarityLabel.Size = UDim2.fromOffset(336, 19)
 unitRarityLabel.BackgroundTransparency = 1
 unitRarityLabel.Font = Enum.Font.GothamBlack
 unitRarityLabel.TextSize = 13
@@ -214,10 +347,11 @@ unitRarityLabel.Parent = topLeftBox
 UIStyle.addTextStroke(unitRarityLabel, 1.5)
 
 local xpTextLabel = Instance.new("TextLabel")
-xpTextLabel.Position = UDim2.fromOffset(0, 88)
-xpTextLabel.Size = UDim2.fromOffset(260, 16)
+xpTextLabel.Position = UDim2.fromOffset(0, 110)
+xpTextLabel.Size = UDim2.fromOffset(280, 16)
 xpTextLabel.BackgroundTransparency = 1
 xpTextLabel.Font = Enum.Font.GothamBold
+unitRarityLabel.TextTruncate = Enum.TextTruncate.None
 xpTextLabel.TextSize = 12
 xpTextLabel.TextXAlignment = Enum.TextXAlignment.Left
 xpTextLabel.TextColor3 = Color3.fromRGB(214, 224, 240)
@@ -226,8 +360,8 @@ xpTextLabel.Parent = topLeftBox
 UIStyle.addTextStroke(xpTextLabel, 1.3)
 
 local xpBarBg = Instance.new("Frame")
-xpBarBg.Position = UDim2.fromOffset(0, 107)
-xpBarBg.Size = UDim2.fromOffset(186, 7)
+xpBarBg.Position = UDim2.fromOffset(0, 129)
+xpBarBg.Size = UDim2.fromOffset(196, 8)
 xpBarBg.BackgroundColor3 = UIStyle.Colors.CardDark
 xpBarBg.Parent = topLeftBox
 UIStyle.addCorner(xpBarBg, 4)
@@ -240,20 +374,21 @@ xpBarFill.BorderSizePixel = 0
 xpBarFill.Parent = xpBarBg
 UIStyle.addCorner(xpBarFill, 4)
 
--- Top-Right Direct Armory Upgrades
+-- Top-Right Direct Armory Upgrades (all buttons >= 46px tall for effortless tablet & gamepad selection!)
 local topRightPanel = Instance.new("Frame")
 topRightPanel.Name = "UpgradePanel"
 topRightPanel.AnchorPoint = Vector2.new(1, 0)
-topRightPanel.Position = UDim2.new(1, -20, 0, 16)
-topRightPanel.Size = UDim2.fromOffset(280, 276)
+topRightPanel.Position = UDim2.new(1, -20, 0, 14)
+topRightPanel.Size = UDim2.fromOffset(288, 304)
 topRightPanel.BackgroundTransparency = 1
 topRightPanel.Parent = hangarRoot
 
-local cashPill = Instance.new("Frame")
-cashPill.Name = "CashPill"
-cashPill.Size = UDim2.new(1, 0, 0, 44)
+local cashPill = Instance.new("TextButton")
+cashPill.Name = "CashPillBtn"
+cashPill.Size = UDim2.new(1, 0, 0, 52)
 cashPill.BackgroundColor3 = UIStyle.Colors.CardDark
 cashPill.BackgroundTransparency = 0.08
+cashPill.Text = ""
 cashPill.Parent = topRightPanel
 UIStyle.addCorner(cashPill, 14)
 UIStyle.addStroke(cashPill, UIStyle.Colors.StrokeDark, 2.2)
@@ -265,29 +400,29 @@ hangarCashText.Position = UDim2.fromOffset(48, 0)
 hangarCashText.Size = UDim2.new(1, -94, 1, 0)
 hangarCashText.BackgroundTransparency = 1
 hangarCashText.Font = Enum.Font.GothamBlack
-hangarCashText.TextSize = 21
 hangarCashText.TextXAlignment = Enum.TextXAlignment.Left
 hangarCashText.TextColor3 = UIStyle.Colors.TextCash
 hangarCashText.Text = "$250"
 hangarCashText.Parent = cashPill
+constrainTextSize(hangarCashText, 21, 12)
 UIStyle.addTextStroke(hangarCashText, 1.8)
 
-local addCashBtn = Instance.new("TextButton")
-addCashBtn.Name = "AddCashBtn"
-addCashBtn.AnchorPoint = Vector2.new(1, 0.5)
-addCashBtn.Position = UDim2.new(1, -8, 0.5, 0)
-addCashBtn.Size = UDim2.fromOffset(30, 30)
-addCashBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
-addCashBtn.Font = Enum.Font.GothamBlack
-addCashBtn.TextSize = 20
-addCashBtn.TextColor3 = Color3.new(1, 1, 1)
-addCashBtn.Text = "+"
-addCashBtn.Parent = cashPill
-UIStyle.addCorner(addCashBtn, 15)
-UIStyle.addStroke(addCashBtn, UIStyle.Colors.StrokeDark, 1.8)
-UIStyle.addTextStroke(addCashBtn, 1.5)
+local addCashBadge = Instance.new("TextLabel")
+addCashBadge.Name = "AddCashBadge"
+addCashBadge.AnchorPoint = Vector2.new(1, 0.5)
+addCashBadge.Position = UDim2.new(1, -8, 0.5, 0)
+addCashBadge.Size = UDim2.fromOffset(32, 32)
+addCashBadge.BackgroundColor3 = UIStyle.Colors.GreenTop
+addCashBadge.Font = Enum.Font.GothamBlack
+addCashBadge.TextSize = 20
+addCashBadge.TextColor3 = Color3.new(1, 1, 1)
+addCashBadge.Text = "+"
+addCashBadge.Parent = cashPill
+UIStyle.addCorner(addCashBadge, 16)
+UIStyle.addStroke(addCashBadge, UIStyle.Colors.StrokeDark, 1.8)
+UIStyle.addTextStroke(addCashBadge, 1.5)
 
-addCashBtn.Activated:Connect(function()
+cashPill.Activated:Connect(function()
 	activeShopTab = "Cash"
 	setModal("Shop")
 end)
@@ -303,8 +438,8 @@ local upgradeRows: { [string]: UpgradeRowUI } = {}
 for idx, track in Config.UpgradeTracks do
 	local row = Instance.new("Frame")
 	row.Name = "Upgrade_" .. track.Id
-	row.Position = UDim2.fromOffset(0, 52 + (idx - 1) * 54)
-	row.Size = UDim2.new(1, 0, 0, 48)
+	row.Position = UDim2.fromOffset(0, 60 + (idx - 1) * 61)
+	row.Size = UDim2.new(1, 0, 0, 56)
 	row.BackgroundColor3 = UIStyle.Colors.CardDark
 	row.BackgroundTransparency = 0.10
 	row.Parent = topRightPanel
@@ -331,8 +466,8 @@ for idx, track in Config.UpgradeTracks do
 	UIStyle.addTextStroke(badgeLetter, 1.3)
 
 	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Position = UDim2.fromOffset(44, 6)
-	nameLbl.Size = UDim2.fromOffset(108, 16)
+	nameLbl.Position = UDim2.fromOffset(42, 7)
+	nameLbl.Size = UDim2.fromOffset(106, 17)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Font = Enum.Font.GothamBlack
 	nameLbl.TextSize = 12
@@ -343,8 +478,8 @@ for idx, track in Config.UpgradeTracks do
 	UIStyle.addTextStroke(nameLbl, 1.3)
 
 	local fracLbl = Instance.new("TextLabel")
-	fracLbl.Position = UDim2.fromOffset(150, 6)
-	fracLbl.Size = UDim2.fromOffset(36, 16)
+	fracLbl.Position = UDim2.fromOffset(146, 7)
+	fracLbl.Size = UDim2.fromOffset(36, 17)
 	fracLbl.BackgroundTransparency = 1
 	fracLbl.Font = Enum.Font.GothamBold
 	fracLbl.TextSize = 12
@@ -354,8 +489,8 @@ for idx, track in Config.UpgradeTracks do
 	fracLbl.Parent = row
 
 	local barBg = Instance.new("Frame")
-	barBg.Position = UDim2.fromOffset(44, 28)
-	barBg.Size = UDim2.fromOffset(142, 9)
+	barBg.Position = UDim2.fromOffset(42, 31)
+	barBg.Size = UDim2.fromOffset(140, 9)
 	barBg.BackgroundColor3 = UIStyle.Colors.TickEmpty
 	barBg.Parent = row
 	UIStyle.addCorner(barBg, 4)
@@ -370,15 +505,15 @@ for idx, track in Config.UpgradeTracks do
 	local buyBtn = Instance.new("TextButton")
 	buyBtn.Name = "UpgradeBtn_" .. track.Id
 	buyBtn.AnchorPoint = Vector2.new(1, 0.5)
-	buyBtn.Position = UDim2.new(1, -8, 0.5, 0)
-	buyBtn.Size = UDim2.fromOffset(74, 34)
+	buyBtn.Position = UDim2.new(1, -5, 0.5, 0)
+	buyBtn.Size = UDim2.fromOffset(90, 50)
 	buyBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 	buyBtn.Font = Enum.Font.GothamBlack
-	buyBtn.TextSize = 13
 	buyBtn.TextColor3 = Color3.new(1, 1, 1)
 	buyBtn.Text = "$150"
 	buyBtn.Parent = row
-	UIStyle.addCorner(buyBtn, 9)
+	constrainTextSize(buyBtn, 14, 10)
+	UIStyle.addCorner(buyBtn, 10)
 	UIStyle.addStroke(buyBtn, UIStyle.Colors.StrokeDark, 1.8)
 	UIStyle.addTextStroke(buyBtn, 1.4)
 
@@ -398,8 +533,8 @@ end
 local podPopup = Instance.new("Frame")
 podPopup.Name = "SquadPodPopup"
 podPopup.AnchorPoint = Vector2.new(0.5, 0)
-podPopup.Position = UDim2.new(0.5, 0, 0, 14)
-podPopup.Size = UDim2.fromOffset(476, 134)
+podPopup.Position = UDim2.new(0.5, 0, 0, 12)
+podPopup.Size = UDim2.fromOffset(500, 148)
 podPopup.BackgroundColor3 = UIStyle.Colors.PanelHeader
 podPopup.BackgroundTransparency = 0.04
 podPopup.Visible = false
@@ -409,20 +544,20 @@ UIStyle.addCorner(podPopup, 16)
 UIStyle.addStroke(podPopup, UIStyle.Colors.CyanShield, 2.6)
 
 local podHeaderLbl = Instance.new("TextLabel")
-podHeaderLbl.Position = UDim2.fromOffset(16, 8)
+podHeaderLbl.Position = UDim2.fromOffset(16, 7)
 podHeaderLbl.Size = UDim2.new(1, -32, 0, 24)
 podHeaderLbl.BackgroundTransparency = 1
 podHeaderLbl.Font = Enum.Font.GothamBlack
-podHeaderLbl.TextSize = 18
 podHeaderLbl.TextColor3 = UIStyle.Colors.CyanShield
 podHeaderLbl.Text = "SQUAD POD A  -  1 / 4 PLAYERS  -  STARTING IN 5s"
 podHeaderLbl.ZIndex = 31
 podHeaderLbl.Parent = podPopup
+constrainTextSize(podHeaderLbl, 17, 11)
 UIStyle.addTextStroke(podHeaderLbl, 1.6)
 
 local podStageStrip = Instance.new("Frame")
-podStageStrip.Position = UDim2.fromOffset(16, 38)
-podStageStrip.Size = UDim2.new(1, -32, 0, 32)
+podStageStrip.Position = UDim2.fromOffset(14, 35)
+podStageStrip.Size = UDim2.new(1, -28, 0, 46)
 podStageStrip.BackgroundTransparency = 1
 podStageStrip.ZIndex = 31
 podStageStrip.Parent = podPopup
@@ -430,52 +565,62 @@ podStageStrip.Parent = podPopup
 local podStageLayout = Instance.new("UIListLayout")
 podStageLayout.FillDirection = Enum.FillDirection.Horizontal
 podStageLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+podStageLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 podStageLayout.Padding = UDim.new(0, 8)
 podStageLayout.Parent = podStageStrip
 
 local podDeployNowBtn = Instance.new("TextButton")
-podDeployNowBtn.Position = UDim2.fromOffset(22, 78)
-podDeployNowBtn.Size = UDim2.fromOffset(274, 44)
+podDeployNowBtn.Name = "PodDeployNowBtn"
+podDeployNowBtn.Position = UDim2.fromOffset(18, 90)
+podDeployNowBtn.Size = UDim2.fromOffset(294, 48)
 podDeployNowBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 podDeployNowBtn.Font = Enum.Font.GothamBlack
-podDeployNowBtn.TextSize = 18
 podDeployNowBtn.TextColor3 = Color3.new(1, 1, 1)
 podDeployNowBtn.Text = "DEPLOY SQUAD NOW"
 podDeployNowBtn.ZIndex = 31
 podDeployNowBtn.Parent = podPopup
+constrainTextSize(podDeployNowBtn, 18, 12)
 UIStyle.addCorner(podDeployNowBtn, 12)
 UIStyle.addStroke(podDeployNowBtn, UIStyle.Colors.StrokeDark, 2.0)
 UIStyle.addGradient(podDeployNowBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
 UIStyle.addTextStroke(podDeployNowBtn, 1.6)
+registerGlyph(podDeployNowBtn, Enum.KeyCode.ButtonY, Vector2.new(1, 0.5), UDim2.new(1, -8, 0.5, 0), 24)
 
 podDeployNowBtn.Activated:Connect(function()
 	Remotes.StageAction:FireServer("DeployPodNow")
 end)
 
 local podLeaveBtn = Instance.new("TextButton")
+podLeaveBtn.Name = "PodLeaveBtn"
 podLeaveBtn.AnchorPoint = Vector2.new(1, 0)
-podLeaveBtn.Position = UDim2.new(1, -22, 0, 78)
-podLeaveBtn.Size = UDim2.fromOffset(146, 44)
+podLeaveBtn.Position = UDim2.new(1, -18, 0, 90)
+podLeaveBtn.Size = UDim2.fromOffset(156, 48)
 podLeaveBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 podLeaveBtn.Font = Enum.Font.GothamBlack
-podLeaveBtn.TextSize = 15
 podLeaveBtn.TextColor3 = UIStyle.Colors.TextWhite
 podLeaveBtn.Text = "LEAVE POD"
 podLeaveBtn.ZIndex = 31
 podLeaveBtn.Parent = podPopup
+constrainTextSize(podLeaveBtn, 15, 11)
 UIStyle.addCorner(podLeaveBtn, 12)
 UIStyle.addStroke(podLeaveBtn, UIStyle.Colors.StrokeDark, 2.0)
+registerGlyph(podLeaveBtn, Enum.KeyCode.ButtonB, Vector2.new(1, 0.5), UDim2.new(1, -8, 0.5, 0), 22)
 
 podLeaveBtn.Activated:Connect(function()
 	podPopup.Visible = false
+	latestPodState = nil
 	Remotes.StageAction:FireServer("LeavePod")
 end)
 
+local podStageChoicesCache: { number } = { 1 }
+
 Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	if type(state) ~= "table" or state.InPod ~= true then
+		latestPodState = nil
 		podPopup.Visible = false
 		return
 	end
+	latestPodState = state
 	podPopup.Visible = true
 	podHeaderLbl.Text = string.format(
 		"%s  -  %d / %d DEFENDERS  -  %ds",
@@ -509,32 +654,34 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 		table.insert(stageChoices, curProfStage)
 	end
 	table.sort(stageChoices)
+	podStageChoicesCache = stageChoices
 
 	for _, stNum in stageChoices do
 		local isSel = (stNum == selStage)
 		local chip = Instance.new("TextButton")
-		chip.Size = UDim2.fromOffset(104, 28)
+		chip.Name = "PodStageChip_" .. tostring(stNum)
+		chip.Size = UDim2.fromOffset(108, 44)
 		chip.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
 		chip.Font = Enum.Font.GothamBlack
-		chip.TextSize = 12
 		chip.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
 		chip.Text = if (stNum - 1) % 5 == 0 then string.format("CP STAGE %d", stNum) else string.format("STAGE %d", stNum)
 		chip.ZIndex = 32
 		chip.Parent = podStageStrip
-		UIStyle.addCorner(chip, 8)
-		UIStyle.addStroke(chip, UIStyle.Colors.StrokeDark, 1.6)
+		constrainTextSize(chip, 13, 9)
+		UIStyle.addCorner(chip, 10)
+		UIStyle.addStroke(chip, UIStyle.Colors.StrokeDark, 1.8)
 		chip.Activated:Connect(function()
 			Remotes.StageAction:FireServer("SelectPodStage", stNum)
 		end)
 	end
 end)
 
--- Bottom 4-Button Dock: Armory | Base (54 Lv) | Shop | Rewards
+-- Bottom 5-Button Dock: Armory | Base (54 Lv) | Shop | Rewards | Options
 local bottomDock = Instance.new("Frame")
 bottomDock.Name = "NavDock"
 bottomDock.AnchorPoint = Vector2.new(0, 1)
 bottomDock.Position = UDim2.new(0, 20, 1, -18)
-bottomDock.Size = UDim2.fromOffset(368, 74)
+bottomDock.Size = UDim2.fromOffset(446, 74)
 bottomDock.BackgroundColor3 = UIStyle.Colors.PanelHeader
 bottomDock.BackgroundTransparency = 0.06
 bottomDock.Parent = hangarRoot
@@ -542,11 +689,18 @@ UIStyle.addCorner(bottomDock, 16)
 UIStyle.addStroke(bottomDock, UIStyle.Colors.StrokeDark, 2.5)
 UIStyle.addGradient(bottomDock, Color3.fromRGB(52, 64, 88), Color3.fromRGB(30, 38, 54), 90)
 
-local function makeDockButton(index: number, titleText: string, iconColor: Color3, iconTag: string, onClick: () -> ()): (TextButton, TextLabel)
+local function makeDockButton(
+	index: number,
+	titleText: string,
+	iconColor: Color3,
+	iconTag: string,
+	padKey: Enum.KeyCode?,
+	onClick: () -> ()
+): (TextButton, TextLabel)
 	local btn = Instance.new("TextButton")
 	btn.Name = titleText .. "DockBtn"
-	btn.Position = UDim2.fromOffset(6 + (index - 1) * 89, 6)
-	btn.Size = UDim2.fromOffset(86, 62)
+	btn.Position = UDim2.fromOffset(6 + (index - 1) * 87, 6)
+	btn.Size = UDim2.fromOffset(84, 62)
 	btn.BackgroundTransparency = 1
 	btn.Text = ""
 	btn.Parent = bottomDock
@@ -554,7 +708,7 @@ local function makeDockButton(index: number, titleText: string, iconColor: Color
 	local iconBox = Instance.new("Frame")
 	iconBox.AnchorPoint = Vector2.new(0.5, 0)
 	iconBox.Position = UDim2.new(0.5, 0, 0, 4)
-	iconBox.Size = UDim2.fromOffset(38, 30)
+	iconBox.Size = UDim2.fromOffset(42, 30)
 	iconBox.BackgroundColor3 = iconColor
 	iconBox.Parent = btn
 	UIStyle.addCorner(iconBox, 8)
@@ -573,19 +727,19 @@ local function makeDockButton(index: number, titleText: string, iconColor: Color
 	local lbl = Instance.new("TextLabel")
 	lbl.AnchorPoint = Vector2.new(0.5, 1)
 	lbl.Position = UDim2.new(0.5, 0, 1, -3)
-	lbl.Size = UDim2.new(1, 0, 0, 18)
+	lbl.Size = UDim2.new(1, -2, 0, 18)
 	lbl.BackgroundTransparency = 1
 	lbl.Font = Enum.Font.GothamBlack
-	lbl.TextSize = 13
 	lbl.TextColor3 = UIStyle.Colors.TextWhite
 	lbl.Text = titleText
 	lbl.Parent = btn
+	constrainTextSize(lbl, 13, 9)
 	UIStyle.addTextStroke(lbl, 1.4)
 
 	local badge = Instance.new("TextLabel")
 	badge.Name = "NotifBadge"
 	badge.AnchorPoint = Vector2.new(1, 0)
-	badge.Position = UDim2.new(1, -6, 0, 0)
+	badge.Position = UDim2.new(1, -4, 0, 0)
 	badge.Size = UDim2.fromOffset(22, 22)
 	badge.BackgroundColor3 = UIStyle.Colors.RedClose
 	badge.Font = Enum.Font.GothamBlack
@@ -597,27 +751,34 @@ local function makeDockButton(index: number, titleText: string, iconColor: Color
 	UIStyle.addCorner(badge, 11)
 	UIStyle.addStroke(badge, UIStyle.Colors.StrokeDark, 1.6)
 
+	if padKey then
+		registerGlyph(btn, padKey, Vector2.new(0, 0), UDim2.fromOffset(2, 1), 18)
+	end
+
 	btn.Activated:Connect(onClick)
 	return btn, badge
 end
 
-makeDockButton(1, "Armory", Color3.fromRGB(84, 198, 72), "GUN", function()
+local armoryDockBtn, _ = makeDockButton(1, "Armory", Color3.fromRGB(84, 198, 72), "GUN", Enum.KeyCode.DPadLeft, function()
 	setModal("Loadout")
 end)
-makeDockButton(2, "Base", Color3.fromRGB(68, 174, 248), "54LV", function()
+makeDockButton(2, "Base", Color3.fromRGB(68, 174, 248), "54LV", Enum.KeyCode.DPadDown, function()
 	setModal("Base")
 end)
-makeDockButton(3, "Shop", Color3.fromRGB(238, 86, 78), "R$", function()
+makeDockButton(3, "Shop", Color3.fromRGB(238, 86, 78), "R$", Enum.KeyCode.DPadRight, function()
 	setModal("Shop")
 end)
-local _, rewardsBadge = makeDockButton(4, "Rewards", Color3.fromRGB(244, 182, 56), "BOX", function()
+local _, rewardsBadge = makeDockButton(4, "Rewards", Color3.fromRGB(244, 182, 56), "BOX", nil, function()
 	setModal("Rewards")
+end)
+makeDockButton(5, "Options", Color3.fromRGB(142, 118, 250), "SET", Enum.KeyCode.ButtonR3, function()
+	setModal("Options")
 end)
 
 local freeGiftBtn = Instance.new("TextButton")
 freeGiftBtn.Name = "FreeGiftBtn"
 freeGiftBtn.AnchorPoint = Vector2.new(0, 1)
-freeGiftBtn.Position = UDim2.new(0, 398, 1, -18)
+freeGiftBtn.Position = UDim2.new(0, 476, 1, -18)
 freeGiftBtn.Size = UDim2.fromOffset(80, 74)
 freeGiftBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
 freeGiftBtn.Text = ""
@@ -668,7 +829,7 @@ end)
 local cityPassBtn = Instance.new("TextButton")
 cityPassBtn.Name = "CityPassBtn"
 cityPassBtn.AnchorPoint = Vector2.new(0, 1)
-cityPassBtn.Position = UDim2.new(0, 488, 1, -18)
+cityPassBtn.Position = UDim2.new(0, 566, 1, -18)
 cityPassBtn.Size = UDim2.fromOffset(186, 74)
 cityPassBtn.BackgroundColor3 = Color3.fromRGB(48, 128, 236)
 cityPassBtn.Text = ""
@@ -694,11 +855,11 @@ cpTierLabel.Position = UDim2.fromOffset(14, 26)
 cpTierLabel.Size = UDim2.new(1, -28, 0, 22)
 cpTierLabel.BackgroundTransparency = 1
 cpTierLabel.Font = Enum.Font.GothamBlack
-cpTierLabel.TextSize = 16
 cpTierLabel.TextXAlignment = Enum.TextXAlignment.Left
 cpTierLabel.TextColor3 = Color3.new(1, 1, 1)
 cpTierLabel.Text = "CP STAGE 1  (BEST 1)"
 cpTierLabel.Parent = cityPassBtn
+constrainTextSize(cpTierLabel, 15, 10)
 UIStyle.addTextStroke(cpTierLabel, 1.6)
 
 local cpBarBg = Instance.new("Frame")
@@ -716,7 +877,7 @@ cpBarFill.Parent = cpBarBg
 UIStyle.addCorner(cpBarFill, 4)
 
 cityPassBtn.Activated:Connect(function()
-	setModal("Rewards")
+	setModal("Options")
 end)
 
 local playBtn = Instance.new("TextButton")
@@ -731,6 +892,7 @@ playBtn.Parent = hangarRoot
 UIStyle.addCorner(playBtn, 18)
 UIStyle.addStroke(playBtn, UIStyle.Colors.StrokeDark, 3.0)
 UIStyle.addGradient(playBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
+registerGlyph(playBtn, Enum.KeyCode.ButtonY, Vector2.new(1, 0), UDim2.new(1, -8, 0, 8), 26)
 
 local playTitle = Instance.new("TextLabel")
 playTitle.Position = UDim2.fromOffset(0, 10)
@@ -744,14 +906,14 @@ playTitle.Parent = playBtn
 UIStyle.addTextStroke(playTitle, 2.2)
 
 local playSubtitle = Instance.new("TextLabel")
-playSubtitle.Position = UDim2.fromOffset(0, 46)
-playSubtitle.Size = UDim2.new(1, 0, 0, 18)
+playSubtitle.Position = UDim2.fromOffset(10, 46)
+playSubtitle.Size = UDim2.new(1, -20, 0, 18)
 playSubtitle.BackgroundTransparency = 1
 playSubtitle.Font = Enum.Font.GothamBlack
-playSubtitle.TextSize = 11
 playSubtitle.TextColor3 = Color3.fromRGB(36, 28, 12)
 playSubtitle.Text = "STAGE 1 - NORTH APPROACH"
 playSubtitle.Parent = playBtn
+constrainTextSize(playSubtitle, 11, 8)
 
 playBtn.Activated:Connect(function()
 	setModal(nil)
@@ -784,10 +946,10 @@ stageTitleLbl.Position = UDim2.fromOffset(14, 5)
 stageTitleLbl.Size = UDim2.new(1, -28, 0, 21)
 stageTitleLbl.BackgroundTransparency = 1
 stageTitleLbl.Font = Enum.Font.GothamBlack
-stageTitleLbl.TextSize = 15
 stageTitleLbl.TextColor3 = UIStyle.Colors.TextWhite
 stageTitleLbl.Text = "STAGE 1  -  4 / 4 ALIENS  (NORTH)"
 stageTitleLbl.Parent = stageBanner
+constrainTextSize(stageTitleLbl, 15, 10)
 UIStyle.addTextStroke(stageTitleLbl, 1.6)
 
 local stageBarBg = Instance.new("Frame")
@@ -841,11 +1003,11 @@ crystalStatusLbl.Position = UDim2.new(1, -12, 0.5, 0)
 crystalStatusLbl.Size = UDim2.fromOffset(182, 24)
 crystalStatusLbl.BackgroundTransparency = 1
 crystalStatusLbl.Font = Enum.Font.GothamBlack
-crystalStatusLbl.TextSize = 13
 crystalStatusLbl.TextXAlignment = Enum.TextXAlignment.Right
 crystalStatusLbl.TextColor3 = UIStyle.Colors.CyanShield
 crystalStatusLbl.Text = "5 / 5 CRYSTALS"
 crystalStatusLbl.Parent = crystalBar
+constrainTextSize(crystalStatusLbl, 13, 9)
 UIStyle.addTextStroke(crystalStatusLbl, 1.4)
 
 -- Non-obstructive Golden HEADSHOT! 2x Popup & Critical Crosshair Flash
@@ -910,11 +1072,11 @@ Remotes.HitFeedback.OnClientEvent:Connect(function(dmg: any, isHeadshot: any, is
 	end
 end)
 
--- Top-Left City Status Box (positioned at Y = 76 below Roblox Unibar!)
+-- Top-Left City Status Box (positioned at Y = 66 below Roblox Unibar, completely clear of bottom-left TouchGui thumbstick!)
 local cityStatus = Instance.new("Frame")
 cityStatus.Name = "CityStatus"
-cityStatus.Position = UDim2.fromOffset(18, 76)
-cityStatus.Size = UDim2.fromOffset(228, 86)
+cityStatus.Position = UDim2.fromOffset(16, 66)
+cityStatus.Size = UDim2.fromOffset(224, 86)
 cityStatus.BackgroundColor3 = UIStyle.Colors.CardDark
 cityStatus.BackgroundTransparency = 0.10
 cityStatus.Parent = cityRoot
@@ -928,11 +1090,11 @@ cityCashLbl.Position = UDim2.fromOffset(42, 5)
 cityCashLbl.Size = UDim2.new(1, -50, 0, 24)
 cityCashLbl.BackgroundTransparency = 1
 cityCashLbl.Font = Enum.Font.GothamBlack
-cityCashLbl.TextSize = 18
 cityCashLbl.TextXAlignment = Enum.TextXAlignment.Left
 cityCashLbl.TextColor3 = UIStyle.Colors.TextCash
 cityCashLbl.Text = "$250"
 cityCashLbl.Parent = cityStatus
+constrainTextSize(cityCashLbl, 18, 11)
 UIStyle.addTextStroke(cityCashLbl, 1.6)
 
 local hpBarBg = Instance.new("Frame")
@@ -983,110 +1145,253 @@ wallTextLbl.Text = "4 WALLS: 100%"
 wallTextLbl.Parent = wallBarBg
 UIStyle.addTextStroke(wallTextLbl, 1.2)
 
-local cityViewBtn = Instance.new("TextButton")
-cityViewBtn.Name = "CityViewBtn"
-cityViewBtn.AnchorPoint = Vector2.new(1, 0)
-cityViewBtn.Position = UDim2.new(1, -18, 0, 14)
-cityViewBtn.Size = UDim2.fromOffset(148, 40)
-cityViewBtn.BackgroundColor3 = UIStyle.Colors.CardDark
-cityViewBtn.BackgroundTransparency = 0.12
-cityViewBtn.Font = Enum.Font.GothamBlack
-cityViewBtn.TextSize = 13
-cityViewBtn.TextColor3 = UIStyle.Colors.TextWhite
-cityViewBtn.Text = "VIEW: 1ST [TAB]"
-cityViewBtn.Parent = cityRoot
-UIStyle.addCorner(cityViewBtn, 12)
-UIStyle.addStroke(cityViewBtn, UIStyle.Colors.StrokeDark, 2.0)
-UIStyle.addTextStroke(cityViewBtn, 1.4)
+-- TOP-RIGHT IN-GAME QUICK OPTIONS CLUSTER (6 46px-tall buttons across 2 compact rows — zero thumbstick collision!)
+local cityTopRightMenu = Instance.new("Frame")
+cityTopRightMenu.Name = "InGameOptionsCluster"
+cityTopRightMenu.AnchorPoint = Vector2.new(1, 0)
+cityTopRightMenu.Position = UDim2.new(1, -16, 0, 10)
+cityTopRightMenu.Size = UDim2.fromOffset(312, 98)
+cityTopRightMenu.BackgroundTransparency = 1
+cityTopRightMenu.Parent = cityRoot
 
-cityViewBtn.Activated:Connect(function()
-	local cur = tostring(player:GetAttribute("CameraView") or "FirstPerson")
-	player:SetAttribute("CameraView", if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson")
-end)
+local function makeCityMenuBtn(
+	name: string,
+	pos: UDim2,
+	width: number,
+	bgCol: Color3,
+	topGrad: Color3?,
+	botGrad: Color3?,
+	textCol: Color3,
+	defaultText: string,
+	padKey: Enum.KeyCode?,
+	onClick: () -> ()
+): TextButton
+	local btn = Instance.new("TextButton")
+	btn.Name = name
+	btn.Position = pos
+	btn.Size = UDim2.fromOffset(width, 46)
+	btn.BackgroundColor3 = bgCol
+	btn.Font = Enum.Font.GothamBlack
+	btn.TextColor3 = textCol
+	btn.Text = defaultText
+	btn.Parent = cityTopRightMenu
+	constrainTextSize(btn, 13, 9)
+	UIStyle.addCorner(btn, 11)
+	UIStyle.addStroke(btn, UIStyle.Colors.StrokeDark, 2.0)
+	if topGrad and botGrad then
+		UIStyle.addGradient(btn, topGrad, botGrad, 90)
+	end
+	UIStyle.addTextStroke(btn, 1.4)
+	if padKey then
+		registerGlyph(btn, padKey, Vector2.new(1, 0), UDim2.new(1, -3, 0, 2), 16)
+	end
+	btn.Activated:Connect(onClick)
+	return btn
+end
 
-local returnGarageBtn = Instance.new("TextButton")
-returnGarageBtn.Name = "ReturnGarageBtn"
-returnGarageBtn.AnchorPoint = Vector2.new(0, 1)
-returnGarageBtn.Position = UDim2.new(0, 18, 1, -18)
-returnGarageBtn.Size = UDim2.fromOffset(124, 48)
-returnGarageBtn.BackgroundColor3 = UIStyle.Colors.PanelHeader
-returnGarageBtn.Font = Enum.Font.GothamBlack
-returnGarageBtn.TextSize = 15
-returnGarageBtn.TextColor3 = UIStyle.Colors.TextGold
-returnGarageBtn.Text = "LOBBY"
-returnGarageBtn.Parent = cityRoot
-UIStyle.addCorner(returnGarageBtn, 14)
-UIStyle.addStroke(returnGarageBtn, UIStyle.Colors.StrokeDark, 2.2)
-UIStyle.addTextStroke(returnGarageBtn, 1.6)
+-- Row 1: Camera View | Full Options Menu | Return to Lobby
+local cityViewBtn = makeCityMenuBtn(
+	"CityViewBtn",
+	UDim2.fromOffset(0, 0),
+	106,
+	UIStyle.Colors.CardDark,
+	nil,
+	nil,
+	UIStyle.Colors.TextWhite,
+	"1ST [TAB]",
+	Enum.KeyCode.DPadUp,
+	toggleCameraView
+)
 
-returnGarageBtn.Activated:Connect(function()
-	setModal(nil)
-	Remotes.StageAction:FireServer("ReturnHangar")
-end)
+local cityOptionsBtn = makeCityMenuBtn(
+	"CityOptionsBtn",
+	UDim2.fromOffset(112, 0),
+	98,
+	UIStyle.Colors.PurpleTop,
+	UIStyle.Colors.PurpleTop,
+	UIStyle.Colors.PurpleBottom,
+	Color3.new(1, 1, 1),
+	"MENU [M]",
+	Enum.KeyCode.ButtonR3,
+	function()
+		if activeModal == "Options" then
+			setModal(nil)
+		else
+			setModal("Options")
+		end
+	end
+)
 
-local buildBaseBtn = Instance.new("TextButton")
-buildBaseBtn.Name = "BuildBaseBtn"
-buildBaseBtn.AnchorPoint = Vector2.new(0, 1)
-buildBaseBtn.Position = UDim2.new(0, 150, 1, -18)
-buildBaseBtn.Size = UDim2.fromOffset(146, 48)
-buildBaseBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
-buildBaseBtn.Font = Enum.Font.GothamBlack
-buildBaseBtn.TextSize = 14
-buildBaseBtn.TextColor3 = Color3.new(1, 1, 1)
-buildBaseBtn.Text = "BASE [B]"
-buildBaseBtn.Parent = cityRoot
-UIStyle.addCorner(buildBaseBtn, 14)
-UIStyle.addStroke(buildBaseBtn, UIStyle.Colors.StrokeDark, 2.2)
-UIStyle.addGradient(buildBaseBtn, UIStyle.Colors.BlueTop, UIStyle.Colors.BlueBottom, 90)
-UIStyle.addTextStroke(buildBaseBtn, 1.6)
-
-buildBaseBtn.Activated:Connect(function()
-	if activeModal == "Base" then
+local returnGarageBtn = makeCityMenuBtn(
+	"ReturnGarageBtn",
+	UDim2.fromOffset(216, 0),
+	96,
+	UIStyle.Colors.PanelHeader,
+	nil,
+	nil,
+	UIStyle.Colors.TextGold,
+	"LOBBY",
+	nil,
+	function()
 		setModal(nil)
-	else
-		setModal("Base")
+		Remotes.StageAction:FireServer("ReturnHangar")
 	end
-end)
+)
 
-local throwGrenadeBtn = Instance.new("TextButton")
-throwGrenadeBtn.Name = "ThrowGrenadeBtn"
-throwGrenadeBtn.AnchorPoint = Vector2.new(0, 1)
-throwGrenadeBtn.Position = UDim2.new(0, 304, 1, -18)
-throwGrenadeBtn.Size = UDim2.fromOffset(156, 48)
-throwGrenadeBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
-throwGrenadeBtn.Font = Enum.Font.GothamBlack
-throwGrenadeBtn.TextSize = 14
-throwGrenadeBtn.TextColor3 = Color3.new(1, 1, 1)
-throwGrenadeBtn.Text = "GRENADE [G]"
-throwGrenadeBtn.Parent = cityRoot
-UIStyle.addCorner(throwGrenadeBtn, 14)
-UIStyle.addStroke(throwGrenadeBtn, UIStyle.Colors.StrokeDark, 2.2)
-UIStyle.addTextStroke(throwGrenadeBtn, 1.6)
-
-throwGrenadeBtn.Activated:Connect(function()
-	local n = (tonumber(player:GetAttribute("ThrowGrenadeTrigger")) or 0) + 1
-	player:SetAttribute("ThrowGrenadeTrigger", n)
-end)
-
-UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed then
-		return
+-- Row 2: Armory (Switch Weapons/Shields/Grenades!) | 54-Lv Base Builder | Shop
+local cityArmoryBtn = makeCityMenuBtn(
+	"CityArmoryBtn",
+	UDim2.fromOffset(0, 52),
+	100,
+	UIStyle.Colors.GreenTop,
+	UIStyle.Colors.GreenTop,
+	UIStyle.Colors.GreenBottom,
+	Color3.new(1, 1, 1),
+	"GUNS [1]",
+	Enum.KeyCode.DPadLeft,
+	function()
+		if activeModal == "Loadout" then
+			setModal(nil)
+		else
+			setModal("Loadout")
+		end
 	end
-	if input.KeyCode == Enum.KeyCode.B or input.KeyCode == Enum.KeyCode.DPadDown then
+)
+
+local buildBaseBtn = makeCityMenuBtn(
+	"BuildBaseBtn",
+	UDim2.fromOffset(106, 52),
+	112,
+	UIStyle.Colors.BlueTop,
+	UIStyle.Colors.BlueTop,
+	UIStyle.Colors.BlueBottom,
+	Color3.new(1, 1, 1),
+	"BASE [B]",
+	Enum.KeyCode.DPadDown,
+	function()
 		if activeModal == "Base" then
 			setModal(nil)
-		elseif activeModal == nil then
+		else
 			setModal("Base")
 		end
 	end
-end)
+)
+
+local cityShopBtn = makeCityMenuBtn(
+	"CityShopBtn",
+	UDim2.fromOffset(224, 52),
+	88,
+	Color3.fromRGB(238, 86, 78),
+	Color3.fromRGB(248, 102, 94),
+	Color3.fromRGB(198, 56, 52),
+	Color3.new(1, 1, 1),
+	"SHOP [3]",
+	Enum.KeyCode.DPadRight,
+	function()
+		if activeModal == "Shop" then
+			setModal(nil)
+		else
+			setModal("Shop")
+		end
+	end
+)
+
+-- BOTTOM-CENTER COMBAT ACTION BAR (RUN | RELOAD + LIVE AMMO | GRENADE)
+-- Dead-center at bottom: zero overlap with left-thumb movement joystick or right-thumb Shoot/Jump buttons!
+local combatActionBar = Instance.new("Frame")
+combatActionBar.Name = "CombatActionBar"
+combatActionBar.AnchorPoint = Vector2.new(0.5, 1)
+combatActionBar.Position = UDim2.new(0.5, 0, 1, -14)
+combatActionBar.Size = UDim2.fromOffset(466, 54)
+combatActionBar.BackgroundTransparency = 1
+combatActionBar.Parent = cityRoot
+
+local cityRunBtn = Instance.new("TextButton")
+cityRunBtn.Name = "CityRunBtn"
+cityRunBtn.Position = UDim2.fromOffset(0, 0)
+cityRunBtn.Size = UDim2.fromOffset(136, 54)
+cityRunBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+cityRunBtn.Font = Enum.Font.GothamBlack
+cityRunBtn.TextColor3 = Color3.new(1, 1, 1)
+cityRunBtn.Text = "RUN [SHIFT]"
+cityRunBtn.Parent = combatActionBar
+constrainTextSize(cityRunBtn, 14, 10)
+UIStyle.addCorner(cityRunBtn, 14)
+local cityRunStroke = UIStyle.addStroke(cityRunBtn, UIStyle.Colors.StrokeDark, 2.2)
+UIStyle.addTextStroke(cityRunBtn, 1.5)
+registerGlyph(cityRunBtn, Enum.KeyCode.ButtonL3, Vector2.new(1, 0), UDim2.new(1, -4, 0, 3), 18)
+cityRunBtn.Activated:Connect(triggerToggleSprint)
+
+local cityReloadBtn = Instance.new("TextButton")
+cityReloadBtn.Name = "CityReloadBtn"
+cityReloadBtn.Position = UDim2.fromOffset(144, 0)
+cityReloadBtn.Size = UDim2.fromOffset(166, 54)
+cityReloadBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+cityReloadBtn.ClipsDescendants = true
+cityReloadBtn.Text = ""
+cityReloadBtn.Parent = combatActionBar
+UIStyle.addCorner(cityReloadBtn, 14)
+local cityReloadStroke = UIStyle.addStroke(cityReloadBtn, UIStyle.Colors.StrokeDark, 2.2)
+registerGlyph(cityReloadBtn, Enum.KeyCode.ButtonX, Vector2.new(1, 0), UDim2.new(1, -4, 0, 3), 18)
+
+local reloadProgressFill = Instance.new("Frame")
+reloadProgressFill.Name = "ReloadFill"
+reloadProgressFill.AnchorPoint = Vector2.new(0, 1)
+reloadProgressFill.Position = UDim2.fromScale(0, 1)
+reloadProgressFill.Size = UDim2.new(1, 0, 0, 8)
+reloadProgressFill.BackgroundColor3 = UIStyle.Colors.CyanShield
+reloadProgressFill.BorderSizePixel = 0
+reloadProgressFill.Parent = cityReloadBtn
+
+local reloadTopLbl = Instance.new("TextLabel")
+reloadTopLbl.Position = UDim2.fromOffset(8, 5)
+reloadTopLbl.Size = UDim2.new(1, -16, 0, 22)
+reloadTopLbl.BackgroundTransparency = 1
+reloadTopLbl.Font = Enum.Font.GothamBlack
+reloadTopLbl.TextColor3 = Color3.new(1, 1, 1)
+reloadTopLbl.Text = "RELOAD [R]"
+reloadTopLbl.ZIndex = 3
+reloadTopLbl.Parent = cityReloadBtn
+constrainTextSize(reloadTopLbl, 15, 10)
+UIStyle.addTextStroke(reloadTopLbl, 1.5)
+
+local reloadAmmoLbl = Instance.new("TextLabel")
+reloadAmmoLbl.Position = UDim2.fromOffset(8, 25)
+reloadAmmoLbl.Size = UDim2.new(1, -16, 0, 18)
+reloadAmmoLbl.BackgroundTransparency = 1
+reloadAmmoLbl.Font = Enum.Font.GothamBlack
+reloadAmmoLbl.TextColor3 = UIStyle.Colors.CyanShield
+reloadAmmoLbl.Text = "32 / 32 AMMO"
+reloadAmmoLbl.ZIndex = 3
+reloadAmmoLbl.Parent = cityReloadBtn
+constrainTextSize(reloadAmmoLbl, 12, 9)
+UIStyle.addTextStroke(reloadAmmoLbl, 1.3)
+
+cityReloadBtn.Activated:Connect(triggerManualReload)
+
+local throwGrenadeBtn = Instance.new("TextButton")
+throwGrenadeBtn.Name = "ThrowGrenadeBtn"
+throwGrenadeBtn.Position = UDim2.fromOffset(318, 0)
+throwGrenadeBtn.Size = UDim2.fromOffset(148, 54)
+throwGrenadeBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+throwGrenadeBtn.Font = Enum.Font.GothamBlack
+throwGrenadeBtn.TextColor3 = Color3.new(1, 1, 1)
+throwGrenadeBtn.Text = "GRENADE [G]"
+throwGrenadeBtn.Parent = combatActionBar
+constrainTextSize(throwGrenadeBtn, 14, 10)
+UIStyle.addCorner(throwGrenadeBtn, 14)
+UIStyle.addStroke(throwGrenadeBtn, UIStyle.Colors.StrokeDark, 2.2)
+UIStyle.addTextStroke(throwGrenadeBtn, 1.6)
+registerGlyph(throwGrenadeBtn, Enum.KeyCode.ButtonY, Vector2.new(1, 0), UDim2.new(1, -4, 0, 3), 18)
+
+throwGrenadeBtn.Activated:Connect(triggerThrowGrenade)
 
 -- =========================================================
 -- 3. NON-BLOCKING INTERACTIVE SPOTLIGHT GUIDANCE
 -- =========================================================
 local tutorialCallout = Instance.new("Frame")
 tutorialCallout.Name = "TutorialCallout"
-tutorialCallout.Size = UDim2.fromOffset(232, 42)
+tutorialCallout.Size = UDim2.fromOffset(238, 42)
 tutorialCallout.BackgroundColor3 = UIStyle.Colors.GoldTop
 tutorialCallout.Visible = false
 tutorialCallout.ZIndex = 45
@@ -1095,14 +1400,15 @@ UIStyle.addCorner(tutorialCallout, 12)
 UIStyle.addStroke(tutorialCallout, UIStyle.Colors.StrokeDark, 2.4)
 
 local tutorialText = Instance.new("TextLabel")
-tutorialText.Size = UDim2.fromScale(1, 1)
+tutorialText.Position = UDim2.fromOffset(8, 0)
+tutorialText.Size = UDim2.new(1, -16, 1, 0)
 tutorialText.BackgroundTransparency = 1
 tutorialText.Font = Enum.Font.GothamBlack
-tutorialText.TextSize = 14
 tutorialText.TextColor3 = Color3.fromRGB(26, 22, 12)
 tutorialText.Text = "STEP IN POD OR TAP PLAY!"
 tutorialText.ZIndex = 46
 tutorialText.Parent = tutorialCallout
+constrainTextSize(tutorialText, 14, 10)
 
 local playPulseStroke = Instance.new("UIStroke")
 playPulseStroke.Color = Color3.fromRGB(255, 255, 255)
@@ -1111,7 +1417,7 @@ playPulseStroke.Enabled = false
 playPulseStroke.Parent = playBtn
 
 -- =========================================================
--- 4. MODALS (Armory, 54-Level Base Builder, Shop, Rewards, Free Gift, Unbox, Stage Result, Second Chance)
+-- 4. MODALS (Armory, 54-Level Base Builder, Shop, Rewards, Options, Free Gift, Unbox, Stage Result, Second Chance)
 -- =========================================================
 local modalBackdrop = Instance.new("TextButton")
 modalBackdrop.Name = "ModalBackdrop"
@@ -1119,6 +1425,7 @@ modalBackdrop.Size = UDim2.fromScale(1, 1)
 modalBackdrop.BackgroundColor3 = Color3.fromRGB(10, 14, 22)
 modalBackdrop.BackgroundTransparency = 0.35
 modalBackdrop.AutoButtonColor = false
+modalBackdrop.Selectable = false
 modalBackdrop.Text = ""
 modalBackdrop.Visible = false
 modalBackdrop.ZIndex = 20
@@ -1141,12 +1448,51 @@ modalHost.ZIndex = 22
 modalHost.Parent = screenGui
 
 local function clearModalHost()
+	defaultModalFocus = nil
 	for _, c in modalHost:GetChildren() do
 		c:Destroy()
 	end
 end
 
-local function makeOuterPanel(width: number, height: number, headerTitle: string, showCashHeader: boolean, allowClose: boolean?): Frame
+local function focusModalForGamepad(forceGamepad: boolean?)
+	if activeModal == nil then
+		GuiService.SelectedObject = nil
+		pcall(function()
+			GamepadService:DisableGamepadCursor()
+		end)
+		return
+	end
+	if not forceGamepad and UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad then
+		return
+	end
+	task.defer(function()
+		if activeModal == nil then
+			return
+		end
+		local target = if defaultModalFocus and defaultModalFocus.Parent and defaultModalFocus.Visible
+			then defaultModalFocus
+			else nil
+		pcall(function()
+			GamepadService:EnableGamepadCursor(target)
+		end)
+		if target then
+			GuiService.SelectedObject = target
+		else
+			pcall(function()
+				GuiService:Select(modalHost)
+			end)
+		end
+	end)
+end
+
+local function makeOuterPanel(
+	width: number,
+	height: number,
+	headerTitle: string,
+	showCashHeader: boolean,
+	allowClose: boolean?,
+	showQuickNav: boolean?
+): Frame
 	modalHost.Size = UDim2.fromOffset(width, height)
 	local panel = Instance.new("Frame")
 	panel.Name = "ModalPanel"
@@ -1166,43 +1512,95 @@ local function makeOuterPanel(width: number, height: number, headerTitle: string
 	header.Parent = panel
 	UIStyle.addCorner(header, 18)
 
+	local titleWidthScale = if showQuickNav then 0.34 elseif showCashHeader then 0.65 else 0.85
 	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Position = UDim2.fromOffset(24, 0)
-	titleLbl.Size = UDim2.new(0.68, 0, 1, 0)
+	titleLbl.Position = UDim2.fromOffset(20, 0)
+	titleLbl.Size = UDim2.new(titleWidthScale, 0, 1, 0)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
-	titleLbl.TextSize = 25
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 	titleLbl.TextColor3 = UIStyle.Colors.TextGold
 	titleLbl.Text = headerTitle
 	titleLbl.ZIndex = 24
 	titleLbl.Parent = header
+	constrainTextSize(titleLbl, 23, 13)
 	UIStyle.addTextStroke(titleLbl, 2.2)
+
+	-- Universal 1-Tap Cross-Menu Switcher Strip (Armory | Base | Shop | Rewards | Options)
+	-- Works on Tablet (1-tap), PC (click or 1-5), and PS5 (L2 / R2 or D-Pad)!
+	if showQuickNav then
+		local navStrip = Instance.new("Frame")
+		navStrip.Name = "QuickMenuStrip"
+		navStrip.AnchorPoint = Vector2.new(0.5, 0.5)
+		navStrip.Position = UDim2.new(0.53, 0, 0.5, 0)
+		navStrip.Size = UDim2.fromOffset(396, 44)
+		navStrip.BackgroundTransparency = 1
+		navStrip.ZIndex = 24
+		navStrip.Parent = header
+
+		local navLayout = Instance.new("UIListLayout")
+		navLayout.FillDirection = Enum.FillDirection.Horizontal
+		navLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		navLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+		navLayout.SortOrder = Enum.SortOrder.LayoutOrder
+		navLayout.Padding = UDim.new(0, 5)
+		navLayout.Parent = navStrip
+
+		local navDefs = {
+			{ Id = "Loadout", Label = "ARMORY" },
+			{ Id = "Base", Label = "BASE" },
+			{ Id = "Shop", Label = "SHOP" },
+			{ Id = "Rewards", Label = "PRIZES" },
+			{ Id = "Options", Label = "OPTIONS" },
+		}
+		for navIdx, nd in navDefs do
+			local isCur = (activeModal == nd.Id)
+			local nBtn = Instance.new("TextButton")
+			nBtn.Name = "QuickNav_" .. nd.Id
+			nBtn.LayoutOrder = navIdx
+			nBtn.Size = UDim2.fromOffset(74, 44)
+			nBtn.BackgroundColor3 = if isCur then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+			nBtn.Font = Enum.Font.GothamBlack
+			nBtn.TextColor3 = if isCur then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
+			nBtn.Text = nd.Label
+			nBtn.ZIndex = 25
+			nBtn.Parent = navStrip
+			constrainTextSize(nBtn, 12, 9)
+			UIStyle.addCorner(nBtn, 9)
+			UIStyle.addStroke(nBtn, UIStyle.Colors.StrokeDark, 1.6)
+			nBtn.Activated:Connect(function()
+				if activeModal ~= nd.Id then
+					setModal(nd.Id)
+				end
+			end)
+		end
+	end
 
 	if showCashHeader then
 		local hCash = Instance.new("TextButton")
+		hCash.Name = "HeaderCashBtn"
 		hCash.AnchorPoint = Vector2.new(1, 0.5)
-		hCash.Position = UDim2.new(1, -56, 0.5, 0)
-		hCash.Size = UDim2.fromOffset(182, 38)
+		hCash.Position = UDim2.new(1, -54, 0.5, 0)
+		hCash.Size = UDim2.fromOffset(164, 44)
 		hCash.BackgroundColor3 = UIStyle.Colors.CardDark
 		hCash.Text = ""
 		hCash.ZIndex = 24
 		hCash.Parent = header
-		UIStyle.addCorner(hCash, 19)
+		UIStyle.addCorner(hCash, 20)
 		UIStyle.addStroke(hCash, UIStyle.Colors.StrokeDark, 1.8)
 		UIStyle.makeCashIcon(hCash, 22, UDim2.new(0, 10, 0.5, 0)).ZIndex = 25
 
 		local hcText = Instance.new("TextLabel")
-		hcText.Position = UDim2.fromOffset(38, 0)
-		hcText.Size = UDim2.new(1, -74, 1, 0)
+		hcText.Position = UDim2.fromOffset(36, 0)
+		hcText.Size = UDim2.new(1, -70, 1, 0)
 		hcText.BackgroundTransparency = 1
 		hcText.Font = Enum.Font.GothamBlack
-		hcText.TextSize = 18
 		hcText.TextXAlignment = Enum.TextXAlignment.Left
 		hcText.TextColor3 = UIStyle.Colors.TextCash
 		hcText.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
 		hcText.ZIndex = 25
 		hcText.Parent = hCash
+		constrainTextSize(hcText, 17, 10)
 		UIStyle.addTextStroke(hcText, 1.5)
 
 		local plusBadge = Instance.new("TextLabel")
@@ -1226,16 +1624,18 @@ local function makeOuterPanel(width: number, height: number, headerTitle: string
 	end
 
 	if allowClose ~= false then
-		UIStyle.makeCloseButton(panel, function()
+		local closeBtn = UIStyle.makeCloseButton(panel, function()
 			setModal(nil)
 		end)
+		registerGlyph(closeBtn, Enum.KeyCode.ButtonB, Vector2.new(0, 1), UDim2.new(0, -4, 1, 4), 18)
 	end
+	refreshGamepadGlyphs()
 	return panel
 end
 
 local function renderLoadoutModal()
 	clearModalHost()
-	local panel = makeOuterPanel(956, 482, "ARMORY & LOADOUT (PERMANENT GEAR)", true)
+	local panel = makeOuterPanel(956, 492, "ARMORY & GEAR", true, true, true)
 
 	local tabs = {
 		{ Id = "Weapons", Label = "BLASTERS (5)" },
@@ -1246,21 +1646,27 @@ local function renderLoadoutModal()
 		local isSel = (activeLoadoutTab == tabInfo.Id)
 		local tBtn = Instance.new("TextButton")
 		tBtn.Name = "Tab_" .. tabInfo.Id
-		tBtn.Position = UDim2.fromOffset(22 + (i - 1) * 194, 66)
-		tBtn.Size = UDim2.fromOffset(184, 38)
+		tBtn.Position = UDim2.fromOffset(22 + (i - 1) * 194, 65)
+		tBtn.Size = UDim2.fromOffset(184, 44)
 		tBtn.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelInner
 		tBtn.Font = Enum.Font.GothamBlack
-		tBtn.TextSize = 15
 		tBtn.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
 		tBtn.Text = tabInfo.Label
 		tBtn.ZIndex = 24
 		tBtn.Parent = panel
+		constrainTextSize(tBtn, 15, 11)
 		UIStyle.addCorner(tBtn, 10)
 		UIStyle.addStroke(tBtn, UIStyle.Colors.StrokeDark, 2.0)
+		if i == 1 then
+			registerGlyph(tBtn, Enum.KeyCode.ButtonL1, Vector2.new(0, 0.5), UDim2.new(0, 5, 0.5, 0), 18)
+		elseif i == #tabs then
+			registerGlyph(tBtn, Enum.KeyCode.ButtonR1, Vector2.new(1, 0.5), UDim2.new(1, -5, 0.5, 0), 18)
+		end
 
 		tBtn.Activated:Connect(function()
 			activeLoadoutTab = tabInfo.Id :: any
 			renderLoadoutModal()
+			focusModalForGamepad()
 		end)
 	end
 
@@ -1297,8 +1703,8 @@ local function renderLoadoutModal()
 	for idx, item in list do
 		local card = Instance.new("Frame")
 		card.Name = "Card_" .. item.Id
-		card.Position = UDim2.fromOffset(18 + (idx - 1) * (cardWidth + gap), 114)
-		card.Size = UDim2.fromOffset(cardWidth, 352)
+		card.Position = UDim2.fromOffset(18 + (idx - 1) * (cardWidth + gap), 116)
+		card.Size = UDim2.fromOffset(cardWidth, 358)
 		card.BackgroundColor3 = UIStyle.Colors.PanelInner
 		card.ZIndex = 23
 		card.Parent = panel
@@ -1311,16 +1717,16 @@ local function renderLoadoutModal()
 		cTitle.Size = UDim2.new(1, -16, 0, 22)
 		cTitle.BackgroundTransparency = 1
 		cTitle.Font = Enum.Font.GothamBlack
-		cTitle.TextScaled = true
 		cTitle.TextColor3 = UIStyle.Colors.TextWhite
 		cTitle.Text = item.Name
 		cTitle.ZIndex = 24
 		cTitle.Parent = card
+		constrainTextSize(cTitle, 18, 11)
 		UIStyle.addTextStroke(cTitle, 1.8)
 
 		local vpBox = Instance.new("Frame")
 		vpBox.Position = UDim2.fromOffset(9, 34)
-		vpBox.Size = UDim2.new(1, -18, 0, 118)
+		vpBox.Size = UDim2.new(1, -18, 0, 116)
 		vpBox.BackgroundColor3 = Config.RarityColors[item.Rarity] or Color3.fromRGB(90, 110, 140)
 		vpBox.ZIndex = 24
 		vpBox.Parent = card
@@ -1373,7 +1779,7 @@ local function renderLoadoutModal()
 			{ Key = "Speed", Label = "SPD", Color = Color3.fromRGB(116, 228, 104) },
 		}
 		for sIdx, st in statSpecs do
-			local yPos = 158 + (sIdx - 1) * 22
+			local yPos = 156 + (sIdx - 1) * 22
 			local sTag = Instance.new("TextLabel")
 			sTag.Position = UDim2.fromOffset(9, yPos)
 			sTag.Size = UDim2.fromOffset(30, 15)
@@ -1410,12 +1816,12 @@ local function renderLoadoutModal()
 
 		local actBtn = Instance.new("TextButton")
 		actBtn.Name = "ActionBtn"
-		actBtn.Position = UDim2.fromOffset(9, if hasDirectPass then 250 else 284)
-		actBtn.Size = UDim2.new(1, -18, 0, if hasDirectPass then 42 else 54)
+		actBtn.Position = UDim2.fromOffset(9, if hasDirectPass then 252 else 290)
+		actBtn.Size = UDim2.new(1, -18, 0, if hasDirectPass then 46 else 54)
 		actBtn.Font = Enum.Font.GothamBlack
-		actBtn.TextSize = if hasCoins or isOwned or isEq then 16 else 14
 		actBtn.ZIndex = 24
 		actBtn.Parent = card
+		constrainTextSize(actBtn, if hasCoins or isOwned or isEq then 16 else 14, 10)
 		UIStyle.addCorner(actBtn, 11)
 		UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
 
@@ -1441,27 +1847,32 @@ local function renderLoadoutModal()
 			UIStyle.addTextStroke(actBtn, 1.4)
 		end
 
+		if defaultModalFocus == nil or (not isEq and isOwned) then
+			defaultModalFocus = actBtn
+		end
+
 		actBtn.Activated:Connect(function()
 			if isEq then
 				return
 			end
 			if invokeShop(kind, item.Id) then
 				renderLoadoutModal()
+				focusModalForGamepad()
 			end
 		end)
 
 		if hasDirectPass then
 			local passBtn = Instance.new("TextButton")
 			passBtn.Name = "PassBtn"
-			passBtn.Position = UDim2.fromOffset(9, 298)
-			passBtn.Size = UDim2.new(1, -18, 0, 42)
+			passBtn.Position = UDim2.fromOffset(9, 303)
+			passBtn.Size = UDim2.new(1, -18, 0, 46)
 			passBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 			passBtn.Font = Enum.Font.GothamBlack
-			passBtn.TextSize = 15
 			passBtn.TextColor3 = Color3.new(1, 1, 1)
 			passBtn.Text = string.format("UNLOCK R$ %d", item.PriceRobux)
 			passBtn.ZIndex = 24
 			passBtn.Parent = card
+			constrainTextSize(passBtn, 15, 10)
 			UIStyle.addCorner(passBtn, 11)
 			UIStyle.addStroke(passBtn, UIStyle.Colors.StrokeDark, 2.0)
 			UIStyle.addGradient(passBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
@@ -1472,6 +1883,7 @@ local function renderLoadoutModal()
 			end)
 		end
 	end
+	refreshGamepadGlyphs()
 end
 
 -- 54-Level Elevated 360° Fortress Base Builder Modal
@@ -1482,14 +1894,14 @@ local function renderBaseModal()
 		+ (tonumber(shelterData.TurretLevel) or 0)
 		+ (tonumber(shelterData.TrapLevel) or 0)
 		+ (tonumber(shelterData.CoreLevel) or 1)
-	local headerTitle = string.format("360 FORTRESS BASE  (LV. %d / 54)", totalLv)
-	local panel = makeOuterPanel(892, 488, headerTitle, true)
+	local headerTitle = string.format("FORTRESS (%d / 54)", totalLv)
+	local panel = makeOuterPanel(920, 492, headerTitle, true, true, true)
 
 	for idx, track in Config.ShelterTracks do
 		local card = Instance.new("Frame")
 		card.Name = "Card_" .. track.Id
-		card.Position = UDim2.fromOffset(18 + (idx - 1) * 216, 70)
-		card.Size = UDim2.fromOffset(206, 330)
+		card.Position = UDim2.fromOffset(18 + (idx - 1) * 224, 70)
+		card.Size = UDim2.fromOffset(212, 332)
 		card.BackgroundColor3 = UIStyle.Colors.PanelInner
 		card.ZIndex = 23
 		card.Parent = panel
@@ -1501,11 +1913,11 @@ local function renderBaseModal()
 		cTitle.Size = UDim2.new(1, -16, 0, 22)
 		cTitle.BackgroundTransparency = 1
 		cTitle.Font = Enum.Font.GothamBlack
-		cTitle.TextScaled = true
 		cTitle.TextColor3 = UIStyle.Colors.TextWhite
 		cTitle.Text = track.Name
 		cTitle.ZIndex = 24
 		cTitle.Parent = card
+		constrainTextSize(cTitle, 17, 11)
 		UIStyle.addTextStroke(cTitle, 1.7)
 
 		local curLv = tonumber(shelterData[track.Id]) or track.StartLevel
@@ -1545,11 +1957,11 @@ local function renderBaseModal()
 		tierLbl.Size = UDim2.new(1, -20, 0, 22)
 		tierLbl.BackgroundTransparency = 1
 		tierLbl.Font = Enum.Font.GothamBlack
-		tierLbl.TextScaled = true
 		tierLbl.TextColor3 = UIStyle.Colors.TextGold
 		tierLbl.Text = tierName
 		tierLbl.ZIndex = 24
 		tierLbl.Parent = card
+		constrainTextSize(tierLbl, 15, 10)
 		UIStyle.addTextStroke(tierLbl, 1.4)
 
 		local descLbl = Instance.new("TextLabel")
@@ -1557,12 +1969,12 @@ local function renderBaseModal()
 		descLbl.Size = UDim2.new(1, -20, 0, 44)
 		descLbl.BackgroundTransparency = 1
 		descLbl.Font = Enum.Font.GothamBold
-		descLbl.TextSize = 11
 		descLbl.TextWrapped = true
 		descLbl.TextColor3 = UIStyle.Colors.TextMuted
 		descLbl.Text = track.Summary
 		descLbl.ZIndex = 24
 		descLbl.Parent = card
+		constrainTextSize(descLbl, 11, 8)
 
 		local progressBg = Instance.new("Frame")
 		progressBg.Position = UDim2.fromOffset(12, 244)
@@ -1587,11 +1999,11 @@ local function renderBaseModal()
 		local upBtn = Instance.new("TextButton")
 		upBtn.Name = "ActionBtn"
 		upBtn.Position = UDim2.fromOffset(10, 266)
-		upBtn.Size = UDim2.new(1, -20, 0, 50)
+		upBtn.Size = UDim2.new(1, -20, 0, 52)
 		upBtn.Font = Enum.Font.GothamBlack
-		upBtn.TextSize = if isMax or canAfford then 15 else 13
 		upBtn.ZIndex = 24
 		upBtn.Parent = card
+		constrainTextSize(upBtn, if isMax or canAfford then 15 else 13, 10)
 		UIStyle.addCorner(upBtn, 12)
 		UIStyle.addStroke(upBtn, UIStyle.Colors.StrokeDark, 2.0)
 
@@ -1613,10 +2025,15 @@ local function renderBaseModal()
 			UIStyle.addTextStroke(upBtn, 1.4)
 		end
 
+		if defaultModalFocus == nil then
+			defaultModalFocus = upBtn
+		end
+
 		upBtn.Activated:Connect(function()
 			if not isMax then
 				if invokeShop("ShelterUpgrade", track.Id) then
 					renderBaseModal()
+					focusModalForGamepad()
 				end
 			end
 		end)
@@ -1624,8 +2041,8 @@ local function renderBaseModal()
 
 	-- Bottom 4-Wall Integrity & Repair Strip
 	local repairBar = Instance.new("Frame")
-	repairBar.Position = UDim2.fromOffset(18, 412)
-	repairBar.Size = UDim2.new(1, -36, 0, 58)
+	repairBar.Position = UDim2.fromOffset(18, 414)
+	repairBar.Size = UDim2.new(1, -36, 0, 62)
 	repairBar.BackgroundColor3 = UIStyle.Colors.PanelHeader
 	repairBar.ZIndex = 23
 	repairBar.Parent = panel
@@ -1638,10 +2055,9 @@ local function renderBaseModal()
 
 	local statusTxt = Instance.new("TextLabel")
 	statusTxt.Position = UDim2.fromOffset(18, 0)
-	statusTxt.Size = UDim2.new(1, -256, 1, 0)
+	statusTxt.Size = UDim2.new(1, -264, 1, 0)
 	statusTxt.BackgroundTransparency = 1
 	statusTxt.Font = Enum.Font.GothamBlack
-	statusTxt.TextSize = 15
 	statusTxt.TextXAlignment = Enum.TextXAlignment.Left
 	statusTxt.TextColor3 = if anyBreached then UIStyle.Colors.RedClose else UIStyle.Colors.CyanShield
 	statusTxt.Text = if anyBreached
@@ -1649,6 +2065,7 @@ local function renderBaseModal()
 		else string.format("4-SIDE PERIMETER INTEGRITY: %d / %d HP", sHp, sMax)
 	statusTxt.ZIndex = 24
 	statusTxt.Parent = repairBar
+	constrainTextSize(statusTxt, 15, 10)
 	UIStyle.addTextStroke(statusTxt, 1.5)
 
 	local needRepair = (sHp < sMax)
@@ -1656,21 +2073,26 @@ local function renderBaseModal()
 	repBtn.Name = "RepairWallBtn"
 	repBtn.AnchorPoint = Vector2.new(1, 0.5)
 	repBtn.Position = UDim2.new(1, -12, 0.5, 0)
-	repBtn.Size = UDim2.fromOffset(224, 42)
+	repBtn.Size = UDim2.fromOffset(230, 48)
 	repBtn.BackgroundColor3 = if not needRepair then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop
 	repBtn.Font = Enum.Font.GothamBlack
-	repBtn.TextSize = 15
 	repBtn.TextColor3 = if not needRepair then UIStyle.Colors.TextMuted else Color3.fromRGB(28, 22, 10)
 	repBtn.Text = if not needRepair then "ALL 4 WALLS AT 100%" else string.format("REPAIR WALLS ($%d)", Config.ShelterRepairCost)
 	repBtn.ZIndex = 24
 	repBtn.Parent = repairBar
-	UIStyle.addCorner(repBtn, 10)
+	constrainTextSize(repBtn, 15, 10)
+	UIStyle.addCorner(repBtn, 11)
 	UIStyle.addStroke(repBtn, UIStyle.Colors.StrokeDark, 1.8)
+
+	if anyBreached then
+		defaultModalFocus = repBtn
+	end
 
 	repBtn.Activated:Connect(function()
 		if needRepair then
 			if invokeShop("RepairShelter", "Full") then
 				renderBaseModal()
+				focusModalForGamepad()
 			end
 		end
 	end)
@@ -1678,7 +2100,7 @@ end
 
 local function renderShopModal()
 	clearModalHost()
-	local panel = makeOuterPanel(850, 470, "SHOP", true)
+	local panel = makeOuterPanel(920, 480, "SHOP", true, true, true)
 
 	local tabs = {
 		{ Id = "Boxes", Label = "SUPPLY BOX" },
@@ -1689,14 +2111,19 @@ local function renderShopModal()
 		local isSel = (activeShopTab == t.Id)
 		local tabBtn = Instance.new("TextButton")
 		tabBtn.Name = "Tab_" .. t.Id
-		tabBtn.Position = UDim2.fromOffset(18, 72 + (i - 1) * 124)
-		tabBtn.Size = UDim2.fromOffset(152, 112)
+		tabBtn.Position = UDim2.fromOffset(18, 72 + (i - 1) * 128)
+		tabBtn.Size = UDim2.fromOffset(162, 116)
 		tabBtn.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelInner
 		tabBtn.Text = ""
 		tabBtn.ZIndex = 24
 		tabBtn.Parent = panel
 		UIStyle.addCorner(tabBtn, 14)
 		UIStyle.addStroke(tabBtn, if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark, 2.4)
+		if i == 1 then
+			registerGlyph(tabBtn, Enum.KeyCode.ButtonL1, Vector2.new(0, 0), UDim2.fromOffset(6, 6), 18)
+		elseif i == #tabs then
+			registerGlyph(tabBtn, Enum.KeyCode.ButtonR1, Vector2.new(1, 0), UDim2.new(1, -6, 0, 6), 18)
+		end
 
 		if t.Id == "Boxes" then
 			UIStyle.makeCrateGraphic(tabBtn, 58, UDim2.new(0.5, 0, 0, 42)).ZIndex = 25
@@ -1741,44 +2168,45 @@ local function renderShopModal()
 		tabBtn.Activated:Connect(function()
 			activeShopTab = t.Id :: any
 			renderShopModal()
+			focusModalForGamepad()
 		end)
 	end
 
 	local content = Instance.new("Frame")
-	content.Position = UDim2.fromOffset(184, 72)
-	content.Size = UDim2.fromOffset(648, 378)
+	content.Position = UDim2.fromOffset(198, 72)
+	content.Size = UDim2.fromOffset(702, 388)
 	content.BackgroundTransparency = 1
 	content.ZIndex = 23
 	content.Parent = panel
 
 	if activeShopTab == "Boxes" then
 		local topCard = Instance.new("Frame")
-		topCard.Size = UDim2.new(1, 0, 0, 168)
+		topCard.Size = UDim2.new(1, 0, 0, 172)
 		topCard.BackgroundColor3 = UIStyle.Colors.PanelInner
 		topCard.ZIndex = 24
 		topCard.Parent = content
 		UIStyle.addCorner(topCard, 14)
 		UIStyle.addStroke(topCard, UIStyle.Colors.StrokeDark, 2.2)
 
-		UIStyle.makeCrateGraphic(topCard, 96, UDim2.fromOffset(72, 84)).ZIndex = 25
+		UIStyle.makeCrateGraphic(topCard, 96, UDim2.fromOffset(72, 86)).ZIndex = 25
 
 		local headline = Instance.new("TextLabel")
 		headline.Position = UDim2.fromOffset(138, 12)
 		headline.Size = UDim2.new(1, -150, 0, 26)
 		headline.BackgroundTransparency = 1
 		headline.Font = Enum.Font.GothamBlack
-		headline.TextSize = 17
 		headline.TextXAlignment = Enum.TextXAlignment.Left
 		headline.TextColor3 = UIStyle.Colors.TextGold
 		headline.Text = "Every box drops 1 permanent blaster, shield rig, or grenade!"
 		headline.ZIndex = 25
 		headline.Parent = topCard
+		constrainTextSize(headline, 17, 11)
 		UIStyle.addTextStroke(headline, 1.6)
 
 		for idx, drop in Config.CrateDrops do
 			local mini = Instance.new("Frame")
-			mini.Position = UDim2.fromOffset(138 + (idx - 1) * 83, 44)
-			mini.Size = UDim2.fromOffset(78, 112)
+			mini.Position = UDim2.fromOffset(138 + (idx - 1) * 92, 46)
+			mini.Size = UDim2.fromOffset(86, 114)
 			mini.BackgroundColor3 = Config.RarityColors[drop.Rarity] or UIStyle.Colors.CardSlate
 			mini.ZIndex = 25
 			mini.Parent = topCard
@@ -1786,20 +2214,20 @@ local function renderShopModal()
 			UIStyle.addStroke(mini, UIStyle.Colors.StrokeDark, 1.8)
 
 			local mName = Instance.new("TextLabel")
-			mName.Position = UDim2.fromOffset(3, 4)
-			mName.Size = UDim2.new(1, -6, 0, 18)
+			mName.Position = UDim2.fromOffset(4, 4)
+			mName.Size = UDim2.new(1, -8, 0, 18)
 			mName.BackgroundTransparency = 1
 			mName.Font = Enum.Font.GothamBlack
-			mName.TextScaled = true
 			mName.TextColor3 = Color3.new(1, 1, 1)
 			mName.Text = drop.Name
 			mName.ZIndex = 26
 			mName.Parent = mini
+			constrainTextSize(mName, 12, 8)
 			UIStyle.addTextStroke(mName, 1.3)
 
 			local mVp = Instance.new("ViewportFrame")
-			mVp.Position = UDim2.fromOffset(4, 22)
-			mVp.Size = UDim2.fromOffset(70, 62)
+			mVp.Position = UDim2.fromOffset(6, 22)
+			mVp.Size = UDim2.fromOffset(74, 64)
 			mVp.BackgroundTransparency = 1
 			mVp.ZIndex = 26
 			mVp.Parent = mini
@@ -1826,8 +2254,8 @@ local function renderShopModal()
 		}
 		for idx, b in bundleSpecs do
 			local bCard = Instance.new("Frame")
-			bCard.Position = UDim2.fromOffset((idx - 1) * 218, 182)
-			bCard.Size = UDim2.fromOffset(208, 194)
+			bCard.Position = UDim2.fromOffset((idx - 1) * 238, 186)
+			bCard.Size = UDim2.fromOffset(224, 198)
 			bCard.BackgroundColor3 = UIStyle.Colors.PanelInner
 			bCard.ZIndex = 24
 			bCard.Parent = content
@@ -1849,7 +2277,7 @@ local function renderShopModal()
 			local canAfford = (profile.Coins or 0) >= b.Cash
 			local cashBtn = Instance.new("TextButton")
 			cashBtn.Position = UDim2.fromOffset(14, 52)
-			cashBtn.Size = UDim2.new(1, -28, 0, 56)
+			cashBtn.Size = UDim2.new(1, -28, 0, 58)
 			cashBtn.BackgroundColor3 = if canAfford then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate
 			cashBtn.Font = Enum.Font.GothamBlack
 			cashBtn.TextSize = 20
@@ -1861,13 +2289,17 @@ local function renderShopModal()
 			UIStyle.addStroke(cashBtn, UIStyle.Colors.StrokeDark, 2.0)
 			UIStyle.addTextStroke(cashBtn, 1.7)
 
+			if idx == 3 then
+				defaultModalFocus = cashBtn
+			end
+
 			cashBtn.Activated:Connect(function()
 				invokeShop("BuyCrateCash", b.Count)
 			end)
 
 			local rbxBtn = Instance.new("TextButton")
-			rbxBtn.Position = UDim2.fromOffset(14, 120)
-			rbxBtn.Size = UDim2.new(1, -28, 0, 56)
+			rbxBtn.Position = UDim2.fromOffset(14, 122)
+			rbxBtn.Size = UDim2.new(1, -28, 0, 58)
 			rbxBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 			rbxBtn.Font = Enum.Font.GothamBlack
 			rbxBtn.TextSize = 20
@@ -1888,8 +2320,8 @@ local function renderShopModal()
 	elseif activeShopTab == "Premium" then
 		for idx, pCard in Config.PremiumCards do
 			local card = Instance.new("Frame")
-			card.Position = UDim2.fromOffset((idx - 1) * 218, 0)
-			card.Size = UDim2.fromOffset(208, 376)
+			card.Position = UDim2.fromOffset((idx - 1) * 238, 0)
+			card.Size = UDim2.fromOffset(224, 384)
 			card.BackgroundColor3 = UIStyle.Colors.PanelInner
 			card.ZIndex = 24
 			card.Parent = content
@@ -1901,16 +2333,16 @@ local function renderShopModal()
 			cTitle.Size = UDim2.new(1, -16, 0, 28)
 			cTitle.BackgroundTransparency = 1
 			cTitle.Font = Enum.Font.GothamBlack
-			cTitle.TextScaled = true
 			cTitle.TextColor3 = Color3.new(1, 1, 1)
 			cTitle.Text = pCard.Name
 			cTitle.ZIndex = 25
 			cTitle.Parent = card
+			constrainTextSize(cTitle, 20, 12)
 			UIStyle.addTextStroke(cTitle, 1.8)
 
 			local vpStage = Instance.new("Frame")
 			vpStage.Position = UDim2.fromOffset(10, 42)
-			vpStage.Size = UDim2.new(1, -20, 0, 144)
+			vpStage.Size = UDim2.new(1, -20, 0, 148)
 			vpStage.BackgroundColor3 = Color3.fromRGB(224, 72, 76)
 			vpStage.ZIndex = 25
 			vpStage.Parent = card
@@ -1960,8 +2392,8 @@ local function renderShopModal()
 			for sIdx, st in statSpecs do
 				local row = UIStyle.makeSegmentedBar(
 					card,
-					UDim2.fromOffset(14, 198 + (sIdx - 1) * 24),
-					UDim2.fromOffset(180, 13),
+					UDim2.fromOffset(14, 202 + (sIdx - 1) * 24),
+					UDim2.fromOffset(196, 13),
 					(pCard.Stats :: any)[st.Key] or 13,
 					nil,
 					st.Color
@@ -1976,8 +2408,8 @@ local function renderShopModal()
 
 			local owned = profile.OwnedPasses and profile.OwnedPasses[pCard.Id] == true
 			local buyBtn = Instance.new("TextButton")
-			buyBtn.Position = UDim2.fromOffset(12, 304)
-			buyBtn.Size = UDim2.new(1, -24, 0, 56)
+			buyBtn.Position = UDim2.fromOffset(12, 310)
+			buyBtn.Size = UDim2.new(1, -24, 0, 58)
 			buyBtn.BackgroundColor3 = if owned then UIStyle.Colors.CardDark else UIStyle.Colors.PurpleTop
 			buyBtn.Font = Enum.Font.GothamBlack
 			buyBtn.TextSize = 20
@@ -1992,6 +2424,10 @@ local function renderShopModal()
 				UIStyle.addTextStroke(buyBtn, 1.7)
 			end
 
+			if defaultModalFocus == nil then
+				defaultModalFocus = buyBtn
+			end
+
 			buyBtn.Activated:Connect(function()
 				if not owned then
 					MarketplaceService:PromptGamePassPurchase(player, pCard.GamePassId)
@@ -2004,8 +2440,8 @@ local function renderShopModal()
 			local col = (idx - 1) % 2
 			local row = math.floor((idx - 1) / 2)
 			local cCard = Instance.new("Frame")
-			cCard.Position = UDim2.fromOffset(col * 328, row * 192)
-			cCard.Size = UDim2.fromOffset(316, 180)
+			cCard.Position = UDim2.fromOffset(col * 354, row * 196)
+			cCard.Size = UDim2.fromOffset(340, 184)
 			cCard.BackgroundColor3 = UIStyle.Colors.SageCard
 			cCard.ZIndex = 24
 			cCard.Parent = content
@@ -2045,8 +2481,8 @@ local function renderShopModal()
 			UIStyle.addTextStroke(amtLbl, 2.0)
 
 			local buyBtn = Instance.new("TextButton")
-			buyBtn.Position = UDim2.fromOffset(16, 118)
-			buyBtn.Size = UDim2.new(1, -32, 0, 48)
+			buyBtn.Position = UDim2.fromOffset(16, 120)
+			buyBtn.Size = UDim2.new(1, -32, 0, 50)
 			buyBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 			buyBtn.Font = Enum.Font.GothamBlack
 			buyBtn.TextSize = 19
@@ -2059,11 +2495,16 @@ local function renderShopModal()
 			UIStyle.addGradient(buyBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
 			UIStyle.addTextStroke(buyBtn, 1.6)
 
+			if defaultModalFocus == nil then
+				defaultModalFocus = buyBtn
+			end
+
 			buyBtn.Activated:Connect(function()
 				MarketplaceService:PromptProductPurchase(player, pack.ProductId)
 			end)
 		end
 	end
+	refreshGamepadGlyphs()
 end
 
 local function getNextClaimableRewardIndex(): number?
@@ -2079,7 +2520,7 @@ end
 
 local function renderRewardsModal()
 	clearModalHost()
-	local panel = makeOuterPanel(820, 460, "STAGE & CHECKPOINT REWARDS", true)
+	local panel = makeOuterPanel(920, 470, "PRIZES", true, true, true)
 	local nextClaimIdx = getNextClaimableRewardIndex()
 
 	for _, cardDef in Config.RewardCards do
@@ -2093,14 +2534,14 @@ local function renderRewardsModal()
 		tile.ZIndex = 24
 
 		if cardDef.IsGrandPrize then
-			tile.Position = UDim2.fromOffset(604, 72)
-			tile.Size = UDim2.fromOffset(194, 296)
+			tile.Position = UDim2.fromOffset(664, 72)
+			tile.Size = UDim2.fromOffset(232, 304)
 			tile.BackgroundColor3 = Color3.fromRGB(168, 134, 52)
 		else
 			local col = (cardDef.Index - 1) % 3
 			local row = math.floor((cardDef.Index - 1) / 3)
-			tile.Position = UDim2.fromOffset(22 + col * 190, 72 + row * 152)
-			tile.Size = UDim2.fromOffset(180, 144)
+			tile.Position = UDim2.fromOffset(22 + col * 210, 72 + row * 156)
+			tile.Size = UDim2.fromOffset(198, 148)
 			tile.BackgroundColor3 = UIStyle.Colors.PanelInner
 		end
 		tile.Parent = panel
@@ -2141,17 +2582,18 @@ local function renderRewardsModal()
 		subLbl.Size = UDim2.new(1, -12, 0, 22)
 		subLbl.BackgroundTransparency = 1
 		subLbl.Font = Enum.Font.GothamBlack
-		subLbl.TextSize = 15
 		subLbl.TextColor3 = if claimed then UIStyle.Colors.TextCash else UIStyle.Colors.TextWhite
 		subLbl.Text = if claimed then "CLAIMED" elseif unlocked then cardDef.Subtitle else ("CLEAR STAGE " .. tostring(cardDef.RequiredStage))
 		subLbl.ZIndex = 25
 		subLbl.Parent = tile
+		constrainTextSize(subLbl, 15, 10)
 		UIStyle.addTextStroke(subLbl, 1.5)
 
 		tile.Activated:Connect(function()
 			if isReady then
 				if invokeShop("ClaimReward", tostring(cardDef.Index)) then
 					renderRewardsModal()
+					focusModalForGamepad()
 				end
 			end
 		end)
@@ -2163,29 +2605,254 @@ local function renderRewardsModal()
 	claimBtn.Size = UDim2.fromOffset(360, 56)
 	claimBtn.BackgroundColor3 = if nextClaimIdx then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
 	claimBtn.Font = Enum.Font.GothamBlack
-	claimBtn.TextSize = 24
 	claimBtn.TextColor3 = if nextClaimIdx then Color3.new(1, 1, 1) else UIStyle.Colors.TextMuted
-	claimBtn.Text = if nextClaimIdx then "CLAIM" else "PLAY STAGES TO UNLOCK"
+	claimBtn.Text = if nextClaimIdx then "CLAIM REWARD" else "PLAY STAGES TO UNLOCK"
 	claimBtn.ZIndex = 25
 	claimBtn.Parent = panel
+	constrainTextSize(claimBtn, 22, 13)
 	UIStyle.addCorner(claimBtn, 14)
 	UIStyle.addStroke(claimBtn, UIStyle.Colors.StrokeDark, 2.5)
 	if nextClaimIdx then
 		UIStyle.addGradient(claimBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
 		UIStyle.addTextStroke(claimBtn, 2.0)
 	end
+	defaultModalFocus = claimBtn
 
 	claimBtn.Activated:Connect(function()
 		local idx = getNextClaimableRewardIndex()
 		if idx and invokeShop("ClaimReward", tostring(idx)) then
 			renderRewardsModal()
+			focusModalForGamepad()
+		end
+	end)
+end
+
+-- Dedicated Multi-Device GAME OPTIONS & QUICK CONTROLS Modal (Lobby & In-Game!)
+local function renderOptionsModal()
+	clearModalHost()
+	local panel = makeOuterPanel(920, 480, "OPTIONS", true, true, true)
+
+	local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
+	local isSprinting = (player:GetAttribute("ClientSprinting") == true)
+
+	-- Row 1: Big 1-Tap Camera Toggle Card + Sprint Mode Toggle Card + Free Gift / Reload Action Card
+	local function makeOptionCard(xOff: number, title: string, desc: string, btnText: string, btnCol: Color3, onAct: () -> ()): TextButton
+		local card = Instance.new("Frame")
+		card.Position = UDim2.fromOffset(xOff, 74)
+		card.Size = UDim2.fromOffset(282, 174)
+		card.BackgroundColor3 = UIStyle.Colors.PanelInner
+		card.ZIndex = 24
+		card.Parent = panel
+		UIStyle.addCorner(card, 14)
+		UIStyle.addStroke(card, UIStyle.Colors.StrokeDark, 2.2)
+
+		local tLbl = Instance.new("TextLabel")
+		tLbl.Position = UDim2.fromOffset(14, 12)
+		tLbl.Size = UDim2.new(1, -28, 0, 24)
+		tLbl.BackgroundTransparency = 1
+		tLbl.Font = Enum.Font.GothamBlack
+		tLbl.TextXAlignment = Enum.TextXAlignment.Left
+		tLbl.TextColor3 = UIStyle.Colors.TextGold
+		tLbl.Text = title
+		tLbl.ZIndex = 25
+		tLbl.Parent = card
+		constrainTextSize(tLbl, 18, 12)
+		UIStyle.addTextStroke(tLbl, 1.6)
+
+		local dLbl = Instance.new("TextLabel")
+		dLbl.Position = UDim2.fromOffset(14, 42)
+		dLbl.Size = UDim2.new(1, -28, 0, 52)
+		dLbl.BackgroundTransparency = 1
+		dLbl.Font = Enum.Font.GothamBold
+		dLbl.TextWrapped = true
+		dLbl.TextXAlignment = Enum.TextXAlignment.Left
+		dLbl.TextColor3 = UIStyle.Colors.TextWhite
+		dLbl.Text = desc
+		dLbl.ZIndex = 25
+		dLbl.Parent = card
+		constrainTextSize(dLbl, 13, 9)
+
+		local btn = Instance.new("TextButton")
+		btn.Position = UDim2.fromOffset(14, 106)
+		btn.Size = UDim2.new(1, -28, 0, 54)
+		btn.BackgroundColor3 = btnCol
+		btn.Font = Enum.Font.GothamBlack
+		btn.TextColor3 = Color3.new(1, 1, 1)
+		btn.Text = btnText
+		btn.ZIndex = 25
+		btn.Parent = card
+		constrainTextSize(btn, 17, 11)
+		UIStyle.addCorner(btn, 12)
+		UIStyle.addStroke(btn, UIStyle.Colors.StrokeDark, 2.0)
+		UIStyle.addTextStroke(btn, 1.6)
+		btn.Activated:Connect(onAct)
+		return btn
+	end
+
+	local camBtn = makeOptionCard(
+		20,
+		"COMBAT CAMERA",
+		"Switch between 1st-Person aiming and 3rd-Person avatar view anytime.",
+		if camView == "FirstPerson" then "ACTIVE: 1ST PERSON" else "ACTIVE: 3RD PERSON",
+		UIStyle.Colors.BlueTop,
+		function()
+			toggleCameraView()
+			renderOptionsModal()
+			focusModalForGamepad()
+		end
+	)
+	defaultModalFocus = camBtn
+
+	makeOptionCard(
+		318,
+		"RUN / SPRINT MODE",
+		"Toggle fast running on Tablet (RUN), PC (Shift), or PS5 (L3 Left Stick).",
+		if isSprinting then "RUNNING: ON (FAST)" else "RUNNING: OFF (WALK)",
+		if isSprinting then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate,
+		function()
+			triggerToggleSprint()
+			task.delay(0.05, function()
+				if activeModal == "Options" then
+					renderOptionsModal()
+					focusModalForGamepad()
+				end
+			end)
+		end
+	)
+
+	local giftClaimed = (profile.FreeGiftClaimed == true)
+	makeOptionCard(
+		616,
+		if inHangar then "STARTER FREE GIFT" else "MANUAL RELOAD",
+		if inHangar
+			then "Claim 1 free Supply Box + $600 bonus cash to upgrade your gear!"
+			else "Reload anytime with [R] on PC, [Square] on PS5, or tap RELOAD!",
+		if inHangar
+			then (if giftClaimed then "GIFT CLAIMED" else "OPEN FREE GIFT")
+			else "RELOAD BLASTER NOW",
+		if inHangar
+			then (if giftClaimed then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop)
+			else UIStyle.Colors.PurpleTop,
+		function()
+			if inHangar then
+				setModal("FreeGift")
+			else
+				setModal(nil)
+				triggerManualReload()
+			end
+		end
+	)
+
+	-- Row 2: Stage / Boss Checkpoint Selector + Primary Deploy / Return to Squad Lobby Button
+	local stageCard = Instance.new("Frame")
+	stageCard.Position = UDim2.fromOffset(20, 262)
+	stageCard.Size = UDim2.fromOffset(880, 124)
+	stageCard.BackgroundColor3 = UIStyle.Colors.PanelInner
+	stageCard.ZIndex = 24
+	stageCard.Parent = panel
+	UIStyle.addCorner(stageCard, 14)
+	UIStyle.addStroke(stageCard, UIStyle.Colors.StrokeDark, 2.2)
+
+	local stHeader = Instance.new("TextLabel")
+	stHeader.Position = UDim2.fromOffset(16, 10)
+	stHeader.Size = UDim2.new(1, -32, 0, 24)
+	stHeader.BackgroundTransparency = 1
+	stHeader.Font = Enum.Font.GothamBlack
+	stHeader.TextXAlignment = Enum.TextXAlignment.Left
+	stHeader.TextColor3 = UIStyle.Colors.CyanShield
+	stHeader.Text = "SELECT STARTING CHECKPOINT / STAGE  (KEEP 100% CASH & GEAR)"
+	stHeader.ZIndex = 25
+	stHeader.Parent = stageCard
+	constrainTextSize(stHeader, 16, 11)
+	UIStyle.addTextStroke(stHeader, 1.5)
+
+	local chipRow = Instance.new("Frame")
+	chipRow.Position = UDim2.fromOffset(16, 46)
+	chipRow.Size = UDim2.new(1, -32, 0, 58)
+	chipRow.BackgroundTransparency = 1
+	chipRow.ZIndex = 25
+	chipRow.Parent = stageCard
+
+	local chipLayout = Instance.new("UIListLayout")
+	chipLayout.FillDirection = Enum.FillDirection.Horizontal
+	chipLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	chipLayout.Padding = UDim.new(0, 10)
+	chipLayout.Parent = chipRow
+
+	local highest = tonumber(profile.HighestStage) or 0
+	local checkpoints = Config.getUnlockedCheckpoints(highest)
+	local nextFrontier = math.max(1, highest + 1)
+	-- Ensure frontier stage is also selectable
+	local choices: { number } = {}
+	local seenSt: { [number]: boolean } = {}
+	for _, cp in checkpoints do
+		if not seenSt[cp] then
+			seenSt[cp] = true
+			table.insert(choices, cp)
+		end
+	end
+	if not seenSt[nextFrontier] then
+		seenSt[nextFrontier] = true
+		table.insert(choices, nextFrontier)
+	end
+	table.sort(choices)
+
+	local curSel = math.max(1, tonumber(profile.CurrentStage) or 1)
+	for _, stNum in choices do
+		local isCur = (stNum == curSel)
+		local sBtn = Instance.new("TextButton")
+		sBtn.Size = UDim2.fromOffset(132, 52)
+		sBtn.BackgroundColor3 = if isCur then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+		sBtn.Font = Enum.Font.GothamBlack
+		sBtn.TextColor3 = if isCur then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
+		sBtn.Text = if (stNum - 1) % 5 == 0 then string.format("CP STAGE %d", stNum) else string.format("STAGE %d", stNum)
+		sBtn.ZIndex = 26
+		sBtn.Parent = chipRow
+		constrainTextSize(sBtn, 15, 10)
+		UIStyle.addCorner(sBtn, 12)
+		UIStyle.addStroke(sBtn, UIStyle.Colors.StrokeDark, 2.0)
+
+		sBtn.Activated:Connect(function()
+			setModal(nil)
+			Remotes.StageAction:FireServer("Deploy", stNum)
+		end)
+	end
+
+	-- Bottom Action Strip: Deploy Now (from Lobby) OR Return to Squad Lobby / Resume Battle (from City)
+	local primaryBottomBtn = Instance.new("TextButton")
+	primaryBottomBtn.AnchorPoint = Vector2.new(0.5, 1)
+	primaryBottomBtn.Position = UDim2.new(0.5, 0, 1, -16)
+	primaryBottomBtn.Size = UDim2.fromOffset(420, 58)
+	primaryBottomBtn.BackgroundColor3 = if inHangar then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelHeader
+	primaryBottomBtn.Font = Enum.Font.GothamBlack
+	primaryBottomBtn.TextColor3 = if inHangar then Color3.new(1, 1, 1) else UIStyle.Colors.TextGold
+	primaryBottomBtn.Text = if inHangar
+		then string.format("DEPLOY TO STAGE %d NOW", curSel)
+		else "RETURN TO 3D SQUAD LOBBY"
+	primaryBottomBtn.ZIndex = 25
+	primaryBottomBtn.Parent = panel
+	constrainTextSize(primaryBottomBtn, 20, 12)
+	UIStyle.addCorner(primaryBottomBtn, 14)
+	UIStyle.addStroke(primaryBottomBtn, UIStyle.Colors.StrokeDark, 2.5)
+	if inHangar then
+		UIStyle.addGradient(primaryBottomBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
+	end
+	UIStyle.addTextStroke(primaryBottomBtn, 1.8)
+
+	primaryBottomBtn.Activated:Connect(function()
+		setModal(nil)
+		if inHangar then
+			Remotes.StageAction:FireServer("Deploy", curSel)
+		else
+			Remotes.StageAction:FireServer("ReturnHangar")
 		end
 	end)
 end
 
 local function renderFreeGiftModal()
 	clearModalHost()
-	local panel = makeOuterPanel(560, 360, "FREE GIFT!", false)
+	local panel = makeOuterPanel(560, 360, "FREE GIFT!", false, true, false)
 
 	local banner = Instance.new("Frame")
 	banner.Position = UDim2.fromOffset(26, 76)
@@ -2204,12 +2871,12 @@ local function renderFreeGiftModal()
 	bText.Size = UDim2.new(1, -94, 1, 0)
 	bText.BackgroundTransparency = 1
 	bText.Font = Enum.Font.GothamBlack
-	bText.TextSize = 21
 	bText.TextXAlignment = Enum.TextXAlignment.Left
 	bText.TextColor3 = UIStyle.Colors.TextGold
 	bText.Text = "1 SUPPLY BOX + $600 CASH!"
 	bText.ZIndex = 25
 	bText.Parent = banner
+	constrainTextSize(bText, 21, 13)
 	UIStyle.addTextStroke(bText, 1.8)
 
 	local steps = { "1. GUARD POWER CRYSTALS!", "2. LAND 2X HEADSHOTS!", "3. UPGRADE 54 BASE LEVELS!" }
@@ -2228,12 +2895,12 @@ local function renderFreeGiftModal()
 		lbl.Size = UDim2.new(1, -20, 1, -24)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamBlack
-		lbl.TextSize = 15
 		lbl.TextWrapped = true
 		lbl.TextColor3 = Color3.new(1, 1, 1)
 		lbl.Text = sText
 		lbl.ZIndex = 25
 		lbl.Parent = box
+		constrainTextSize(lbl, 15, 10)
 		UIStyle.addTextStroke(lbl, 1.5)
 	end
 
@@ -2255,6 +2922,7 @@ local function renderFreeGiftModal()
 		UIStyle.addGradient(claimBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
 		UIStyle.addTextStroke(claimBtn, 1.9)
 	end
+	defaultModalFocus = claimBtn
 
 	claimBtn.Activated:Connect(function()
 		if not claimed then
@@ -2273,7 +2941,7 @@ local function renderUnboxModal()
 		setModal(nil)
 		return
 	end
-	local panel = makeOuterPanel(480, 370, "BOX OPENED!", false)
+	local panel = makeOuterPanel(480, 370, "BOX OPENED!", false, true, false)
 
 	local vpCard = Instance.new("Frame")
 	vpCard.AnchorPoint = Vector2.new(0.5, 0)
@@ -2297,19 +2965,19 @@ local function renderUnboxModal()
 	nameLbl.Size = UDim2.new(1, -40, 0, 32)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Font = Enum.Font.GothamBlack
-	nameLbl.TextSize = 21
 	nameLbl.TextColor3 = UIStyle.Colors.TextGold
 	nameLbl.Text = if first.IsDuplicate
 		then string.format("%s (DUPLICATE +$%d!)", first.Name, first.DuplicateCash)
 		else string.format("NEW %s: %s!", first.Rarity, first.Name)
 	nameLbl.ZIndex = 25
 	nameLbl.Parent = panel
+	constrainTextSize(nameLbl, 21, 12)
 	UIStyle.addTextStroke(nameLbl, 1.8)
 
 	local okBtn = Instance.new("TextButton")
 	okBtn.AnchorPoint = Vector2.new(0.5, 1)
 	okBtn.Position = UDim2.new(0.5, 0, 1, -18)
-	okBtn.Size = UDim2.fromOffset(220, 52)
+	okBtn.Size = UDim2.fromOffset(220, 54)
 	okBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
 	okBtn.Font = Enum.Font.GothamBlack
 	okBtn.TextSize = 22
@@ -2321,6 +2989,7 @@ local function renderUnboxModal()
 	UIStyle.addStroke(okBtn, UIStyle.Colors.StrokeDark, 2.4)
 	UIStyle.addGradient(okBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
 	UIStyle.addTextStroke(okBtn, 1.8)
+	defaultModalFocus = okBtn
 
 	okBtn.Activated:Connect(function()
 		setModal(nil)
@@ -2336,7 +3005,7 @@ local function renderStageResultModal()
 	local victory = (lastStageResult.Victory == true)
 	local stageNum = tonumber(lastStageResult.Stage) or 1
 	local header = if victory then string.format("STAGE %d CLEARED!", stageNum) else string.format("STAGE %d ENDED", stageNum)
-	local panel = makeOuterPanel(540, 326, header, false)
+	local panel = makeOuterPanel(560, 336, header, false, true, false)
 
 	local infoBox = Instance.new("Frame")
 	infoBox.Position = UDim2.fromOffset(26, 76)
@@ -2352,11 +3021,11 @@ local function renderStageResultModal()
 	mainMsg.Size = UDim2.new(1, -32, 0, 40)
 	mainMsg.BackgroundTransparency = 1
 	mainMsg.Font = Enum.Font.GothamBlack
-	mainMsg.TextSize = 27
 	mainMsg.TextColor3 = UIStyle.Colors.TextCash
 	mainMsg.Text = string.format("+$%s CASH   +%d XP", UIStyle.formatComma(lastStageResult.BonusCash or 0), lastStageResult.BonusXP or 0)
 	mainMsg.ZIndex = 25
 	mainMsg.Parent = infoBox
+	constrainTextSize(mainMsg, 27, 14)
 	UIStyle.addTextStroke(mainMsg, 2.0)
 
 	local cpUnlocked = tonumber(lastStageResult.NewCheckpoint)
@@ -2365,25 +3034,25 @@ local function renderStageResultModal()
 	subMsg.Size = UDim2.new(1, -32, 0, 56)
 	subMsg.BackgroundTransparency = 1
 	subMsg.Font = Enum.Font.GothamBold
-	subMsg.TextSize = 14
 	subMsg.TextWrapped = true
 	subMsg.TextColor3 = if cpUnlocked then UIStyle.Colors.TextGold else UIStyle.Colors.TextWhite
 	subMsg.Text = if cpUnlocked
 		then string.format("BOSS DEFEATED! PERMANENT CHECKPOINT STAGE %d UNLOCKED!", cpUnlocked)
-		else "Upgrade your 54-Level Fortress Base [B] right from the rooftop or return to the Squad Lobby!"
+		else "Upgrade your 54-Level Fortress Base or Blasters right from the rooftop, or advance!"
 	subMsg.ZIndex = 25
 	subMsg.Parent = infoBox
+	constrainTextSize(subMsg, 14, 10)
 
 	local garageBtn = Instance.new("TextButton")
-	garageBtn.Position = UDim2.fromOffset(26, 238)
-	garageBtn.Size = UDim2.fromOffset(232, 58)
+	garageBtn.Position = UDim2.fromOffset(26, 242)
+	garageBtn.Size = UDim2.fromOffset(242, 60)
 	garageBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
 	garageBtn.Font = Enum.Font.GothamBlack
-	garageBtn.TextSize = 17
 	garageBtn.TextColor3 = Color3.new(1, 1, 1)
 	garageBtn.Text = "UPGRADE BASE [54 LV]"
 	garageBtn.ZIndex = 25
 	garageBtn.Parent = panel
+	constrainTextSize(garageBtn, 17, 11)
 	UIStyle.addCorner(garageBtn, 14)
 	UIStyle.addStroke(garageBtn, UIStyle.Colors.StrokeDark, 2.4)
 	UIStyle.addGradient(garageBtn, UIStyle.Colors.BlueTop, UIStyle.Colors.BlueBottom, 90)
@@ -2395,19 +3064,20 @@ local function renderStageResultModal()
 
 	local nextBtn = Instance.new("TextButton")
 	nextBtn.AnchorPoint = Vector2.new(1, 0)
-	nextBtn.Position = UDim2.new(1, -26, 0, 238)
-	nextBtn.Size = UDim2.fromOffset(232, 58)
+	nextBtn.Position = UDim2.new(1, -26, 0, 242)
+	nextBtn.Size = UDim2.fromOffset(242, 60)
 	nextBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
 	nextBtn.Font = Enum.Font.GothamBlack
-	nextBtn.TextSize = 19
 	nextBtn.TextColor3 = Color3.new(1, 1, 1)
 	nextBtn.Text = string.format("STAGE %d >>", stageNum + 1)
 	nextBtn.ZIndex = 25
 	nextBtn.Parent = panel
+	constrainTextSize(nextBtn, 19, 12)
 	UIStyle.addCorner(nextBtn, 14)
 	UIStyle.addStroke(nextBtn, UIStyle.Colors.StrokeDark, 2.4)
 	UIStyle.addGradient(nextBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
 	UIStyle.addTextStroke(nextBtn, 1.8)
+	defaultModalFocus = nextBtn
 
 	nextBtn.Activated:Connect(function()
 		setModal(nil)
@@ -2425,7 +3095,7 @@ local function renderSecondChanceModal()
 	local reason = tostring(latestWipeInfo.Reason or "ALL POWER CRYSTALS STOLEN!")
 	local secs = tonumber(latestWipeInfo.Seconds) or 6
 	local cp = tonumber(latestWipeInfo.Checkpoint) or 1
-	local panel = makeOuterPanel(560, 344, string.format("SECOND CHANCE?  (%ds)", secs), false, false)
+	local panel = makeOuterPanel(560, 354, string.format("SECOND CHANCE?  (%ds)", secs), false, false, false)
 
 	local box = Instance.new("Frame")
 	box.Position = UDim2.fromOffset(24, 74)
@@ -2441,11 +3111,11 @@ local function renderSecondChanceModal()
 	rLbl.Size = UDim2.new(1, -28, 0, 32)
 	rLbl.BackgroundTransparency = 1
 	rLbl.Font = Enum.Font.GothamBlack
-	rLbl.TextSize = 23
 	rLbl.TextColor3 = Color3.fromRGB(255, 118, 118)
 	rLbl.Text = reason
 	rLbl.ZIndex = 25
 	rLbl.Parent = box
+	constrainTextSize(rLbl, 23, 13)
 	UIStyle.addTextStroke(rLbl, 1.8)
 
 	local sub = Instance.new("TextLabel")
@@ -2453,7 +3123,6 @@ local function renderSecondChanceModal()
 	sub.Size = UDim2.new(1, -28, 0, 62)
 	sub.BackgroundTransparency = 1
 	sub.Font = Enum.Font.GothamBold
-	sub.TextSize = 14
 	sub.TextWrapped = true
 	sub.TextColor3 = UIStyle.Colors.TextWhite
 	sub.Text = string.format(
@@ -2462,37 +3131,39 @@ local function renderSecondChanceModal()
 	)
 	sub.ZIndex = 25
 	sub.Parent = box
+	constrainTextSize(sub, 14, 10)
 
 	local reviveBtn = Instance.new("TextButton")
 	reviveBtn.Position = UDim2.fromOffset(24, 218)
 	reviveBtn.Size = UDim2.new(1, -48, 0, 56)
 	reviveBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 	reviveBtn.Font = Enum.Font.GothamBlack
-	reviveBtn.TextSize = 19
 	reviveBtn.TextColor3 = Color3.new(1, 1, 1)
 	reviveBtn.Text = string.format("RESTORE CRYSTALS & CONTINUE (R$ %d)", Config.Fortress.SecondChanceRobux)
 	reviveBtn.ZIndex = 25
 	reviveBtn.Parent = panel
+	constrainTextSize(reviveBtn, 18, 11)
 	UIStyle.addCorner(reviveBtn, 14)
 	UIStyle.addStroke(reviveBtn, UIStyle.Colors.GoldTop, 2.4)
 	UIStyle.addGradient(reviveBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
 	UIStyle.addTextStroke(reviveBtn, 1.8)
+	defaultModalFocus = reviveBtn
 
 	reviveBtn.Activated:Connect(function()
 		MarketplaceService:PromptProductPurchase(player, Config.Fortress.SecondChanceProductId)
 	end)
 
 	local skipBtn = Instance.new("TextButton")
-	skipBtn.Position = UDim2.fromOffset(120, 284)
-	skipBtn.Size = UDim2.new(1, -240, 0, 42)
+	skipBtn.Position = UDim2.fromOffset(100, 286)
+	skipBtn.Size = UDim2.new(1, -200, 0, 48)
 	skipBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 	skipBtn.Font = Enum.Font.GothamBlack
-	skipBtn.TextSize = 14
 	skipBtn.TextColor3 = UIStyle.Colors.TextMuted
 	skipBtn.Text = string.format("RETURN TO CHECKPOINT STAGE %d", cp)
 	skipBtn.ZIndex = 25
 	skipBtn.Parent = panel
-	UIStyle.addCorner(skipBtn, 10)
+	constrainTextSize(skipBtn, 14, 10)
+	UIStyle.addCorner(skipBtn, 11)
 	UIStyle.addStroke(skipBtn, UIStyle.Colors.StrokeDark, 1.8)
 
 	skipBtn.Activated:Connect(function()
@@ -2511,6 +3182,7 @@ Remotes.WipePrompt.OnClientEvent:Connect(function(info: any)
 	latestWipeInfo = info
 	if activeModal == "SecondChance" then
 		renderSecondChanceModal()
+		focusModalForGamepad()
 	else
 		setModal("SecondChance")
 	end
@@ -2524,10 +3196,11 @@ setModal = function(name: string?)
 
 	if name == nil then
 		clearModalHost()
+		GuiService.SelectedObject = nil
+		pcall(function()
+			GamepadService:DisableGamepadCursor()
+		end)
 		refreshAll()
-	end
-end)
-
 		return
 	end
 
@@ -2539,6 +3212,8 @@ end)
 		renderShopModal()
 	elseif name == "Rewards" then
 		renderRewardsModal()
+	elseif name == "Options" then
+		renderOptionsModal()
 	elseif name == "FreeGift" then
 		renderFreeGiftModal()
 	elseif name == "Unbox" then
@@ -2549,12 +3224,173 @@ end)
 		renderSecondChanceModal()
 	end
 	refreshAll()
+	focusModalForGamepad()
+end
+
+-- =========================================================
+-- 5. MULTI-DEVICE KEYBOARD & PS5 GAMEPAD SHORTCUTS (LOBBY, POD, IN-GAME & MODALS!)
+-- =========================================================
+local function cycleSubTab(delta: number)
+	if activeModal == "Loadout" then
+		local order: { "Weapons" | "Armors" | "Grenades" } = { "Weapons", "Armors", "Grenades" }
+		local curIdx = table.find(order, activeLoadoutTab) or 1
+		local nextIdx = ((curIdx - 1 + delta) % #order) + 1
+		activeLoadoutTab = order[nextIdx]
+		renderLoadoutModal()
+		focusModalForGamepad()
+	elseif activeModal == "Shop" then
+		local order: { "Boxes" | "Premium" | "Cash" } = { "Boxes", "Premium", "Cash" }
+		local curIdx = table.find(order, activeShopTab) or 1
+		local nextIdx = ((curIdx - 1 + delta) % #order) + 1
+		activeShopTab = order[nextIdx]
+		renderShopModal()
+		focusModalForGamepad()
+	end
+end
+
+local function cycleMainMenu(delta: number)
+	local curIdx = if activeModal then table.find(MAIN_MENU_ORDER, activeModal) else nil
+	if not curIdx then
+		return
+	end
+	local nextIdx = ((curIdx - 1 + delta) % #MAIN_MENU_ORDER) + 1
+	setModal(MAIN_MENU_ORDER[nextIdx])
+end
+
+UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	if UserInputService:GetFocusedTextBox() ~= nil then
+		return
+	end
+	local kc = input.KeyCode
+	local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+
+	local fromPad = (input.UserInputType == Enum.UserInputType.Gamepad1)
+		or (kc == Enum.KeyCode.DPadLeft)
+		or (kc == Enum.KeyCode.DPadDown)
+		or (kc == Enum.KeyCode.DPadRight)
+		or (kc == Enum.KeyCode.ButtonR3)
+		or (kc == Enum.KeyCode.ButtonL1)
+		or (kc == Enum.KeyCode.ButtonR1)
+		or (kc == Enum.KeyCode.ButtonL2)
+		or (kc == Enum.KeyCode.ButtonR2)
+
+	-- A) WHEN A MODAL IS OPEN: PS5 Circle / Escape closes, L1/R1 cycles sub-tabs, L2/R2 cycles main menus!
+	if activeModal ~= nil then
+		if kc == Enum.KeyCode.ButtonB or kc == Enum.KeyCode.Backspace then
+			if activeModal ~= "SecondChance" then
+				setModal(nil)
+			end
+			return
+		elseif kc == Enum.KeyCode.ButtonL1 then
+			cycleSubTab(-1)
+			if fromPad then focusModalForGamepad(true) end
+			return
+		elseif kc == Enum.KeyCode.ButtonR1 then
+			cycleSubTab(1)
+			if fromPad then focusModalForGamepad(true) end
+			return
+		elseif kc == Enum.KeyCode.ButtonL2 then
+			cycleMainMenu(-1)
+			if fromPad then focusModalForGamepad(true) end
+			return
+		elseif kc == Enum.KeyCode.ButtonR2 then
+			cycleMainMenu(1)
+			if fromPad then focusModalForGamepad(true) end
+			return
+		elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
+			setModal(nil)
+			return
+		elseif kc == Enum.KeyCode.B and activeModal == "Base" then
+			setModal(nil)
+			return
+		elseif kc == Enum.KeyCode.One then
+			setModal(if activeModal == "Loadout" then nil else "Loadout")
+			return
+		elseif kc == Enum.KeyCode.Two then
+			setModal(if activeModal == "Base" then nil else "Base")
+			return
+		elseif kc == Enum.KeyCode.Three or kc == Enum.KeyCode.P then
+			setModal(if activeModal == "Shop" then nil else "Shop")
+			return
+		elseif kc == Enum.KeyCode.Four then
+			setModal(if activeModal == "Rewards" then nil else "Rewards")
+			return
+		end
+		return
+	end
+
+	-- B) WHEN NO MODAL IS OPEN: Allow PS5 Circle to exit Lobby UI focus / Virtual Cursor or Leave Squad Pod!
+	if inHangar and kc == Enum.KeyCode.ButtonB then
+		if GamepadService.GamepadCursorEnabled or GuiService.SelectedObject ~= nil then
+			pcall(function()
+				GamepadService:DisableGamepadCursor()
+			end)
+			GuiService.SelectedObject = nil
+			return
+		elseif podPopup.Visible then
+			podPopup.Visible = false
+			latestPodState = nil
+			Remotes.StageAction:FireServer("LeavePod")
+			return
+		end
+	end
+
+	if processed then
+		return
+	end
+
+	-- Instant 1-Key / 1-Button Menu Openers (Work identically in BOTH Lobby AND City Combat!)
+	if kc == Enum.KeyCode.One or kc == Enum.KeyCode.DPadLeft then
+		setModal("Loadout")
+		if fromPad then focusModalForGamepad(true) end
+	elseif kc == Enum.KeyCode.B or kc == Enum.KeyCode.Two or kc == Enum.KeyCode.DPadDown then
+		setModal("Base")
+		if fromPad then focusModalForGamepad(true) end
+	elseif kc == Enum.KeyCode.Three or kc == Enum.KeyCode.P or kc == Enum.KeyCode.DPadRight then
+		setModal("Shop")
+		if fromPad then focusModalForGamepad(true) end
+	elseif kc == Enum.KeyCode.Four then
+		setModal("Rewards")
+	elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
+		setModal("Options")
+		if fromPad then focusModalForGamepad(true) end
+	elseif kc == Enum.KeyCode.CapsLock then
+		triggerToggleSprint()
+	elseif inHangar then
+		-- Lobby & Squad Pod quick PS5 / Keyboard controls:
+		if kc == Enum.KeyCode.ButtonY or kc == Enum.KeyCode.Return then
+			if podPopup.Visible then
+				Remotes.StageAction:FireServer("DeployPodNow")
+			else
+				Remotes.StageAction:FireServer("Deploy", profile.CurrentStage or 1)
+			end
+		elseif kc == Enum.KeyCode.DPadUp then
+			if GamepadService.GamepadCursorEnabled or GuiService.SelectedObject ~= nil then
+				pcall(function()
+					GamepadService:DisableGamepadCursor()
+				end)
+				GuiService.SelectedObject = nil
+			else
+				pcall(function()
+					GamepadService:EnableGamepadCursor(playBtn)
+				end)
+				GuiService.SelectedObject = playBtn
+			end
+		elseif podPopup.Visible and (kc == Enum.KeyCode.ButtonL1 or kc == Enum.KeyCode.ButtonR1) then
+			if #podStageChoicesCache > 1 and latestPodState then
+				local curSt = tonumber(latestPodState.SelectedStage) or 1
+				local idx = table.find(podStageChoicesCache, curSt) or 1
+				local step = if kc == Enum.KeyCode.ButtonR1 then 1 else -1
+				local nextSt = podStageChoicesCache[((idx - 1 + step) % #podStageChoicesCache) + 1]
+				Remotes.StageAction:FireServer("SelectPodStage", nextSt)
+			end
+		end
 	end
 end)
 
-end
-
 refreshAll = function()
+	refreshGamepadGlyphs()
+
 	local location = tostring(player:GetAttribute("Location") or "Hangar")
 	local inHangar = (location == "Hangar")
 	hangarRoot.Visible = inHangar
@@ -2618,18 +3454,67 @@ refreshAll = function()
 
 	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
 	local short = if camView == "FirstPerson" then "1ST" else "3RD"
-	hangarViewBtn.Text = "COMBAT CAM: " .. short .. " PERSON"
+	hangarViewBtn.Text = "CAM: " .. short .. " PERSON"
+
 	local pref = UserInputService.PreferredInput
+	local sprinting = (player:GetAttribute("ClientSprinting") == true)
 	local totalBaseLv = tonumber(coreShared:GetAttribute("ShelterTotalLevel")) or 2
+
+	-- Lobby & City Sprint Button visual state
+	if sprinting then
+		hangarRunBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+		hangarRunStroke.Color = UIStyle.Colors.CyanShield
+		cityRunBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+		cityRunStroke.Color = UIStyle.Colors.CyanShield
+		if pref == Enum.PreferredInput.Gamepad then
+			hangarRunBtn.Text = "RUNNING"
+			cityRunBtn.Text = "RUNNING >>"
+		elseif pref == Enum.PreferredInput.Touch then
+			hangarRunBtn.Text = "RUNNING >>"
+			cityRunBtn.Text = "RUNNING >>"
+		else
+			hangarRunBtn.Text = "RUNNING [SHIFT]"
+			cityRunBtn.Text = "RUNNING [SHIFT]"
+		end
+	else
+		hangarRunBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+		hangarRunStroke.Color = UIStyle.Colors.StrokeDark
+		cityRunBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+		cityRunStroke.Color = UIStyle.Colors.StrokeDark
+		if pref == Enum.PreferredInput.Gamepad then
+			hangarRunBtn.Text = "RUN: OFF"
+			cityRunBtn.Text = "RUN"
+		elseif pref == Enum.PreferredInput.Touch then
+			hangarRunBtn.Text = "TAP TO RUN"
+			cityRunBtn.Text = "TAP TO RUN"
+		else
+			hangarRunBtn.Text = "RUN [SHIFT]"
+			cityRunBtn.Text = "RUN [SHIFT]"
+		end
+	end
+
+	-- Device-aware Top-Right In-Game Quick Options labels
 	if pref == Enum.PreferredInput.Gamepad then
-		cityViewBtn.Text = "VIEW: " .. short .. " [DPAD]"
-		buildBaseBtn.Text = string.format("BASE %d/54 [DN]", totalBaseLv)
+		cityViewBtn.Text = "VIEW: " .. short
+		cityOptionsBtn.Text = "OPTIONS"
+		returnGarageBtn.Text = "LOBBY"
+		cityArmoryBtn.Text = "ARMORY"
+		buildBaseBtn.Text = string.format("BASE %d/54", totalBaseLv)
+		cityShopBtn.Text = "SHOP"
 	elseif pref == Enum.PreferredInput.Touch then
 		cityViewBtn.Text = "VIEW: " .. short
-		buildBaseBtn.Text = string.format("BASE (%d/54)", totalBaseLv)
+		cityOptionsBtn.Text = "OPTIONS"
+		returnGarageBtn.Text = "LOBBY"
+		cityArmoryBtn.Text = "ARMORY"
+		buildBaseBtn.Text = string.format("BASE %d/54", totalBaseLv)
+		cityShopBtn.Text = "SHOP"
 	else
-		cityViewBtn.Text = "VIEW: " .. short .. " [TAB]"
+		cityViewBtn.Text = short .. " [TAB]"
+		cityOptionsBtn.Text = "MENU [M]"
+		returnGarageBtn.Text = "LOBBY"
+		cityArmoryBtn.Text = "GUNS [1]"
 		buildBaseBtn.Text = string.format("BASE %d/54 [B]", totalBaseLv)
+		cityShopBtn.Text = "SHOP [3]"
 	end
 
 	-- 4-Side Perimeter Wall Integrity on City HUD
@@ -2714,7 +3599,7 @@ refreshAll = function()
 		tutorialCallout.Visible = true
 	elseif inHangar and activeModal == nil and tut == 2 and (profile.Coins or 0) >= 150 then
 		tutorialCallout.AnchorPoint = Vector2.new(1, 0)
-		tutorialCallout.Position = UDim2.new(1, -310, 0, 68)
+		tutorialCallout.Position = UDim2.new(1, -314, 0, 74)
 		tutorialText.Text = "UPGRADE BLASTER ->"
 		tutorialCallout.Visible = true
 	else
@@ -2755,18 +3640,55 @@ RunService.RenderStepped:Connect(function()
 		local bob = math.sin(os.clock() * 5.5) * 4
 		tutorialCallout.Rotation = math.sin(os.clock() * 3) * 1.2
 		playPulseStroke.Transparency = 0.2 + (math.sin(os.clock() * 6) + 1) * 0.3
-		tutorialText.Position = UDim2.fromOffset(0, math.floor(bob * 0.4))
+		tutorialText.Position = UDim2.fromOffset(8, math.floor(bob * 0.4))
 	end
 
 	if cityRoot.Visible then
-		local readyAt = tonumber(player:GetAttribute("GrenadeReadyAt")) or 0
-		local rem = readyAt - Workspace:GetServerTimeNow()
-		local gDef = Config.getGrenade(profile.EquippedGrenade or "FragGrenade") or Config.Grenades[1]
 		local pref = UserInputService.PreferredInput
-		local keyHint = if pref == Enum.PreferredInput.Gamepad
-			then " [Y]"
-			elseif pref == Enum.PreferredInput.Touch then ""
-			else " [G]"
+		local nowServer = Workspace:GetServerTimeNow()
+
+		-- Live Reload & Ammo State on Bottom-Center RELOAD Button
+		local ammo = tonumber(player:GetAttribute("EquippedAmmo")) or 32
+		local maxAmmo = math.max(1, tonumber(player:GetAttribute("EquippedMaxAmmo")) or 32)
+		local isReloading = (player:GetAttribute("IsReloading") == true)
+		local reloadKeyTag = if pref == Enum.PreferredInput.KeyboardAndMouse then " [R]" else ""
+
+		if isReloading then
+			local endsAt = tonumber(player:GetAttribute("ReloadEndsAt")) or 0
+			local dur = math.max(0.2, tonumber(player:GetAttribute("ReloadDuration")) or 1.3)
+			local prog = math.clamp(1 - ((endsAt - nowServer) / dur), 0.05, 1)
+			cityReloadBtn.BackgroundColor3 = UIStyle.Colors.BlueBottom
+			cityReloadStroke.Color = UIStyle.Colors.CyanShield
+			reloadTopLbl.Text = "RELOADING..."
+			reloadTopLbl.TextColor3 = UIStyle.Colors.TextGold
+			reloadAmmoLbl.Text = string.format("%d%%", math.floor(prog * 100 + 0.5))
+			reloadProgressFill.BackgroundColor3 = UIStyle.Colors.GoldTop
+			reloadProgressFill.Size = UDim2.new(prog, 0, 0, 8)
+		elseif ammo >= maxAmmo then
+			cityReloadBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+			cityReloadStroke.Color = UIStyle.Colors.StrokeDark
+			reloadTopLbl.Text = "AMMO FULL"
+			reloadTopLbl.TextColor3 = UIStyle.Colors.TextMuted
+			reloadAmmoLbl.Text = string.format("%d / %d", ammo, maxAmmo)
+			reloadProgressFill.BackgroundColor3 = UIStyle.Colors.CyanShield
+			reloadProgressFill.Size = UDim2.new(1, 0, 0, 7)
+		else
+			local ratio = math.clamp(ammo / maxAmmo, 0, 1)
+			local isLow = (ratio <= 0.28)
+			cityReloadBtn.BackgroundColor3 = if isLow then Color3.fromRGB(196, 118, 28) else UIStyle.Colors.BlueTop
+			cityReloadStroke.Color = if isLow then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark
+			reloadTopLbl.Text = (if isLow then "RELOAD!" else "RELOAD") .. reloadKeyTag
+			reloadTopLbl.TextColor3 = Color3.new(1, 1, 1)
+			reloadAmmoLbl.Text = string.format("%d / %d AMMO", ammo, maxAmmo)
+			reloadProgressFill.BackgroundColor3 = if isLow then UIStyle.Colors.GoldTop else UIStyle.Colors.CyanShield
+			reloadProgressFill.Size = UDim2.new(math.max(0.06, ratio), 0, 0, 7)
+		end
+
+		-- Live Grenade Cooldown State
+		local readyAt = tonumber(player:GetAttribute("GrenadeReadyAt")) or 0
+		local rem = readyAt - nowServer
+		local gDef = Config.getGrenade(profile.EquippedGrenade or "FragGrenade") or Config.Grenades[1]
+		local keyHint = if pref == Enum.PreferredInput.KeyboardAndMouse then " [G]" else ""
 		if rem > 0.05 then
 			throwGrenadeBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 			throwGrenadeBtn.Text = string.format("%s %.1fs", string.upper(gDef.Name), rem)
@@ -2781,9 +3703,6 @@ Remotes.ProfileUpdated.OnClientEvent:Connect(function(newData: any)
 	if type(newData) == "table" then
 		profile = newData
 		refreshAll()
-	end
-end)
-
 		if activeModal == "Shop" then
 			renderShopModal()
 		elseif activeModal == "Loadout" then
@@ -2792,6 +3711,8 @@ end)
 			renderBaseModal()
 		elseif activeModal == "Rewards" then
 			renderRewardsModal()
+		elseif activeModal == "Options" then
+			renderOptionsModal()
 		elseif activeModal == "FreeGift" then
 			renderFreeGiftModal()
 		end
@@ -2812,7 +3733,7 @@ Remotes.StageResult.OnClientEvent:Connect(function(result: any)
 	end
 end)
 
-for _, attr in { "Location", "CameraView", "IsDowned" } do
+for _, attr in { "Location", "CameraView", "IsDowned", "ClientSprinting" } do
 	player:GetAttributeChangedSignal(attr):Connect(refreshAll)
 end
 for _, attr in {
@@ -2834,15 +3755,20 @@ for _, attr in {
 } do
 	coreShared:GetAttributeChangedSignal(attr):Connect(function()
 		refreshAll()
-	end
-end)
-
 		if activeModal == "Base" then
 			renderBaseModal()
 		end
 	end)
 end
-UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(refreshAll)
+
+UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+	refreshAll()
+	if activeModal ~= nil then
+		focusModalForGamepad()
+	elseif UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad then
+		GuiService.SelectedObject = nil
+	end
+end)
 
 task.spawn(function()
 	local ok, fetched = pcall(function()
@@ -2852,17 +3778,11 @@ task.spawn(function()
 		profile = fetched
 	end
 	refreshAll()
-	end
-end)
-
 end)
 
 refreshAll()
-	end
-end)
 
 task.spawn(function()
-	local ContentProvider = game:GetService("ContentProvider")
 	local toPreload = {}
 	local pm = coreShared:FindFirstChild("PreviewModels")
 	local sa = coreShared:FindFirstChild("ShelterAssets")

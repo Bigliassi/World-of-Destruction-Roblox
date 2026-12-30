@@ -1,6 +1,6 @@
 --!strict
 -- Physical 3D builder & live state manager for the 54-Level Elevated 360° Multi-Story Fortress Base
--- in Leo's Leo's Plaza Plaza (284, 1.76, 198):
+-- in Leo's Plaza (284, 1.76, 198):
 --   1. 4 Directional Perimeter Walls (North, South, West, East) evolving across Lv. 1..15 (never above Y=6.2 so Y=10.2 Rooftop never gets covered!)
 --   2. 4 Rooftop Corner Segmented Auto-Turrets (NW, NE, SW, SE) across Lv. 0..15
 --   3. 360° Electric & Cryo Shock Moat Ring across Lv. 0..12
@@ -646,7 +646,9 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 	end
 end
 
-function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number, hitPos: Vector3?)
+local wallShudderActive: { [string]: boolean } = {}
+
+function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number, hitPos: Vector3?, isHeavySlam: boolean?)
 	local cur = sideHP[dir] or 0
 	if cur <= 0 or amount <= 0 then
 		return
@@ -658,23 +660,66 @@ function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number
 	end
 	syncAttributes()
 
+	-- Physical Wall Shudder on impact (guarded per-side so base CFrames never drift!)
+	local wallModel = wallModelsByDir[dir]
+	if wallModel and wallModel.Parent and not wallShudderActive[dir] and nextHP > 0 then
+		wallShudderActive[dir] = true
+		local inVec = if dir == "North"
+			then Vector3.new(0, 0, 1)
+			elseif dir == "South" then Vector3.new(0, 0, -1)
+			elseif dir == "West" then Vector3.new(1, 0, 0)
+			else Vector3.new(-1, 0, 0)
+		local joltMag = if isHeavySlam then 0.34 else 0.18
+		local basePivot = wallModel:GetPivot()
+		wallModel:PivotTo(basePivot + inVec * joltMag)
+		task.delay(0.11, function()
+			if wallModel.Parent then
+				wallModel:PivotTo(basePivot)
+			end
+			wallShudderActive[dir] = false
+		end)
+	end
+
 	if hitPos then
-		local spark = Instance.new("Part")
-		spark.Size = Vector3.new(0.75, 0.75, 0.75)
-		spark.Shape = Enum.PartType.Ball
-		spark.Material = Enum.Material.Neon
-		spark.Color = Color3.fromRGB(255, 164, 72)
-		spark.Position = hitPos
-		spark.Anchored = true
-		spark.CanCollide = false
-		spark.CanQuery = false
-		spark.CanTouch = false
-		spark.Transparency = 0.2
-		CollectionService:AddTag(spark, "RayExclude")
-		spark.Parent = Workspace
-		TweenService:Create(spark, TweenInfo.new(0.22), { Size = Vector3.new(2.3, 2.3, 2.3), Transparency = 1 }):Play()
-		task.delay(0.25, function()
-			spark:Destroy()
+		local accent = if isHeavySlam then Color3.fromRGB(255, 118, 54) else Color3.fromRGB(255, 184, 72)
+
+		local sparkHost = Instance.new("Part")
+		sparkHost.Name = "WallImpactFlash"
+		sparkHost.Size = Vector3.new(0.85, 0.85, 0.85)
+		sparkHost.Shape = Enum.PartType.Ball
+		sparkHost.Material = Enum.Material.Neon
+		sparkHost.Color = accent
+		sparkHost.Position = hitPos
+		sparkHost.Anchored = true
+		sparkHost.CanCollide = false
+		sparkHost.CanQuery = false
+		sparkHost.CanTouch = false
+		sparkHost.Transparency = 0.15
+		CollectionService:AddTag(sparkHost, "RayExclude")
+		sparkHost.Parent = Workspace
+
+		local emitter = Instance.new("ParticleEmitter")
+		emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		emitter.Color = ColorSequence.new(accent, Color3.fromRGB(255, 245, 210))
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, if isHeavySlam then 0.55 else 0.34),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Lifetime = NumberRange.new(0.22, 0.42)
+		emitter.Speed = NumberRange.new(10, if isHeavySlam then 24 else 16)
+		emitter.SpreadAngle = Vector2.new(160, 160)
+		emitter.Acceleration = Vector3.new(0, -28, 0)
+		emitter.Rate = 0
+		emitter.Parent = sparkHost
+		emitter:Emit(if isHeavySlam then 22 else 11)
+
+		local endRadius = if isHeavySlam then 4.2 else 2.5
+		TweenService:Create(sparkHost, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(endRadius, endRadius, endRadius),
+			Transparency = 1,
+		}):Play()
+		task.delay(0.46, function()
+			sparkHost:Destroy()
 		end)
 	end
 end

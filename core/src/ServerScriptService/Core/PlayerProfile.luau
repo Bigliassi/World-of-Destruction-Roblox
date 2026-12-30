@@ -373,6 +373,14 @@ local function attach3DArmorToCharacter(character: Model, armorId: string)
 	end
 end
 
+function PlayerProfile.getTargetWalkSpeed(player: Player): number
+	local data = profiles[player]
+	local armorDef = if data then Config.getArmor(data.EquippedArmor) else nil
+	local vestSpeed = if armorDef then armorDef.WalkSpeedBonus else 0
+	local sprinting = (player:GetAttribute("IsSprinting") == true) and (player:GetAttribute("IsDowned") ~= true)
+	return Config.getPlayerMoveSpeed(vestSpeed, sprinting)
+end
+
 function PlayerProfile.applyCharacterLoadout(player: Player)
 	local data = profiles[player]
 	local character = player.Character
@@ -384,14 +392,13 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 
 	local armorDef = Config.getArmor(data.EquippedArmor)
 	local vestHp = if armorDef then armorDef.BonusHealth else 0
-	local vestSpeed = if armorDef then armorDef.WalkSpeedBonus else 0
 	local armorLv = data.Upgrades.DefenderArmor or 0
 	local targetMaxHp = Config.Player.BaseHealth + vestHp + armorLv * 45
 	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.4, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
 	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
 	if player:GetAttribute("IsDowned") ~= true then
-		humanoid.WalkSpeed = Config.Player.BaseWalkSpeed + vestSpeed
+		humanoid.WalkSpeed = PlayerProfile.getTargetWalkSpeed(player)
 	end
 
 	attach3DArmorToCharacter(character, data.EquippedArmor)
@@ -428,6 +435,10 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		if range > 980 then
 			tool:SetAttribute("range", 980)
 		end
+		local magSize = math.max(1, tonumber(tool:GetAttribute("magazineSize")) or 32)
+		tool:SetAttribute("magazineSize", magSize)
+		tool:SetAttribute("_ammo", magSize)
+		tool:SetAttribute("_reloading", false)
 		tool.Parent = backpack
 		if humanoid.Health > 0 then
 			humanoid:EquipTool(tool)

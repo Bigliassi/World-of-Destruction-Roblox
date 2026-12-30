@@ -66,11 +66,18 @@ function BlasterController:canShoot(): boolean
 	return self:isHumanoidAlive() and self.equipped and self.ammo > 0 and not self.reloading
 end
 
+function BlasterController:syncAmmoAttributes()
+	local magazineSize = tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32
+	player:SetAttribute("EquippedAmmo", self.ammo)
+	player:SetAttribute("EquippedMaxAmmo", magazineSize)
+	player:SetAttribute("IsReloading", self.reloading == true)
+end
+
 function BlasterController:canReload(): boolean
 	if player:GetAttribute("MenuOpen") == true then
 		return false
 	end
-	local magazineSize = self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)
+	local magazineSize = tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32
 	return self:isHumanoidAlive() and self.equipped and self.ammo < magazineSize and not self.reloading
 end
 
@@ -105,6 +112,7 @@ function BlasterController:shoot()
 
 	self.ammo -= 1
 	self.guiController:setAmmo(self.ammo)
+	self:syncAmmoAttributes()
 
 	local now = Workspace:GetServerTimeNow()
 	local origin = camera.CFrame
@@ -205,15 +213,20 @@ function BlasterController:reload()
 	self.characterAnimationController:playReloadAnimation(reloadTime)
 
 	self.reloading = true
+	player:SetAttribute("ReloadDuration", reloadTime)
+	player:SetAttribute("ReloadEndsAt", Workspace:GetServerTimeNow() + reloadTime)
 	self.guiController:setReloading(self.reloading)
+	self:syncAmmoAttributes()
 	reloadRemote:FireServer(self.blaster)
 
 	self.reloadTask = task.delay(reloadTime, function()
 		self.ammo = magazineSize
 		self.reloading = false
 		self.reloadTask = nil
+		player:SetAttribute("ReloadEndsAt", 0)
 		self.guiController:setAmmo(self.ammo)
 		self.guiController:setReloading(self.reloading)
+		self:syncAmmoAttributes()
 	end)
 end
 
@@ -241,8 +254,12 @@ function BlasterController:equip()
 	end
 	self.equipped = true
 
-	self.ammo = self.blaster:GetAttribute(Constants.AMMO_ATTRIBUTE)
-	self.reloading = self.blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE)
+	local magSize = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
+	local rawAmmo = tonumber(self.blaster:GetAttribute(Constants.AMMO_ATTRIBUTE)) or magSize
+	self.ammo = math.clamp(rawAmmo, 0, magSize)
+	self.reloading = (self.blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE) == true)
+	player:SetAttribute("ReloadEndsAt", 0)
+	self:syncAmmoAttributes()
 
 	self.range = self.blaster:GetAttribute(Constants.AIM_ASSIST_RANGE_ATTRIBUTE)
 	self.fov = self.blaster:GetAttribute(Constants.AIM_ASSIST_FOV_ATTRIBUTE)
@@ -295,6 +312,9 @@ function BlasterController:unequip()
 		task.cancel(self.reloadTask)
 		self.reloadTask = nil
 	end
+	self.reloading = false
+	player:SetAttribute("IsReloading", false)
+	player:SetAttribute("ReloadEndsAt", 0)
 
 	self.aimAssistController:setDebug(false)
 	self.aimAssistController:disable()
@@ -376,6 +396,15 @@ function BlasterController:initialize()
 		self.connections,
 		UserInputService.TouchPan:Connect(function()
 			self.aimAssistController:updateTouchEligibility()
+		end)
+	)
+
+	table.insert(
+		self.connections,
+		player:GetAttributeChangedSignal("ReloadTrigger"):Connect(function()
+			if self.equipped then
+				self:reload()
+			end
 		end)
 	)
 

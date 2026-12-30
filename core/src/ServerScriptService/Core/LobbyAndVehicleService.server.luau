@@ -285,6 +285,16 @@ local function updateSquadPods(now: number)
 	end
 end
 
+Remotes.SprintAction.OnServerEvent:Connect(function(player: Player, rawSprint: any)
+	local wantSprint = (rawSprint == true) and (player:GetAttribute("IsDowned") ~= true)
+	player:SetAttribute("IsSprinting", wantSprint)
+	local c = player.Character
+	local h = c and c:FindFirstChildOfClass("Humanoid")
+	if h and h.Health > 0 and player:GetAttribute("IsDowned") ~= true then
+		h.WalkSpeed = PlayerProfile.getTargetWalkSpeed(player)
+	end
+end)
+
 Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, arg1: any)
 	if action == "Deploy" then
 		local st = if type(arg1) == "number" then arg1 else nil
@@ -328,6 +338,7 @@ local function enterDownedState(player: Player, character: Model, humanoid: Huma
 	if player:GetAttribute("IsDowned") == true then
 		return
 	end
+	player:SetAttribute("IsSprinting", false)
 	-- In solo play (only 1 defender in City), let AlienService trigger the 6s Second Chance / Checkpoint modal directly!
 	local standingOthers = 0
 	for _, other in getCityPlayers(false) do
@@ -522,6 +533,8 @@ local function detonateGrenade(player: Player, grenadeDef: Config.GrenadeDef, hi
 				if dist <= grenadeDef.Radius then
 					local falloff = math.clamp(1.15 - (dist / (grenadeDef.Radius * 1.5)), 0.55, 1.0)
 					zombie:SetAttribute("LastDamagerUserId", player.UserId)
+					zombie:SetAttribute("LastDamageOrigin", hitPos)
+					zombie:SetAttribute("LastBlastKill", true)
 					if grenadeDef.SlowPct > 0 and grenadeDef.SlowDuration > 0 then
 						zombie:SetAttribute("SlowMult", math.clamp(1 - grenadeDef.SlowPct, 0.25, 1))
 						zombie:SetAttribute("SlowUntil", now + grenadeDef.SlowDuration)
@@ -568,6 +581,8 @@ local function detonateGrenade(player: Player, grenadeDef: Config.GrenadeDef, hi
 						local zr = z:IsA("Model") and z:FindFirstChild("HumanoidRootPart") :: BasePart?
 						if zh and zr and zh.Health > 0 and (zr.Position - subPos).Magnitude <= 8.5 then
 							z:SetAttribute("LastDamagerUserId", player.UserId)
+							z:SetAttribute("LastDamageOrigin", subPos)
+							z:SetAttribute("LastBlastKill", true)
 							zh:TakeDamage(math.floor(finalDamage * 0.35 + 0.5))
 						end
 					end
@@ -736,6 +751,8 @@ local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: numbe
 	if creditPlayer then
 		bestZombie:SetAttribute("LastDamagerUserId", creditPlayer.UserId)
 	end
+	bestZombie:SetAttribute("LastDamageOrigin", muzzleOrigin)
+	bestZombie:SetAttribute("LastBlastKill", false)
 	bestHum:TakeDamage(dmg)
 	return true
 end

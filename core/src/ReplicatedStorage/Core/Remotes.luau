@@ -60,6 +60,8 @@ local Remotes = {
 	TutorialAction = ensureEvent(remotesFolder, "TutorialAction"),
 	Toast = ensureEvent(remotesFolder, "Toast"),
 	HitFeedback = ensureEvent(remotesFolder, "HitFeedback"),
+	PlayerDamaged = ensureEvent(remotesFolder, "PlayerDamaged"),
+	SprintAction = ensureEvent(remotesFolder, "SprintAction"),
 	PodState = ensureEvent(remotesFolder, "PodState"),
 	WipePrompt = ensureEvent(remotesFolder, "WipePrompt"),
 }

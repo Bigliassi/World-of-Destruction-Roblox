@@ -1,8 +1,10 @@
 --!strict
--- Own-Avatar Camera & Weapon Equip Controller:
+-- Own-Avatar Camera, Multi-Device Sprint (Run), Reload Trigger & Weapon Equip Controller:
 --   - Lobby ("Hangar"): Smooth 3rd-person Custom camera following THE PLAYER'S OWN ROBLOX AVATAR
---     inside the walkable 3D 4-Player Squad Command Hall (zero fake police mannequin, zero locked Scriptable camera!).
---   - City ("City"): Seamless 1st-Person / 3rd-Person combat camera on the Elevated 360° Rooftop Fortress + Grenade hotkey ([G] / [ButtonY]).
+--     inside the walkable 3D 4-Player Squad Command Hall + 1-tap / Shift / L3 Sprint into Squad Pods!
+--   - City ("City"): Seamless 1st-Person / 3rd-Person combat camera on the Elevated 360° Rooftop Fortress,
+--     dynamic Sprint FOV boost (70 -> 76), manual Reload anytime ([R] / [ButtonX] / HUD button),
+--     Grenade throw ([G] / [ButtonY]), and PC [LeftAlt] instant cursor unlock to click any HUD option!
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,6 +13,7 @@ local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 
 local player = Players.LocalPlayer
@@ -20,11 +23,21 @@ local THIRD_PERSON_DEFAULT_ZOOM = 9.5
 local THIRD_PERSON_MAX_ZOOM = 18
 local THIRD_PERSON_OFFSET = Vector3.new(1.85, 0.55, 0)
 
+local BASE_FOV = 70
+local SPRINT_FOV = 76
+
 type ViewMode = "FirstPerson" | "ThirdPerson"
 local viewMode: ViewMode = "FirstPerson"
 
+local sprintHeld = false
+local sprintToggled = false
+local lastSentSprint: boolean? = nil
+local altCursorHeld = false
+local currentFov = BASE_FOV
+
 player:SetAttribute("CameraView", viewMode)
 player:SetAttribute("MenuOpen", false)
+player:SetAttribute("ClientSprinting", false)
 
 local hangarDof = Lighting:FindFirstChild("HangarDepthOfField") :: DepthOfFieldEffect?
 if hangarDof then
@@ -35,6 +48,54 @@ local function getHumanoid(): Humanoid?
 	local character = player.Character
 	return character and character:FindFirstChildOfClass("Humanoid")
 end
+
+local function getEquippedVestSpeedBonus(): number
+	local armorId = tostring(player:GetAttribute("EquippedArmor") or "ScoutVest")
+	local armorDef = Config.getArmor(armorId)
+	return if armorDef then armorDef.WalkSpeedBonus else 0
+end
+
+local function syncSprintState(forceSend: boolean?)
+	local downed = (player:GetAttribute("IsDowned") == true)
+	if downed then
+		sprintHeld = false
+		sprintToggled = false
+	end
+	local wantSprint = (sprintHeld or sprintToggled) and not downed
+	player:SetAttribute("ClientSprinting", wantSprint)
+
+	local humanoid = getHumanoid()
+	if humanoid and humanoid.Health > 0 and not downed then
+		humanoid.WalkSpeed = Config.getPlayerMoveSpeed(getEquippedVestSpeedBonus(), wantSprint)
+	end
+
+	if forceSend or wantSprint ~= lastSentSprint then
+		lastSentSprint = wantSprint
+		Remotes.SprintAction:FireServer(wantSprint)
+	end
+end
+
+local function toggleSprint()
+	if player:GetAttribute("IsDowned") == true then
+		return
+	end
+	sprintToggled = not sprintToggled
+	syncSprintState(false)
+end
+
+player:GetAttributeChangedSignal("ToggleSprintTrigger"):Connect(function()
+	toggleSprint()
+end)
+
+player:GetAttributeChangedSignal("SetSprintToggle"):Connect(function()
+	local desired = (player:GetAttribute("SetSprintToggle") == true)
+	sprintToggled = desired
+	syncSprintState(false)
+end)
+
+player:GetAttributeChangedSignal("EquippedArmor"):Connect(function()
+	syncSprintState(false)
+end)
 
 local function equipAvailableBlaster()
 	local character = player.Character
@@ -89,13 +150,14 @@ end
 local function applyCameraState(popOutZoom: boolean?)
 	local location = tostring(player:GetAttribute("Location") or "Hangar")
 	local modalOpen = (player:GetAttribute("ModalOpen") == true)
+	local unlockCursor = modalOpen or altCursorHeld
 	local camera = Workspace.CurrentCamera
 	local humanoid = getHumanoid()
 
-	-- In Lobby, MenuOpen stays true ONLY when a modal is open (or never equips blaster since blasters only exist in City)
-	player:SetAttribute("MenuOpen", (location == "Hangar") or modalOpen)
+	-- Block blaster firing while in Hangar, while a Modal is open, or while holding Alt to click HUD buttons on PC!
+	player:SetAttribute("MenuOpen", (location == "Hangar") or unlockCursor)
 
-	-- Keep TouchGui enabled in BOTH Walkable 3D Lobby AND City so mobile/iPad players walk freely into 4-Player Squad Pods!
+	-- Keep TouchGui enabled in BOTH Walkable 3D Lobby AND City so mobile/iPad players walk & sprint freely!
 	local pGui = player:FindFirstChildOfClass("PlayerGui")
 	local touchGui = pGui and pGui:FindFirstChild("TouchGui")
 	if touchGui and touchGui:IsA("ScreenGui") then
@@ -106,7 +168,6 @@ local function applyCameraState(popOutZoom: boolean?)
 		if camera.CameraType == Enum.CameraType.Scriptable then
 			camera.CameraType = Enum.CameraType.Custom
 		end
-		camera.FieldOfView = 70
 		if humanoid then
 			camera.CameraSubject = humanoid
 		end
@@ -125,7 +186,7 @@ local function applyCameraState(popOutZoom: boolean?)
 		return
 	end
 
-	if modalOpen then
+	if unlockCursor then
 		player.CameraMode = Enum.CameraMode.Classic
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
@@ -185,6 +246,7 @@ end)
 
 for _, attr in { "Location", "ModalOpen", "IsDowned" } do
 	player:GetAttributeChangedSignal(attr):Connect(function()
+		syncSprintState(false)
 		applyCameraState(viewMode == "ThirdPerson")
 		if attr == "Location" then
 			if player:GetAttribute("Location") == "City" then
@@ -199,27 +261,71 @@ for _, attr in { "Location", "ModalOpen", "IsDowned" } do
 end
 
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
+	-- Allow Shift Sprint and Alt Cursor Unlock even when GUI focus isn't typing into a TextBox
+	local typing = (UserInputService:GetFocusedTextBox() ~= nil)
+	if not typing then
+		if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
+			sprintHeld = true
+			syncSprintState(false)
+			return
+		elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
+			altCursorHeld = true
+			applyCameraState(viewMode == "ThirdPerson")
+			return
+		elseif input.KeyCode == Enum.KeyCode.ButtonL3 then
+			toggleSprint()
+			return
+		end
+	end
+
 	if processed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.Tab or input.KeyCode == Enum.KeyCode.V or input.KeyCode == Enum.KeyCode.DPadUp then
+
+	if input.KeyCode == Enum.KeyCode.Tab or input.KeyCode == Enum.KeyCode.V then
 		if (player:GetAttribute("Location") or "Hangar") == "City" then
 			toggleViewMode()
 		end
-	elseif input.KeyCode == Enum.KeyCode.G or input.KeyCode == Enum.KeyCode.Q or input.KeyCode == Enum.KeyCode.ButtonY or input.KeyCode == Enum.KeyCode.ButtonL1 then
+	elseif input.KeyCode == Enum.KeyCode.DPadUp then
+		if (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("ModalOpen") ~= true then
+			toggleViewMode()
+		end
+	elseif input.KeyCode == Enum.KeyCode.G or input.KeyCode == Enum.KeyCode.Q then
 		requestThrowGrenade()
+	elseif input.KeyCode == Enum.KeyCode.ButtonY then
+		if (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("ModalOpen") ~= true then
+			requestThrowGrenade()
+		end
 	end
 end)
 
-RunService.RenderStepped:Connect(function()
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
+		sprintHeld = false
+		syncSprintState(false)
+	elseif input.KeyCode == Enum.KeyCode.LeftAlt or input.KeyCode == Enum.KeyCode.RightAlt then
+		altCursorHeld = false
+		applyCameraState(viewMode == "ThirdPerson")
+	end
+end)
+
+RunService.RenderStepped:Connect(function(dt: number)
 	local location = tostring(player:GetAttribute("Location") or "Hangar")
 	local camera = Workspace.CurrentCamera
+	local humanoid = getHumanoid()
 
-	if camera and camera.CameraType == Enum.CameraType.Scriptable then
-		camera.CameraType = Enum.CameraType.Custom
+	if camera then
+		if camera.CameraType == Enum.CameraType.Scriptable then
+			camera.CameraType = Enum.CameraType.Custom
+		end
+		local activelyRunning = (player:GetAttribute("ClientSprinting") == true)
+			and (humanoid ~= nil and humanoid.MoveDirection.Magnitude > 0.12)
+		local targetFov = if activelyRunning then SPRINT_FOV else BASE_FOV
+		currentFov += (targetFov - currentFov) * math.clamp(dt * 11, 0, 1)
+		camera.FieldOfView = currentFov
 	end
 
-	if location == "Hangar" or player:GetAttribute("ModalOpen") == true then
+	if location == "Hangar" or player:GetAttribute("ModalOpen") == true or altCursorHeld then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 		UserInputService.MouseIconEnabled = true
 		return
@@ -231,7 +337,6 @@ RunService.RenderStepped:Connect(function()
 			UserInputService.MouseIconEnabled = false
 		end
 		local character = player.Character
-		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if character and humanoid and root and camera and humanoid.Health > 0 then
 			if character:FindFirstChildOfClass("Tool") ~= nil then
@@ -254,6 +359,7 @@ local function onCharacterAdded(character: Model)
 		return
 	end
 	task.defer(function()
+		syncSprintState(true)
 		applyCameraState(viewMode == "ThirdPerson")
 		if (player:GetAttribute("Location") or "Hangar") == "Hangar" then
 			task.delay(0.12, frameLobbyCameraBehindAvatar)
