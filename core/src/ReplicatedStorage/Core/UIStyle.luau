@@ -20,6 +20,7 @@ UIStyle.Colors = {
 	PurpleBottom = Color3.fromRGB(84, 68, 222),
 	BlueTop = Color3.fromRGB(58, 152, 255),
 	BlueBottom = Color3.fromRGB(32, 104, 232),
+	CyanShield = Color3.fromRGB(64, 214, 255),
 	RedClose = Color3.fromRGB(242, 82, 82),
 	SageCard = Color3.fromRGB(98, 148, 106),
 	TextWhite = Color3.fromRGB(248, 250, 255),
@@ -126,7 +127,7 @@ function UIStyle.makeRobuxBadge(parent: Instance, sizePx: number, pos: UDim2, an
 	return badge
 end
 
--- Signature overhanging coral-red Close button with pure vector X bars (exact match to IMG_1949..1954!)
+-- Signature overhanging coral-red Close button with pure vector X bars
 function UIStyle.makeCloseButton(parent: Instance, onClick: () -> ()): TextButton
 	local btn = Instance.new("TextButton")
 	btn.Name = "CloseButton"
@@ -210,7 +211,7 @@ function UIStyle.makeCrateGraphic(parent: Instance, sizePx: number, pos: UDim2, 
 	return box
 end
 
--- 14-segment color-coded stat bar with persistent bright-green upgrade delta segments (matching IMG_1952)
+-- 14-segment color-coded stat bar with persistent bright-green upgrade delta segments
 function UIStyle.makeSegmentedBar(parent: Instance, pos: UDim2, size: UDim2, baseCount: number, compareCount: number?, fillColor: Color3): Frame
 	local row = Instance.new("Frame")
 	row.Position = pos
@@ -246,8 +247,35 @@ function UIStyle.makeSegmentedBar(parent: Instance, pos: UDim2, size: UDim2, bas
 	return row
 end
 
--- Attaches a crisp 3D model preview from ReplicatedStorage.Core.PreviewModels into a ViewportFrame
-function UIStyle.populateViewport(vp: ViewportFrame, kind: "Vehicle" | "Weapon", itemId: string)
+local function computeExactAABB(inst: Instance): (Vector3, Vector3)
+	local minV = Vector3.new(1e9, 1e9, 1e9)
+	local maxV = Vector3.new(-1e9, -1e9, -1e9)
+	local found = false
+	for _, p in inst:GetDescendants() do
+		if p:IsA("BasePart") then
+			found = true
+			local cf = p.CFrame
+			local hs = p.Size * 0.5
+			for _, sx in { -1, 1 } do
+				for _, sy in { -1, 1 } do
+					for _, sz in { -1, 1 } do
+						local pt = cf:PointToWorldSpace(Vector3.new(sx * hs.X, sy * hs.Y, sz * hs.Z))
+						minV = Vector3.new(math.min(minV.X, pt.X), math.min(minV.Y, pt.Y), math.min(minV.Z, pt.Z))
+						maxV = Vector3.new(math.max(maxV.X, pt.X), math.max(maxV.Y, pt.Y), math.max(maxV.Z, pt.Z))
+					end
+				end
+			end
+		end
+	end
+	if not found then
+		return Vector3.zero, Vector3.new(2, 2, 2)
+	end
+	return (minV + maxV) * 0.5, (maxV - minV)
+end
+
+-- Attaches a crisp, tightly framed 3D model preview into a ViewportFrame
+-- Supports "Weapon" (5 blasters), "Armor" (4 vests), "Grenade" (3 grenades), and "Shelter" (ConcreteBarrier / SentryTurret)
+function UIStyle.populateViewport(vp: ViewportFrame, kind: string, itemId: string)
 	for _, c in vp:GetChildren() do
 		if c:IsA("WorldModel") or c:IsA("Model") or c:IsA("Camera") then
 			c:Destroy()
@@ -255,10 +283,21 @@ function UIStyle.populateViewport(vp: ViewportFrame, kind: "Vehicle" | "Weapon",
 	end
 
 	local coreFolder = ReplicatedStorage:FindFirstChild("Core")
-	local previewRoot = coreFolder and coreFolder:FindFirstChild("PreviewModels")
-	local bucket = previewRoot and previewRoot:FindFirstChild(if kind == "Vehicle" then "Vehicles" else "Weapons")
-	local src = bucket and bucket:FindFirstChild(itemId)
-	if not src then
+	if not coreFolder then
+		return
+	end
+
+	local src: Instance? = nil
+	if kind == "Shelter" then
+		local shelterAssets = coreFolder:FindFirstChild("ShelterAssets")
+		src = shelterAssets and shelterAssets:FindFirstChild(itemId)
+	else
+		local previewRoot = coreFolder:FindFirstChild("PreviewModels")
+		local bucketName = if kind == "Armor" then "Armors" elseif kind == "Grenade" then "Grenades" else "Weapons"
+		local bucket = previewRoot and previewRoot:FindFirstChild(bucketName)
+		src = bucket and bucket:FindFirstChild(itemId)
+	end
+	if not src or not src:IsA("Model") then
 		return
 	end
 
@@ -266,23 +305,46 @@ function UIStyle.populateViewport(vp: ViewportFrame, kind: "Vehicle" | "Weapon",
 	world.Parent = vp
 
 	local clone = src:Clone()
+	clone.PrimaryPart = nil
+	local c0, _ = computeExactAABB(clone)
+	clone.WorldPivot = CFrame.new(c0)
 	clone:PivotTo(CFrame.new(0, 0, 0))
 	clone.Parent = world
 
-	local cf, sz = clone:GetBoundingBox()
-	local maxDim = math.max(sz.X, sz.Y, sz.Z, 1.5)
-	local dist = if kind == "Vehicle" then maxDim * 1.12 else maxDim * 1.18
+	local center, sz = computeExactAABB(clone)
 	local cam = Instance.new("Camera")
-	cam.FieldOfView = 38
-	local offset = if kind == "Vehicle"
-		then Vector3.new(dist * 0.78, dist * 0.36, dist * 0.78)
-		else Vector3.new(dist * 0.85, dist * 0.25, dist * 0.62)
-	cam.CFrame = CFrame.lookAt(cf.Position + offset, cf.Position)
+	cam.FieldOfView = 34
+
+	if kind == "Weapon" then
+		-- All 5 weapons point -Z with height +Y: side-3/4 camera (+X, slight +Y, slight -Z) shows full rifle silhouette with clean margin!
+		local span = math.max(sz.Z * 0.96, sz.Y * 1.5, 2.0)
+		local dist = span * 1.44
+		local offset = Vector3.new(dist * 0.94, dist * 0.16, -dist * 0.30)
+		cam.CFrame = CFrame.lookAt(center + offset, center + Vector3.new(0, 0.02, -0.04))
+	elseif kind == "Armor" then
+		-- Vests face -Z with shoulders along X: front-3/4 camera (-Z, slight +X, slight +Y) shows chest pouches & pauldrons!
+		local span = math.max(sz.X * 0.98, sz.Y * 1.18, 1.7)
+		local dist = span * 1.46
+		local offset = Vector3.new(dist * 0.34, dist * 0.16, -dist * 0.94)
+		cam.CFrame = CFrame.lookAt(center + offset, center)
+	elseif kind == "Grenade" then
+		local span = math.max(sz.X, sz.Y, sz.Z, 0.95)
+		local dist = span * 1.66
+		local offset = Vector3.new(dist * 0.68, dist * 0.28, -dist * 0.68)
+		cam.CFrame = CFrame.lookAt(center + offset, center)
+	else
+		-- Shelter 3D props (ConcreteBarrier, SentryTurret)
+		local span = math.max(sz.X, sz.Y, sz.Z, 2.0)
+		local dist = span * 1.18
+		local offset = Vector3.new(dist * 0.68, dist * 0.42, -dist * 0.78)
+		cam.CFrame = CFrame.lookAt(center + offset, center)
+	end
+
 	cam.Parent = vp
 	vp.CurrentCamera = cam
-	vp.Ambient = Color3.fromRGB(195, 205, 225)
-	vp.LightColor = Color3.fromRGB(255, 244, 224)
-	vp.LightDirection = Vector3.new(-0.6, -1, -0.5)
+	vp.Ambient = Color3.fromRGB(205, 216, 236)
+	vp.LightColor = Color3.fromRGB(255, 248, 232)
+	vp.LightDirection = Vector3.new(-0.55, -0.85, 0.55)
 end
 
 return UIStyle

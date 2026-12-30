@@ -1,6 +1,7 @@
 --!strict
 -- Per-player profile data, DataStore persistence ("User_" .. UserId with RTBF userIds metadata),
--- Hangar upgrade & vehicle/weapon loadout application, Crate rolling, and Cash/XP rewards.
+-- Hangar upgrade & Blaster/3D Armor Vest/Grenade loadout application, Shelter Base persistence,
+-- Supply Box rolling, and Cash/XP rewards.
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -11,7 +12,14 @@ local ServerStorage = game:GetService("ServerStorage")
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 
-local STORE_NAME = "WODCoreProfile_v2"
+local STORE_NAME = "WODCoreProfile_v3"
+
+export type ShelterLevels = {
+	WallLevel: number, -- 1..4
+	LeftTurret: number, -- 0..3
+	RightTurret: number, -- 0..3
+	ShockTrap: number, -- 0..3
+}
 
 export type ProfileData = {
 	Coins: number,
@@ -23,12 +31,15 @@ export type ProfileData = {
 	FreeGiftClaimed: boolean,
 	TutorialStep: number, -- 0 = tap Play, 1 = first shot, 2 = first upgrade, 3 = complete
 	EquippedWeapon: string,
-	EquippedVehicle: string,
+	EquippedArmor: string,
+	EquippedGrenade: string,
 	OwnedWeapons: { [string]: boolean },
-	OwnedVehicles: { [string]: boolean },
+	OwnedArmors: { [string]: boolean },
+	OwnedGrenades: { [string]: boolean },
 	OwnedPasses: { [string]: boolean },
 	ClaimedRewards: { [string]: boolean },
 	Upgrades: { [string]: number },
+	Shelter: ShelterLevels,
 	ProcessedReceipts: { string },
 }
 
@@ -36,11 +47,22 @@ local PlayerProfile = {}
 
 local profiles: { [Player]: ProfileData } = {}
 local dirty: { [Player]: boolean } = {}
+local shelterRefreshListeners: { () -> () } = {}
 
 local dataStore: GlobalDataStore? = nil
 pcall(function()
 	dataStore = DataStoreService:GetDataStore(STORE_NAME)
 end)
+
+function PlayerProfile.onShelterChanged(fn: () -> ())
+	table.insert(shelterRefreshListeners, fn)
+end
+
+function PlayerProfile.notifyShelterChanged()
+	for _, fn in shelterRefreshListeners do
+		task.spawn(fn)
+	end
+end
 
 local function makeDefaultProfile(): ProfileData
 	return {
@@ -53,16 +75,24 @@ local function makeDefaultProfile(): ProfileData
 		FreeGiftClaimed = false,
 		TutorialStep = 0,
 		EquippedWeapon = "AutoBlaster",
-		EquippedVehicle = "CivicSedan",
+		EquippedArmor = "ScoutVest",
+		EquippedGrenade = "FragGrenade",
 		OwnedWeapons = { AutoBlaster = true },
-		OwnedVehicles = { CivicSedan = true },
+		OwnedArmors = { ScoutVest = true },
+		OwnedGrenades = { FragGrenade = true },
 		OwnedPasses = {},
 		ClaimedRewards = {},
 		Upgrades = {
 			BlasterPower = 0,
 			RapidFire = 0,
 			DefenderArmor = 0,
-			TurboEngine = 0,
+			ShelterCore = 0,
+		},
+		Shelter = {
+			WallLevel = 1,
+			LeftTurret = 0,
+			RightTurret = 0,
+			ShockTrap = 0,
 		},
 		ProcessedReceipts = {},
 	}
@@ -104,10 +134,17 @@ local function reconcile(raw: any): ProfileData
 			end
 		end
 	end
-	if type(raw.OwnedVehicles) == "table" then
-		for k, v in raw.OwnedVehicles do
-			if type(k) == "string" and v == true and Config.getVehicle(k) then
-				def.OwnedVehicles[k] = true
+	if type(raw.OwnedArmors) == "table" then
+		for k, v in raw.OwnedArmors do
+			if type(k) == "string" and v == true and Config.getArmor(k) then
+				def.OwnedArmors[k] = true
+			end
+		end
+	end
+	if type(raw.OwnedGrenades) == "table" then
+		for k, v in raw.OwnedGrenades do
+			if type(k) == "string" and v == true and Config.getGrenade(k) then
+				def.OwnedGrenades[k] = true
 			end
 		end
 	end
@@ -133,11 +170,22 @@ local function reconcile(raw: any): ProfileData
 			end
 		end
 	end
+	if type(raw.Shelter) == "table" then
+		for _, st in Config.ShelterTracks do
+			local lvl = raw.Shelter[st.Id]
+			if type(lvl) == "number" then
+				(def.Shelter :: any)[st.Id] = math.clamp(math.floor(lvl), st.StartLevel, st.MaxLevel)
+			end
+		end
+	end
 	if type(raw.EquippedWeapon) == "string" and def.OwnedWeapons[raw.EquippedWeapon] then
 		def.EquippedWeapon = raw.EquippedWeapon
 	end
-	if type(raw.EquippedVehicle) == "string" and def.OwnedVehicles[raw.EquippedVehicle] then
-		def.EquippedVehicle = raw.EquippedVehicle
+	if type(raw.EquippedArmor) == "string" and def.OwnedArmors[raw.EquippedArmor] then
+		def.EquippedArmor = raw.EquippedArmor
+	end
+	if type(raw.EquippedGrenade) == "string" and def.OwnedGrenades[raw.EquippedGrenade] then
+		def.EquippedGrenade = raw.EquippedGrenade
 	end
 	if type(raw.ProcessedReceipts) == "table" then
 		for _, id in raw.ProcessedReceipts do
@@ -151,6 +199,10 @@ end
 
 function PlayerProfile.get(player: Player): ProfileData?
 	return profiles[player]
+end
+
+function PlayerProfile.getAll(): { [Player]: ProfileData }
+	return profiles
 end
 
 function PlayerProfile.waitFor(player: Player): ProfileData?
@@ -168,21 +220,21 @@ end
 function PlayerProfile.applyPassEntitlements(data: ProfileData)
 	if data.OwnedPasses.VIPBundle then
 		data.OwnedPasses.DoubleCash = true
-		data.OwnedPasses.OmegaDisruptorPass = true
-		data.OwnedPasses.ExoticCyberHover = true
-		data.OwnedVehicles.ResponderTruck = true
+		data.OwnedWeapons.HeavyPulseRifle = true
+		data.OwnedArmors.JuggernautVest = true
+		data.OwnedGrenades.PlasmaGrenade = true
 	end
 	if data.OwnedPasses.OmegaDisruptorPass then
 		data.OwnedWeapons.OmegaDisruptor = true
 	end
-	if data.OwnedPasses.ExoticCyberHover then
-		data.OwnedVehicles.CyberInterceptor = true
+	if data.OwnedPasses.ApexCommanderWarRig then
+		data.OwnedArmors.ExoArmor = true
 	end
 end
 
 function PlayerProfile.getCashMultiplier(data: ProfileData): number
-	local vDef = Config.getVehicle(data.EquippedVehicle)
-	local mult = if vDef then vDef.CashMultiplier else 1.0
+	local aDef = Config.getArmor(data.EquippedArmor)
+	local mult = if aDef then aDef.CashMultiplier else 1.0
 	if data.OwnedPasses.DoubleCash or data.OwnedPasses.VIPBundle then
 		mult *= 2.0
 	end
@@ -202,7 +254,8 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	player:SetAttribute("HighestStage", data.HighestStage)
 	player:SetAttribute("TutorialStep", data.TutorialStep)
 	player:SetAttribute("EquippedWeapon", data.EquippedWeapon)
-	player:SetAttribute("EquippedVehicle", data.EquippedVehicle)
+	player:SetAttribute("EquippedArmor", data.EquippedArmor)
+	player:SetAttribute("EquippedGrenade", data.EquippedGrenade)
 
 	local leaderstats = player:FindFirstChild("leaderstats")
 	if leaderstats then
@@ -219,6 +272,38 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	Remotes.ProfileUpdated:FireClient(player, data)
 end
 
+local function attach3DArmorToCharacter(character: Model, armorId: string)
+	local old = character:FindFirstChild("Equipped3DArmorVest")
+	if old then
+		old:Destroy()
+	end
+	local upperTorso = (character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")) :: BasePart?
+	local armorTemplates = ServerStorage:FindFirstChild("ArmorTemplates")
+	local template = armorTemplates and (armorTemplates:FindFirstChild(armorId) or armorTemplates:FindFirstChild("ScoutVest"))
+	if not upperTorso or not template then
+		return
+	end
+
+	local vest = template:Clone()
+	vest.Name = "Equipped3DArmorVest"
+	vest:PivotTo(upperTorso.CFrame * CFrame.new(0, 0.04, 0))
+	for _, part in vest:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.Anchored = false
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.Massless = true
+			part.CastShadow = false
+			local weld = Instance.new("WeldConstraint")
+			weld.Part0 = upperTorso
+			weld.Part1 = part
+			weld.Parent = part
+		end
+	end
+	vest.Parent = character
+end
+
 function PlayerProfile.applyCharacterLoadout(player: Player)
 	local data = profiles[player]
 	local character = player.Character
@@ -228,16 +313,18 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		return
 	end
 
-	local vehicleDef = Config.getVehicle(data.EquippedVehicle)
-	local vehicleHp = if vehicleDef then vehicleDef.BonusHealth else 0
+	local armorDef = Config.getArmor(data.EquippedArmor)
+	local vestHp = if armorDef then armorDef.BonusHealth else 0
+	local vestSpeed = if armorDef then armorDef.WalkSpeedBonus else 0
 	local armorLv = data.Upgrades.DefenderArmor or 0
-	local targetMaxHp = Config.Player.BaseHealth + vehicleHp + armorLv * 45
-	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.35, 1) else 1
+	local targetMaxHp = Config.Player.BaseHealth + vestHp + armorLv * 45
+	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.4, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
 	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
+	humanoid.WalkSpeed = Config.Player.BaseWalkSpeed + vestSpeed
 
-	local engineLv = data.Upgrades.TurboEngine or 0
-	humanoid.WalkSpeed = Config.Player.BaseWalkSpeed * (1 + engineLv * 0.04)
+	-- Physically weld the wearable 3D Tactical Armor Vest onto the defender's torso!
+	attach3DArmorToCharacter(character, data.EquippedArmor)
 
 	-- Clear existing tools
 	for _, child in character:GetChildren() do
@@ -251,7 +338,7 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		end
 	end
 
-	-- Equip upgraded blaster only when deployed in Leo's City
+	-- Equip upgraded 3D Blaster when deployed in Leo's City
 	if (player:GetAttribute("Location") or "Hangar") ~= "City" then
 		return
 	end
@@ -260,18 +347,18 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("AutoBlaster"))
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
-		local baseDmg = tonumber(tool:GetAttribute("damage")) or 20
-		local baseRof = tonumber(tool:GetAttribute("rateOfFire")) or 500
+		local baseDmg = tonumber(tool:GetAttribute("damage")) or 22
+		local baseRof = tonumber(tool:GetAttribute("rateOfFire")) or 600
 		local pwrLv = data.Upgrades.BlasterPower or 0
 		local rofLv = data.Upgrades.RapidFire or 0
 		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.20) + 0.5))
 		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
-		local range = tonumber(tool:GetAttribute("range")) or 800
+		local range = tonumber(tool:GetAttribute("range")) or 900
 		if range > 980 then
 			tool:SetAttribute("range", 980)
 		end
 		tool.Parent = backpack
-		if humanoid.Health > 0 and not humanoid.Sit then
+		if humanoid.Health > 0 then
 			humanoid:EquipTool(tool)
 		end
 	end
@@ -328,12 +415,19 @@ function PlayerProfile.openCrates(player: Player, count: number): { { Name: stri
 		end
 
 		local alreadyOwned = false
-		if chosen.Kind == "Vehicle" then
-			if data.OwnedVehicles[chosen.ItemId] then
+		if chosen.Kind == "Armor" then
+			if data.OwnedArmors[chosen.ItemId] then
 				alreadyOwned = true
 			else
-				data.OwnedVehicles[chosen.ItemId] = true
-				data.EquippedVehicle = chosen.ItemId
+				data.OwnedArmors[chosen.ItemId] = true
+				data.EquippedArmor = chosen.ItemId
+			end
+		elseif chosen.Kind == "Grenade" then
+			if data.OwnedGrenades[chosen.ItemId] then
+				alreadyOwned = true
+			else
+				data.OwnedGrenades[chosen.ItemId] = true
+				data.EquippedGrenade = chosen.ItemId
 			end
 		else
 			if data.OwnedWeapons[chosen.ItemId] then
@@ -392,11 +486,10 @@ function PlayerProfile.load(player: Player): ProfileData
 
 	local data = reconcile(loadedRaw)
 
-	-- Live GamePass entitlement check (skipped in Studio / Creator account unless explicitly test-purchased via Robux prompt so creator sees authentic progression!)
 	local passChecks = {
 		{ Id = 2134084334, Key = "DoubleCash" },
 		{ Id = 2133493837, Key = "OmegaDisruptorPass" },
-		{ Id = 2134036319, Key = "ExoticCyberHover" },
+		{ Id = 2133918623, Key = "ApexCommanderWarRig" },
 		{ Id = 2133958643, Key = "VIPBundle" },
 	}
 	if player.UserId > 0 and not RunService:IsStudio() and player.UserId ~= game.CreatorId then
@@ -414,6 +507,7 @@ function PlayerProfile.load(player: Player): ProfileData
 	profiles[player] = data
 	dirty[player] = false
 	PlayerProfile.syncAttributesAndClient(player)
+	PlayerProfile.notifyShelterChanged()
 	return data
 end
 
@@ -438,6 +532,7 @@ function PlayerProfile.release(player: Player)
 	PlayerProfile.save(player, true)
 	profiles[player] = nil
 	dirty[player] = nil
+	PlayerProfile.notifyShelterChanged()
 end
 
 return PlayerProfile

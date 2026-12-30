@@ -1,6 +1,8 @@
 --!strict
--- Handles player profile lifecycle, ShopAction purchases/equips (Vehicles, Weapons, Upgrades, Crates,
--- Rewards, FreeGift), tutorial step persistence, GamePass unlocks, and Developer Product receipts.
+-- Handles player profile lifecycle, ShopAction purchases/equips (Weapons, Armor Vests, Grenades,
+-- Upgrades, Shelter Base Builds & Repairs, Supply Boxes, Rewards, FreeGift),
+-- automatic "NEED_CASH:<shortfall>" return for seamless Robux Cash Pack top-up prompts,
+-- GamePass unlocks, and Developer Product receipts.
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -8,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
+local ShelterState = require(script.Parent.ShelterState)
 
 local function onPlayerAdded(player: Player)
 	if player:GetAttribute("Location") == nil then
@@ -66,6 +69,11 @@ Remotes.TutorialAction.OnServerEvent:Connect(function(player: Player, stepComple
 	end
 end)
 
+local function shortfallReply(have: number, cost: number): (boolean, string)
+	local missing = math.max(1, cost - have)
+	return false, "NEED_CASH:" .. tostring(missing)
+end
+
 Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, itemId: any): (boolean, string)
 	if type(category) ~= "string" or type(itemId) ~= "string" then
 		return false, "Invalid request"
@@ -82,7 +90,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		end
 		if not data.OwnedWeapons[itemId] then
 			if data.Coins < def.CostCoins then
-				return false, string.format("Need $%d", def.CostCoins)
+				return shortfallReply(data.Coins, def.CostCoins)
 			end
 			data.Coins -= def.CostCoins
 			data.OwnedWeapons[itemId] = true
@@ -93,23 +101,40 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.applyCharacterLoadout(player)
 		return true, "Equipped " .. def.Name
 
-	elseif category == "Vehicle" then
-		local def = Config.getVehicle(itemId)
+	elseif category == "Armor" then
+		local def = Config.getArmor(itemId)
 		if not def then
-			return false, "Unknown vehicle"
+			return false, "Unknown armor vest"
 		end
-		if not data.OwnedVehicles[itemId] then
+		if not data.OwnedArmors[itemId] then
 			if data.Coins < def.CostCoins then
-				return false, string.format("Need $%d", def.CostCoins)
+				return shortfallReply(data.Coins, def.CostCoins)
 			end
 			data.Coins -= def.CostCoins
-			data.OwnedVehicles[itemId] = true
+			data.OwnedArmors[itemId] = true
 		end
-		data.EquippedVehicle = itemId
+		data.EquippedArmor = itemId
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		PlayerProfile.applyCharacterLoadout(player)
-		return true, "Selected " .. def.Name
+		return true, "Equipped " .. def.Name
+
+	elseif category == "Grenade" then
+		local def = Config.getGrenade(itemId)
+		if not def then
+			return false, "Unknown grenade"
+		end
+		if not data.OwnedGrenades[itemId] then
+			if data.Coins < def.CostCoins then
+				return shortfallReply(data.Coins, def.CostCoins)
+			end
+			data.Coins -= def.CostCoins
+			data.OwnedGrenades[itemId] = true
+		end
+		data.EquippedGrenade = itemId
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		return true, "Equipped " .. def.Name
 
 	elseif category == "Upgrade" then
 		local track = Config.getUpgradeTrack(itemId)
@@ -122,7 +147,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		end
 		local cost = Config.getUpgradeCost(itemId, cur)
 		if data.Coins < cost then
-			return false, string.format("Need $%d", cost)
+			return shortfallReply(data.Coins, cost)
 		end
 		data.Coins -= cost
 		data.Upgrades[itemId] = cur + 1
@@ -132,13 +157,52 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		PlayerProfile.applyCharacterLoadout(player)
+		if itemId == "ShelterCore" then
+			ShelterState.rebuildFromPlayers(true)
+		end
 		return true, string.format("%s %d/5!", track.Name, cur + 2)
+
+	elseif category == "ShelterUpgrade" then
+		local track = Config.getShelterTrack(itemId)
+		if not track then
+			return false, "Unknown base upgrade"
+		end
+		local cur = (data.Shelter :: any)[itemId] or track.StartLevel
+		if cur >= track.MaxLevel then
+			return false, "MAX LEVEL"
+		end
+		local cost = Config.getShelterUpgradeCost(itemId, cur)
+		if data.Coins < cost then
+			return shortfallReply(data.Coins, cost)
+		end
+		data.Coins -= cost
+		;(data.Shelter :: any)[itemId] = cur + 1
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		ShelterState.rebuildFromPlayers(true)
+		local tierIdx = (cur + 1 - track.StartLevel) + 1
+		return true, "BUILT: " .. (track.TierNames[tierIdx] or track.Name)
+
+	elseif category == "RepairShelter" then
+		local hp, maxHp = ShelterState.getHP()
+		if hp >= maxHp then
+			return false, "Barricade already full HP!"
+		end
+		local cost = Config.ShelterRepairCost
+		if data.Coins < cost then
+			return shortfallReply(data.Coins, cost)
+		end
+		data.Coins -= cost
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		ShelterState.repairFull()
+		return true, "SHELTER REPAIRED!"
 
 	elseif category == "BuyCrateCash" then
 		local count = if itemId == "3" then 3 elseif itemId == "10" then 10 else 1
 		local cost = if count == 3 then Config.CratePrices.ThreeBoxesCash elseif count == 10 then Config.CratePrices.TenBoxesCash else Config.CratePrices.OneBoxCash
 		if data.Coins < cost then
-			return false, string.format("Need $%d", cost)
+			return shortfallReply(data.Coins, cost)
 		end
 		data.Coins -= cost
 		PlayerProfile.openCrates(player, count)
@@ -203,11 +267,11 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 	return false, "Unsupported action"
 end
 
--- GamePasses
+-- Live Universe 10794658101 GamePasses
 local passIdToKey: { [number]: string } = {
 	[2134084334] = "DoubleCash",
 	[2133493837] = "OmegaDisruptorPass",
-	[2134036319] = "ExoticCyberHover",
+	[2133918623] = "ApexCommanderWarRig",
 	[2133958643] = "VIPBundle",
 }
 
@@ -222,20 +286,27 @@ MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Playe
 	end
 	data.OwnedPasses[passKey] = true
 	PlayerProfile.applyPassEntitlements(data)
-	if passKey == "OmegaDisruptorPass" or passKey == "VIPBundle" then
+	if passKey == "OmegaDisruptorPass" then
 		data.EquippedWeapon = "OmegaDisruptor"
-	end
-	if passKey == "ExoticCyberHover" or passKey == "VIPBundle" then
-		data.EquippedVehicle = "CyberInterceptor"
+	elseif passKey == "ApexCommanderWarRig" then
+		data.EquippedArmor = "ExoArmor"
+	elseif passKey == "VIPBundle" then
+		if not data.OwnedWeapons.OmegaDisruptor then
+			data.EquippedWeapon = "HeavyPulseRifle"
+		end
+		if not data.OwnedArmors.ExoArmor then
+			data.EquippedArmor = "JuggernautVest"
+		end
+		data.EquippedGrenade = "PlasmaGrenade"
 	end
 	PlayerProfile.markDirty(player)
 	PlayerProfile.syncAttributesAndClient(player)
 	PlayerProfile.applyCharacterLoadout(player)
 	PlayerProfile.save(player, true)
-	Remotes.Toast:FireClient(player, "PREMIUM UNLOCKED!", "Gold")
+	Remotes.Toast:FireClient(player, "PREMIUM GEAR UNLOCKED!", "Gold")
 end)
 
--- Developer Products
+-- Live Universe 10794658101 Developer Products
 local productRewards: { [number]: { Cash: number, XP: number } } = {
 	[3752829129] = { Cash = 1500, XP = 50 },
 	[3752829117] = { Cash = 3800, XP = 180 },

@@ -1,12 +1,12 @@
 --!strict
--- Focused, bug-free Stage Defense loop on Grand Avenue.
--- Spawns 3D R15 Alien Scouts, Stalkers, Brutes, and Stage 5/10 Overlord Bosses down Grand Avenue,
--- flies the overhead 3D AlienUFO on UFO Stages as atmospheric spectacle, and awards Stage Clear jackpots.
+-- Focused, tactical Zombie Shelter Defense loop on Grand Avenue.
+-- Spawns 5 distinct 3D R15 Zombie types (WalkerZombie, RunnerZombie, ArmoredZombie, ToxicZombie, MutantBoss)
+-- with ZERO overhead text labels (only a clean unnamed HP pill once damaged),
+-- sieges the upgradable 3D Shelter Barricade across Grand Avenue, and awards Stage Clear jackpots.
 local CollectionService = game:GetService("CollectionService")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
@@ -15,13 +15,14 @@ local Workspace = game:GetService("Workspace")
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
+local ShelterState = require(script.Parent.ShelterState)
 
 local DEFAULTS = Config.AlienDefaults
 local AIM_ASSIST_TAG = "Target"
 local NON_STATIC_TAG = "NonStatic"
 
 local coreShared = ReplicatedStorage:WaitForChild("Core")
-local templates = ServerStorage:WaitForChild("AlienTemplates")
+local templates = ServerStorage:WaitForChild("ZombieTemplates")
 local coreWorld = Workspace:WaitForChild("Core")
 local spawnPoints = coreWorld:WaitForChild("AlienSpawns")
 
@@ -121,7 +122,7 @@ local function findNearestPlayer(position: Vector3): Target?
 end
 
 local function hasLineOfSight(fromPart: BasePart, target: Target): boolean
-	sightParams.FilterDescendantsInstances = { aliveFolder :: Instance, target.character }
+	sightParams.FilterDescendantsInstances = { aliveFolder :: Instance, target.character, coreWorld }
 	local origin = fromPart.Position + Vector3.new(0, 1.5, 0)
 	local result = Workspace:Raycast(origin, target.root.Position - origin, sightParams)
 	return result == nil
@@ -132,38 +133,43 @@ local function findGroundPosition(position: Vector3): Vector3
 	return if result then result.Position else position
 end
 
-local function playDeathPlasmaPop(position: Vector3, isBoss: boolean)
+local function playZombieDeathBurst(position: Vector3, archetype: Config.ZombieArchetype)
+	local burstColor = if archetype.IsBoss
+		then Color3.fromRGB(255, 118, 68)
+		elseif archetype.AcidSplash then Color3.fromRGB(108, 255, 84)
+		else Color3.fromRGB(168, 232, 96)
+
 	local popPart = Instance.new("Part")
-	popPart.Name = "AlienPlasmaPop"
+	popPart.Name = "ZombieDeathPop"
 	popPart.Shape = Enum.PartType.Ball
 	popPart.Material = Enum.Material.Neon
-	popPart.Color = if isBoss then Color3.fromRGB(255, 196, 68) else Color3.fromRGB(95, 245, 165)
+	popPart.Color = burstColor
 	popPart.Size = Vector3.new(1.2, 1.2, 1.2)
 	popPart.Position = position + Vector3.new(0, 1.2, 0)
 	popPart.Anchored = true
 	popPart.CanCollide = false
 	popPart.CanQuery = false
 	popPart.CanTouch = false
-	popPart.Transparency = 0.15
+	popPart.Transparency = 0.18
 	CollectionService:AddTag(popPart, "RayExclude")
 	popPart.Parent = Workspace
 
 	local sparks = Instance.new("ParticleEmitter")
 	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Color = ColorSequence.new(popPart.Color, Color3.fromRGB(255, 255, 255))
+	sparks.Color = ColorSequence.new(burstColor, Color3.fromRGB(255, 255, 255))
 	sparks.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, if isBoss then 0.9 else 0.5),
+		NumberSequenceKeypoint.new(0, if archetype.IsBoss then 0.95 else 0.5),
 		NumberSequenceKeypoint.new(1, 0),
 	})
 	sparks.Lifetime = NumberRange.new(0.35, 0.65)
-	sparks.Speed = NumberRange.new(12, if isBoss then 28 else 18)
+	sparks.Speed = NumberRange.new(12, if archetype.IsBoss then 28 else 18)
 	sparks.SpreadAngle = Vector2.new(180, 180)
 	sparks.Acceleration = Vector3.new(0, -24, 0)
 	sparks.Rate = 0
 	sparks.Parent = popPart
-	sparks:Emit(if isBoss then 32 else 16)
+	sparks:Emit(if archetype.IsBoss then 32 else 16)
 
-	local targetRadius = if isBoss then 11 else 5.5
+	local targetRadius = if archetype.IsBoss then 11 else 5.5
 	TweenService:Create(
 		popPart,
 		TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
@@ -173,25 +179,74 @@ local function playDeathPlasmaPop(position: Vector3, isBoss: boolean)
 	task.delay(0.75, function()
 		popPart:Destroy()
 	end)
+
+	-- Toxic Hazmat Zombie leaves a brief glowing green acid puddle on the asphalt!
+	if archetype.AcidSplash then
+		local ground = findGroundPosition(position)
+		local puddle = Instance.new("Part")
+		puddle.Name = "ToxicAcidPuddle"
+		puddle.Shape = Enum.PartType.Cylinder
+		puddle.Material = Enum.Material.Neon
+		puddle.Color = Color3.fromRGB(96, 250, 78)
+		puddle.Transparency = 0.35
+		puddle.Size = Vector3.new(0.16, 8.0, 8.0)
+		puddle.CFrame = CFrame.new(ground + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		puddle.Anchored = true
+		puddle.CanCollide = false
+		puddle.CanQuery = false
+		puddle.CanTouch = false
+		CollectionService:AddTag(puddle, "RayExclude")
+		puddle.Parent = Workspace
+
+		task.spawn(function()
+			for _ = 1, 5 do
+				task.wait(0.55)
+				if not puddle.Parent then
+					break
+				end
+				for _, p in getActiveCityPlayers() do
+					local c = p.Character
+					local h = c and c:FindFirstChildOfClass("Humanoid")
+					local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if h and r and h.Health > 0 then
+						local flat = Vector3.new(r.Position.X - ground.X, 0, r.Position.Z - ground.Z).Magnitude
+						if flat <= 4.2 then
+							h:TakeDamage(6)
+						end
+					end
+				end
+			end
+			if puddle.Parent then
+				TweenService:Create(puddle, TweenInfo.new(0.35), { Transparency = 1 }):Play()
+				task.delay(0.4, function()
+					puddle:Destroy()
+				end)
+			end
+		end)
+	end
 end
 
-local function attachAlienHealthBar(model: Model, archetype: Config.AlienArchetype, humanoid: Humanoid)
+-- Clean, ZERO-TEXT health bar pill (hidden until damaged — never shows "Alien Scout" or any floating name text!)
+local function attachZombieHealthBar(model: Model, archetype: Config.ZombieArchetype, humanoid: Humanoid)
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
+
 	local head = (model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")) :: BasePart?
 	if not head then
 		return
 	end
 	local bb = Instance.new("BillboardGui")
-	bb.Name = "AlienHealthBar"
+	bb.Name = "ZombieHealthBar"
 	bb.Adornee = head
-	bb.Size = if archetype.IsBoss then UDim2.fromOffset(148, 28) else UDim2.fromOffset(76, 12)
-	bb.StudsOffset = Vector3.new(0, if archetype.IsBoss then 3.8 else 2.2, 0)
-	bb.MaxDistance = if archetype.IsBoss then 220 else 130
+	bb.Size = if archetype.IsBoss then UDim2.fromOffset(108, 12) else UDim2.fromOffset(64, 9)
+	bb.StudsOffset = Vector3.new(0, if archetype.IsBoss then 3.4 else 2.1, 0)
+	bb.MaxDistance = if archetype.IsBoss then 200 else 120
 	bb.AlwaysOnTop = false
+	bb.Enabled = archetype.IsBoss
 	bb.Parent = model
 
 	local bg = Instance.new("Frame")
-	bg.Size = UDim2.fromScale(1, if archetype.IsBoss then 0.52 else 1)
-	bg.Position = UDim2.fromScale(0, if archetype.IsBoss then 0.48 else 0)
+	bg.Size = UDim2.fromScale(1, 1)
 	bg.BackgroundColor3 = Color3.fromRGB(20, 26, 36)
 	bg.Parent = bb
 	local bgCorner = Instance.new("UICorner")
@@ -210,19 +265,11 @@ local function attachAlienHealthBar(model: Model, archetype: Config.AlienArchety
 	fillCorner.CornerRadius = UDim.new(1, 0)
 	fillCorner.Parent = fill
 
-	if archetype.IsBoss then
-		local nameLbl = Instance.new("TextLabel")
-		nameLbl.Size = UDim2.fromScale(1, 0.45)
-		nameLbl.BackgroundTransparency = 1
-		nameLbl.Font = Enum.Font.GothamBlack
-		nameLbl.TextScaled = true
-		nameLbl.TextColor3 = Color3.fromRGB(255, 224, 96)
-		nameLbl.Text = archetype.DisplayName
-		nameLbl.Parent = bb
-	end
-
 	humanoid.HealthChanged:Connect(function(hp: number)
 		local ratio = math.clamp(hp / math.max(1, humanoid.MaxHealth), 0, 1)
+		if ratio < 0.999 and hp > 0 then
+			bb.Enabled = true
+		end
 		fill.Size = UDim2.fromScale(ratio, 1)
 		if archetype.IsBoss then
 			coreShared:SetAttribute("BossHP", math.max(0, math.floor(hp + 0.5)))
@@ -232,10 +279,10 @@ end
 
 local function performBossShockwave(root: BasePart, humanoid: Humanoid)
 	local ring = Instance.new("Part")
-	ring.Name = "OverlordShockwave"
+	ring.Name = "MutantShockwave"
 	ring.Shape = Enum.PartType.Cylinder
 	ring.Material = Enum.Material.Neon
-	ring.Color = Color3.fromRGB(255, 176, 56)
+	ring.Color = Color3.fromRGB(255, 106, 68)
 	ring.Size = Vector3.new(0.35, 3, 3)
 	ring.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.4, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Anchored = true
@@ -273,9 +320,9 @@ local function performBossShockwave(root: BasePart, humanoid: Humanoid)
 	end)
 end
 
-local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint: BasePart, isTutorialSlow: boolean, onKilled: () -> ())
-	local archetype = Config.Aliens[archetypeId] or Config.Aliens.AlienScout
-	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("AlienScout")
+local function spawnWaveZombie(archetypeId: string, stageNum: number, spawnIndex: number, spawnPoint: BasePart, isTutorialSlow: boolean, onKilled: () -> ())
+	local archetype = Config.Zombies[archetypeId] or Config.Zombies.WalkerZombie
+	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("WalkerZombie")
 	if not template then
 		onKilled()
 		return
@@ -286,13 +333,12 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
 
-	-- Gentle stage HP scaling & Stage 1 friendly intro pace
 	local hpScale = 1 + math.max(0, stageNum - 1) * 0.14
 	local maxHp = math.floor(archetype.MaxHealth * hpScale + 0.5)
 	humanoid.MaxHealth = maxHp
 	humanoid.Health = maxHp
-	local baseSpd = if stageNum == 1 then math.min(archetype.WalkSpeed, 7.2) else archetype.WalkSpeed
-	humanoid.WalkSpeed = if isTutorialSlow then 4.0 else baseSpd
+	local baseSpd = if stageNum == 1 then math.min(archetype.WalkSpeed, 7.4) else archetype.WalkSpeed
+	humanoid.WalkSpeed = if isTutorialSlow then 4.2 else baseSpd
 
 	for _, part in model:GetDescendants() do
 		if part:IsA("BasePart") then
@@ -320,7 +366,7 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 
 	local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator")
 	animator.Parent = humanoid
-	attachAlienHealthBar(model, archetype, humanoid)
+	attachZombieHealthBar(model, archetype, humanoid)
 
 	local anims = Config.Animations
 	local idleTrack = loadTrack(animator, anims.Idle, Enum.AnimationPriority.Idle, true)
@@ -341,7 +387,7 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 			if not walkTrack.IsPlaying then
 				walkTrack:Play(0.2)
 			end
-			walkTrack:AdjustSpeed(math.clamp(speed / 11, 0.5, 1.55))
+			walkTrack:AdjustSpeed(math.clamp(speed / 10.5, 0.5, 1.65))
 		elseif walkTrack.IsPlaying then
 			walkTrack:Stop(0.2)
 		end
@@ -349,7 +395,7 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 
 	local flash = Instance.new("Highlight")
 	flash.FillColor = Color3.new(1, 1, 1)
-	flash.FillTransparency = 0.4
+	flash.FillTransparency = 0.42
 	flash.OutlineColor = Color3.fromRGB(255, 120, 100)
 	flash.OutlineTransparency = 0.35
 	flash.DepthMode = Enum.HighlightDepthMode.Occluded
@@ -368,7 +414,6 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 		end
 		if model:GetAttribute("TutorialTarget") == true then
 			model:SetAttribute("TutorialTarget", false)
-			humanoid.WalkSpeed = archetype.WalkSpeed
 		end
 		flash.Enabled = true
 		task.delay(0.07, function()
@@ -399,7 +444,7 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 		if archetype.IsBoss then
 			coreShared:SetAttribute("BossActive", false)
 		end
-		local hb = model:FindFirstChild("AlienHealthBar")
+		local hb = model:FindFirstChild("ZombieHealthBar")
 		if hb then
 			hb:Destroy()
 		end
@@ -429,10 +474,10 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 			if deathTrack then
 				deathTrack:Play(0.08)
 			end
-			task.delay(0.42, function()
-				playDeathPlasmaPop(deathPos, archetype.IsBoss)
+			task.delay(0.38, function()
+				playZombieDeathBurst(deathPos, archetype)
 			end)
-			task.delay(1.6, function()
+			task.delay(1.5, function()
 				if model.Parent then
 					model:Destroy()
 				end
@@ -455,7 +500,10 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 		end
 	end)
 
-	-- AI chase & attack thread
+	-- Spread slot along the 30-stud Shelter Barricade so zombies form an awesome siege front instead of stacking at one point!
+	local siegeSlotX = 340 + ((spawnIndex * 7) % 25)
+
+	-- AI chase, barricade siege, & attack thread
 	task.spawn(function()
 		local lastAttack = 0
 		local lastShockwave = os.clock()
@@ -466,6 +514,16 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 		})
 
 		while humanoid.Health > 0 and model.Parent do
+			local now = os.clock()
+
+			-- Apply Cryo Grenade / Shock Grid slow smoothly
+			local slowUntil = tonumber(model:GetAttribute("SlowUntil")) or 0
+			local slowMult = if now < slowUntil then (tonumber(model:GetAttribute("SlowMult")) or 0.5) else 1.0
+			local desiredSpd = (if model:GetAttribute("TutorialTarget") == true then 4.2 else baseSpd) * slowMult
+			if math.abs(humanoid.WalkSpeed - desiredSpd) > 0.1 then
+				humanoid.WalkSpeed = desiredSpd
+			end
+
 			local target = findNearestPlayer(root.Position)
 			if not target then
 				humanoid:MoveTo(root.Position)
@@ -473,11 +531,10 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 				continue
 			end
 
-			local dist = (target.root.Position - root.Position).Magnitude
-			local now = os.clock()
+			local distToPlayer = (target.root.Position - root.Position).Magnitude
 
-			-- Interactive Tutorial Pause: hold first Stage 1 alien safely 22 studs ahead without attacking until player fires first shot!
-			if model:GetAttribute("TutorialTarget") == true and dist <= 24 then
+			-- Stage 1 Interactive Onboarding Pause: hold first Walker Zombie safely 22 studs north of the barricade until first shot!
+			if model:GetAttribute("TutorialTarget") == true and (root.Position.Z >= 277 or distToPlayer <= 34) then
 				humanoid:MoveTo(root.Position)
 				local flatTarget = Vector3.new(target.root.Position.X, root.Position.Y, target.root.Position.Z)
 				if (flatTarget - root.Position).Magnitude > 0.1 then
@@ -487,17 +544,50 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 				continue
 			end
 
-			if archetype.IsBoss and dist <= 20 and now - lastShockwave >= 7.5 then
+			-- If Shelter Barricade is standing (HP > 0) AND the target defender is behind the barricade (Z >= 298.5),
+			-- zombies march to the Barricade Line and bash the wall until it breaches!
+			local defenderInsideShelter = (target.root.Position.Z >= 298.5)
+			local wallIntact = not ShelterState.isBreached()
+
+			if wallIntact and defenderInsideShelter and root.Position.Z < ShelterState.BARRICADE_Z + 0.5 then
+				local wallSpot = Vector3.new(siegeSlotX, root.Position.Y, ShelterState.ATTACK_STOP_Z)
+				local distToWall = Vector3.new(wallSpot.X - root.Position.X, 0, wallSpot.Z - root.Position.Z).Magnitude
+
+				if root.Position.Z >= ShelterState.ATTACK_STOP_Z - 1.6 and distToWall <= 4.5 then
+					humanoid:MoveTo(root.Position)
+					local lookSouth = Vector3.new(root.Position.X, root.Position.Y, ShelterState.BARRICADE_Z + 4)
+					root.CFrame = CFrame.lookAt(root.Position, lookSouth)
+					if now - lastAttack >= archetype.AttackCooldown then
+						lastAttack = now
+						attacking = true
+						if attackTrack then
+							attackTrack:Play(0.08)
+						end
+						task.wait(archetype.AttackWindup)
+						if humanoid.Health > 0 and not ShelterState.isBreached() then
+							ShelterState.damageWall(
+								archetype.WallDamage,
+								Vector3.new(root.Position.X, 2.3, ShelterState.BARRICADE_Z - 0.6)
+							)
+						end
+						attacking = false
+					end
+					task.wait(0.15)
+				else
+					humanoid:MoveTo(wallSpot)
+					task.wait(0.25)
+				end
+				continue
+			end
+
+			if archetype.IsBoss and distToPlayer <= 20 and now - lastShockwave >= 7.5 then
 				lastShockwave = now
 				humanoid:MoveTo(root.Position)
 				performBossShockwave(root, humanoid)
 				continue
 			end
 
-			local effectiveAttackRange = if target.humanoid.Sit then math.max(archetype.AttackRange, 10.2) else archetype.AttackRange
-			local effectiveHitRange = if target.humanoid.Sit then math.max(archetype.AttackHitRange, 11.8) else archetype.AttackHitRange
-
-			if dist <= effectiveAttackRange then
+			if distToPlayer <= archetype.AttackRange then
 				humanoid:MoveTo(root.Position)
 				local flatTarget = Vector3.new(target.root.Position.X, root.Position.Y, target.root.Position.Z)
 				if (flatTarget - root.Position).Magnitude > 0.1 then
@@ -511,14 +601,14 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 					end
 					task.wait(archetype.AttackWindup)
 					if humanoid.Health > 0 and target.humanoid.Health > 0 then
-						if (target.root.Position - root.Position).Magnitude <= effectiveHitRange then
+						if (target.root.Position - root.Position).Magnitude <= archetype.AttackHitRange then
 							target.humanoid:TakeDamage(archetype.AttackDamage)
 						end
 					end
 					attacking = false
 				end
 				task.wait(0.15)
-			elseif dist <= DEFAULTS.DirectChaseRange or hasLineOfSight(root, target) then
+			elseif distToPlayer <= DEFAULTS.DirectChaseRange or hasLineOfSight(root, target) then
 				humanoid:MoveTo(target.root.Position)
 				task.wait(0.25)
 			else
@@ -543,77 +633,35 @@ local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint:
 	end)
 end
 
--- Overhead 3D AlienUFO spectacle on UFO stages (hovers cleanly above Grand Avenue, zero annoying kidnapping!)
-local activeUfo: Model? = nil
-local ufoConn: RBXScriptConnection? = nil
-
-local function setOverheadUFO(enabled: boolean)
-	if not enabled then
-		if ufoConn then
-			ufoConn:Disconnect()
-			ufoConn = nil
-		end
-		if activeUfo and activeUfo.Parent then
-			activeUfo:Destroy()
-		end
-		activeUfo = nil
-		return
-	end
-	if activeUfo and activeUfo.Parent then
-		return
-	end
-	local ufoTemplate = ServerStorage:FindFirstChild("AlienUFO") or templates:FindFirstChild("AlienUFO")
-	if not ufoTemplate then
-		return
-	end
-	local ufo = ufoTemplate:Clone()
-	ufo.Name = "OverheadUFO"
-	for _, d in ufo:GetDescendants() do
-		if d:IsA("BasePart") then
-			d.Anchored = true
-			d.CanCollide = false
-			d.CanQuery = false
-		elseif d:IsA("LuaSourceContainer") then
-			d:Destroy()
-		end
-	end
-	ufo:PivotTo(CFrame.new(352, 66, 200))
-	ufo.Parent = Workspace
-	activeUfo = ufo
-
-	local t0 = os.clock()
-	ufoConn = RunService.Heartbeat:Connect(function()
-		if not activeUfo or not activeUfo.Parent then
-			return
-		end
-		local elapsed = os.clock() - t0
-		local x = 352 + math.sin(elapsed * 0.45) * 14
-		local z = 205 + math.cos(elapsed * 0.32) * 24
-		local y = 64 + math.sin(elapsed * 1.4) * 2.0
-		activeUfo:PivotTo(CFrame.new(x, y, z) * CFrame.Angles(0, elapsed * 0.7, math.rad(math.sin(elapsed) * 3)))
-	end)
-end
-
--- Choose alien archetype for a given Stage & spawn index
-local function chooseArchetype(stage: number, index: number, total: number, hasBoss: boolean): string
+-- Escalating Zombie Archetype Mix across Stages 1..10+
+local function chooseZombieArchetype(stage: number, index: number, total: number, hasBoss: boolean): string
 	if hasBoss and index == total then
-		return "AlienOverlord"
+		return "MutantBoss"
 	end
 	if stage == 1 then
-		return "AlienScout"
+		return "WalkerZombie"
 	elseif stage == 2 then
-		return if index % 2 == 0 then "AlienStalker" else "AlienScout"
-	else
+		return if index % 2 == 0 then "RunnerZombie" else "WalkerZombie"
+	elseif stage == 3 then
 		if index % 4 == 0 then
-			return "AlienBrute"
+			return "ArmoredZombie"
 		elseif index % 2 == 0 then
-			return "AlienStalker"
+			return "RunnerZombie"
 		end
-		return "AlienScout"
+		return "WalkerZombie"
+	else
+		if index % 5 == 0 then
+			return "ArmoredZombie"
+		elseif index % 3 == 0 then
+			return "ToxicZombie"
+		elseif index % 2 == 0 then
+			return "RunnerZombie"
+		end
+		return "WalkerZombie"
 	end
 end
 
--- Main Stage Loop: runs cleanly whenever >= 1 player is deployed in Leo's City!
+-- Main Stage Loop
 task.spawn(function()
 	local spawns = {}
 	for _, child in spawnPoints:GetChildren() do
@@ -627,7 +675,6 @@ task.spawn(function()
 	while true do
 		local cityPlayers = getActiveCityPlayers()
 		if #cityPlayers == 0 then
-			setOverheadUFO(false)
 			for _, child in (aliveFolder :: Folder):GetChildren() do
 				child:Destroy()
 			end
@@ -638,7 +685,6 @@ task.spawn(function()
 			continue
 		end
 
-		-- Pick highest selected CurrentStage among active defenders on Grand Avenue
 		local activeStage = 1
 		local needsTutorialSlow = false
 		for _, p in cityPlayers do
@@ -654,19 +700,17 @@ task.spawn(function()
 		end
 
 		local stageDef = Config.getStageDefinition(activeStage)
-		setOverheadUFO(stageDef.HasUFO)
-		local remaining = stageDef.TotalAliens
+		local remaining = stageDef.TotalZombies
 		local spawned = 0
-		setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalAliens)
+		setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies)
 
-		task.wait(1.0)
+		task.wait(0.9)
 
 		while remaining > 0 do
 			if #getActiveCityPlayers() == 0 then
 				break
 			end
-			if spawned < stageDef.TotalAliens and aliveCount < stageDef.MaxAlive then
-				-- Hold additional Stage 1 spawns while the player hasn't fired their first tutorial shot yet!
+			if spawned < stageDef.TotalZombies and aliveCount < stageDef.MaxAlive then
 				if needsTutorialSlow and activeStage == 1 and spawned >= 1 then
 					local stillTutorial = false
 					for _, p in getActiveCityPlayers() do
@@ -685,23 +729,22 @@ task.spawn(function()
 				end
 				spawned += 1
 				local sp = spawns[((spawned - 1) % math.max(1, #spawns)) + 1]
-				local archId = chooseArchetype(activeStage, spawned, stageDef.TotalAliens, stageDef.HasBoss)
+				local archId = chooseZombieArchetype(activeStage, spawned, stageDef.TotalZombies, stageDef.HasBoss)
 				local slowFirst = (needsTutorialSlow and activeStage == 1 and spawned == 1)
-				spawnWaveAlien(archId, activeStage, sp, slowFirst, function()
+				spawnWaveZombie(archId, activeStage, spawned, sp, slowFirst, function()
 					remaining = math.max(0, remaining - 1)
-					setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalAliens)
+					setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies)
 				end)
-				task.wait(if activeStage == 1 then 1.35 else 1.0)
+				task.wait(if activeStage == 1 then 1.3 else 0.95)
 			else
 				task.wait(0.2)
 			end
 		end
 
-		-- Check if Stage was genuinely cleared while defenders are still in City!
 		local survivors = getActiveCityPlayers()
 		if remaining == 0 and #survivors > 0 then
-			setStageAttributes("StageCleared", activeStage, 0, stageDef.TotalAliens)
-			setOverheadUFO(false)
+			setStageAttributes("StageCleared", activeStage, 0, stageDef.TotalZombies)
+			ShelterState.restoreBetweenStages()
 
 			for _, p in survivors do
 				local prof = PlayerProfile.get(p)
@@ -719,7 +762,6 @@ task.spawn(function()
 				end
 			end
 
-			-- Wait while players inspect Stage Cleared card (either returning to Hangar or clicking Next Stage!)
 			local waitStart = os.clock()
 			while os.clock() - waitStart < 7.0 do
 				local curPlayers = getActiveCityPlayers()
@@ -740,7 +782,6 @@ task.spawn(function()
 				task.wait(0.2)
 			end
 
-			-- Auto-advance any players still standing on Grand Avenue after 7s
 			for _, p in getActiveCityPlayers() do
 				local prof = PlayerProfile.get(p)
 				if prof and prof.CurrentStage <= activeStage then

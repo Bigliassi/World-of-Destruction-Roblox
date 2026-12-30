@@ -56,7 +56,7 @@ local Remotes = {
 	StageAction = ensureEvent(remotesFolder, "StageAction"),
 	StageResult = ensureEvent(remotesFolder, "StageResult"),
 	CrateUnboxed = ensureEvent(remotesFolder, "CrateUnboxed"),
-	VehicleAction = ensureEvent(remotesFolder, "VehicleAction"),
+	GrenadeAction = ensureEvent(remotesFolder, "GrenadeAction"),
 	TutorialAction = ensureEvent(remotesFolder, "TutorialAction"),
 	Toast = ensureEvent(remotesFolder, "Toast"),
 }
