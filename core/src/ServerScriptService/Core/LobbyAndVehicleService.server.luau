@@ -323,11 +323,15 @@ type PodRuntime = {
 	Center: Vector3,
 	Radius: number,
 	Occupants: { Player },
+	HostPlayer: Player?,
+	MaxPlayers: number,
 	SelectedStage: number,
 	SelectedDifficulty: Config.DifficultyId,
+	CountdownStarted: boolean,
 	CountdownEndsAt: number?,
 }
 
+local podFullToastUntil: { [Player]: number } = {}
 local podRuntimes: { [string]: PodRuntime } = {}
 for _, ch in podsFolder:GetChildren() do
 	if ch:IsA("Model") and ch.PrimaryPart then
@@ -338,10 +342,27 @@ for _, ch in podsFolder:GetChildren() do
 			Center = ch.PrimaryPart.Position,
 			Radius = tonumber(ch:GetAttribute("Radius")) or 8.4,
 			Occupants = {},
+			HostPlayer = nil,
+			MaxPlayers = 4,
 			SelectedStage = 1,
 			SelectedDifficulty = Config.DefaultDifficulty,
+			CountdownStarted = false,
 			CountdownEndsAt = nil,
 		}
+	end
+end
+
+local function stepPlayerOutsidePod(pod: PodRuntime, p: Player, reason: string?)
+	podLeaveSuppressionUntil[p] = os.clock() + 1.8
+	p:SetAttribute("ActivePod", nil)
+	Remotes.PodState:FireClient(p, { InPod = false })
+	local c = p.Character
+	if c then
+		c:PivotTo(CFrame.new(pod.Center + Vector3.new(0, 3.2, pod.Radius + 2.8)))
+	end
+	if reason and (podFullToastUntil[p] or 0) <= os.clock() then
+		podFullToastUntil[p] = os.clock() + 2.0
+		Remotes.Toast:FireClient(p, reason, "Gold")
 	end
 end
 
@@ -350,6 +371,9 @@ local function deployPodSquad(pod: PodRuntime)
 	local chosenStage = pod.SelectedStage
 	local chosenDiff = pod.SelectedDifficulty
 	pod.Occupants = {}
+	pod.HostPlayer = nil
+	pod.MaxPlayers = 4
+	pod.CountdownStarted = false
 	pod.CountdownEndsAt = nil
 	for idx, p in squad do
 		if p.Parent and (p:GetAttribute("Location") or "Hangar") == "Hangar" then
@@ -373,8 +397,8 @@ local function updateSquadPods(now: number)
 			prevSet[op] = true
 		end
 
-		local nextOccupants: { Player } = {}
-		local maxUnlockedCP = 1
+		-- Check who is physically standing inside the pod circle
+		local physicallyInside: { [Player]: boolean } = {}
 		for _, p in Players:GetPlayers() do
 			if (p:GetAttribute("Location") or "Hangar") == "Hangar" then
 				if (podLeaveSuppressionUntil[p] or 0) <= now then
@@ -383,17 +407,41 @@ local function updateSquadPods(now: number)
 					local h = c and c:FindFirstChildOfClass("Humanoid")
 					if r and h and h.Health > 0 then
 						local flat = Vector3.new(r.Position.X - pod.Center.X, 0, r.Position.Z - pod.Center.Z).Magnitude
-						if flat <= pod.Radius and math.abs(r.Position.Y - pod.Center.Y) <= 8 and #nextOccupants < 4 then
-							table.insert(nextOccupants, p)
-							local prof = PlayerProfile.get(p)
-							if prof then
-								local cp = Config.getCheckpointForHighestStage(prof.HighestStage)
-								if cp > maxUnlockedCP then
-									maxUnlockedCP = cp
-								end
-							end
+						if flat <= pod.Radius and math.abs(r.Position.Y - pod.Center.Y) <= 8 then
+							physicallyInside[p] = true
 						end
 					end
+				end
+			end
+		end
+
+		-- Preserve arrival order so Occupants[1] ALWAYS remains the Pod Host!
+		local nextOccupants: { Player } = {}
+		for _, oldP in pod.Occupants do
+			if physicallyInside[oldP] then
+				if #nextOccupants < pod.MaxPlayers then
+					table.insert(nextOccupants, oldP)
+				else
+					stepPlayerOutsidePod(pod, oldP, string.format("POD SET TO MAX %d PLAYER%s!", pod.MaxPlayers, if pod.MaxPlayers == 1 then "" else "S"))
+				end
+				physicallyInside[oldP] = nil
+			end
+		end
+		for p in physicallyInside do
+			if #nextOccupants < pod.MaxPlayers then
+				table.insert(nextOccupants, p)
+			else
+				stepPlayerOutsidePod(pod, p, string.format("POD FULL (%d / %d PLAYERS)!", pod.MaxPlayers, pod.MaxPlayers))
+			end
+		end
+
+		local maxUnlockedCP = 1
+		for _, np in nextOccupants do
+			local prof = PlayerProfile.get(np)
+			if prof then
+				local cp = Config.getCheckpointForHighestStage(prof.HighestStage)
+				if cp > maxUnlockedCP then
+					maxUnlockedCP = cp
 				end
 			end
 		end
@@ -414,54 +462,80 @@ local function updateSquadPods(now: number)
 
 		pod.Occupants = nextOccupants
 		if #nextOccupants == 0 then
-			pod.CountdownEndsAt = nil
+			pod.HostPlayer = nil
+			pod.MaxPlayers = 4
 			pod.SelectedStage = 1
 			pod.SelectedDifficulty = Config.DefaultDifficulty
+			pod.CountdownStarted = false
+			pod.CountdownEndsAt = nil
 		else
+			pod.HostPlayer = nextOccupants[1]
 			if prevCount == 0 then
 				local leaderProf = PlayerProfile.get(nextOccupants[1])
+				pod.MaxPlayers = 4
 				pod.SelectedStage = if leaderProf then math.max(1, leaderProf.CurrentStage) else 1
 				pod.SelectedDifficulty = if leaderProf
 					then Config.normalizeDifficulty(leaderProf.PreferredDifficulty)
 					else Config.DefaultDifficulty
-				pod.CountdownEndsAt = now + 6.5
-			elseif pod.CountdownEndsAt == nil then
-				pod.CountdownEndsAt = now + 6.5
+				-- CRITICAL: Countdown DOES NOT start automatically! First player picks MaxPlayers & Difficulty and clicks START!
+				pod.CountdownStarted = false
+				pod.CountdownEndsAt = nil
 			end
 		end
 
-		-- Light up 3D Player Foot-Slot Rings (SlotRing_1..4) Emerald Green as 1..4 players step in!
+		-- Light up 3D Player Foot-Slot Rings (SlotRing_1..4):
+		--   1..#Occupants = Emerald Green | Open Allowed Slots = Electric Cyan | Locked Slots (>MaxPlayers) = Dim Slate!
 		for sIdx = 1, 4 do
 			local slotPart = pod.Model:FindFirstChild("SlotRing_" .. tostring(sIdx)) :: BasePart?
 			if slotPart then
 				local defCol = slotPart:GetAttribute("DefaultColor")
 				if sIdx <= #nextOccupants then
 					slotPart.Color = Color3.fromRGB(96, 248, 114)
+				elseif #nextOccupants > 0 and sIdx > pod.MaxPlayers then
+					slotPart.Color = Color3.fromRGB(36, 44, 58)
 				elseif typeof(defCol) == "Color3" then
 					slotPart.Color = defCol
+				else
+					slotPart.Color = Color3.fromRGB(64, 210, 255)
 				end
 			end
 		end
 
-		local secsLeft = if pod.CountdownEndsAt then math.max(0, math.ceil(pod.CountdownEndsAt - now)) else 0
+		local secsLeft = if pod.CountdownStarted and pod.CountdownEndsAt
+			then math.max(0, math.ceil(pod.CountdownEndsAt - now))
+			else 0
 		local podDiffDef = Config.getDifficulty(pod.SelectedDifficulty)
 
 		local archHeader = pod.Model:FindFirstChild("ArchHeader")
 		local bb = archHeader and archHeader:FindFirstChild("PodBillboard")
-		local frame = bb and bb:FindFirstChildOfClass("Frame")
-		if frame then
-			local tLbl = frame:FindFirstChild("TitleLabel") :: TextLabel?
-			local sLbl = frame:FindFirstChild("StatusLabel") :: TextLabel?
+		if bb then
+			local tLbl = bb:FindFirstChild("TitleLabel", true) :: TextLabel?
+			local sLbl = bb:FindFirstChild("StatusLabel", true) :: TextLabel?
+			local signFrame = bb:FindFirstChild("SignFrame")
+			local signStroke = signFrame and signFrame:FindFirstChildOfClass("UIStroke")
 			if tLbl then
-				tLbl.Text = string.format("%s  (%d / 4)", pod.Title, #nextOccupants)
+				local capShown = if #nextOccupants > 0 then pod.MaxPlayers else 4
+				tLbl.Text = string.format("%s  (%d / %d)", pod.Title, #nextOccupants, capShown)
 			end
 			if sLbl then
-				if #nextOccupants > 0 then
-					sLbl.Text = string.format("%s  -  WAVE %d  -  START IN %ds", podDiffDef.Name, pod.SelectedStage, secsLeft)
+				if #nextOccupants == 0 then
+					sLbl.Text = "1-4 PLAYERS • STEP IN"
+					sLbl.TextColor3 = Color3.fromRGB(92, 238, 128)
+					if signStroke then
+						signStroke.Color = Color3.fromRGB(92, 238, 128)
+					end
+				elseif not pod.CountdownStarted then
+					sLbl.Text = string.format("%s  •  CHOOSING SETTINGS...", podDiffDef.Name)
 					sLbl.TextColor3 = podDiffDef.Color
+					if signStroke then
+						signStroke.Color = podDiffDef.Color
+					end
 				else
-					sLbl.Text = "3. STEP IN TO PLAY (EASY - MED - HARD)"
-					sLbl.TextColor3 = Color3.fromRGB(224, 240, 255)
+					sLbl.Text = string.format("%s  •  WAVE %d  •  START IN %ds", podDiffDef.Name, pod.SelectedStage, secsLeft)
+					sLbl.TextColor3 = podDiffDef.Color
+					if signStroke then
+						signStroke.Color = podDiffDef.Color
+					end
 				end
 			end
 		end
@@ -471,6 +545,7 @@ local function updateSquadPods(now: number)
 			for _, op in nextOccupants do
 				table.insert(names, op.DisplayName)
 			end
+			local hostName = if pod.HostPlayer then pod.HostPlayer.DisplayName else "Host"
 			local checkpoints = Config.getUnlockedCheckpoints(maxUnlockedCP)
 			for _, op in nextOccupants do
 				op:SetAttribute("ActivePod", pod.Id)
@@ -479,7 +554,10 @@ local function updateSquadPods(now: number)
 					PodId = pod.Id,
 					PodTitle = pod.Title,
 					Count = #nextOccupants,
-					Max = 4,
+					Max = pod.MaxPlayers,
+					IsHost = (op == pod.HostPlayer),
+					HostName = hostName,
+					CountdownStarted = pod.CountdownStarted,
 					SecondsLeft = secsLeft,
 					SelectedStage = pod.SelectedStage,
 					SelectedDifficulty = pod.SelectedDifficulty,
@@ -488,7 +566,7 @@ local function updateSquadPods(now: number)
 				})
 			end
 
-			if pod.CountdownEndsAt and now >= pod.CountdownEndsAt then
+			if pod.CountdownStarted and pod.CountdownEndsAt and now >= pod.CountdownEndsAt then
 				deployPodSquad(pod)
 			end
 		end
@@ -517,30 +595,72 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 		end
 	elseif action == "ReturnHangar" then
 		sendToHangar(player)
+	elseif action == "StartPodCountdown" then
+		local podId = tostring(player:GetAttribute("ActivePod") or "")
+		local pod = podRuntimes[podId]
+		if pod and #pod.Occupants > 0 and (pod.HostPlayer == player or pod.Occupants[1] == player) then
+			if not pod.CountdownStarted then
+				pod.CountdownStarted = true
+				pod.CountdownEndsAt = os.clock() + 5.0
+				updateSquadPods(os.clock() + 0.2)
+			end
+		end
+	elseif action == "CancelPodCountdown" then
+		local podId = tostring(player:GetAttribute("ActivePod") or "")
+		local pod = podRuntimes[podId]
+		if pod and (pod.HostPlayer == player or pod.Occupants[1] == player) then
+			pod.CountdownStarted = false
+			pod.CountdownEndsAt = nil
+			updateSquadPods(os.clock() + 0.2)
+		end
+	elseif action == "SetPodMaxPlayers" then
+		local podId = tostring(player:GetAttribute("ActivePod") or "")
+		local pod = podRuntimes[podId]
+		if pod and type(arg1) == "number" and (pod.HostPlayer == player or pod.Occupants[1] == player) then
+			pod.MaxPlayers = math.clamp(math.floor(arg1), 1, 4)
+			if pod.CountdownStarted then
+				pod.CountdownEndsAt = os.clock() + 5.0
+			end
+			updateSquadPods(os.clock() + 0.2)
+		end
 	elseif action == "DeployPodNow" then
 		local podId = tostring(player:GetAttribute("ActivePod") or "")
 		local pod = podRuntimes[podId]
 		if pod and #pod.Occupants > 0 then
-			deployPodSquad(pod)
+			if not pod.CountdownStarted then
+				if pod.HostPlayer == player or pod.Occupants[1] == player then
+					pod.CountdownStarted = true
+					pod.CountdownEndsAt = os.clock() + 5.0
+					updateSquadPods(os.clock() + 0.2)
+				end
+			elseif pod.HostPlayer == player or pod.Occupants[1] == player then
+				deployPodSquad(pod)
+			end
 		else
 			deployPlayerToCity(player, nil, false, nil, nil)
 		end
 	elseif action == "SelectPodStage" then
 		local podId = tostring(player:GetAttribute("ActivePod") or "")
 		local pod = podRuntimes[podId]
-		if pod and type(arg1) == "number" then
+		if pod and type(arg1) == "number" and (pod.HostPlayer == player or pod.Occupants[1] == player) then
 			local data = PlayerProfile.get(player)
 			local maxAllowed = if data then math.max(1, data.HighestStage + 1) else 1
 			pod.SelectedStage = math.clamp(math.floor(arg1), 1, maxAllowed)
-			pod.CountdownEndsAt = os.clock() + 5.5
+			if pod.CountdownStarted then
+				pod.CountdownEndsAt = os.clock() + 5.0
+			end
+			updateSquadPods(os.clock() + 0.2)
 		end
 	elseif action == "SelectPodDifficulty" or action == "SelectDifficulty" then
 		local chosenDiff = PlayerProfile.setPreferredDifficulty(player, arg1)
 		local podId = tostring(player:GetAttribute("ActivePod") or "")
 		local pod = podRuntimes[podId]
-		if pod then
+		if pod and (pod.HostPlayer == player or pod.Occupants[1] == player) then
 			pod.SelectedDifficulty = chosenDiff
-			pod.CountdownEndsAt = os.clock() + 5.5
+			if pod.CountdownStarted then
+				pod.CountdownEndsAt = os.clock() + 5.0
+			end
+			updateSquadPods(os.clock() + 0.2)
 		end
 	elseif action == "LeavePod" then
 		podLeaveSuppressionUntil[player] = os.clock() + 2.5
@@ -689,6 +809,7 @@ Players.PlayerRemoving:Connect(function(p: Player)
 	deployCooldown[p] = nil
 	grenadeCooldowns[p] = nil
 	podLeaveSuppressionUntil[p] = nil
+	podFullToastUntil[p] = nil
 	boothActiveByPlayer[p] = nil
 end)
 

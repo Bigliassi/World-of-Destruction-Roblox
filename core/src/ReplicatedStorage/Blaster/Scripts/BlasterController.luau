@@ -1,8 +1,11 @@
+local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
+local Config = require(ReplicatedStorage.Core.Config)
 local Constants = require(ReplicatedStorage.Blaster.Constants)
 local AimAssistController = require(script.Parent.AimAssistController)
 local AimAssistEnum = require(script.Parent.AimAssistController.AimAssistEnum)
@@ -17,11 +20,101 @@ local drawRayResults = require(script.Parent.Parent.Utility.drawRayResults)
 local castRays = require(script.Parent.Parent.Utility.castRays)
 
 local player = Players.LocalPlayer
+local coreShared = ReplicatedStorage:WaitForChild("Core")
 local remotes = ReplicatedStorage.Blaster.Remotes
 local shootRemote = remotes.Shoot
 local reloadRemote = remotes.Reload
 
 local random = Random.new()
+
+local function getActiveAimProfile(): Config.AimAssistProfile
+	return Config.getAimAssist(coreShared:GetAttribute("Difficulty"))
+end
+
+-- Finds the closest visible alive alien inside the active difficulty's Aim-Assist cone (strongest on Easy!)
+local function findMagneticAlienAimPoint(originPos: Vector3, lookDir: Vector3, maxRange: number): (Vector3?, Model?)
+	local aliensFolder = Workspace:FindFirstChild("Aliens")
+	if not aliensFolder then
+		return nil, nil
+	end
+
+	local profile = getActiveAimProfile()
+	local pref = UserInputService.PreferredInput
+	local coneDeg = if pref == Enum.PreferredInput.Touch or pref == Enum.PreferredInput.Gamepad
+		then profile.TouchPadConeDeg
+		else profile.MouseConeDeg
+	if coneDeg <= 0.05 then
+		return nil, nil
+	end
+
+	local maxAngleRad = math.rad(coneDeg)
+	local bestAngle = maxAngleRad
+	local bestPoint: Vector3? = nil
+	local bestModel: Model? = nil
+
+	local losParams = RaycastParams.new()
+	losParams.FilterType = Enum.RaycastFilterType.Exclude
+	local exclude: { Instance } = { aliensFolder }
+	if player.Character then
+		table.insert(exclude, player.Character)
+	end
+	for _, taggedEx in CollectionService:GetTagged("RayExclude") do
+		table.insert(exclude, taggedEx)
+	end
+	losParams.FilterDescendantsInstances = exclude
+	losParams.IgnoreWater = true
+
+	local effectiveRange = math.min(maxRange, profile.Range)
+
+	for _, alien in aliensFolder:GetChildren() do
+		if not alien:IsA("Model") then
+			continue
+		end
+		local hum = alien:FindFirstChildOfClass("Humanoid")
+		local root = alien:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not hum or not root or hum.Health <= 0 then
+			continue
+		end
+
+		local torso = (alien:FindFirstChild("UpperTorso") or root) :: BasePart
+		local head = alien:FindFirstChild("Head") :: BasePart?
+		local chestPos = torso.Position + Vector3.new(0, 0.25, 0)
+		local headPos = if head then head.Position else (chestPos + Vector3.new(0, 1.15, 0))
+
+		-- Evaluate angle against both head and upper chest; blend toward head based on difficulty HeadBias!
+		local toChest = chestPos - originPos
+		local dist = toChest.Magnitude
+		if dist < 1.5 or dist > effectiveRange then
+			continue
+		end
+
+		local angleChest = lookDir:Angle(toChest.Unit)
+		local toHead = headPos - originPos
+		local angleHead = lookDir:Angle(toHead.Unit)
+		local minAngle = math.min(angleChest, angleHead)
+
+		if minAngle < bestAngle then
+			local targetPt = if angleHead <= angleChest * 1.15
+				then chestPos:Lerp(headPos, math.clamp(profile.HeadBias + 0.25, 0, 1))
+				else chestPos:Lerp(headPos, profile.HeadBias * 0.65)
+			local delta = targetPt - originPos
+			local blockHit = Workspace:Raycast(originPos, delta, losParams)
+			if blockHit == nil then
+				bestAngle = minAngle
+				bestPoint = targetPt
+				bestModel = alien
+			end
+		end
+	end
+
+	if bestPoint then
+		local desiredUnit = (bestPoint - originPos).Unit
+		local blendedDir = lookDir:Lerp(desiredUnit, profile.MagnetStrength).Unit
+		return originPos + blendedDir * (bestPoint - originPos).Magnitude, bestModel
+	end
+
+	return nil, nil
+end
 
 local BlasterController = {}
 BlasterController.__index = BlasterController
@@ -132,6 +225,17 @@ function BlasterController:shoot()
 		end
 	end
 
+	-- Keep touch camera-assist active even while tapping the FIRE button on mobile/tablet!
+	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+		self.aimAssistController:updateTouchEligibility()
+	end
+
+	-- Difficulty-Scaled Magnetic Aim Assist (Strongest on Easy so young players & tablet/gamepad shooters hit reliably!)
+	local assistedPoint, _ = findMagneticAlienAimPoint(origin.Position, origin.LookVector, range)
+	if assistedPoint then
+		origin = CFrame.lookAt(origin.Position, assistedPoint)
+	end
+
 	local rayDirections = getRayDirections(origin, raysPerShot, math.rad(spread), now)
 	for index, direction in rayDirections do
 		rayDirections[index] = direction * range
@@ -237,6 +341,9 @@ function BlasterController:activate()
 	if self.activated then
 		return
 	end
+	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
+		self.aimAssistController:updateTouchEligibility()
+	end
 	self.activated = true
 	self:startShooting()
 end
@@ -246,6 +353,22 @@ function BlasterController:deactivate()
 		return
 	end
 	self.activated = false
+end
+
+function BlasterController:applyDifficultyAimAssistSettings()
+	local prof = getActiveAimProfile()
+	self.range = prof.Range
+	self.fov = prof.Fov
+	self.friction = prof.Friction
+	self.tracking = prof.Tracking
+	self.centering = tonumber(self.blaster:GetAttribute(Constants.AIM_ASSIST_CENTERING_STRENGTH_ATTRIBUTE)) or 0
+
+	self.aimAssistController:setSubject(Workspace.CurrentCamera)
+	self.aimAssistController:setRange(self.range)
+	self.aimAssistController:setFieldOfView(self.fov)
+	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Friction, self.friction)
+	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Tracking, self.tracking)
+	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Centering, self.centering)
 end
 
 function BlasterController:equip()
@@ -261,20 +384,9 @@ function BlasterController:equip()
 	player:SetAttribute("ReloadEndsAt", 0)
 	self:syncAmmoAttributes()
 
-	self.range = self.blaster:GetAttribute(Constants.AIM_ASSIST_RANGE_ATTRIBUTE)
-	self.fov = self.blaster:GetAttribute(Constants.AIM_ASSIST_FOV_ATTRIBUTE)
-	self.friction = self.blaster:GetAttribute(Constants.AIM_ASSIST_FRICTION_STRENGTH_ATTRIBUTE)
-	self.tracking = self.blaster:GetAttribute(Constants.AIM_ASSIST_TRACKING_STRENGTH_ATTRIBUTE)
-	self.centering = self.blaster:GetAttribute(Constants.AIM_ASSIST_CENTERING_STRENGTH_ATTRIBUTE)
-
-	self.aimAssistController:setSubject(Workspace.CurrentCamera)
-	self.aimAssistController:setRange(self.range)
-	self.aimAssistController:setFieldOfView(self.fov)
 	self.aimAssistController:addTargetTag(Constants.AIM_ASSIST_TARGET_TAG)
 	self.aimAssistController:addPlayerTargets(true, true)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Friction, self.friction)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Tracking, self.tracking)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Centering, self.centering)
+	self:applyDifficultyAimAssistSettings()
 	self.aimAssistController:setEasingFunc(
 		AimAssistEnum.AimAssistEasingAttribute.Distance,
 		function(distance: number): number
@@ -298,6 +410,28 @@ function BlasterController:equip()
 	self.characterAnimationController:enable()
 
 	self.humanoid = self.blaster.Parent:FindFirstChildOfClass("Humanoid")
+
+	if self.lockStepConn then
+		self.lockStepConn:Disconnect()
+	end
+	self.lockStepConn = RunService.RenderStepped:Connect(function()
+		if not self.equipped or player:GetAttribute("MenuOpen") == true then
+			if player:GetAttribute("AimAssistLocked") == true then
+				player:SetAttribute("AimAssistLocked", false)
+			end
+			return
+		end
+		local cam = Workspace.CurrentCamera
+		if not cam then
+			return
+		end
+		local range = math.min(tonumber(self.blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)) or 900, 1000)
+		local pt, _ = findMagneticAlienAimPoint(cam.CFrame.Position, cam.CFrame.LookVector, range)
+		local locked = (pt ~= nil)
+		if (player:GetAttribute("AimAssistLocked") == true) ~= locked then
+			player:SetAttribute("AimAssistLocked", locked)
+		end
+	end)
 end
 
 function BlasterController:unequip()
@@ -305,6 +439,12 @@ function BlasterController:unequip()
 		return
 	end
 	self.equipped = false
+
+	if self.lockStepConn then
+		self.lockStepConn:Disconnect()
+		self.lockStepConn = nil
+	end
+	player:SetAttribute("AimAssistLocked", false)
 
 	self:deactivate()
 
@@ -396,6 +536,15 @@ function BlasterController:initialize()
 		self.connections,
 		UserInputService.TouchPan:Connect(function()
 			self.aimAssistController:updateTouchEligibility()
+		end)
+	)
+
+	table.insert(
+		self.connections,
+		coreShared:GetAttributeChangedSignal("Difficulty"):Connect(function()
+			if self.equipped then
+				self:applyDifficultyAimAssistSettings()
+			end
 		end)
 	)
 

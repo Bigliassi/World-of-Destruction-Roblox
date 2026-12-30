@@ -28,6 +28,7 @@ function ViewModelController.new(blaster: Tool)
 
 	local viewModel = viewModelTemplate:Clone()
 	local muzzle = viewModel:FindFirstChild("MuzzleAttachment", true)
+	local leftMuzzle = viewModel:FindFirstChild("LeftMuzzleAttachment", true)
 	assert(muzzle, `{viewModel} is missing MuzzleAttachment!`)
 
 	local viewModelParts = {}
@@ -55,6 +56,9 @@ function ViewModelController.new(blaster: Tool)
 		handle = handle,
 		model = viewModel,
 		muzzle = muzzle,
+		leftMuzzle = leftMuzzle,
+		lastUsedMuzzle = muzzle,
+		nextUseLeft = false,
 		worldMuzzle = worldMuzzle,
 		viewModelParts = viewModelParts,
 		animations = animations,
@@ -112,7 +116,8 @@ function ViewModelController:checkForToolInstance(instance: Instance)
 	end
 
 	local tool = instance:FindFirstAncestorOfClass("Tool")
-	if not tool then
+	local offhand = instance:FindFirstAncestor("EquippedOffhandPistol")
+	if not tool and not offhand then
 		return
 	end
 
@@ -157,12 +162,22 @@ function ViewModelController:getMuzzlePosition(): Vector3
 	if not self:isFirstPerson() and self.worldMuzzle then
 		return self.worldMuzzle.WorldPosition
 	end
-	return self.muzzle.WorldPosition
+	local active = self.lastUsedMuzzle or self.muzzle
+	return active.WorldPosition
 end
 
 function ViewModelController:playShootAnimation()
 	self.animations.Shoot:Play(0)
-	local activeMuzzle = if self:isFirstPerson() then self.muzzle else (self.worldMuzzle or self.muzzle)
+	local chosenVmMuzzle = self.muzzle
+	if self.leftMuzzle then
+		if self.nextUseLeft then
+			chosenVmMuzzle = self.leftMuzzle
+		end
+		self.nextUseLeft = not self.nextUseLeft
+	end
+	self.lastUsedMuzzle = chosenVmMuzzle
+
+	local activeMuzzle = if self:isFirstPerson() then chosenVmMuzzle else (self.worldMuzzle or chosenVmMuzzle)
 	local flash = activeMuzzle:FindFirstChild("FlashEmitter")
 	local circle = activeMuzzle:FindFirstChild("CircleEmitter")
 	if flash and flash:IsA("ParticleEmitter") then

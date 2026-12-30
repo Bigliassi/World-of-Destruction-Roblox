@@ -111,10 +111,10 @@ local function makeDefaultProfile(): ProfileData
 		FreeGiftClaimed = false,
 		TutorialStep = 0,
 		PreferredDifficulty = Config.DefaultDifficulty,
-		EquippedWeapon = "AutoBlaster",
+		EquippedWeapon = "PulsePistol",
 		EquippedArmor = "ScoutVest",
 		EquippedGrenade = "FragGrenade",
-		OwnedWeapons = { AutoBlaster = true },
+		OwnedWeapons = { PulsePistol = true },
 		OwnedArmors = { ScoutVest = true },
 		OwnedGrenades = { FragGrenade = true },
 		OwnedPasses = {},
@@ -177,6 +177,7 @@ local function reconcile(raw: any): ProfileData
 			end
 		end
 	end
+	def.OwnedWeapons.PulsePistol = true
 	if type(raw.OwnedArmors) == "table" then
 		for k, v in raw.OwnedArmors do
 			if type(k) == "string" and v == true and Config.getArmor(k) then
@@ -495,6 +496,11 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 
 	attach3DArmorToCharacter(character, data.EquippedArmor)
 
+	local oldOffhand = character:FindFirstChild("EquippedOffhandPistol")
+	if oldOffhand then
+		oldOffhand:Destroy()
+	end
+
 	for _, child in character:GetChildren() do
 		if child:IsA("Tool") then
 			child:Destroy()
@@ -511,12 +517,12 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	end
 
 	local weaponTools = ServerStorage:FindFirstChild("WeaponTools")
-	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("AutoBlaster"))
+	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("PulsePistol") or weaponTools:FindFirstChild("AutoBlaster"))
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
 		local wDef = Config.getWeapon(data.EquippedWeapon)
-		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 19
-		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 570
+		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 22
+		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 420
 		local hsMult = (wDef and wDef.HeadshotMultiplier) or 2.0
 		local pwrLv = data.Upgrades.BlasterPower or 0
 		local rofLv = data.Upgrades.RapidFire or 0
@@ -528,6 +534,9 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.22) * cmdMult + 0.5))
 		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
 		tool:SetAttribute("headshotMultiplier", math.floor((hsMult + hsBonus) * 100 + 0.5) / 100)
+		if wDef and wDef.Pellets then
+			tool:SetAttribute("raysPerShot", wDef.Pellets)
+		end
 		local range = tonumber(tool:GetAttribute("range")) or 900
 		if range > 980 then
 			tool:SetAttribute("range", 980)
@@ -539,6 +548,39 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		tool.Parent = backpack
 		if humanoid.Health > 0 then
 			humanoid:EquipTool(tool)
+		end
+
+		-- Attach Left-Hand Akimbo Pistol in 3rd-person when DualPistols ("Twin Pistols") is equipped!
+		if data.EquippedWeapon == "DualPistols" and weaponTools then
+			local offTemplate = weaponTools:FindFirstChild("OffhandDualPistol")
+			local leftHand = (character:FindFirstChild("LeftHand") or character:FindFirstChild("LeftLowerArm") or character:FindFirstChild("Left Arm")) :: BasePart?
+			if offTemplate and offTemplate:IsA("Model") and leftHand then
+				local offClone = offTemplate:Clone()
+				offClone.Name = "EquippedOffhandPistol"
+				local offBody = (offClone:FindFirstChild("Body") or offClone:FindFirstChildWhichIsA("BasePart")) :: BasePart?
+				if offBody then
+					for _, p in offClone:GetDescendants() do
+						if p:IsA("BasePart") then
+							p.Anchored = false
+							p.CanCollide = false
+							p.CanQuery = false
+							p.CanTouch = false
+							p.Massless = true
+							p.CastShadow = false
+						end
+					end
+					offClone.WorldPivot = offBody.CFrame
+					local gripOffset = CFrame.new(0, -0.18, -0.32) * CFrame.Angles(math.rad(-90), 0, 0)
+					offClone:PivotTo(leftHand.CFrame * gripOffset)
+					offClone.Parent = character
+					local m = Instance.new("Motor6D")
+					m.Name = "OffhandPistolMotor"
+					m.Part0 = leftHand
+					m.Part1 = offBody
+					m.C0 = gripOffset
+					m.Parent = offBody
+				end
+			end
 		end
 	end
 end

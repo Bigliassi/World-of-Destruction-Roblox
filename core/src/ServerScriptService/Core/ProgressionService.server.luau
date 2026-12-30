@@ -132,6 +132,14 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return false, "Unknown blaster"
 		end
 		if not data.OwnedWeapons[itemId] then
+			if def.RobuxOnly then
+				if def.GamePassId then
+					pcall(function()
+						MarketplaceService:PromptGamePassPurchase(player, def.GamePassId)
+					end)
+				end
+				return false, "ROBUX_ONLY"
+			end
 			if data.Coins < def.CostCoins then
 				return shortfallReply(data.Coins, def.CostCoins)
 			end
@@ -150,6 +158,14 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return false, "Unknown shield rig"
 		end
 		if not data.OwnedArmors[itemId] then
+			if def.RobuxOnly then
+				if def.GamePassId then
+					pcall(function()
+						MarketplaceService:PromptGamePassPurchase(player, def.GamePassId)
+					end)
+				end
+				return false, "ROBUX_ONLY"
+			end
 			if data.Coins < def.CostCoins then
 				return shortfallReply(data.Coins, def.CostCoins)
 			end
