@@ -1,16 +1,59 @@
 --!strict
--- Handles player profile lifecycle, ShopAction purchases/equips (5 Blasters, 4 Shield Harnesses, 3 Grenades,
--- 4 Armory Upgrades, 54 levels of 360° Fortress Base Upgrades & Wall Repairs, Supply Boxes, Rewards, FreeGift),
+-- Handles player profile lifecycle, ShopAction purchases/equips (5 Blasters, 4 Exo-Shield Harnesses, 3 Grenades,
+-- 4 Armory Upgrades, 106 levels across 8 Stronghold Upgrade Tracks & Wall Repairs, Supply Boxes, Rewards, FreeGift),
 -- automatic "NEED_CASH:<shortfall>" return for seamless Robux Cash Pack top-up prompts,
 -- GamePass unlocks, and Developer Product receipts (including 49 R$ Second Chance Revive).
+local CollectionService = game:GetService("CollectionService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
+local Workspace = game:GetService("Workspace")
 
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
 local ShelterState = require(script.Parent.ShelterState)
+
+pcall(function()
+	SoundService.DefaultListenerLocation = Enum.ListenerLocation.Camera
+end)
+
+local function emitStrongholdUpgradeSound()
+	local host = Instance.new("Part")
+	host.Name = "StrongholdUpgradeAudio"
+	host.Size = Vector3.new(0.5, 0.5, 0.5)
+	host.Position = Vector3.new(Config.Fortress.CenterX, Config.Fortress.DeckY + 2.5, Config.Fortress.CenterZ)
+	host.Anchored = true
+	host.CanCollide = false
+	host.CanQuery = false
+	host.CanTouch = false
+	host.Transparency = 1
+	CollectionService:AddTag(host, "RayExclude")
+	host.Parent = Workspace
+
+	local ap = Instance.new("AudioPlayer")
+	ap.Asset = Config.Audio.StrongholdPowerUp
+	ap.Volume = 1.4
+	ap.PlaybackSpeed = 1.08
+	ap.Parent = host
+
+	local ae = Instance.new("AudioEmitter")
+	ae:SetDistanceAttenuation({ [15] = 1.0, [95] = 0.55, [220] = 0.0 })
+	ae.Parent = host
+
+	local wire = Instance.new("Wire")
+	wire.SourceInstance = ap
+	wire.TargetInstance = ae
+	wire.Parent = host
+
+	ap:Play()
+	task.delay(4.2, function()
+		if host.Parent then
+			host:Destroy()
+		end
+	end)
+end
 
 local function onPlayerAdded(player: Player)
 	if player:GetAttribute("Location") == nil then
@@ -159,6 +202,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.applyCharacterLoadout(player)
 		if itemId == "ShelterCore" then
 			ShelterState.rebuildFromPlayers(true)
+			emitStrongholdUpgradeSound()
 		end
 		return true, string.format("%s %d/5!", track.Name, cur + 2)
 
@@ -184,7 +228,10 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		ShelterState.rebuildFromPlayers(true)
-		return true, "UPGRADED: " .. Config.getShelterTierTitle(itemId, nextLv)
+		if (player:GetAttribute("Location") or "Hangar") == "City" then
+			emitStrongholdUpgradeSound()
+		end
+		return true, "BUILT: " .. Config.getShelterTierTitle(itemId, nextLv)
 
 	elseif category == "RepairShelter" then
 		local hp, maxHp = ShelterState.getHP()
@@ -199,6 +246,9 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		ShelterState.repairFull()
+		if (player:GetAttribute("Location") or "Hangar") == "City" then
+			emitStrongholdUpgradeSound()
+		end
 		return true, "ALL 4 WALLS REPAIRED!"
 
 	elseif category == "BuyCrateCash" then
@@ -240,7 +290,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return false, "Already claimed"
 		end
 		if data.HighestStage < card.RequiredStage then
-			return false, string.format("Clear Stage %d first!", card.RequiredStage)
+			return false, string.format("Clear Wave %d first!", card.RequiredStage)
 		end
 		data.ClaimedRewards[key] = true
 		if card.CashReward > 0 then

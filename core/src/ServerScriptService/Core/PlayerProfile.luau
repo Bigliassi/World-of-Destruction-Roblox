@@ -1,7 +1,7 @@
 --!strict
 -- Per-player profile data, DataStore persistence ("User_" .. UserId with RTBF userIds metadata),
--- permanent Blasters, Avatar-Safe 3D Energy Shield Harnesses, Grenades, & Armory Upgrades,
--- 54-level 360° Fortress Base levels, 5-Stage Boss Checkpoints, Supply Box rolling, and Cash/XP rewards.
+-- permanent Multi-Material Blasters, Avatar-Safe 3D Exo-Shield Harnesses, Grenades, & Armory Upgrades,
+-- 106-level 8-Track 360° Stronghold levels, 5-Wave Boss Checkpoints, Supply Box rolling, and Cash/XP rewards.
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -14,12 +14,17 @@ local Remotes = require(ReplicatedStorage.Core.Remotes)
 
 local STORE_NAME = "WODCoreProfile_v4"
 local LEGACY_STORE_NAME = "WODCoreProfile_v3"
+local coreShared = ReplicatedStorage:WaitForChild("Core")
 
 export type ShelterLevels = {
 	WallLevel: number, -- 1..15
 	TurretLevel: number, -- 0..15
 	TrapLevel: number, -- 0..12
-	CoreLevel: number, -- 1..12
+	TowerLevel: number, -- 0..12
+	ShieldLevel: number, -- 0..12
+	DroneLevel: number, -- 0..12
+	CommandLevel: number, -- 0..12
+	CoreLevel: number, -- 1..16
 }
 
 export type ProfileData = {
@@ -85,7 +90,11 @@ local function makeBaselineShelter(techLv: number): ShelterLevels
 		WallLevel = math.clamp(1 + math.floor(techLv * 0.5), 1, 15),
 		TurretLevel = if techLv >= 2 then 1 else 0,
 		TrapLevel = if techLv >= 4 then 1 else 0,
-		CoreLevel = math.clamp(1 + math.floor(techLv * 0.5), 1, 12),
+		TowerLevel = 0,
+		ShieldLevel = 0,
+		DroneLevel = 0,
+		CommandLevel = if techLv >= 3 then 1 else 0,
+		CoreLevel = math.clamp(1 + math.floor(techLv * 0.5), 1, 16),
 	}
 end
 
@@ -118,6 +127,10 @@ local function makeDefaultProfile(): ProfileData
 			WallLevel = 1,
 			TurretLevel = 0,
 			TrapLevel = 0,
+			TowerLevel = 0,
+			ShieldLevel = 0,
+			DroneLevel = 0,
+			CommandLevel = 0,
 			CoreLevel = 1,
 		},
 		ProcessedReceipts = {},
@@ -212,8 +225,20 @@ local function reconcile(raw: any): ProfileData
 		elseif type(raw.Shelter.ShockTrap) == "number" then
 			def.Shelter.TrapLevel = math.clamp(math.floor(raw.Shelter.ShockTrap), 0, 12)
 		end
+		if type(raw.Shelter.TowerLevel) == "number" then
+			def.Shelter.TowerLevel = math.clamp(math.floor(raw.Shelter.TowerLevel), 0, 12)
+		end
+		if type(raw.Shelter.ShieldLevel) == "number" then
+			def.Shelter.ShieldLevel = math.clamp(math.floor(raw.Shelter.ShieldLevel), 0, 12)
+		end
+		if type(raw.Shelter.DroneLevel) == "number" then
+			def.Shelter.DroneLevel = math.clamp(math.floor(raw.Shelter.DroneLevel), 0, 12)
+		end
+		if type(raw.Shelter.CommandLevel) == "number" then
+			def.Shelter.CommandLevel = math.clamp(math.floor(raw.Shelter.CommandLevel), 0, 12)
+		end
 		if type(raw.Shelter.CoreLevel) == "number" then
-			def.Shelter.CoreLevel = math.clamp(math.floor(raw.Shelter.CoreLevel), 1, 12)
+			def.Shelter.CoreLevel = math.clamp(math.floor(raw.Shelter.CoreLevel), 1, 16)
 		end
 	end
 	if type(raw.EquippedWeapon) == "string" and def.OwnedWeapons[raw.EquippedWeapon] then
@@ -327,8 +352,8 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	Remotes.ProfileUpdated:FireClient(player, data)
 end
 
--- Attaches sleek Waist Shield Belt (on LowerTorso) + Compact Back Reactor (on back +Z of UpperTorso).
--- NEVER touches the player's face, chin, hair, or front shirt so kids play 100% as their own Roblox avatar!
+-- Attaches sleek Multi-Part Waist Shield Belt (on LowerTorso) + Back Reactor Turbine (on back +Z of UpperTorso).
+-- Preserves all Exo_* detail sub-part Motor6Ds and NEVER touches the player's face, hair, or front shirt!
 local function attach3DArmorToCharacter(character: Model, armorId: string)
 	local old = character:FindFirstChild("Equipped3DArmorVest")
 	if old then
@@ -344,8 +369,8 @@ local function attach3DArmorToCharacter(character: Model, armorId: string)
 
 	local rig = template:Clone()
 	rig.Name = "Equipped3DArmorVest"
-	rig.Parent = character
 
+	local rootMounts: { { Part: BasePart, TargetName: string, SavedPos: Vector3, SavedRot: CFrame } } = {}
 	for _, part in rig:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.Anchored = false
@@ -355,21 +380,34 @@ local function attach3DArmorToCharacter(character: Model, armorId: string)
 			part.Massless = true
 			part.CastShadow = false
 
-			local attachTarget = tostring(part:GetAttribute("AttachTarget") or "LowerTorso")
-			local hostPart = if attachTarget == "UpperTorso" then upperTorso else lowerTorso
-			local offsetCF = if attachTarget == "UpperTorso"
-				then CFrame.new(part.Position.X, 0.14, hostPart.Size.Z * 0.56) * part.CFrame.Rotation
-				else CFrame.new(0, 0.04, 0)
-
-			part.CFrame = hostPart.CFrame * offsetCF
-			local motor = Instance.new("Motor6D")
-			motor.Name = "ShieldRigMotor"
-			motor.Part0 = hostPart
-			motor.Part1 = part
-			motor.C0 = offsetCF
-			motor.C1 = CFrame.new()
-			motor.Parent = part
+			local rawTarget = part:GetAttribute("AttachTarget")
+			if type(rawTarget) == "string" and rawTarget ~= "" then
+				table.insert(rootMounts, {
+					Part = part,
+					TargetName = rawTarget,
+					SavedPos = part.Position,
+					SavedRot = part.CFrame.Rotation,
+				})
+			end
 		end
+	end
+
+	rig.Parent = character
+
+	for _, entry in rootMounts do
+		local hostPart = if entry.TargetName == "UpperTorso" then upperTorso else lowerTorso
+		local offsetCF = if entry.TargetName == "UpperTorso"
+			then CFrame.new(entry.SavedPos.X, 0.14, hostPart.Size.Z * 0.56) * entry.SavedRot
+			else CFrame.new(0, 0.04, 0)
+
+		entry.Part.CFrame = hostPart.CFrame * offsetCF
+		local motor = Instance.new("Motor6D")
+		motor.Name = "ShieldRigMotor"
+		motor.Part0 = hostPart
+		motor.Part1 = entry.Part
+		motor.C0 = offsetCF
+		motor.C1 = CFrame.new()
+		motor.Parent = entry.Part
 	end
 end
 
@@ -379,6 +417,41 @@ function PlayerProfile.getTargetWalkSpeed(player: Player): number
 	local vestSpeed = if armorDef then armorDef.WalkSpeedBonus else 0
 	local sprinting = (player:GetAttribute("IsSprinting") == true) and (player:GetAttribute("IsDowned") ~= true)
 	return Config.getPlayerMoveSpeed(vestSpeed, sprinting)
+end
+
+function PlayerProfile.refreshEquippedToolBonuses(player: Player)
+	local data = profiles[player]
+	local character = player.Character
+	local backpack = player:FindFirstChildOfClass("Backpack")
+	if not data or not character then
+		return
+	end
+	local wDef = Config.getWeapon(data.EquippedWeapon)
+	if not wDef then
+		return
+	end
+	local pwrLv = data.Upgrades.BlasterPower or 0
+	local rofLv = data.Upgrades.RapidFire or 0
+	local cmdLv = math.max(data.Shelter.CommandLevel or 0, tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0)
+	local towLv = math.max(data.Shelter.TowerLevel or 0, tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0)
+	local cmdMult, _ = Config.getCommandBonuses(cmdLv)
+	local hsBonus = Config.getTowerHeadshotBonus(towLv)
+
+	local computedDmg = math.floor(wDef.BaseDamage * (1 + pwrLv * 0.22) * cmdMult + 0.5)
+	local computedRof = math.floor(wDef.BaseRateOfFire * (1 + rofLv * 0.14) + 0.5)
+	local computedHs = math.floor((wDef.HeadshotMultiplier + hsBonus) * 100 + 0.5) / 100
+
+	for _, container in { character :: Instance, backpack :: Instance } do
+		if container then
+			for _, ch in container:GetChildren() do
+				if ch:IsA("Tool") then
+					ch:SetAttribute("damage", computedDmg)
+					ch:SetAttribute("rateOfFire", computedRof)
+					ch:SetAttribute("headshotMultiplier", computedHs)
+				end
+			end
+		end
+	end
 end
 
 function PlayerProfile.applyCharacterLoadout(player: Player)
@@ -393,7 +466,7 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	local armorDef = Config.getArmor(data.EquippedArmor)
 	local vestHp = if armorDef then armorDef.BonusHealth else 0
 	local armorLv = data.Upgrades.DefenderArmor or 0
-	local targetMaxHp = Config.Player.BaseHealth + vestHp + armorLv * 45
+	local targetMaxHp = Config.Player.BaseHealth + vestHp + armorLv * 55
 	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.4, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
 	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
@@ -423,14 +496,19 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
 		local wDef = Config.getWeapon(data.EquippedWeapon)
-		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 22
-		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 600
+		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 19
+		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 570
 		local hsMult = (wDef and wDef.HeadshotMultiplier) or 2.0
 		local pwrLv = data.Upgrades.BlasterPower or 0
 		local rofLv = data.Upgrades.RapidFire or 0
-		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.20) + 0.5))
+		local cmdLv = math.max(data.Shelter.CommandLevel or 0, tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0)
+		local towLv = math.max(data.Shelter.TowerLevel or 0, tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0)
+		local cmdMult, _ = Config.getCommandBonuses(cmdLv)
+		local hsBonus = Config.getTowerHeadshotBonus(towLv)
+
+		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.22) * cmdMult + 0.5))
 		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
-		tool:SetAttribute("headshotMultiplier", hsMult)
+		tool:SetAttribute("headshotMultiplier", math.floor((hsMult + hsBonus) * 100 + 0.5) / 100)
 		local range = tonumber(tool:GetAttribute("range")) or 900
 		if range > 980 then
 			tool:SetAttribute("range", 980)

@@ -64,6 +64,7 @@ local Remotes = {
 	SprintAction = ensureEvent(remotesFolder, "SprintAction"),
 	PodState = ensureEvent(remotesFolder, "PodState"),
 	WipePrompt = ensureEvent(remotesFolder, "WipePrompt"),
+	OpenModal = ensureEvent(remotesFolder, "OpenModal"),
 }
 
 return Remotes

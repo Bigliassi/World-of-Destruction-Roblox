@@ -1,15 +1,20 @@
 --!strict
--- Manages:
---   1. Walkable 3D 4-Player Squad Command Hall & instant Heartbeat-detected Squad Pods (PodA & PodB, 1-4 players, Checkpoint selector, 5s countdown + DEPLOY NOW)
---   2. Elevated Rooftop Fortress Deployment & Co-op 10s Downed Teammate Revive Ring
---   3. 4 Rooftop Segmented Dual-Plasma Auto-Turrets (NW, NE, SW, SE — prioritizing Crystal Thieves first!)
---   4. 360° Electric & Cryo Shock Moat + Crystal Vault Medic & Wall Auto-Regen
---   5. 3D Parabolic Sci-Fi Grenade Throwing (Thermal Frag, Cryo Canister, Plasma Singularity)
+-- Manages (Core v5):
+--   1. Walkable 3D Earth Defense Command Center:
+--      - Instant Heartbeat-detected 4-Player Squad Pods (PodA & PodB, live glowing green foot-slot rings 1..4!)
+--      - Walk-Up 3D Armory Booth Pad & 3D Stronghold Builder Booth Pad (auto-opens Loadout / Base modal with clean step-out debounce!)
+--   2. Elevated Rooftop Stronghold Consoles (RooftopUpgradeConsole ProximityPrompt) & Co-op 10s Downed Revive Ring
+--   3. 60-FPS Articulated Panning, Pitching, Radar-Scanning & Barrel-Recoiling Auto-Turrets (up to 8 active turrets!)
+--      with Muzzle Star Flashes and 3D Spatial Plasma Cannon Audio!
+--   4. Automated Twin-Tube Plasma Rail-Mortar + Orbiting 3D Defense Hover Drones (DroneLevel > 0)
+--   5. 360° Tesla Coil Shock Moat + Inner Vault Laser Gates + 8-Crystal Reactor Medic & Wall Auto-Regen
+--   6. 3D Parabolic Sci-Fi Grenade Throwing (Thermal Frag, Cryo Canister, Plasma Singularity)
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
+local SoundService = game:GetService("SoundService")
 local TweenService = game:GetService("TweenService")
 local Workspace = game:GetService("Workspace")
 
@@ -18,19 +23,80 @@ local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
 local ShelterState = require(script.Parent.ShelterState)
 
+pcall(function()
+	SoundService.DefaultListenerLocation = Enum.ListenerLocation.Camera
+end)
+
 local BASE_X = Config.Fortress.CenterX
 local BASE_Z = Config.Fortress.CenterZ
+local GROUND_Y = Config.Fortress.GroundY
 
+local coreShared = ReplicatedStorage:WaitForChild("Core")
 local coreWorld = Workspace:WaitForChild("Core")
 local hangarStage = coreWorld:WaitForChild("HangarStage")
 local hangarSpawn = hangarStage:WaitForChild("HangarSpawn") :: BasePart
 local podsFolder = hangarStage:WaitForChild("SquadPods") :: Folder
+local shelterBase = coreWorld:WaitForChild("ShelterBase")
 local cityDeploySpawn = coreWorld:WaitForChild("CityDeploySpawn") :: BasePart
 local grenadeTemplates = ServerStorage:WaitForChild("GrenadeTemplates")
 
 local deployCooldown: { [Player]: number } = {}
 local grenadeCooldowns: { [Player]: number } = {}
 local podLeaveSuppressionUntil: { [Player]: number } = {}
+local boothActiveByPlayer: { [Player]: string? } = {}
+
+local lastTurretAudioAt = 0
+local lastDroneAudioAt = 0
+
+local function emit3DSpatialAudio(
+	worldPos: Vector3,
+	assetId: string,
+	volume: number,
+	playbackSpeed: number,
+	maxDistance: number,
+	cleanupAfter: number
+)
+	if assetId == "" then
+		return
+	end
+	local host = Instance.new("Part")
+	host.Name = "TurretAudioNode"
+	host.Size = Vector3.new(0.35, 0.35, 0.35)
+	host.Position = worldPos
+	host.Anchored = true
+	host.CanCollide = false
+	host.CanQuery = false
+	host.CanTouch = false
+	host.Transparency = 1
+	CollectionService:AddTag(host, "RayExclude")
+	host.Parent = Workspace
+
+	local ap = Instance.new("AudioPlayer")
+	ap.Asset = assetId
+	ap.Volume = volume
+	ap.PlaybackSpeed = playbackSpeed
+	ap.Parent = host
+
+	local ae = Instance.new("AudioEmitter")
+	ae:SetDistanceAttenuation({
+		[12] = 1.0,
+		[math.max(24, math.floor(maxDistance * 0.40))] = 0.44,
+		[maxDistance] = 0.0,
+	})
+	ae.Parent = host
+
+	local wire = Instance.new("Wire")
+	wire.SourceInstance = ap
+	wire.TargetInstance = ae
+	wire.Parent = host
+
+	ap:Play()
+	task.delay(cleanupAfter, function()
+		if host.Parent then
+			host:Destroy()
+		end
+	end)
+end
 
 local function getCityPlayers(includeDowned: boolean): { Player }
 	local list = {}
@@ -65,6 +131,7 @@ end
 local function sendToHangar(player: Player)
 	player:SetAttribute("IsDowned", false)
 	player:SetAttribute("Location", "Hangar")
+	boothActiveByPlayer[player] = nil
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	clearDownedVisuals(character)
@@ -99,7 +166,6 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 		PlayerProfile.syncAttributesAndClient(player)
 	end
 
-	-- If deploying into a fresh City session (nobody currently in City), ensure full crystals & walls!
 	if #getCityPlayers(true) == 0 then
 		ShelterState.resetForNewRun()
 	else
@@ -109,6 +175,7 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 	player:SetAttribute("IsDowned", false)
 	player:SetAttribute("ActivePod", nil)
 	player:SetAttribute("Location", "City")
+	boothActiveByPlayer[player] = nil
 
 	pcall(function()
 		player:RequestStreamAroundAsync(cityDeploySpawn.Position, 3)
@@ -126,8 +193,99 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 	PlayerProfile.applyCharacterLoadout(player)
 end
 
+-- Hook RooftopUpgradeConsole ProximityPrompt on ShelterBase!
+do
+	local upgConsole = shelterBase:FindFirstChild("RooftopUpgradeConsole")
+	local upgPrompt = upgConsole and upgConsole:FindFirstChild("UpgradeStrongholdPrompt", true)
+	if upgPrompt and upgPrompt:IsA("ProximityPrompt") then
+		upgPrompt.Triggered:Connect(function(triggerPlayer: Player)
+			if (triggerPlayer:GetAttribute("Location") or "Hangar") == "City" then
+				Remotes.OpenModal:FireClient(triggerPlayer, "Base")
+			end
+		end)
+	end
+end
+
 -- ============================================================================
--- 4-PLAYER WALKABLE SQUAD DEPLOYMENT PODS (PodA & PodB — instant <0.15s radius detection!)
+-- WALK-UP 3D LOBBY BOOTH TRIGGER PADS (BoothPad_Armory & BoothPad_Stronghold)
+-- ============================================================================
+type BoothPadEntry = {
+	Name: string,
+	ModalName: string,
+	Center: Vector3,
+	Radius: number,
+}
+
+local boothPads: { BoothPadEntry } = {}
+for _, d in hangarStage:GetDescendants() do
+	if d:IsA("BasePart") then
+		local modalAttr = d:GetAttribute("BoothModal")
+		if type(modalAttr) == "string" and modalAttr ~= "" then
+			table.insert(boothPads, {
+				Name = d.Name,
+				ModalName = modalAttr,
+				Center = d.Position,
+				Radius = tonumber(d:GetAttribute("TriggerRadius")) or 5.2,
+			})
+		end
+	end
+end
+
+local lastBoothCheck = 0
+local function updateLobbyBoothPads(now: number)
+	if now - lastBoothCheck < 0.16 or #boothPads == 0 then
+		return
+	end
+	lastBoothCheck = now
+
+	for _, p in Players:GetPlayers() do
+		if (p:GetAttribute("Location") or "Hangar") ~= "Hangar" then
+			boothActiveByPlayer[p] = nil
+			continue
+		end
+		local c = p.Character
+		local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local h = c and c:FindFirstChildOfClass("Humanoid")
+		if not r or not h or h.Health <= 0 then
+			continue
+		end
+
+		local curActive = boothActiveByPlayer[p]
+		local insidePad: BoothPadEntry? = nil
+		for _, pad in boothPads do
+			local flat = Vector3.new(r.Position.X - pad.Center.X, 0, r.Position.Z - pad.Center.Z).Magnitude
+			if flat <= pad.Radius and math.abs(r.Position.Y - pad.Center.Y) <= 7 then
+				insidePad = pad
+				break
+			end
+		end
+
+		if insidePad then
+			if curActive ~= insidePad.Name then
+				boothActiveByPlayer[p] = insidePad.Name
+				Remotes.OpenModal:FireClient(p, insidePad.ModalName)
+			end
+		elseif curActive ~= nil then
+			-- Only clear once player steps cleanly past hysteresis margin (Radius + 1.4 studs)
+			local stillNear = false
+			for _, pad in boothPads do
+				if pad.Name == curActive then
+					local flat = Vector3.new(r.Position.X - pad.Center.X, 0, r.Position.Z - pad.Center.Z).Magnitude
+					if flat < (pad.Radius + 1.4) then
+						stillNear = true
+					end
+					break
+				end
+			end
+			if not stillNear then
+				boothActiveByPlayer[p] = nil
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- 4-PLAYER WALKABLE SQUAD DEPLOYMENT PODS (PodA & PodB — instant <0.15s detection + glowing SlotRing_1..4!)
 -- ============================================================================
 type PodRuntime = {
 	Id: string,
@@ -148,7 +306,7 @@ for _, ch in podsFolder:GetChildren() do
 			Title = tostring(ch:GetAttribute("PodTitle") or ch.Name),
 			Model = ch,
 			Center = ch.PrimaryPart.Position,
-			Radius = tonumber(ch:GetAttribute("Radius")) or 8.2,
+			Radius = tonumber(ch:GetAttribute("Radius")) or 8.4,
 			Occupants = {},
 			SelectedStage = 1,
 			CountdownEndsAt = nil,
@@ -207,7 +365,6 @@ local function updateSquadPods(now: number)
 			end
 		end
 
-		-- Notify players who just stepped out of the pod
 		for oldP in prevSet do
 			local stillIn = false
 			for _, np in nextOccupants do
@@ -228,7 +385,6 @@ local function updateSquadPods(now: number)
 			pod.SelectedStage = 1
 		else
 			if prevCount == 0 then
-				-- Default to leader's current stage or highest unlocked checkpoint
 				local leaderProf = PlayerProfile.get(nextOccupants[1])
 				pod.SelectedStage = if leaderProf then math.max(1, leaderProf.CurrentStage) else 1
 				pod.CountdownEndsAt = now + 5.5
@@ -237,9 +393,21 @@ local function updateSquadPods(now: number)
 			end
 		end
 
+		-- Light up 3D Player Foot-Slot Rings (SlotRing_1..4) Emerald Green as 1..4 players step in!
+		for sIdx = 1, 4 do
+			local slotPart = pod.Model:FindFirstChild("SlotRing_" .. tostring(sIdx)) :: BasePart?
+			if slotPart then
+				local defCol = slotPart:GetAttribute("DefaultColor")
+				if sIdx <= #nextOccupants then
+					slotPart.Color = Color3.fromRGB(96, 248, 114)
+				elseif typeof(defCol) == "Color3" then
+					slotPart.Color = defCol
+				end
+			end
+		end
+
 		local secsLeft = if pod.CountdownEndsAt then math.max(0, math.ceil(pod.CountdownEndsAt - now)) else 0
 
-		-- Update 3D Arch Billboard right above the Pod in real time!
 		local archHeader = pod.Model:FindFirstChild("ArchHeader")
 		local bb = archHeader and archHeader:FindFirstChild("PodBillboard")
 		local frame = bb and bb:FindFirstChildOfClass("Frame")
@@ -251,12 +419,11 @@ local function updateSquadPods(now: number)
 			end
 			if sLbl then
 				sLbl.Text = if #nextOccupants > 0
-					then string.format("STAGE %d  -  START IN %ds", pod.SelectedStage, secsLeft)
-					else "STEP IN TO START (1-4 PLAYERS)"
+					then string.format("WAVE %d  -  START IN %ds", pod.SelectedStage, secsLeft)
+					else "3. STEP IN TO PLAY (1-4 PLAYERS)"
 			end
 		end
 
-		-- Broadcast live Pod Popup UI state to occupants
 		if #nextOccupants > 0 then
 			local names = {}
 			for _, op in nextOccupants do
@@ -300,7 +467,10 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 		local st = if type(arg1) == "number" then arg1 else nil
 		deployPlayerToCity(player, st, false, nil)
 	elseif action == "NextStage" then
-		deployPlayerToCity(player, nil, true, nil)
+		-- When already in City during StageCleared intermission, AlienService handles manual StartNextWave cleanly!
+		if (player:GetAttribute("Location") or "Hangar") ~= "City" then
+			deployPlayerToCity(player, nil, true, nil)
+		end
 	elseif action == "ReturnHangar" then
 		sendToHangar(player)
 	elseif action == "DeployPodNow" then
@@ -332,14 +502,13 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 end)
 
 -- ============================================================================
--- CO-OP 10s DOWNED TEAMMATE REVIVE SYSTEM (intercepts fatal damage in 2-4 player squads!)
+-- CO-OP 10s DOWNED TEAMMATE REVIVE SYSTEM
 -- ============================================================================
 local function enterDownedState(player: Player, character: Model, humanoid: Humanoid)
 	if player:GetAttribute("IsDowned") == true then
 		return
 	end
 	player:SetAttribute("IsSprinting", false)
-	-- In solo play (only 1 defender in City), let AlienService trigger the 6s Second Chance / Checkpoint modal directly!
 	local standingOthers = 0
 	for _, other in getCityPlayers(false) do
 		if other ~= player then
@@ -413,7 +582,6 @@ local function enterDownedState(player: Player, character: Model, humanoid: Huma
 		Remotes.Toast:FireClient(p, string.upper(player.DisplayName) .. " IS DOWN! REVIVE IN 10s!", "Red")
 	end
 
-	-- Auto self-recover at 10s if at least 1 teammate is still holding the fort!
 	task.delay(10.0, function()
 		if player.Parent and (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("IsDowned") == true then
 			if #getCityPlayers(false) > 0 and humanoid.Parent and humanoid.Health > 0 then
@@ -469,16 +637,19 @@ Players.PlayerRemoving:Connect(function(p: Player)
 	deployCooldown[p] = nil
 	grenadeCooldowns[p] = nil
 	podLeaveSuppressionUntil[p] = nil
+	boothActiveByPlayer[p] = nil
 end)
 
 -- ============================================================================
--- 3D PARABOLIC SCI-FI GRENADES (Thermal Frag / Cryo Canister / Plasma Singularity)
+-- 3D PARABOLIC SCI-FI GRENADES
 -- ============================================================================
 local function detonateGrenade(player: Player, grenadeDef: Config.GrenadeDef, hitPos: Vector3, dmgMultiplier: number)
 	local blastColor = if grenadeDef.Id == "CryoGrenade"
 		then Color3.fromRGB(82, 232, 255)
 		elseif grenadeDef.Id == "PlasmaGrenade" then Color3.fromRGB(198, 102, 255)
 		else Color3.fromRGB(255, 134, 52)
+
+	emit3DSpatialAudio(hitPos + Vector3.new(0, 1, 0), Config.Audio.AlienCoreExplosion, 1.85, 1.12, 210, 3.0)
 
 	local sphere = Instance.new("Part")
 	sphere.Name = "GrenadeBlast"
@@ -645,7 +816,9 @@ Remotes.GrenadeAction.OnServerEvent:Connect(function(player: Player, rawOrigin: 
 	proj.Parent = Workspace
 
 	local pwrLv = if data then (data.Upgrades.BlasterPower or 0) else 0
-	local dmgMult = 1 + pwrLv * 0.20
+	local cmdLv = tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0
+	local cmdMult, _ = Config.getCommandBonuses(cmdLv)
+	local dmgMult = (1 + pwrLv * 0.22) * cmdMult
 
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -684,18 +857,19 @@ Remotes.GrenadeAction.OnServerEvent:Connect(function(player: Player, rawOrigin: 
 end)
 
 -- ============================================================================
--- 4 CORNER SEGMENTED AUTO-TURRETS + 360° SHOCK MOAT + VAULT MEDIC/WALL REGEN
+-- 8 MOVING & BARREL-RECOILING AUTO-TURRETS + RAIL-MORTAR + ORBITING DRONES + MOAT
 -- ============================================================================
-local lastTurretShots: { [number]: number } = { 0, 0, 0, 0 }
+local lastTurretShots: { [number]: number } = { 0, 0, 0, 0, 0, 0, 0, 0 }
+local lastMortarShot = 0
+local lastDroneBoltTick = 0
 local lastAuraTick = 0
 
-local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: number, beamColor: Color3, creditPlayer: Player?): boolean
+local function findBestAlienTarget(originPos: Vector3, maxRange: number): (Model?, Humanoid?, BasePart?)
 	local aliensFolder = Workspace:FindFirstChild("Aliens")
 	if not aliensFolder then
-		return false
+		return nil, nil, nil
 	end
 
-	local pivotPos = turretModel:GetPivot().Position
 	local bestZombie: Model? = nil
 	local bestHum: Humanoid? = nil
 	local bestRoot: BasePart? = nil
@@ -706,11 +880,10 @@ local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: numbe
 			local zh = z:FindFirstChildOfClass("Humanoid")
 			local zr = z:FindFirstChild("HumanoidRootPart") :: BasePart?
 			if zh and zr and zh.Health > 0 then
-				local d = (zr.Position - pivotPos).Magnitude
+				local d = (zr.Position - originPos).Magnitude
 				if d <= maxRange then
-					-- Prioritize Crystal-Carrying Thieves FIRST!
 					local carrying = (tonumber(z:GetAttribute("CarriedCrystalSocket")) or 0) > 0
-					local score = if carrying then (d * 0.25) else d
+					local score = if carrying then (d * 0.22) else d
 					if score < bestScore then
 						bestScore = score
 						bestZombie = z
@@ -721,18 +894,48 @@ local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: numbe
 			end
 		end
 	end
+	return bestZombie, bestHum, bestRoot
+end
 
+local function fireRotaryTurret(
+	turretIndex: number,
+	turretModel: Model,
+	dmg: number,
+	maxRange: number,
+	beamColor: Color3,
+	creditPlayer: Player?
+): boolean
+	local bestZombie, bestHum, bestRoot = findBestAlienTarget(turretModel:GetPivot().Position, maxRange)
 	if not bestZombie or not bestHum or not bestRoot then
 		return false
 	end
 
-	local targetHit = bestRoot.Position + Vector3.new(0, 0.7, 0)
-	local muzzleOrigin = ShelterState.aimTurret(turretModel, targetHit)
+	local targetHit = bestRoot.Position + Vector3.new(0, 0.75, 0)
+	local muzzleOrigin = ShelterState.fireTurretVisual(turretIndex, targetHit)
 	local dist = (targetHit - muzzleOrigin).Magnitude
+
+	-- Muzzle Star Flash right at the recoiling barrel tip!
+	local muzzleStar = Instance.new("Part")
+	muzzleStar.Name = "TurretMuzzleFlash"
+	muzzleStar.Shape = Enum.PartType.Ball
+	muzzleStar.Material = Enum.Material.Neon
+	muzzleStar.Color = Color3.new(1, 1, 1)
+	muzzleStar.Size = Vector3.new(0.85, 0.85, 0.85)
+	muzzleStar.Position = muzzleOrigin
+	muzzleStar.Anchored = true
+	muzzleStar.CanCollide = false
+	muzzleStar.CanQuery = false
+	muzzleStar.CanTouch = false
+	CollectionService:AddTag(muzzleStar, "RayExclude")
+	muzzleStar.Parent = Workspace
+	TweenService:Create(muzzleStar, TweenInfo.new(0.08), { Size = Vector3.new(1.8, 1.8, 1.8), Color = beamColor, Transparency = 1 }):Play()
+	task.delay(0.10, function()
+		muzzleStar:Destroy()
+	end)
 
 	local beam = Instance.new("Part")
 	beam.Name = "SentryLaser"
-	beam.Size = Vector3.new(0.20, 0.20, dist)
+	beam.Size = Vector3.new(0.22, 0.22, dist)
 	beam.Material = Enum.Material.Neon
 	beam.Color = beamColor
 	beam.Anchored = true
@@ -748,6 +951,12 @@ local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: numbe
 		beam:Destroy()
 	end)
 
+	local now = os.clock()
+	if now - lastTurretAudioAt >= 0.14 then
+		lastTurretAudioAt = now
+		emit3DSpatialAudio(muzzleOrigin, Config.Audio.TurretPlasmaShot, 0.85, 1.32 + (turretIndex % 3) * 0.06, 155, 1.4)
+	end
+
 	if creditPlayer then
 		bestZombie:SetAttribute("LastDamagerUserId", creditPlayer.UserId)
 	end
@@ -757,19 +966,88 @@ local function fireCornerTurret(turretModel: Model, dmg: number, maxRange: numbe
 	return true
 end
 
-RunService.Heartbeat:Connect(function()
+local function fireRailMortarShell(muzzlePos: Vector3, splashDmg: number, creditPlayer: Player?)
+	local _, _, targetRoot = findBestAlienTarget(muzzlePos, 130)
+	if not targetRoot then
+		return false
+	end
+	local landPos = Vector3.new(targetRoot.Position.X, GROUND_Y + 0.5, targetRoot.Position.Z)
+
+	emit3DSpatialAudio(muzzlePos, Config.Audio.DronePlasmaBolt, 1.15, 0.88, 175, 1.5)
+
+	local shell = Instance.new("Part")
+	shell.Name = "RailMortarShell"
+	shell.Shape = Enum.PartType.Ball
+	shell.Material = Enum.Material.Neon
+	shell.Color = Color3.fromRGB(255, 118, 138)
+	shell.Size = Vector3.new(1.15, 1.15, 1.15)
+	shell.Position = muzzlePos
+	shell.Anchored = true
+	shell.CanCollide = false
+	shell.CanQuery = false
+	shell.CanTouch = false
+	CollectionService:AddTag(shell, "RayExclude")
+	shell.Parent = Workspace
+
+	task.spawn(function()
+		local dur = 0.52
+		local elapsed = 0
+		while elapsed < dur and shell.Parent do
+			local dt = RunService.Heartbeat:Wait()
+			elapsed += dt
+			local a = math.clamp(elapsed / dur, 0, 1)
+			local p = muzzlePos:Lerp(landPos, a) + Vector3.new(0, 4 * 9.5 * a * (1 - a), 0)
+			shell.Position = p
+		end
+		shell.Position = landPos
+		TweenService:Create(shell, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = Vector3.new(15, 15, 15),
+			Transparency = 1,
+		}):Play()
+		task.delay(0.30, function()
+			if shell.Parent then
+				shell:Destroy()
+			end
+		end)
+
+		local af = Workspace:FindFirstChild("Aliens")
+		if af then
+			for _, z in af:GetChildren() do
+				if z:IsA("Model") and z:GetAttribute("TutorialTarget") ~= true then
+					local zh = z:FindFirstChildOfClass("Humanoid")
+					local zr = z:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if zh and zr and zh.Health > 0 and (zr.Position - landPos).Magnitude <= 9.5 then
+						if creditPlayer then
+							z:SetAttribute("LastDamagerUserId", creditPlayer.UserId)
+						end
+						z:SetAttribute("LastDamageOrigin", landPos)
+						z:SetAttribute("LastBlastKill", true)
+						zh:TakeDamage(splashDmg)
+					end
+				end
+			end
+		end
+	end)
+	return true
+end
+
+RunService.Heartbeat:Connect(function(dt: number)
 	local now = os.clock()
 	updateSquadPods(now)
+	updateLobbyBoothPads(now)
 
 	local cityPlayers = getCityPlayers(false)
 	if #cityPlayers == 0 then
 		return
 	end
 
+	-- 60-FPS Articulated Turret Aiming, Idle Radar Sweeps, Twin-Barrel Recoil, Spinning Radar & Orbiting Drones!
+	ShelterState.stepAnimations(dt)
+
 	local lvls = ShelterState.getLevels()
 	if lvls.TurretLevel > 0 then
 		local dmg, interval, maxRange = Config.getTurretStats(lvls.TurretLevel, lvls.TechLevel)
-		local beamColor = if lvls.TurretLevel >= 14
+		local beamColor = if lvls.TurretLevel >= 13
 			then Color3.fromRGB(255, 92, 118)
 			elseif lvls.TurretLevel >= 9 then Color3.fromRGB(255, 206, 72)
 			else Color3.fromRGB(78, 224, 255)
@@ -779,7 +1057,7 @@ RunService.Heartbeat:Connect(function()
 			if tModel and tModel.Parent then
 				local lastShot = lastTurretShots[idx] or 0
 				if now - lastShot >= interval then
-					if fireCornerTurret(tModel, dmg, maxRange, beamColor, cityPlayers[1]) then
+					if fireRotaryTurret(idx, tModel, dmg, maxRange, beamColor, cityPlayers[1]) then
 						lastTurretShots[idx] = now
 					else
 						lastTurretShots[idx] = now - interval * 0.65
@@ -789,10 +1067,60 @@ RunService.Heartbeat:Connect(function()
 		end
 	end
 
+	-- Automated Twin-Tube Plasma Rail-Mortar & Orbiting 3D Defense Hover Drones!
+	if lvls.DroneLevel > 0 then
+		local _, mortarDmg, mortarInterval, droneBoltDmg = Config.getDroneStats(lvls.DroneLevel, lvls.TechLevel)
+		if now - lastMortarShot >= mortarInterval then
+			local mPos = ShelterState.getMortarMuzzlePosition()
+			if mPos and fireRailMortarShell(mPos, mortarDmg, cityPlayers[1]) then
+				lastMortarShot = now
+			else
+				lastMortarShot = now - mortarInterval * 0.7
+			end
+		end
+
+		if now - lastDroneBoltTick >= 0.72 then
+			lastDroneBoltTick = now
+			local dronePositions = ShelterState.getOrbitDronePositions()
+			for dIdx, dPos in dronePositions do
+				local bz, bh, br = findBestAlienTarget(dPos, 86)
+				if bz and bh and br then
+					local hitP = br.Position + Vector3.new(0, 0.8, 0)
+					local dist = (hitP - dPos).Magnitude
+					local bolt = Instance.new("Part")
+					bolt.Name = "DroneLaserBolt"
+					bolt.Size = Vector3.new(0.16, 0.16, dist)
+					bolt.Material = Enum.Material.Neon
+					bolt.Color = Color3.fromRGB(255, 108, 152)
+					bolt.Anchored = true
+					bolt.CanCollide = false
+					bolt.CanQuery = false
+					bolt.CanTouch = false
+					bolt.CFrame = CFrame.lookAt((dPos + hitP) * 0.5, hitP)
+					CollectionService:AddTag(bolt, "RayExclude")
+					bolt.Parent = Workspace
+					TweenService:Create(bolt, TweenInfo.new(0.08), { Transparency = 1 }):Play()
+					task.delay(0.10, function()
+						bolt:Destroy()
+					end)
+
+					if dIdx == 1 and (now - lastDroneAudioAt >= 0.35) then
+						lastDroneAudioAt = now
+						emit3DSpatialAudio(dPos, Config.Audio.DronePlasmaBolt, 0.72, 1.25, 130, 1.1)
+					end
+
+					bz:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
+					bz:SetAttribute("LastDamageOrigin", dPos)
+					bh:TakeDamage(droneBoltDmg)
+				end
+			end
+		end
+	end
+
 	if now - lastAuraTick >= 0.5 then
 		lastAuraTick = now
 
-		-- Crystal Vault Medic Aura + Passive Wall Auto-Regen
+		-- 8-Crystal Reactor Medic Aura + Passive Wall Auto-Regen
 		local playerHealPerSec, wallRegenPerSec, _ = Config.getCoreBonuses(lvls.CoreLevel)
 		if wallRegenPerSec > 0 then
 			ShelterState.passiveRegenWalls(wallRegenPerSec * 0.5)
@@ -812,10 +1140,10 @@ RunService.Heartbeat:Connect(function()
 			end
 		end
 
-		-- 360° Electric & Cryo Shock Moat around all 4 fortress sides!
-		if lvls.TrapLevel > 0 then
-			local aliensFolder = Workspace:FindFirstChild("Aliens")
-			if aliensFolder then
+		local aliensFolder = Workspace:FindFirstChild("Aliens")
+		if aliensFolder then
+			-- 360° Electric & Cryo Tesla Shock Moat around all 4 Stronghold sides!
+			if lvls.TrapLevel > 0 then
 				local dps, slowMult, outerR = Config.getMoatStats(lvls.TrapLevel, lvls.TechLevel)
 				local innerR = Config.Fortress.MoatInnerRadius - 1.5
 				local tickDmg = math.max(1, math.floor(dps * 0.5 + 0.5))
@@ -830,6 +1158,27 @@ RunService.Heartbeat:Connect(function()
 								z:SetAttribute("SlowUntil", now + 0.9)
 								z:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
 								zh:TakeDamage(tickDmg)
+							end
+						end
+					end
+				end
+			end
+
+			-- Inner Vault Laser Gates (ShieldLevel > 0) shocking & slowing Crystal Thieves entering the inner courtyard!
+			if lvls.ShieldLevel > 0 then
+				local _, innerSlow, innerDps = Config.getShieldBonuses(lvls.ShieldLevel, lvls.TechLevel)
+				local gateDmg = math.max(1, math.floor(innerDps * 0.5 + 0.5))
+				for _, z in aliensFolder:GetChildren() do
+					if z:IsA("Model") and z:GetAttribute("TutorialTarget") ~= true then
+						local zh = z:FindFirstChildOfClass("Humanoid")
+						local zr = z:FindFirstChild("HumanoidRootPart") :: BasePart?
+						if zh and zr and zh.Health > 0 then
+							local chebyshev = math.max(math.abs(zr.Position.X - BASE_X), math.abs(zr.Position.Z - BASE_Z))
+							if chebyshev <= 12.2 then
+								z:SetAttribute("SlowMult", innerSlow)
+								z:SetAttribute("SlowUntil", now + 0.9)
+								z:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
+								zh:TakeDamage(gateDmg)
 							end
 						end
 					end

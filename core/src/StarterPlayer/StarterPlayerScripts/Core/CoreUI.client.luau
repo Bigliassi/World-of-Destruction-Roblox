@@ -1,9 +1,10 @@
 --!strict
--- Walkable 3D 4-Player Squad Lobby UI + Elevated 360° Alien Crystal Defense HUD:
+-- Walkable 3D Earth Defense Command Center UI + 360° Stronghold & 8-Crystal Defense HUD (Core v5):
 --   - Effortless Option Selection across Tablet (Touch), PC (Keyboard & Mouse + [Alt] cursor), and PS5 (Gamepad D-Pad + Auto-Focus + L1/R1/L2/R2 tabs)!
---   - Full Menu Access BOTH in Lobby AND During Combat (Armory, 54-Lv Fortress Base, Shop, Rewards, Game Options, 1st/3rd Cam, Lobby/Deploy)!
---   - Bottom-Center Combat Action Bar (zero overlap with TouchGui thumbstick or Shoot/Jump buttons): 1-Tap RUN, Manual RELOAD (live Ammo/Progress), and GRENADE!
---   - Top-Center Crystal Vault HUD (5..8 live glowing Crystal Gem icons + flashing THIEF ALERT), Golden "HEADSHOT! 2x" popup, and Crimson Damage Edge Vignette!
+--   - Live 360° Side Mini-Map Tactical Radar (N/S/E/W, 4 Wall Breach Bars, 8-Crystal Core, Local/Squad Dots, Alien Dots, Pulsing Spawn Rings, Boss & Thief Markers!)
+--   - Paused Intermission "START WAVE X >>" HUD Banner & Modal Choice (waves NEVER auto-start while upgrading!)
+--   - Animated 3D Floor Runway Chevrons & Golden Guide Beam showing players where to go in Lobby & Between Waves
+--   - 8-Track (106 Total Levels!) Multi-Part Stronghold Builder Modal (2x4 grid) + 8 / 8 Glowing Crystal Vault HUD!
 local ContentProvider = game:GetService("ContentProvider")
 local GamepadService = game:GetService("GamepadService")
 local GuiService = game:GetService("GuiService")
@@ -22,6 +23,9 @@ local UIStyle = require(ReplicatedStorage.Core.UIStyle)
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local coreShared = ReplicatedStorage:WaitForChild("Core")
+
+local BASE_X = Config.Fortress.CenterX
+local BASE_Z = Config.Fortress.CenterZ
 
 local profile: any = {
 	Coins = Config.Player.StartingCoins,
@@ -42,7 +46,16 @@ local profile: any = {
 	OwnedPasses = {},
 	ClaimedRewards = {},
 	Upgrades = { BlasterPower = 0, RapidFire = 0, DefenderArmor = 0, ShelterCore = 0 },
-	Shelter = { WallLevel = 1, TurretLevel = 0, TrapLevel = 0, CoreLevel = 1 },
+	Shelter = {
+		WallLevel = 1,
+		TurretLevel = 0,
+		TrapLevel = 0,
+		TowerLevel = 0,
+		ShieldLevel = 0,
+		DroneLevel = 0,
+		CommandLevel = 0,
+		CoreLevel = 1,
+	},
 }
 
 local activeModal: string? = nil
@@ -88,7 +101,7 @@ local function updateScale()
 	local h = cam.ViewportSize.Y
 	local w = cam.ViewportSize.X
 	local base = math.min(w / 1280, h / 720)
-	uiScale.Scale = math.clamp(base, 0.80, 1.24)
+	uiScale.Scale = math.clamp(base, 0.56, 1.24)
 end
 if Workspace.CurrentCamera then
 	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
@@ -170,6 +183,20 @@ local function toggleCameraView()
 	player:SetAttribute("CameraView", if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson")
 end
 
+local function sumProfileStrongholdLevels(s: any): number
+	if type(s) ~= "table" then
+		return 2
+	end
+	return (tonumber(s.WallLevel) or 1)
+		+ (tonumber(s.TurretLevel) or 0)
+		+ (tonumber(s.TrapLevel) or 0)
+		+ (tonumber(s.TowerLevel) or 0)
+		+ (tonumber(s.ShieldLevel) or 0)
+		+ (tonumber(s.DroneLevel) or 0)
+		+ (tonumber(s.CommandLevel) or 0)
+		+ (tonumber(s.CoreLevel) or 1)
+end
+
 -- Crimson Non-Obstructive Damage Edge Vignette when hit by Alien Attacks!
 local damageVignette = Instance.new("Frame")
 damageVignette.Name = "DamageEdgeVignette"
@@ -202,7 +229,7 @@ end)
 local toastLabel = Instance.new("TextLabel")
 toastLabel.Name = "ToastBanner"
 toastLabel.AnchorPoint = Vector2.new(0.5, 0)
-toastLabel.Position = UDim2.new(0.5, 0, 0, 114)
+toastLabel.Position = UDim2.new(0.5, 0, 0, 162)
 toastLabel.Size = UDim2.fromOffset(470, 38)
 toastLabel.BackgroundColor3 = UIStyle.Colors.PanelHeader
 toastLabel.Font = Enum.Font.GothamBlack
@@ -274,7 +301,7 @@ local function invokeShop(category: string, itemId: string): boolean
 end
 
 -- =========================================================
--- 1. WALKABLE 3D 4-PLAYER SQUAD LOBBY OVERLAY
+-- 1. WALKABLE 3D EARTH DEFENSE COMMAND LOBBY OVERLAY
 -- =========================================================
 local hangarRoot = Instance.new("Frame")
 hangarRoot.Name = "HangarScreen"
@@ -282,7 +309,30 @@ hangarRoot.Size = UDim2.fromScale(1, 1)
 hangarRoot.BackgroundTransparency = 1
 hangarRoot.Parent = screenGui
 
--- Top-left header positioned at Y = 66 below Roblox Unibar (with 46px tall touch-safe CAM & RUN toggles!)
+-- Top-Center Visual Step Guide Pill (shows players what to do & where to go at a glance!)
+local lobbyStepBanner = Instance.new("Frame")
+lobbyStepBanner.Name = "LobbyStepBanner"
+lobbyStepBanner.AnchorPoint = Vector2.new(0.5, 0)
+lobbyStepBanner.Position = UDim2.new(0.5, 0, 0, 14)
+lobbyStepBanner.Size = UDim2.fromOffset(472, 40)
+lobbyStepBanner.BackgroundColor3 = UIStyle.Colors.PanelHeader
+lobbyStepBanner.BackgroundTransparency = 0.08
+lobbyStepBanner.Parent = hangarRoot
+UIStyle.addCorner(lobbyStepBanner, 13)
+UIStyle.addStroke(lobbyStepBanner, UIStyle.Colors.GoldTop, 2.2)
+
+local lobbyStepLbl = Instance.new("TextLabel")
+lobbyStepLbl.Position = UDim2.fromOffset(12, 0)
+lobbyStepLbl.Size = UDim2.new(1, -24, 1, 0)
+lobbyStepLbl.BackgroundTransparency = 1
+lobbyStepLbl.Font = Enum.Font.GothamBlack
+lobbyStepLbl.TextColor3 = UIStyle.Colors.TextGold
+lobbyStepLbl.Text = "1. ARMORY (LEFT)   |   2. STRONGHOLD (RIGHT)   |   3. POD TO PLAY!"
+lobbyStepLbl.Parent = lobbyStepBanner
+constrainTextSize(lobbyStepLbl, 13, 9)
+UIStyle.addTextStroke(lobbyStepLbl, 1.5)
+
+-- Top-left header positioned at Y = 66 below Roblox Unibar
 local topLeftBox = Instance.new("Frame")
 topLeftBox.Name = "UnitHeader"
 topLeftBox.Position = UDim2.fromOffset(20, 66)
@@ -343,6 +393,7 @@ unitRarityLabel.TextSize = 13
 unitRarityLabel.TextXAlignment = Enum.TextXAlignment.Left
 unitRarityLabel.TextColor3 = UIStyle.Colors.TextMuted
 unitRarityLabel.Text = "RECON BELT  -  CASH x1.0"
+unitRarityLabel.TextTruncate = Enum.TextTruncate.None
 unitRarityLabel.Parent = topLeftBox
 UIStyle.addTextStroke(unitRarityLabel, 1.5)
 
@@ -351,11 +402,10 @@ xpTextLabel.Position = UDim2.fromOffset(0, 110)
 xpTextLabel.Size = UDim2.fromOffset(280, 16)
 xpTextLabel.BackgroundTransparency = 1
 xpTextLabel.Font = Enum.Font.GothamBold
-unitRarityLabel.TextTruncate = Enum.TextTruncate.None
 xpTextLabel.TextSize = 12
 xpTextLabel.TextXAlignment = Enum.TextXAlignment.Left
 xpTextLabel.TextColor3 = Color3.fromRGB(214, 224, 240)
-xpTextLabel.Text = "LV. 1  -  CHECKPOINT STAGE 1"
+xpTextLabel.Text = "LV. 1  -  CHECKPOINT WAVE 1"
 xpTextLabel.Parent = topLeftBox
 UIStyle.addTextStroke(xpTextLabel, 1.3)
 
@@ -374,7 +424,7 @@ xpBarFill.BorderSizePixel = 0
 xpBarFill.Parent = xpBarBg
 UIStyle.addCorner(xpBarFill, 4)
 
--- Top-Right Direct Armory Upgrades (all buttons >= 46px tall for effortless tablet & gamepad selection!)
+-- Top-Right Direct Armory Upgrades
 local topRightPanel = Instance.new("Frame")
 topRightPanel.Name = "UpgradePanel"
 topRightPanel.AnchorPoint = Vector2.new(1, 0)
@@ -510,7 +560,7 @@ for idx, track in Config.UpgradeTracks do
 	buyBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 	buyBtn.Font = Enum.Font.GothamBlack
 	buyBtn.TextColor3 = Color3.new(1, 1, 1)
-	buyBtn.Text = "$150"
+	buyBtn.Text = "$180"
 	buyBtn.Parent = row
 	constrainTextSize(buyBtn, 14, 10)
 	UIStyle.addCorner(buyBtn, 10)
@@ -529,7 +579,7 @@ for idx, track in Config.UpgradeTracks do
 	}
 end
 
--- 4-PLAYER SQUAD POD POPUP (appears automatically when player walks into Squad Pod A or B!)
+-- 4-PLAYER SQUAD POD POPUP
 local podPopup = Instance.new("Frame")
 podPopup.Name = "SquadPodPopup"
 podPopup.AnchorPoint = Vector2.new(0.5, 0)
@@ -549,7 +599,7 @@ podHeaderLbl.Size = UDim2.new(1, -32, 0, 24)
 podHeaderLbl.BackgroundTransparency = 1
 podHeaderLbl.Font = Enum.Font.GothamBlack
 podHeaderLbl.TextColor3 = UIStyle.Colors.CyanShield
-podHeaderLbl.Text = "SQUAD POD A  -  1 / 4 PLAYERS  -  STARTING IN 5s"
+podHeaderLbl.Text = "SQUAD POD 1  -  1 / 4 PLAYERS  -  STARTING IN 5s"
 podHeaderLbl.ZIndex = 31
 podHeaderLbl.Parent = podPopup
 constrainTextSize(podHeaderLbl, 17, 11)
@@ -608,6 +658,7 @@ registerGlyph(podLeaveBtn, Enum.KeyCode.ButtonB, Vector2.new(1, 0.5), UDim2.new(
 
 podLeaveBtn.Activated:Connect(function()
 	podPopup.Visible = false
+	lobbyStepBanner.Visible = true
 	latestPodState = nil
 	Remotes.StageAction:FireServer("LeavePod")
 end)
@@ -618,10 +669,12 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	if type(state) ~= "table" or state.InPod ~= true then
 		latestPodState = nil
 		podPopup.Visible = false
+		lobbyStepBanner.Visible = true
 		return
 	end
 	latestPodState = state
 	podPopup.Visible = true
+	lobbyStepBanner.Visible = false
 	podHeaderLbl.Text = string.format(
 		"%s  -  %d / %d DEFENDERS  -  %ds",
 		tostring(state.PodTitle or "SQUAD POD"),
@@ -664,7 +717,7 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 		chip.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
 		chip.Font = Enum.Font.GothamBlack
 		chip.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
-		chip.Text = if (stNum - 1) % 5 == 0 then string.format("CP STAGE %d", stNum) else string.format("STAGE %d", stNum)
+		chip.Text = if (stNum - 1) % 5 == 0 then string.format("CP WAVE %d", stNum) else string.format("WAVE %d", stNum)
 		chip.ZIndex = 32
 		chip.Parent = podStageStrip
 		constrainTextSize(chip, 13, 9)
@@ -676,7 +729,7 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	end
 end)
 
--- Bottom 5-Button Dock: Armory | Base (54 Lv) | Shop | Rewards | Options
+-- Bottom 5-Button Dock: Armory | Base (106 Lv) | Shop | Rewards | Options
 local bottomDock = Instance.new("Frame")
 bottomDock.Name = "NavDock"
 bottomDock.AnchorPoint = Vector2.new(0, 1)
@@ -708,7 +761,7 @@ local function makeDockButton(
 	local iconBox = Instance.new("Frame")
 	iconBox.AnchorPoint = Vector2.new(0.5, 0)
 	iconBox.Position = UDim2.new(0.5, 0, 0, 4)
-	iconBox.Size = UDim2.fromOffset(42, 30)
+	iconBox.Size = UDim2.fromOffset(44, 30)
 	iconBox.BackgroundColor3 = iconColor
 	iconBox.Parent = btn
 	UIStyle.addCorner(iconBox, 8)
@@ -718,7 +771,7 @@ local function makeDockButton(
 	iconTxt.Size = UDim2.fromScale(1, 1)
 	iconTxt.BackgroundTransparency = 1
 	iconTxt.Font = Enum.Font.GothamBlack
-	iconTxt.TextSize = 12
+	iconTxt.TextSize = 11
 	iconTxt.TextColor3 = Color3.new(1, 1, 1)
 	iconTxt.Text = iconTag
 	iconTxt.Parent = iconBox
@@ -759,10 +812,10 @@ local function makeDockButton(
 	return btn, badge
 end
 
-local armoryDockBtn, _ = makeDockButton(1, "Armory", Color3.fromRGB(84, 198, 72), "GUN", Enum.KeyCode.DPadLeft, function()
+makeDockButton(1, "Armory", Color3.fromRGB(84, 198, 72), "GUN", Enum.KeyCode.DPadLeft, function()
 	setModal("Loadout")
 end)
-makeDockButton(2, "Base", Color3.fromRGB(68, 174, 248), "54LV", Enum.KeyCode.DPadDown, function()
+makeDockButton(2, "Stronghold", Color3.fromRGB(68, 174, 248), "106LV", Enum.KeyCode.DPadDown, function()
 	setModal("Base")
 end)
 makeDockButton(3, "Shop", Color3.fromRGB(238, 86, 78), "R$", Enum.KeyCode.DPadRight, function()
@@ -857,7 +910,7 @@ cpTierLabel.BackgroundTransparency = 1
 cpTierLabel.Font = Enum.Font.GothamBlack
 cpTierLabel.TextXAlignment = Enum.TextXAlignment.Left
 cpTierLabel.TextColor3 = Color3.new(1, 1, 1)
-cpTierLabel.Text = "CP STAGE 1  (BEST 1)"
+cpTierLabel.Text = "CP WAVE 1  (BEST 1)"
 cpTierLabel.Parent = cityPassBtn
 constrainTextSize(cpTierLabel, 15, 10)
 UIStyle.addTextStroke(cpTierLabel, 1.6)
@@ -911,7 +964,7 @@ playSubtitle.Size = UDim2.new(1, -20, 0, 18)
 playSubtitle.BackgroundTransparency = 1
 playSubtitle.Font = Enum.Font.GothamBlack
 playSubtitle.TextColor3 = Color3.fromRGB(36, 28, 12)
-playSubtitle.Text = "STAGE 1 - NORTH APPROACH"
+playSubtitle.Text = "WAVE 1 - NORTH APPROACH"
 playSubtitle.Parent = playBtn
 constrainTextSize(playSubtitle, 11, 8)
 
@@ -921,7 +974,7 @@ playBtn.Activated:Connect(function()
 end)
 
 -- =========================================================
--- 2. ELEVATED 360° FORTRESS & CRYSTAL VAULT COMBAT HUD
+-- 2. ELEVATED 360° STRONGHOLD, 8-CRYSTAL HUD & LIVE MINI-MAP RADAR
 -- =========================================================
 local cityRoot = Instance.new("Frame")
 cityRoot.Name = "CityCombatHUD"
@@ -934,7 +987,7 @@ local stageBanner = Instance.new("Frame")
 stageBanner.Name = "StageBanner"
 stageBanner.AnchorPoint = Vector2.new(0.5, 0)
 stageBanner.Position = UDim2.new(0.5, 0, 0, 10)
-stageBanner.Size = UDim2.fromOffset(396, 50)
+stageBanner.Size = UDim2.fromOffset(406, 50)
 stageBanner.BackgroundColor3 = UIStyle.Colors.PanelHeader
 stageBanner.BackgroundTransparency = 0.08
 stageBanner.Parent = cityRoot
@@ -947,7 +1000,7 @@ stageTitleLbl.Size = UDim2.new(1, -28, 0, 21)
 stageTitleLbl.BackgroundTransparency = 1
 stageTitleLbl.Font = Enum.Font.GothamBlack
 stageTitleLbl.TextColor3 = UIStyle.Colors.TextWhite
-stageTitleLbl.Text = "STAGE 1  -  4 / 4 ALIENS  (NORTH)"
+stageTitleLbl.Text = "WAVE 1  -  8 / 8 ALIENS  (NORTH)"
 stageTitleLbl.Parent = stageBanner
 constrainTextSize(stageTitleLbl, 15, 10)
 UIStyle.addTextStroke(stageTitleLbl, 1.6)
@@ -966,12 +1019,12 @@ stageBarFill.BorderSizePixel = 0
 stageBarFill.Parent = stageBarBg
 UIStyle.addCorner(stageBarFill, 6)
 
--- LIVE CRYSTAL VAULT STATUS BAR (5..8 Glowing Crystal Gems + Thief Warning!)
+-- LIVE 8 / 8 CRYSTAL VAULT STATUS BAR
 local crystalBar = Instance.new("Frame")
 crystalBar.Name = "CrystalVaultHUD"
 crystalBar.AnchorPoint = Vector2.new(0.5, 0)
 crystalBar.Position = UDim2.new(0.5, 0, 0, 64)
-crystalBar.Size = UDim2.fromOffset(396, 38)
+crystalBar.Size = UDim2.fromOffset(406, 38)
 crystalBar.BackgroundColor3 = UIStyle.Colors.CardDark
 crystalBar.BackgroundTransparency = 0.08
 crystalBar.Parent = cityRoot
@@ -980,7 +1033,7 @@ local crystalBarStroke = UIStyle.addStroke(crystalBar, UIStyle.Colors.CyanShield
 
 local gemRow = Instance.new("Frame")
 gemRow.Position = UDim2.fromOffset(12, 5)
-gemRow.Size = UDim2.fromOffset(196, 28)
+gemRow.Size = UDim2.fromOffset(204, 28)
 gemRow.BackgroundTransparency = 1
 gemRow.Parent = crystalBar
 
@@ -1005,10 +1058,34 @@ crystalStatusLbl.BackgroundTransparency = 1
 crystalStatusLbl.Font = Enum.Font.GothamBlack
 crystalStatusLbl.TextXAlignment = Enum.TextXAlignment.Right
 crystalStatusLbl.TextColor3 = UIStyle.Colors.CyanShield
-crystalStatusLbl.Text = "5 / 5 CRYSTALS"
+crystalStatusLbl.Text = "8 / 8 CRYSTALS"
 crystalStatusLbl.Parent = crystalBar
 constrainTextSize(crystalStatusLbl, 13, 9)
 UIStyle.addTextStroke(crystalStatusLbl, 1.4)
+
+-- PAUSED INTERMISSION "START WAVE X >>" HUD ACTION BUTTON (Never auto-starts next wave!)
+local startNextWaveHudBtn = Instance.new("TextButton")
+startNextWaveHudBtn.Name = "StartNextWaveHudBtn"
+startNextWaveHudBtn.AnchorPoint = Vector2.new(0.5, 0)
+startNextWaveHudBtn.Position = UDim2.new(0.5, 0, 0, 108)
+startNextWaveHudBtn.Size = UDim2.fromOffset(296, 48)
+startNextWaveHudBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+startNextWaveHudBtn.Font = Enum.Font.GothamBlack
+startNextWaveHudBtn.TextColor3 = Color3.new(1, 1, 1)
+startNextWaveHudBtn.Text = "START WAVE 2 >>"
+startNextWaveHudBtn.Visible = false
+startNextWaveHudBtn.ZIndex = 35
+startNextWaveHudBtn.Parent = cityRoot
+constrainTextSize(startNextWaveHudBtn, 17, 11)
+UIStyle.addCorner(startNextWaveHudBtn, 14)
+local startWaveStroke = UIStyle.addStroke(startNextWaveHudBtn, UIStyle.Colors.GoldTop, 2.8)
+UIStyle.addGradient(startNextWaveHudBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
+UIStyle.addTextStroke(startNextWaveHudBtn, 1.8)
+registerGlyph(startNextWaveHudBtn, Enum.KeyCode.ButtonR1, Vector2.new(1, 0.5), UDim2.new(1, -8, 0.5, 0), 22)
+
+startNextWaveHudBtn.Activated:Connect(function()
+	Remotes.StageAction:FireServer("StartNextWave")
+end)
 
 -- Non-obstructive Golden HEADSHOT! 2x Popup & Critical Crosshair Flash
 local critCrosshairRing = Instance.new("Frame")
@@ -1043,7 +1120,7 @@ local hsToken = 0
 Remotes.HitFeedback.OnClientEvent:Connect(function(dmg: any, isHeadshot: any, isKill: any)
 	hsToken += 1
 	local myToken = hsToken
-	local dNum = math.floor((tonumber(dmg) or 22) + 0.5)
+	local dNum = math.floor((tonumber(dmg) or 19) + 0.5)
 	local hs = (isHeadshot == true)
 
 	critRingStroke.Color = if hs then UIStyle.Colors.GoldTop else Color3.new(1, 1, 1)
@@ -1072,11 +1149,11 @@ Remotes.HitFeedback.OnClientEvent:Connect(function(dmg: any, isHeadshot: any, is
 	end
 end)
 
--- Top-Left City Status Box (positioned at Y = 66 below Roblox Unibar, completely clear of bottom-left TouchGui thumbstick!)
+-- Top-Left City Status Box (Y = 66..152)
 local cityStatus = Instance.new("Frame")
 cityStatus.Name = "CityStatus"
 cityStatus.Position = UDim2.fromOffset(16, 66)
-cityStatus.Size = UDim2.fromOffset(224, 86)
+cityStatus.Size = UDim2.fromOffset(214, 86)
 cityStatus.BackgroundColor3 = UIStyle.Colors.CardDark
 cityStatus.BackgroundTransparency = 0.10
 cityStatus.Parent = cityRoot
@@ -1145,7 +1222,181 @@ wallTextLbl.Text = "4 WALLS: 100%"
 wallTextLbl.Parent = wallBarBg
 UIStyle.addTextStroke(wallTextLbl, 1.2)
 
--- TOP-RIGHT IN-GAME QUICK OPTIONS CLUSTER (6 46px-tall buttons across 2 compact rows — zero thumbstick collision!)
+-- =========================================================
+-- LIVE 360° SIDE MINI-MAP TACTICAL RADAR (Y = 158..310 — well above iPad TouchGui thumbstick!)
+-- =========================================================
+local miniMapFrame = Instance.new("Frame")
+miniMapFrame.Name = "TacticalMiniMap"
+miniMapFrame.Position = UDim2.fromOffset(16, 158)
+miniMapFrame.Size = UDim2.fromOffset(152, 152)
+miniMapFrame.BackgroundColor3 = Color3.fromRGB(16, 23, 36)
+miniMapFrame.BackgroundTransparency = 0.08
+miniMapFrame.ClipsDescendants = true
+miniMapFrame.Parent = cityRoot
+UIStyle.addCorner(miniMapFrame, 14)
+local miniMapStroke = UIStyle.addStroke(miniMapFrame, UIStyle.Colors.CyanShield, 2.2)
+
+-- Subtle Radar Range Ring & Crosshair Axes
+local radarInnerRing = Instance.new("Frame")
+radarInnerRing.AnchorPoint = Vector2.new(0.5, 0.5)
+radarInnerRing.Position = UDim2.fromScale(0.5, 0.5)
+radarInnerRing.Size = UDim2.fromOffset(108, 108)
+radarInnerRing.BackgroundTransparency = 1
+radarInnerRing.Parent = miniMapFrame
+UIStyle.addCorner(radarInnerRing, 54)
+UIStyle.addStroke(radarInnerRing, Color3.fromRGB(48, 72, 104), 1.2, 0.35)
+
+local radarAxisH = Instance.new("Frame")
+radarAxisH.AnchorPoint = Vector2.new(0.5, 0.5)
+radarAxisH.Position = UDim2.fromScale(0.5, 0.5)
+radarAxisH.Size = UDim2.new(1, -18, 0, 1)
+radarAxisH.BackgroundColor3 = Color3.fromRGB(44, 64, 92)
+radarAxisH.BackgroundTransparency = 0.45
+radarAxisH.BorderSizePixel = 0
+radarAxisH.Parent = miniMapFrame
+
+local radarAxisV = Instance.new("Frame")
+radarAxisV.AnchorPoint = Vector2.new(0.5, 0.5)
+radarAxisV.Position = UDim2.fromScale(0.5, 0.5)
+radarAxisV.Size = UDim2.new(0, 1, 1, -18)
+radarAxisV.BackgroundColor3 = Color3.fromRGB(44, 64, 92)
+radarAxisV.BackgroundTransparency = 0.45
+radarAxisV.BorderSizePixel = 0
+radarAxisV.Parent = miniMapFrame
+
+-- N / S / W / E Cardinal Labels
+local function makeCompassTag(txt: string, anchor: Vector2, pos: UDim2, col: Color3)
+	local l = Instance.new("TextLabel")
+	l.AnchorPoint = anchor
+	l.Position = pos
+	l.Size = UDim2.fromOffset(16, 13)
+	l.BackgroundTransparency = 1
+	l.Font = Enum.Font.GothamBlack
+	l.TextSize = 10
+	l.TextColor3 = col
+	l.Text = txt
+	l.ZIndex = 6
+	l.Parent = miniMapFrame
+end
+makeCompassTag("N", Vector2.new(0.5, 0), UDim2.new(0.5, 0, 0, 2), UIStyle.Colors.TextGold)
+makeCompassTag("S", Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -2), UIStyle.Colors.TextMuted)
+makeCompassTag("W", Vector2.new(0, 0.5), UDim2.new(0, 3, 0.5, 0), UIStyle.Colors.TextMuted)
+makeCompassTag("E", Vector2.new(1, 0.5), UDim2.new(1, -3, 0.5, 0), UIStyle.Colors.TextMuted)
+
+-- Center 4-Wall Stronghold Perimeter Bars + Cyan 8-Crystal Core Diamond
+local radarWallNorth = Instance.new("Frame")
+radarWallNorth.AnchorPoint = Vector2.new(0.5, 0.5)
+radarWallNorth.Position = UDim2.new(0.5, 0, 0.5, -16)
+radarWallNorth.Size = UDim2.fromOffset(30, 3)
+radarWallNorth.BackgroundColor3 = UIStyle.Colors.CyanShield
+radarWallNorth.BorderSizePixel = 0
+radarWallNorth.ZIndex = 4
+radarWallNorth.Parent = miniMapFrame
+
+local radarWallSouth = Instance.new("Frame")
+radarWallSouth.AnchorPoint = Vector2.new(0.5, 0.5)
+radarWallSouth.Position = UDim2.new(0.5, 0, 0.5, 16)
+radarWallSouth.Size = UDim2.fromOffset(30, 3)
+radarWallSouth.BackgroundColor3 = UIStyle.Colors.CyanShield
+radarWallSouth.BorderSizePixel = 0
+radarWallSouth.ZIndex = 4
+radarWallSouth.Parent = miniMapFrame
+
+local radarWallWest = Instance.new("Frame")
+radarWallWest.AnchorPoint = Vector2.new(0.5, 0.5)
+radarWallWest.Position = UDim2.new(0.5, -16, 0.5, 0)
+radarWallWest.Size = UDim2.fromOffset(3, 30)
+radarWallWest.BackgroundColor3 = UIStyle.Colors.CyanShield
+radarWallWest.BorderSizePixel = 0
+radarWallWest.ZIndex = 4
+radarWallWest.Parent = miniMapFrame
+
+local radarWallEast = Instance.new("Frame")
+radarWallEast.AnchorPoint = Vector2.new(0.5, 0.5)
+radarWallEast.Position = UDim2.new(0.5, 16, 0.5, 0)
+radarWallEast.Size = UDim2.fromOffset(3, 30)
+radarWallEast.BackgroundColor3 = UIStyle.Colors.CyanShield
+radarWallEast.BorderSizePixel = 0
+radarWallEast.ZIndex = 4
+radarWallEast.Parent = miniMapFrame
+
+local radarVaultGem = Instance.new("Frame")
+radarVaultGem.AnchorPoint = Vector2.new(0.5, 0.5)
+radarVaultGem.Position = UDim2.fromScale(0.5, 0.5)
+radarVaultGem.Size = UDim2.fromOffset(8, 8)
+radarVaultGem.Rotation = 45
+radarVaultGem.BackgroundColor3 = Color3.fromRGB(84, 240, 255)
+radarVaultGem.BorderSizePixel = 0
+radarVaultGem.ZIndex = 5
+radarVaultGem.Parent = miniMapFrame
+
+-- Local Player Directional Arrow + Co-op Teammate Pool + Pre-Allocated Alien & Spawn-Pulse Pools (0 GC per frame!)
+local localPlayerBlip = Instance.new("Frame")
+localPlayerBlip.Name = "LocalPlayerBlip"
+localPlayerBlip.AnchorPoint = Vector2.new(0.5, 0.5)
+localPlayerBlip.Position = UDim2.fromScale(0.5, 0.5)
+localPlayerBlip.Size = UDim2.fromOffset(9, 9)
+localPlayerBlip.BackgroundColor3 = Color3.fromRGB(104, 252, 112)
+localPlayerBlip.ZIndex = 9
+localPlayerBlip.Parent = miniMapFrame
+UIStyle.addCorner(localPlayerBlip, 5)
+UIStyle.addStroke(localPlayerBlip, Color3.new(1, 1, 1), 1.4)
+
+local localPlayerNose = Instance.new("Frame")
+localPlayerNose.AnchorPoint = Vector2.new(0.5, 1)
+localPlayerNose.Position = UDim2.new(0.5, 0, 0, -1)
+localPlayerNose.Size = UDim2.fromOffset(3, 5)
+localPlayerNose.BackgroundColor3 = Color3.new(1, 1, 1)
+localPlayerNose.BorderSizePixel = 0
+localPlayerNose.ZIndex = 9
+localPlayerNose.Parent = localPlayerBlip
+
+local squadBlipPool: { Frame } = {}
+for i = 1, 3 do
+	local sb = Instance.new("Frame")
+	sb.Name = "SquadBlip_" .. i
+	sb.AnchorPoint = Vector2.new(0.5, 0.5)
+	sb.Size = UDim2.fromOffset(7, 7)
+	sb.BackgroundColor3 = Color3.fromRGB(84, 188, 255)
+	sb.Visible = false
+	sb.ZIndex = 8
+	sb.Parent = miniMapFrame
+	UIStyle.addCorner(sb, 4)
+	table.insert(squadBlipPool, sb)
+end
+
+local alienBlipPool: { { Dot: Frame, Corner: UICorner, Stroke: UIStroke } } = {}
+for i = 1, 30 do
+	local ab = Instance.new("Frame")
+	ab.Name = "AlienBlip_" .. i
+	ab.AnchorPoint = Vector2.new(0.5, 0.5)
+	ab.Size = UDim2.fromOffset(7, 7)
+	ab.BackgroundColor3 = Color3.fromRGB(255, 86, 86)
+	ab.BorderSizePixel = 0
+	ab.Visible = false
+	ab.ZIndex = 7
+	ab.Parent = miniMapFrame
+	local cr = UIStyle.addCorner(ab, 4)
+	local st = UIStyle.addStroke(ab, UIStyle.Colors.StrokeDark, 1.0)
+	table.insert(alienBlipPool, { Dot = ab, Corner = cr, Stroke = st })
+end
+
+local spawnPulsePool: { { Ring: Frame, Stroke: UIStroke } } = {}
+for i = 1, 12 do
+	local sr = Instance.new("Frame")
+	sr.Name = "SpawnRing_" .. i
+	sr.AnchorPoint = Vector2.new(0.5, 0.5)
+	sr.Size = UDim2.fromOffset(16, 16)
+	sr.BackgroundTransparency = 1
+	sr.Visible = false
+	sr.ZIndex = 6
+	sr.Parent = miniMapFrame
+	UIStyle.addCorner(sr, 16)
+	local st = UIStyle.addStroke(sr, Color3.fromRGB(255, 186, 68), 1.8)
+	table.insert(spawnPulsePool, { Ring = sr, Stroke = st })
+end
+
+-- TOP-RIGHT IN-GAME QUICK OPTIONS CLUSTER
 local cityTopRightMenu = Instance.new("Frame")
 cityTopRightMenu.Name = "InGameOptionsCluster"
 cityTopRightMenu.AnchorPoint = Vector2.new(1, 0)
@@ -1189,7 +1440,6 @@ local function makeCityMenuBtn(
 	return btn
 end
 
--- Row 1: Camera View | Full Options Menu | Return to Lobby
 local cityViewBtn = makeCityMenuBtn(
 	"CityViewBtn",
 	UDim2.fromOffset(0, 0),
@@ -1238,7 +1488,6 @@ local returnGarageBtn = makeCityMenuBtn(
 	end
 )
 
--- Row 2: Armory (Switch Weapons/Shields/Grenades!) | 54-Lv Base Builder | Shop
 local cityArmoryBtn = makeCityMenuBtn(
 	"CityArmoryBtn",
 	UDim2.fromOffset(0, 52),
@@ -1297,7 +1546,6 @@ local cityShopBtn = makeCityMenuBtn(
 )
 
 -- BOTTOM-CENTER COMBAT ACTION BAR (RUN | RELOAD + LIVE AMMO | GRENADE)
--- Dead-center at bottom: zero overlap with left-thumb movement joystick or right-thumb Shoot/Jump buttons!
 local combatActionBar = Instance.new("Frame")
 combatActionBar.Name = "CombatActionBar"
 combatActionBar.AnchorPoint = Vector2.new(0.5, 1)
@@ -1387,7 +1635,7 @@ registerGlyph(throwGrenadeBtn, Enum.KeyCode.ButtonY, Vector2.new(1, 0), UDim2.ne
 throwGrenadeBtn.Activated:Connect(triggerThrowGrenade)
 
 -- =========================================================
--- 3. NON-BLOCKING INTERACTIVE SPOTLIGHT GUIDANCE
+-- 3. NON-BLOCKING SPOTLIGHT GUIDANCE + LIVE 3D GUIDE BEAM!
 -- =========================================================
 local tutorialCallout = Instance.new("Frame")
 tutorialCallout.Name = "TutorialCallout"
@@ -1416,8 +1664,44 @@ playPulseStroke.Thickness = 3.5
 playPulseStroke.Enabled = false
 playPulseStroke.Parent = playBtn
 
+-- Client-only 3D Golden Guide Beam showing players where to walk in Lobby & Calm Intermissions!
+local guideTargetPart = Instance.new("Part")
+guideTargetPart.Name = "__LocalGuideAnchor"
+guideTargetPart.Size = Vector3.new(0.4, 0.4, 0.4)
+guideTargetPart.Anchored = true
+guideTargetPart.CanCollide = false
+guideTargetPart.CanQuery = false
+guideTargetPart.CanTouch = false
+guideTargetPart.Transparency = 1
+guideTargetPart.Parent = Workspace
+
+local guideAtt0 = Instance.new("Attachment")
+guideAtt0.Name = "GuideFromPlayer"
+
+local guideAtt1 = Instance.new("Attachment")
+guideAtt1.Name = "GuideToGoal"
+guideAtt1.Parent = guideTargetPart
+
+local guideBeam = Instance.new("Beam")
+guideBeam.Name = "VisualObjectiveGuideBeam"
+guideBeam.Attachment0 = guideAtt0
+guideBeam.Attachment1 = guideAtt1
+guideBeam.FaceCamera = true
+guideBeam.Width0 = 0.85
+guideBeam.Width1 = 1.15
+guideBeam.LightEmission = 0.85
+guideBeam.LightInfluence = 0
+guideBeam.Color = ColorSequence.new(Color3.fromRGB(255, 216, 74), Color3.fromRGB(84, 240, 255))
+guideBeam.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0.35),
+	NumberSequenceKeypoint.new(0.5, 0.12),
+	NumberSequenceKeypoint.new(1, 0.25),
+})
+guideBeam.Enabled = false
+guideBeam.Parent = guideTargetPart
+
 -- =========================================================
--- 4. MODALS (Armory, 54-Level Base Builder, Shop, Rewards, Options, Free Gift, Unbox, Stage Result, Second Chance)
+-- 4. MODALS (Armory, 106-Level 8-Track Stronghold Builder, Shop, Rewards, Options, Free Gift, Unbox, Stage Result, Second Chance)
 -- =========================================================
 local modalBackdrop = Instance.new("TextButton")
 modalBackdrop.Name = "ModalBackdrop"
@@ -1432,7 +1716,7 @@ modalBackdrop.ZIndex = 20
 modalBackdrop.Parent = screenGui
 
 modalBackdrop.Activated:Connect(function()
-	if activeModal ~= "StageResult" and activeModal ~= "SecondChance" then
+	if activeModal ~= "SecondChance" then
 		setModal(nil)
 	end
 end)
@@ -1506,7 +1790,7 @@ local function makeOuterPanel(
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 58)
+	header.Size = UDim2.new(1, 0, 0, 56)
 	header.BackgroundColor3 = UIStyle.Colors.PanelHeader
 	header.ZIndex = 23
 	header.Parent = panel
@@ -1514,7 +1798,7 @@ local function makeOuterPanel(
 
 	local titleWidthScale = if showQuickNav then 0.34 elseif showCashHeader then 0.65 else 0.85
 	local titleLbl = Instance.new("TextLabel")
-	titleLbl.Position = UDim2.fromOffset(20, 0)
+	titleLbl.Position = UDim2.fromOffset(18, 0)
 	titleLbl.Size = UDim2.new(titleWidthScale, 0, 1, 0)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
@@ -1523,16 +1807,14 @@ local function makeOuterPanel(
 	titleLbl.Text = headerTitle
 	titleLbl.ZIndex = 24
 	titleLbl.Parent = header
-	constrainTextSize(titleLbl, 23, 13)
+	constrainTextSize(titleLbl, 22, 12)
 	UIStyle.addTextStroke(titleLbl, 2.2)
 
-	-- Universal 1-Tap Cross-Menu Switcher Strip (Armory | Base | Shop | Rewards | Options)
-	-- Works on Tablet (1-tap), PC (click or 1-5), and PS5 (L2 / R2 or D-Pad)!
 	if showQuickNav then
 		local navStrip = Instance.new("Frame")
 		navStrip.Name = "QuickMenuStrip"
 		navStrip.AnchorPoint = Vector2.new(0.5, 0.5)
-		navStrip.Position = UDim2.new(0.53, 0, 0.5, 0)
+		navStrip.Position = UDim2.new(0.54, 0, 0.5, 0)
 		navStrip.Size = UDim2.fromOffset(396, 44)
 		navStrip.BackgroundTransparency = 1
 		navStrip.ZIndex = 24
@@ -1886,64 +2168,68 @@ local function renderLoadoutModal()
 	refreshGamepadGlyphs()
 end
 
--- 54-Level Elevated 360° Fortress Base Builder Modal
+-- ============================================================================
+-- 106-LEVEL 8-TRACK MULTI-PART STRONGHOLD BUILDER MODAL (2 ROWS x 4 COLUMNS!)
+-- ============================================================================
 local function renderBaseModal()
 	clearModalHost()
-	local shelterData = profile.Shelter or { WallLevel = 1, TurretLevel = 0, TrapLevel = 0, CoreLevel = 1 }
-	local totalLv = (tonumber(shelterData.WallLevel) or 1)
-		+ (tonumber(shelterData.TurretLevel) or 0)
-		+ (tonumber(shelterData.TrapLevel) or 0)
-		+ (tonumber(shelterData.CoreLevel) or 1)
-	local headerTitle = string.format("FORTRESS (%d / 54)", totalLv)
-	local panel = makeOuterPanel(920, 492, headerTitle, true, true, true)
+	local shelterData = profile.Shelter or {}
+	local totalLv = sumProfileStrongholdLevels(shelterData)
+	local headerTitle = string.format("STRONGHOLD (%d / %d)", totalLv, Config.Fortress.TotalMaxLevels)
+	local panel = makeOuterPanel(956, 534, headerTitle, true, true, true)
 
 	for idx, track in Config.ShelterTracks do
+		local col = (idx - 1) % 4
+		local row = math.floor((idx - 1) / 4)
 		local card = Instance.new("Frame")
 		card.Name = "Card_" .. track.Id
-		card.Position = UDim2.fromOffset(18 + (idx - 1) * 224, 70)
-		card.Size = UDim2.fromOffset(212, 332)
+		card.Position = UDim2.fromOffset(18 + col * 232, 64 + row * 200)
+		card.Size = UDim2.fromOffset(224, 192)
 		card.BackgroundColor3 = UIStyle.Colors.PanelInner
 		card.ZIndex = 23
 		card.Parent = panel
-		UIStyle.addCorner(card, 14)
+		UIStyle.addCorner(card, 13)
 		UIStyle.addStroke(card, UIStyle.Colors.StrokeDark, 2.2)
-
-		local cTitle = Instance.new("TextLabel")
-		cTitle.Position = UDim2.fromOffset(8, 8)
-		cTitle.Size = UDim2.new(1, -16, 0, 22)
-		cTitle.BackgroundTransparency = 1
-		cTitle.Font = Enum.Font.GothamBlack
-		cTitle.TextColor3 = UIStyle.Colors.TextWhite
-		cTitle.Text = track.Name
-		cTitle.ZIndex = 24
-		cTitle.Parent = card
-		constrainTextSize(cTitle, 17, 11)
-		UIStyle.addTextStroke(cTitle, 1.7)
 
 		local curLv = tonumber(shelterData[track.Id]) or track.StartLevel
 		local tierName = Config.getShelterTierTitle(track.Id, curLv)
 
+		local cTitle = Instance.new("TextLabel")
+		cTitle.Position = UDim2.fromOffset(9, 6)
+		cTitle.Size = UDim2.fromOffset(146, 20)
+		cTitle.BackgroundTransparency = 1
+		cTitle.Font = Enum.Font.GothamBlack
+		cTitle.TextXAlignment = Enum.TextXAlignment.Left
+		cTitle.TextColor3 = UIStyle.Colors.TextWhite
+		cTitle.Text = track.Name
+		cTitle.ZIndex = 24
+		cTitle.Parent = card
+		constrainTextSize(cTitle, 14, 10)
+		UIStyle.addTextStroke(cTitle, 1.5)
+
+		local lvPill = Instance.new("TextLabel")
+		lvPill.AnchorPoint = Vector2.new(1, 0)
+		lvPill.Position = UDim2.new(1, -8, 0, 6)
+		lvPill.Size = UDim2.fromOffset(60, 19)
+		lvPill.BackgroundColor3 = UIStyle.Colors.CardDark
+		lvPill.Font = Enum.Font.GothamBlack
+		lvPill.TextColor3 = UIStyle.Colors.TextGold
+		lvPill.Text = string.format("%d/%d", curLv, track.MaxLevel)
+		lvPill.ZIndex = 25
+		lvPill.Parent = card
+		constrainTextSize(lvPill, 11, 9)
+		UIStyle.addCorner(lvPill, 8)
+
+		-- Left 3D Preview Box inside Card
 		local vpBox = Instance.new("Frame")
-		vpBox.Position = UDim2.fromOffset(10, 36)
-		vpBox.Size = UDim2.new(1, -20, 0, 122)
+		vpBox.Position = UDim2.fromOffset(9, 30)
+		vpBox.Size = UDim2.fromOffset(82, 96)
 		vpBox.BackgroundColor3 = track.Color
 		vpBox.ZIndex = 24
 		vpBox.Parent = card
 		UIStyle.addCorner(vpBox, 10)
-		UIStyle.addStroke(vpBox, UIStyle.Colors.StrokeDark, 1.8)
-		UIStyle.addGradient(vpBox, Color3.fromRGB(255, 255, 255), Color3.fromRGB(70, 82, 104), 90)
-
-		local lvPill = Instance.new("TextLabel")
-		lvPill.Position = UDim2.fromOffset(7, 5)
-		lvPill.Size = UDim2.fromOffset(84, 18)
-		lvPill.BackgroundColor3 = UIStyle.Colors.CardDark
-		lvPill.Font = Enum.Font.GothamBlack
-		lvPill.TextSize = 11
-		lvPill.TextColor3 = UIStyle.Colors.TextGold
-		lvPill.Text = string.format("LV. %d / %d", curLv, track.MaxLevel)
-		lvPill.ZIndex = 26
-		lvPill.Parent = vpBox
-		UIStyle.addCorner(lvPill, 9)
+		UIStyle.addStroke(vpBox, UIStyle.Colors.StrokeDark, 1.6)
+		UIStyle.addGradient(vpBox, Color3.fromRGB(255, 255, 255), Color3.fromRGB(64, 76, 98), 90)
 
 		local vp = Instance.new("ViewportFrame")
 		vp.Size = UDim2.fromScale(1, 1)
@@ -1952,24 +2238,28 @@ local function renderBaseModal()
 		vp.Parent = vpBox
 		UIStyle.populateViewport(vp, "Shelter", track.PreviewAsset)
 
+		-- Right Info Column inside Card
 		local tierLbl = Instance.new("TextLabel")
-		tierLbl.Position = UDim2.fromOffset(10, 166)
-		tierLbl.Size = UDim2.new(1, -20, 0, 22)
+		tierLbl.Position = UDim2.fromOffset(98, 30)
+		tierLbl.Size = UDim2.fromOffset(118, 22)
 		tierLbl.BackgroundTransparency = 1
 		tierLbl.Font = Enum.Font.GothamBlack
+		tierLbl.TextXAlignment = Enum.TextXAlignment.Left
 		tierLbl.TextColor3 = UIStyle.Colors.TextGold
 		tierLbl.Text = tierName
 		tierLbl.ZIndex = 24
 		tierLbl.Parent = card
-		constrainTextSize(tierLbl, 15, 10)
-		UIStyle.addTextStroke(tierLbl, 1.4)
+		constrainTextSize(tierLbl, 13, 9)
+		UIStyle.addTextStroke(tierLbl, 1.3)
 
 		local descLbl = Instance.new("TextLabel")
-		descLbl.Position = UDim2.fromOffset(10, 192)
-		descLbl.Size = UDim2.new(1, -20, 0, 44)
+		descLbl.Position = UDim2.fromOffset(98, 54)
+		descLbl.Size = UDim2.fromOffset(118, 54)
 		descLbl.BackgroundTransparency = 1
 		descLbl.Font = Enum.Font.GothamBold
 		descLbl.TextWrapped = true
+		descLbl.TextXAlignment = Enum.TextXAlignment.Left
+		descLbl.TextYAlignment = Enum.TextYAlignment.Top
 		descLbl.TextColor3 = UIStyle.Colors.TextMuted
 		descLbl.Text = track.Summary
 		descLbl.ZIndex = 24
@@ -1977,12 +2267,12 @@ local function renderBaseModal()
 		constrainTextSize(descLbl, 11, 8)
 
 		local progressBg = Instance.new("Frame")
-		progressBg.Position = UDim2.fromOffset(12, 244)
-		progressBg.Size = UDim2.new(1, -24, 0, 10)
+		progressBg.Position = UDim2.fromOffset(98, 115)
+		progressBg.Size = UDim2.fromOffset(116, 9)
 		progressBg.BackgroundColor3 = UIStyle.Colors.TickEmpty
 		progressBg.ZIndex = 24
 		progressBg.Parent = card
-		UIStyle.addCorner(progressBg, 5)
+		UIStyle.addCorner(progressBg, 4)
 
 		local progressFill = Instance.new("Frame")
 		progressFill.Size = UDim2.fromScale(math.clamp(curLv / math.max(1, track.MaxLevel), 0.06, 1), 1)
@@ -1990,21 +2280,21 @@ local function renderBaseModal()
 		progressFill.BorderSizePixel = 0
 		progressFill.ZIndex = 24
 		progressFill.Parent = progressBg
-		UIStyle.addCorner(progressFill, 5)
+		UIStyle.addCorner(progressFill, 4)
 
 		local isMax = (curLv >= track.MaxLevel)
 		local cost = Config.getShelterUpgradeCost(track.Id, curLv)
 		local canAfford = (profile.Coins or 0) >= cost
 
 		local upBtn = Instance.new("TextButton")
-		upBtn.Name = "ActionBtn"
-		upBtn.Position = UDim2.fromOffset(10, 266)
-		upBtn.Size = UDim2.new(1, -20, 0, 52)
+		upBtn.Name = "ActionBtn_" .. track.Id
+		upBtn.Position = UDim2.fromOffset(9, 134)
+		upBtn.Size = UDim2.new(1, -18, 0, 50)
 		upBtn.Font = Enum.Font.GothamBlack
 		upBtn.ZIndex = 24
 		upBtn.Parent = card
 		constrainTextSize(upBtn, if isMax or canAfford then 15 else 13, 10)
-		UIStyle.addCorner(upBtn, 12)
+		UIStyle.addCorner(upBtn, 11)
 		UIStyle.addStroke(upBtn, UIStyle.Colors.StrokeDark, 2.0)
 
 		if isMax then
@@ -2014,7 +2304,7 @@ local function renderBaseModal()
 		elseif canAfford then
 			upBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 			upBtn.TextColor3 = Color3.new(1, 1, 1)
-			upBtn.Text = string.format("+1 LV  ($%s)", UIStyle.formatComma(cost))
+			upBtn.Text = string.format("BUILD +1 LV  ($%s)", UIStyle.formatComma(cost))
 			UIStyle.addTextStroke(upBtn, 1.5)
 		else
 			local pack = Config.getCashPackForShortfall(cost - (profile.Coins or 0))
@@ -2039,49 +2329,51 @@ local function renderBaseModal()
 		end)
 	end
 
-	-- Bottom 4-Wall Integrity & Repair Strip
+	-- Bottom 4-Wall Integrity, Quick Repair & "START WAVE X >>" Intermission Strip!
 	local repairBar = Instance.new("Frame")
-	repairBar.Position = UDim2.fromOffset(18, 414)
-	repairBar.Size = UDim2.new(1, -36, 0, 62)
+	repairBar.Position = UDim2.fromOffset(18, 468)
+	repairBar.Size = UDim2.new(1, -36, 0, 56)
 	repairBar.BackgroundColor3 = UIStyle.Colors.PanelHeader
 	repairBar.ZIndex = 23
 	repairBar.Parent = panel
-	UIStyle.addCorner(repairBar, 14)
+	UIStyle.addCorner(repairBar, 13)
 	UIStyle.addStroke(repairBar, UIStyle.Colors.StrokeDark, 2.0)
 
-	local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1680
-	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1680)
+	local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1920
+	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
 	local anyBreached = (coreShared:GetAttribute("ShelterBreached") == true)
+	local inIntermission = (tostring(player:GetAttribute("Location") or "Hangar") == "City")
+		and (tostring(coreShared:GetAttribute("Phase") or "") == "StageCleared")
 
 	local statusTxt = Instance.new("TextLabel")
-	statusTxt.Position = UDim2.fromOffset(18, 0)
-	statusTxt.Size = UDim2.new(1, -264, 1, 0)
+	statusTxt.Position = UDim2.fromOffset(16, 0)
+	statusTxt.Size = UDim2.new(1, if inIntermission then -450 else -246, 1, 0)
 	statusTxt.BackgroundTransparency = 1
 	statusTxt.Font = Enum.Font.GothamBlack
 	statusTxt.TextXAlignment = Enum.TextXAlignment.Left
 	statusTxt.TextColor3 = if anyBreached then UIStyle.Colors.RedClose else UIStyle.Colors.CyanShield
 	statusTxt.Text = if anyBreached
-		then string.format("WALL BREACH DETECTED! (%d / %d TOTAL HP)", sHp, sMax)
-		else string.format("4-SIDE PERIMETER INTEGRITY: %d / %d HP", sHp, sMax)
+		then string.format("WALL BREACH DETECTED! (%d / %d HP)", sHp, sMax)
+		else string.format("4-SIDE STRONGHOLD WALLS: %d / %d HP", sHp, sMax)
 	statusTxt.ZIndex = 24
 	statusTxt.Parent = repairBar
-	constrainTextSize(statusTxt, 15, 10)
-	UIStyle.addTextStroke(statusTxt, 1.5)
+	constrainTextSize(statusTxt, 14, 10)
+	UIStyle.addTextStroke(statusTxt, 1.4)
 
 	local needRepair = (sHp < sMax)
 	local repBtn = Instance.new("TextButton")
 	repBtn.Name = "RepairWallBtn"
 	repBtn.AnchorPoint = Vector2.new(1, 0.5)
-	repBtn.Position = UDim2.new(1, -12, 0.5, 0)
-	repBtn.Size = UDim2.fromOffset(230, 48)
+	repBtn.Position = UDim2.new(1, if inIntermission then -218 else -10, 0.5, 0)
+	repBtn.Size = UDim2.fromOffset(214, 46)
 	repBtn.BackgroundColor3 = if not needRepair then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop
 	repBtn.Font = Enum.Font.GothamBlack
 	repBtn.TextColor3 = if not needRepair then UIStyle.Colors.TextMuted else Color3.fromRGB(28, 22, 10)
 	repBtn.Text = if not needRepair then "ALL 4 WALLS AT 100%" else string.format("REPAIR WALLS ($%d)", Config.ShelterRepairCost)
 	repBtn.ZIndex = 24
 	repBtn.Parent = repairBar
-	constrainTextSize(repBtn, 15, 10)
-	UIStyle.addCorner(repBtn, 11)
+	constrainTextSize(repBtn, 14, 10)
+	UIStyle.addCorner(repBtn, 10)
 	UIStyle.addStroke(repBtn, UIStyle.Colors.StrokeDark, 1.8)
 
 	if anyBreached then
@@ -2096,6 +2388,31 @@ local function renderBaseModal()
 			end
 		end
 	end)
+
+	if inIntermission then
+		local nextW = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or 1) + 1)
+		local startBtn = Instance.new("TextButton")
+		startBtn.Name = "BaseStartNextWaveBtn"
+		startBtn.AnchorPoint = Vector2.new(1, 0.5)
+		startBtn.Position = UDim2.new(1, -10, 0.5, 0)
+		startBtn.Size = UDim2.fromOffset(198, 46)
+		startBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+		startBtn.Font = Enum.Font.GothamBlack
+		startBtn.TextColor3 = Color3.new(1, 1, 1)
+		startBtn.Text = string.format("START WAVE %d >>", nextW)
+		startBtn.ZIndex = 24
+		startBtn.Parent = repairBar
+		constrainTextSize(startBtn, 15, 10)
+		UIStyle.addCorner(startBtn, 10)
+		UIStyle.addStroke(startBtn, UIStyle.Colors.GoldTop, 2.0)
+		UIStyle.addGradient(startBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
+		UIStyle.addTextStroke(startBtn, 1.5)
+
+		startBtn.Activated:Connect(function()
+			setModal(nil)
+			Remotes.StageAction:FireServer("StartNextWave")
+		end)
+	end
 end
 
 local function renderShopModal()
@@ -2583,7 +2900,7 @@ local function renderRewardsModal()
 		subLbl.BackgroundTransparency = 1
 		subLbl.Font = Enum.Font.GothamBlack
 		subLbl.TextColor3 = if claimed then UIStyle.Colors.TextCash else UIStyle.Colors.TextWhite
-		subLbl.Text = if claimed then "CLAIMED" elseif unlocked then cardDef.Subtitle else ("CLEAR STAGE " .. tostring(cardDef.RequiredStage))
+		subLbl.Text = if claimed then "CLAIMED" elseif unlocked then cardDef.Subtitle else ("CLEAR WAVE " .. tostring(cardDef.RequiredStage))
 		subLbl.ZIndex = 25
 		subLbl.Parent = tile
 		constrainTextSize(subLbl, 15, 10)
@@ -2606,7 +2923,7 @@ local function renderRewardsModal()
 	claimBtn.BackgroundColor3 = if nextClaimIdx then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
 	claimBtn.Font = Enum.Font.GothamBlack
 	claimBtn.TextColor3 = if nextClaimIdx then Color3.new(1, 1, 1) else UIStyle.Colors.TextMuted
-	claimBtn.Text = if nextClaimIdx then "CLAIM REWARD" else "PLAY STAGES TO UNLOCK"
+	claimBtn.Text = if nextClaimIdx then "CLAIM REWARD" else "PLAY WAVES TO UNLOCK"
 	claimBtn.ZIndex = 25
 	claimBtn.Parent = panel
 	constrainTextSize(claimBtn, 22, 13)
@@ -2627,7 +2944,6 @@ local function renderRewardsModal()
 	end)
 end
 
--- Dedicated Multi-Device GAME OPTIONS & QUICK CONTROLS Modal (Lobby & In-Game!)
 local function renderOptionsModal()
 	clearModalHost()
 	local panel = makeOuterPanel(920, 480, "OPTIONS", true, true, true)
@@ -2636,7 +2952,6 @@ local function renderOptionsModal()
 	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
 	local isSprinting = (player:GetAttribute("ClientSprinting") == true)
 
-	-- Row 1: Big 1-Tap Camera Toggle Card + Sprint Mode Toggle Card + Free Gift / Reload Action Card
 	local function makeOptionCard(xOff: number, title: string, desc: string, btnText: string, btnCol: Color3, onAct: () -> ()): TextButton
 		local card = Instance.new("Frame")
 		card.Position = UDim2.fromOffset(xOff, 74)
@@ -2744,7 +3059,6 @@ local function renderOptionsModal()
 		end
 	)
 
-	-- Row 2: Stage / Boss Checkpoint Selector + Primary Deploy / Return to Squad Lobby Button
 	local stageCard = Instance.new("Frame")
 	stageCard.Position = UDim2.fromOffset(20, 262)
 	stageCard.Size = UDim2.fromOffset(880, 124)
@@ -2761,7 +3075,7 @@ local function renderOptionsModal()
 	stHeader.Font = Enum.Font.GothamBlack
 	stHeader.TextXAlignment = Enum.TextXAlignment.Left
 	stHeader.TextColor3 = UIStyle.Colors.CyanShield
-	stHeader.Text = "SELECT STARTING CHECKPOINT / STAGE  (KEEP 100% CASH & GEAR)"
+	stHeader.Text = "SELECT STARTING CHECKPOINT / WAVE  (KEEP 100% CASH & GEAR)"
 	stHeader.ZIndex = 25
 	stHeader.Parent = stageCard
 	constrainTextSize(stHeader, 16, 11)
@@ -2783,7 +3097,6 @@ local function renderOptionsModal()
 	local highest = tonumber(profile.HighestStage) or 0
 	local checkpoints = Config.getUnlockedCheckpoints(highest)
 	local nextFrontier = math.max(1, highest + 1)
-	-- Ensure frontier stage is also selectable
 	local choices: { number } = {}
 	local seenSt: { [number]: boolean } = {}
 	for _, cp in checkpoints do
@@ -2806,7 +3119,7 @@ local function renderOptionsModal()
 		sBtn.BackgroundColor3 = if isCur then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
 		sBtn.Font = Enum.Font.GothamBlack
 		sBtn.TextColor3 = if isCur then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
-		sBtn.Text = if (stNum - 1) % 5 == 0 then string.format("CP STAGE %d", stNum) else string.format("STAGE %d", stNum)
+		sBtn.Text = if (stNum - 1) % 5 == 0 then string.format("CP WAVE %d", stNum) else string.format("WAVE %d", stNum)
 		sBtn.ZIndex = 26
 		sBtn.Parent = chipRow
 		constrainTextSize(sBtn, 15, 10)
@@ -2819,7 +3132,6 @@ local function renderOptionsModal()
 		end)
 	end
 
-	-- Bottom Action Strip: Deploy Now (from Lobby) OR Return to Squad Lobby / Resume Battle (from City)
 	local primaryBottomBtn = Instance.new("TextButton")
 	primaryBottomBtn.AnchorPoint = Vector2.new(0.5, 1)
 	primaryBottomBtn.Position = UDim2.new(0.5, 0, 1, -16)
@@ -2828,8 +3140,8 @@ local function renderOptionsModal()
 	primaryBottomBtn.Font = Enum.Font.GothamBlack
 	primaryBottomBtn.TextColor3 = if inHangar then Color3.new(1, 1, 1) else UIStyle.Colors.TextGold
 	primaryBottomBtn.Text = if inHangar
-		then string.format("DEPLOY TO STAGE %d NOW", curSel)
-		else "RETURN TO 3D SQUAD LOBBY"
+		then string.format("DEPLOY TO WAVE %d NOW", curSel)
+		else "RETURN TO 3D COMMAND LOBBY"
 	primaryBottomBtn.ZIndex = 25
 	primaryBottomBtn.Parent = panel
 	constrainTextSize(primaryBottomBtn, 20, 12)
@@ -2879,7 +3191,7 @@ local function renderFreeGiftModal()
 	constrainTextSize(bText, 21, 13)
 	UIStyle.addTextStroke(bText, 1.8)
 
-	local steps = { "1. GUARD POWER CRYSTALS!", "2. LAND 2X HEADSHOTS!", "3. UPGRADE 54 BASE LEVELS!" }
+	local steps = { "1. GUARD 8 CRYSTALS!", "2. LAND 2X HEADSHOTS!", "3. BUILD 106-LV STRONGHOLD!" }
 	for i, sText in steps do
 		local box = Instance.new("Frame")
 		box.Position = UDim2.fromOffset(26 + (i - 1) * 172, 156)
@@ -2996,6 +3308,7 @@ local function renderUnboxModal()
 	end)
 end
 
+-- Paused Intermission Wave Clear Modal: NEVER auto-starts next wave!
 local function renderStageResultModal()
 	clearModalHost()
 	if not lastStageResult then
@@ -3004,12 +3317,13 @@ local function renderStageResultModal()
 	end
 	local victory = (lastStageResult.Victory == true)
 	local stageNum = tonumber(lastStageResult.Stage) or 1
-	local header = if victory then string.format("STAGE %d CLEARED!", stageNum) else string.format("STAGE %d ENDED", stageNum)
-	local panel = makeOuterPanel(560, 336, header, false, true, false)
+	local nextWaveNum = tonumber(lastStageResult.NextWave) or (stageNum + 1)
+	local header = if victory then string.format("WAVE %d CLEARED!", stageNum) else string.format("WAVE %d ENDED", stageNum)
+	local panel = makeOuterPanel(580, 344, header, false, true, false)
 
 	local infoBox = Instance.new("Frame")
-	infoBox.Position = UDim2.fromOffset(26, 76)
-	infoBox.Size = UDim2.new(1, -52, 0, 140)
+	infoBox.Position = UDim2.fromOffset(24, 72)
+	infoBox.Size = UDim2.new(1, -48, 0, 146)
 	infoBox.BackgroundColor3 = UIStyle.Colors.PanelInner
 	infoBox.ZIndex = 24
 	infoBox.Parent = panel
@@ -3017,7 +3331,7 @@ local function renderStageResultModal()
 	UIStyle.addStroke(infoBox, UIStyle.Colors.StrokeDark, 2.0)
 
 	local mainMsg = Instance.new("TextLabel")
-	mainMsg.Position = UDim2.fromOffset(16, 16)
+	mainMsg.Position = UDim2.fromOffset(16, 14)
 	mainMsg.Size = UDim2.new(1, -32, 0, 40)
 	mainMsg.BackgroundTransparency = 1
 	mainMsg.Font = Enum.Font.GothamBlack
@@ -3030,69 +3344,70 @@ local function renderStageResultModal()
 
 	local cpUnlocked = tonumber(lastStageResult.NewCheckpoint)
 	local subMsg = Instance.new("TextLabel")
-	subMsg.Position = UDim2.fromOffset(16, 66)
-	subMsg.Size = UDim2.new(1, -32, 0, 56)
+	subMsg.Position = UDim2.fromOffset(16, 62)
+	subMsg.Size = UDim2.new(1, -32, 0, 68)
 	subMsg.BackgroundTransparency = 1
 	subMsg.Font = Enum.Font.GothamBold
 	subMsg.TextWrapped = true
 	subMsg.TextColor3 = if cpUnlocked then UIStyle.Colors.TextGold else UIStyle.Colors.TextWhite
 	subMsg.Text = if cpUnlocked
-		then string.format("BOSS DEFEATED! PERMANENT CHECKPOINT STAGE %d UNLOCKED!", cpUnlocked)
-		else "Upgrade your 54-Level Fortress Base or Blasters right from the rooftop, or advance!"
+		then string.format("BOSS DEFEATED! PERMANENT CHECKPOINT WAVE %d UNLOCKED! Take all the time you need to upgrade before Wave %d!", cpUnlocked, nextWaveNum)
+		else string.format("INTERMISSION PAUSED: Take all the time you want to build your 106-Level Stronghold & gear up! Wave %d only starts when you press START!", nextWaveNum)
 	subMsg.ZIndex = 25
 	subMsg.Parent = infoBox
-	constrainTextSize(subMsg, 14, 10)
+	constrainTextSize(subMsg, 13, 10)
 
-	local garageBtn = Instance.new("TextButton")
-	garageBtn.Position = UDim2.fromOffset(26, 242)
-	garageBtn.Size = UDim2.fromOffset(242, 60)
-	garageBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
-	garageBtn.Font = Enum.Font.GothamBlack
-	garageBtn.TextColor3 = Color3.new(1, 1, 1)
-	garageBtn.Text = "UPGRADE BASE [54 LV]"
-	garageBtn.ZIndex = 25
-	garageBtn.Parent = panel
-	constrainTextSize(garageBtn, 17, 11)
-	UIStyle.addCorner(garageBtn, 14)
-	UIStyle.addStroke(garageBtn, UIStyle.Colors.StrokeDark, 2.4)
-	UIStyle.addGradient(garageBtn, UIStyle.Colors.BlueTop, UIStyle.Colors.BlueBottom, 90)
-	UIStyle.addTextStroke(garageBtn, 1.7)
+	local prepBtn = Instance.new("TextButton")
+	prepBtn.Name = "UpgradeStrongholdBtn"
+	prepBtn.Position = UDim2.fromOffset(24, 246)
+	prepBtn.Size = UDim2.fromOffset(258, 62)
+	prepBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
+	prepBtn.Font = Enum.Font.GothamBlack
+	prepBtn.TextColor3 = Color3.new(1, 1, 1)
+	prepBtn.Text = "UPGRADE STRONGHOLD"
+	prepBtn.ZIndex = 25
+	prepBtn.Parent = panel
+	constrainTextSize(prepBtn, 17, 11)
+	UIStyle.addCorner(prepBtn, 14)
+	UIStyle.addStroke(prepBtn, UIStyle.Colors.StrokeDark, 2.4)
+	UIStyle.addGradient(prepBtn, UIStyle.Colors.BlueTop, UIStyle.Colors.BlueBottom, 90)
+	UIStyle.addTextStroke(prepBtn, 1.7)
+	defaultModalFocus = prepBtn
 
-	garageBtn.Activated:Connect(function()
+	prepBtn.Activated:Connect(function()
 		setModal("Base")
 	end)
 
 	local nextBtn = Instance.new("TextButton")
+	nextBtn.Name = "StartWaveBtn"
 	nextBtn.AnchorPoint = Vector2.new(1, 0)
-	nextBtn.Position = UDim2.new(1, -26, 0, 242)
-	nextBtn.Size = UDim2.fromOffset(242, 60)
-	nextBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
+	nextBtn.Position = UDim2.new(1, -24, 0, 246)
+	nextBtn.Size = UDim2.fromOffset(258, 62)
+	nextBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 	nextBtn.Font = Enum.Font.GothamBlack
 	nextBtn.TextColor3 = Color3.new(1, 1, 1)
-	nextBtn.Text = string.format("STAGE %d >>", stageNum + 1)
+	nextBtn.Text = string.format("START WAVE %d >>", nextWaveNum)
 	nextBtn.ZIndex = 25
 	nextBtn.Parent = panel
-	constrainTextSize(nextBtn, 19, 12)
+	constrainTextSize(nextBtn, 18, 12)
 	UIStyle.addCorner(nextBtn, 14)
-	UIStyle.addStroke(nextBtn, UIStyle.Colors.StrokeDark, 2.4)
-	UIStyle.addGradient(nextBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
+	UIStyle.addStroke(nextBtn, UIStyle.Colors.GoldTop, 2.4)
+	UIStyle.addGradient(nextBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
 	UIStyle.addTextStroke(nextBtn, 1.8)
-	defaultModalFocus = nextBtn
 
 	nextBtn.Activated:Connect(function()
 		setModal(nil)
-		Remotes.StageAction:FireServer("NextStage")
+		Remotes.StageAction:FireServer("StartNextWave")
 	end)
 end
 
--- 6-Second 49 R$ Second Chance Modal (before returning to last 5-Stage Boss Checkpoint!)
 local function renderSecondChanceModal()
 	clearModalHost()
 	if not latestWipeInfo then
 		setModal(nil)
 		return
 	end
-	local reason = tostring(latestWipeInfo.Reason or "ALL POWER CRYSTALS STOLEN!")
+	local reason = tostring(latestWipeInfo.Reason or "ALL 8 POWER CRYSTALS STOLEN!")
 	local secs = tonumber(latestWipeInfo.Seconds) or 6
 	local cp = tonumber(latestWipeInfo.Checkpoint) or 1
 	local panel = makeOuterPanel(560, 354, string.format("SECOND CHANCE?  (%ds)", secs), false, false, false)
@@ -3126,7 +3441,7 @@ local function renderSecondChanceModal()
 	sub.TextWrapped = true
 	sub.TextColor3 = UIStyle.Colors.TextWhite
 	sub.Text = string.format(
-		"Save your current stage right now (restores Power Crystals, 100%% Walls & +$500), OR return to Checkpoint Stage %d keeping 100%% of your Cash, Blasters & Shield Rigs!",
+		"Save your current wave right now (restores Power Crystals, 100%% Walls & +$500), OR return to Checkpoint Wave %d keeping 100%% of your Cash, Blasters & Shield Rigs!",
 		cp
 	)
 	sub.ZIndex = 25
@@ -3159,7 +3474,7 @@ local function renderSecondChanceModal()
 	skipBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 	skipBtn.Font = Enum.Font.GothamBlack
 	skipBtn.TextColor3 = UIStyle.Colors.TextMuted
-	skipBtn.Text = string.format("RETURN TO CHECKPOINT STAGE %d", cp)
+	skipBtn.Text = string.format("RETURN TO CHECKPOINT WAVE %d", cp)
 	skipBtn.ZIndex = 25
 	skipBtn.Parent = panel
 	constrainTextSize(skipBtn, 14, 10)
@@ -3185,6 +3500,12 @@ Remotes.WipePrompt.OnClientEvent:Connect(function(info: any)
 		focusModalForGamepad()
 	else
 		setModal("SecondChance")
+	end
+end)
+
+Remotes.OpenModal.OnClientEvent:Connect(function(modalName: any)
+	if type(modalName) == "string" and modalName ~= "" and activeModal ~= "SecondChance" then
+		setModal(modalName)
 	end
 end)
 
@@ -3228,7 +3549,7 @@ setModal = function(name: string?)
 end
 
 -- =========================================================
--- 5. MULTI-DEVICE KEYBOARD & PS5 GAMEPAD SHORTCUTS (LOBBY, POD, IN-GAME & MODALS!)
+-- 5. MULTI-DEVICE KEYBOARD & PS5 GAMEPAD SHORTCUTS
 -- =========================================================
 local function cycleSubTab(delta: number)
 	if activeModal == "Loadout" then
@@ -3263,6 +3584,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	end
 	local kc = input.KeyCode
 	local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+	local phase = tostring(coreShared:GetAttribute("Phase") or "")
 
 	local fromPad = (input.UserInputType == Enum.UserInputType.Gamepad1)
 		or (kc == Enum.KeyCode.DPadLeft)
@@ -3274,7 +3596,6 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		or (kc == Enum.KeyCode.ButtonL2)
 		or (kc == Enum.KeyCode.ButtonR2)
 
-	-- A) WHEN A MODAL IS OPEN: PS5 Circle / Escape closes, L1/R1 cycles sub-tabs, L2/R2 cycles main menus!
 	if activeModal ~= nil then
 		if kc == Enum.KeyCode.ButtonB or kc == Enum.KeyCode.Backspace then
 			if activeModal ~= "SecondChance" then
@@ -3283,19 +3604,27 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			return
 		elseif kc == Enum.KeyCode.ButtonL1 then
 			cycleSubTab(-1)
-			if fromPad then focusModalForGamepad(true) end
+			if fromPad then
+				focusModalForGamepad(true)
+			end
 			return
 		elseif kc == Enum.KeyCode.ButtonR1 then
 			cycleSubTab(1)
-			if fromPad then focusModalForGamepad(true) end
+			if fromPad then
+				focusModalForGamepad(true)
+			end
 			return
 		elseif kc == Enum.KeyCode.ButtonL2 then
 			cycleMainMenu(-1)
-			if fromPad then focusModalForGamepad(true) end
+			if fromPad then
+				focusModalForGamepad(true)
+			end
 			return
 		elseif kc == Enum.KeyCode.ButtonR2 then
 			cycleMainMenu(1)
-			if fromPad then focusModalForGamepad(true) end
+			if fromPad then
+				focusModalForGamepad(true)
+			end
 			return
 		elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
 			setModal(nil)
@@ -3319,7 +3648,6 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		return
 	end
 
-	-- B) WHEN NO MODAL IS OPEN: Allow PS5 Circle to exit Lobby UI focus / Virtual Cursor or Leave Squad Pod!
 	if inHangar and kc == Enum.KeyCode.ButtonB then
 		if GamepadService.GamepadCursorEnabled or GuiService.SelectedObject ~= nil then
 			pcall(function()
@@ -3329,6 +3657,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			return
 		elseif podPopup.Visible then
 			podPopup.Visible = false
+			lobbyStepBanner.Visible = true
 			latestPodState = nil
 			Remotes.StageAction:FireServer("LeavePod")
 			return
@@ -3339,25 +3668,33 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		return
 	end
 
-	-- Instant 1-Key / 1-Button Menu Openers (Work identically in BOTH Lobby AND City Combat!)
 	if kc == Enum.KeyCode.One or kc == Enum.KeyCode.DPadLeft then
 		setModal("Loadout")
-		if fromPad then focusModalForGamepad(true) end
+		if fromPad then
+			focusModalForGamepad(true)
+		end
 	elseif kc == Enum.KeyCode.B or kc == Enum.KeyCode.Two or kc == Enum.KeyCode.DPadDown then
 		setModal("Base")
-		if fromPad then focusModalForGamepad(true) end
+		if fromPad then
+			focusModalForGamepad(true)
+		end
 	elseif kc == Enum.KeyCode.Three or kc == Enum.KeyCode.P or kc == Enum.KeyCode.DPadRight then
 		setModal("Shop")
-		if fromPad then focusModalForGamepad(true) end
+		if fromPad then
+			focusModalForGamepad(true)
+		end
 	elseif kc == Enum.KeyCode.Four then
 		setModal("Rewards")
 	elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
 		setModal("Options")
-		if fromPad then focusModalForGamepad(true) end
+		if fromPad then
+			focusModalForGamepad(true)
+		end
 	elseif kc == Enum.KeyCode.CapsLock then
 		triggerToggleSprint()
+	elseif (not inHangar) and phase == "StageCleared" and (kc == Enum.KeyCode.F or kc == Enum.KeyCode.Return or kc == Enum.KeyCode.ButtonR1) then
+		Remotes.StageAction:FireServer("StartNextWave")
 	elseif inHangar then
-		-- Lobby & Squad Pod quick PS5 / Keyboard controls:
 		if kc == Enum.KeyCode.ButtonY or kc == Enum.KeyCode.Return then
 			if podPopup.Visible then
 				Remotes.StageAction:FireServer("DeployPodNow")
@@ -3393,10 +3730,15 @@ refreshAll = function()
 
 	local location = tostring(player:GetAttribute("Location") or "Hangar")
 	local inHangar = (location == "Hangar")
+	local phase = tostring(coreShared:GetAttribute("Phase") or "")
+	local inIntermission = (not inHangar) and (phase == "StageCleared")
+
 	hangarRoot.Visible = inHangar
 	cityRoot.Visible = not inHangar
 	if not inHangar then
 		podPopup.Visible = false
+	else
+		lobbyStepBanner.Visible = not podPopup.Visible
 	end
 
 	local wDef = Config.getWeapon(profile.EquippedWeapon or "AutoBlaster") or Config.Weapons[1]
@@ -3410,7 +3752,7 @@ refreshAll = function()
 	local xp = profile.XP or 0
 	local nextXp = Config.getXpForNextLevel(lvl)
 	local cpStage = Config.getCheckpointForHighestStage(profile.HighestStage or 0)
-	xpTextLabel.Text = string.format("LV. %d  -  CHECKPOINT STAGE %d", lvl, cpStage)
+	xpTextLabel.Text = string.format("LV. %d  -  CHECKPOINT WAVE %d", lvl, cpStage)
 	xpBarFill.Size = UDim2.fromScale(math.clamp(xp / math.max(1, nextXp), 0.04, 1), 1)
 
 	local formattedCash = "$" .. UIStyle.formatComma(profile.Coins or 0)
@@ -3449,7 +3791,7 @@ refreshAll = function()
 	local curStage = math.max(1, profile.CurrentStage or 1)
 	local stageDef = Config.getStageDefinition(curStage)
 	playSubtitle.Text = stageDef.Title
-	cpTierLabel.Text = string.format("CP STAGE %d  (BEST %d)", cpStage, math.max(1, profile.HighestStage or 1))
+	cpTierLabel.Text = string.format("CP WAVE %d  (BEST %d)", cpStage, math.max(1, profile.HighestStage or 1))
 	cpBarFill.Size = UDim2.fromScale(math.clamp(((profile.HighestStage or 0) % 5) / 5, 0.12, 1), 1)
 
 	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
@@ -3458,9 +3800,8 @@ refreshAll = function()
 
 	local pref = UserInputService.PreferredInput
 	local sprinting = (player:GetAttribute("ClientSprinting") == true)
-	local totalBaseLv = tonumber(coreShared:GetAttribute("ShelterTotalLevel")) or 2
+	local totalBaseLv = tonumber(coreShared:GetAttribute("ShelterTotalLevel")) or sumProfileStrongholdLevels(profile.Shelter)
 
-	-- Lobby & City Sprint Button visual state
 	if sprinting then
 		hangarRunBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 		hangarRunStroke.Color = UIStyle.Colors.CyanShield
@@ -3493,33 +3834,25 @@ refreshAll = function()
 		end
 	end
 
-	-- Device-aware Top-Right In-Game Quick Options labels
-	if pref == Enum.PreferredInput.Gamepad then
+	if pref == Enum.PreferredInput.Gamepad or pref == Enum.PreferredInput.Touch then
 		cityViewBtn.Text = "VIEW: " .. short
 		cityOptionsBtn.Text = "OPTIONS"
 		returnGarageBtn.Text = "LOBBY"
 		cityArmoryBtn.Text = "ARMORY"
-		buildBaseBtn.Text = string.format("BASE %d/54", totalBaseLv)
-		cityShopBtn.Text = "SHOP"
-	elseif pref == Enum.PreferredInput.Touch then
-		cityViewBtn.Text = "VIEW: " .. short
-		cityOptionsBtn.Text = "OPTIONS"
-		returnGarageBtn.Text = "LOBBY"
-		cityArmoryBtn.Text = "ARMORY"
-		buildBaseBtn.Text = string.format("BASE %d/54", totalBaseLv)
+		buildBaseBtn.Text = string.format("BASE %d/%d", totalBaseLv, Config.Fortress.TotalMaxLevels)
 		cityShopBtn.Text = "SHOP"
 	else
 		cityViewBtn.Text = short .. " [TAB]"
 		cityOptionsBtn.Text = "MENU [M]"
 		returnGarageBtn.Text = "LOBBY"
 		cityArmoryBtn.Text = "GUNS [1]"
-		buildBaseBtn.Text = string.format("BASE %d/54 [B]", totalBaseLv)
+		buildBaseBtn.Text = string.format("BASE %d/%d [B]", totalBaseLv, Config.Fortress.TotalMaxLevels)
 		cityShopBtn.Text = "SHOP [3]"
 	end
 
-	-- 4-Side Perimeter Wall Integrity on City HUD
-	local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1680
-	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1680)
+	-- 4-Side Perimeter Wall Integrity on City HUD & Mini-Map
+	local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1920
+	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
 	local anyBreached = (coreShared:GetAttribute("ShelterBreached") == true)
 	if anyBreached then
 		wallTextLbl.Text = "WALL BREACHED! [BASE]"
@@ -3532,10 +3865,25 @@ refreshAll = function()
 		wallBarFill.Size = UDim2.fromScale(math.clamp(sHp / sMax, 0, 1), 1)
 	end
 
-	-- Live Crystal Vault HUD (5..8 Gems + Thief Alert!)
-	local cInVault = tonumber(coreShared:GetAttribute("CrystalsInVault")) or 5
+	local function wallColorForDir(dir: string): Color3
+		if coreShared:GetAttribute("Breached_" .. dir) == true then
+			return UIStyle.Colors.RedClose
+		end
+		local pct = tonumber(coreShared:GetAttribute("WallPct_" .. dir)) or 100
+		if pct < 50 then
+			return UIStyle.Colors.GoldTop
+		end
+		return UIStyle.Colors.CyanShield
+	end
+	radarWallNorth.BackgroundColor3 = wallColorForDir("North")
+	radarWallSouth.BackgroundColor3 = wallColorForDir("South")
+	radarWallWest.BackgroundColor3 = wallColorForDir("West")
+	radarWallEast.BackgroundColor3 = wallColorForDir("East")
+
+	-- Live 8 / 8 Crystal Vault HUD
+	local cInVault = tonumber(coreShared:GetAttribute("CrystalsInVault")) or 8
 	local cCarried = tonumber(coreShared:GetAttribute("CrystalsCarried")) or 0
-	local cMax = math.clamp(tonumber(coreShared:GetAttribute("CrystalsMax")) or 5, 5, 8)
+	local cMax = math.clamp(tonumber(coreShared:GetAttribute("CrystalsMax")) or 8, 8, 8)
 	for i = 1, 8 do
 		local g = crystalGems[i]
 		g.Slot.Visible = (i <= cMax)
@@ -3551,15 +3899,33 @@ refreshAll = function()
 		crystalStatusLbl.Text = string.format("THIEF ESCAPING! (%d/%d)", cInVault + cCarried, cMax)
 		crystalStatusLbl.TextColor3 = Color3.fromRGB(255, 108, 108)
 		crystalBarStroke.Color = UIStyle.Colors.RedClose
+		miniMapStroke.Color = UIStyle.Colors.RedClose
 	else
 		crystalStatusLbl.Text = string.format("%d / %d CRYSTALS", cInVault, cMax)
 		crystalStatusLbl.TextColor3 = UIStyle.Colors.CyanShield
 		crystalBarStroke.Color = UIStyle.Colors.CyanShield
+		miniMapStroke.Color = UIStyle.Colors.CyanShield
 	end
 
-	-- Stage / Boss Banner
+	-- Stage / Boss / Calm Intermission Banner + Manual "START WAVE X >>" HUD Button!
+	local nextWaveNum = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or curStage) + 1)
 	local bossActive = (coreShared:GetAttribute("BossActive") == true)
-	if bossActive then
+
+	startNextWaveHudBtn.Visible = inIntermission and (activeModal == nil)
+	if inIntermission then
+		if pref == Enum.PreferredInput.KeyboardAndMouse then
+			startNextWaveHudBtn.Text = string.format("START WAVE %d [F] >>", nextWaveNum)
+		elseif pref == Enum.PreferredInput.Gamepad then
+			startNextWaveHudBtn.Text = string.format("START WAVE %d >>", nextWaveNum)
+		else
+			startNextWaveHudBtn.Text = string.format("TAP: START WAVE %d >>", nextWaveNum)
+		end
+		local clearedNum = tonumber(coreShared:GetAttribute("Stage")) or math.max(1, nextWaveNum - 1)
+		stageTitleLbl.Text = string.format("WAVE %d CLEARED  -  UPGRADE & PREPARE!", clearedNum)
+		stageTitleLbl.TextColor3 = UIStyle.Colors.TextCash
+		stageBarFill.BackgroundColor3 = UIStyle.Colors.GreenTop
+		stageBarFill.Size = UDim2.fromScale(1, 1)
+	elseif bossActive then
 		local bName = tostring(coreShared:GetAttribute("BossName") or "ALIEN OVERLORD")
 		local bHp = tonumber(coreShared:GetAttribute("BossHP")) or 1
 		local bMax = math.max(1, tonumber(coreShared:GetAttribute("BossMaxHP")) or 1)
@@ -3572,7 +3938,7 @@ refreshAll = function()
 		local left = tonumber(coreShared:GetAttribute("AliensLeft")) or 0
 		local total = math.max(1, tonumber(coreShared:GetAttribute("AliensTotal")) or 1)
 		local dTag = tostring(coreShared:GetAttribute("DirectionTag") or "NORTH")
-		stageTitleLbl.Text = string.format("STAGE %d  -  %d / %d ALIENS  (%s)", sNum, left, total, dTag)
+		stageTitleLbl.Text = string.format("WAVE %d  -  %d / %d ALIENS  (%s)", sNum, left, total, dTag)
 		stageTitleLbl.TextColor3 = UIStyle.Colors.TextWhite
 		stageBarFill.BackgroundColor3 = UIStyle.Colors.GoldTop
 		stageBarFill.Size = UDim2.fromScale(math.clamp(left / total, 0, 1), 1)
@@ -3586,18 +3952,18 @@ refreshAll = function()
 		tutorialCallout.Position = UDim2.new(1, -20, 1, -102)
 		tutorialText.Text = "WALK IN POD OR TAP PLAY!"
 		tutorialCallout.Visible = true
-	elseif (not inHangar) and activeModal == nil and tut == 1 then
+	elseif (not inHangar) and activeModal == nil and tut == 1 and not inIntermission then
 		tutorialCallout.AnchorPoint = Vector2.new(0.5, 0)
 		tutorialCallout.Position = UDim2.new(0.5, 0, 0, 108)
 		if pref == Enum.PreferredInput.Gamepad then
 			tutorialText.Text = "AIM FOR HEADSHOTS [R2]!"
 		elseif pref == Enum.PreferredInput.Touch then
-			tutorialText.Text = "TAP FIRE - GUARD CRYSTALS!"
+			tutorialText.Text = "TAP FIRE - GUARD 8 CRYSTALS!"
 		else
 			tutorialText.Text = "AIM FOR 2X HEADSHOTS!"
 		end
 		tutorialCallout.Visible = true
-	elseif inHangar and activeModal == nil and tut == 2 and (profile.Coins or 0) >= 150 then
+	elseif inHangar and activeModal == nil and tut == 2 and (profile.Coins or 0) >= 180 then
 		tutorialCallout.AnchorPoint = Vector2.new(1, 0)
 		tutorialCallout.Position = UDim2.new(1, -314, 0, 74)
 		tutorialText.Text = "UPGRADE BLASTER ->"
@@ -3635,19 +4001,193 @@ if player.Character then
 	task.spawn(bindCharacterHealth, player.Character)
 end
 
+-- Cache Lobby Floor Runway Chevrons for smooth traveling wave animation
+local cachedLobbyChevrons: { { Part: BasePart, Step: number } } = {}
+task.spawn(function()
+	local cw = Workspace:WaitForChild("Core", 10)
+	local hs = cw and cw:WaitForChild("HangarStage", 10)
+	local cf = hs and hs:WaitForChild("LobbyGuideChevrons", 10)
+	if cf then
+		for _, ch in cf:GetChildren() do
+			if ch:IsA("BasePart") then
+				table.insert(cachedLobbyChevrons, {
+					Part = ch,
+					Step = tonumber(ch:GetAttribute("StepIndex")) or 1,
+				})
+			end
+		end
+	end
+end)
+
+local function mapWorldToRadar(worldPos: Vector3, radarRange: number): UDim2
+	local dx = (worldPos.X - BASE_X) / radarRange
+	local dz = (worldPos.Z - BASE_Z) / radarRange
+	local mag = math.sqrt(dx * dx + dz * dz)
+	if mag > 0.88 then
+		dx = (dx / mag) * 0.88
+		dz = (dz / mag) * 0.88
+	end
+	return UDim2.fromScale(0.5 + dx * 0.5, 0.5 + dz * 0.5)
+end
+
 RunService.RenderStepped:Connect(function()
+	local tClock = os.clock()
+	local nowServer = Workspace:GetServerTimeNow()
+	local location = tostring(player:GetAttribute("Location") or "Hangar")
+	local inHangar = (location == "Hangar")
+	local phase = tostring(coreShared:GetAttribute("Phase") or "")
+
 	if tutorialCallout.Visible then
-		local bob = math.sin(os.clock() * 5.5) * 4
-		tutorialCallout.Rotation = math.sin(os.clock() * 3) * 1.2
-		playPulseStroke.Transparency = 0.2 + (math.sin(os.clock() * 6) + 1) * 0.3
+		local bob = math.sin(tClock * 5.5) * 4
+		tutorialCallout.Rotation = math.sin(tClock * 3) * 1.2
+		playPulseStroke.Transparency = 0.2 + (math.sin(tClock * 6) + 1) * 0.3
 		tutorialText.Position = UDim2.fromOffset(8, math.floor(bob * 0.4))
+	end
+
+	if startNextWaveHudBtn.Visible then
+		startWaveStroke.Thickness = 2.6 + math.sin(tClock * 5.5) * 0.8
+	end
+
+	-- Animate 3D Lobby Runway Floor Chevrons + Live 3D Guide Beam (Lobby & Calm Intermission!)
+	local myChar = player.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+
+	if inHangar and #cachedLobbyChevrons > 0 then
+		local waveHead = (tClock * 4.2) % 7
+		for _, entry in cachedLobbyChevrons do
+			if entry.Part.Parent then
+				local dist = math.abs(entry.Step - waveHead)
+				entry.Part.Transparency = if dist < 1.1 then 0.02 else 0.42
+			end
+		end
+	end
+
+	if myRoot and activeModal == nil then
+		if inHangar and not podPopup.Visible then
+			guideAtt0.Parent = myRoot
+			guideAtt0.Position = Vector3.new(0, -1.8, 0)
+			local goal = if (profile.Coins or 0) >= 180 and (tonumber(profile.TutorialStep) or 0) >= 2
+				then Vector3.new(390.5, 500.6, 1206) -- Guide to Stronghold Builder Booth
+				else Vector3.new(329.0, 500.9, 1180) -- Guide to Squad Pod 1
+			guideTargetPart.Position = goal
+			guideBeam.Enabled = ((myRoot.Position - goal).Magnitude > 6.5)
+		elseif (not inHangar) and phase == "StageCleared" then
+			guideAtt0.Parent = myRoot
+			guideAtt0.Position = Vector3.new(0, -1.8, 0)
+			local goal = if (profile.Coins or 0) >= 180
+				then Vector3.new(291.5, 11.4, 206.8) -- Rooftop Upgrade Console
+				else Vector3.new(276.5, 11.5, 189.2) -- Rooftop Wave Command Beacon
+			guideTargetPart.Position = goal
+			guideBeam.Enabled = ((myRoot.Position - goal).Magnitude > 5.2)
+		else
+			guideBeam.Enabled = false
+		end
+	else
+		guideBeam.Enabled = false
 	end
 
 	if cityRoot.Visible then
 		local pref = UserInputService.PreferredInput
-		local nowServer = Workspace:GetServerTimeNow()
 
-		-- Live Reload & Ammo State on Bottom-Center RELOAD Button
+		-- 1. UPDATE LIVE 360° SIDE MINI-MAP RADAR!
+		local cmdLv = tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0
+		local _, radarRange = Config.getCommandBonuses(cmdLv)
+
+		if myRoot then
+			localPlayerBlip.Position = mapWorldToRadar(myRoot.Position, radarRange)
+			local cam = Workspace.CurrentCamera
+			local look = if cam then cam.CFrame.LookVector else myRoot.CFrame.LookVector
+			local yawDeg = math.deg(math.atan2(look.X, -look.Z))
+			localPlayerBlip.Rotation = yawDeg
+			localPlayerBlip.Visible = true
+		else
+			localPlayerBlip.Visible = false
+		end
+
+		local sqUsed = 0
+		for _, other in Players:GetPlayers() do
+			if other ~= player and sqUsed < #squadBlipPool and (other:GetAttribute("Location") or "Hangar") == "City" then
+				local oc = other.Character
+				local oroot = oc and oc:FindFirstChild("HumanoidRootPart") :: BasePart?
+				if oroot then
+					sqUsed += 1
+					local sb = squadBlipPool[sqUsed]
+					sb.Position = mapWorldToRadar(oroot.Position, radarRange)
+					sb.Visible = true
+				end
+			end
+		end
+		for i = sqUsed + 1, #squadBlipPool do
+			squadBlipPool[i].Visible = false
+		end
+
+		local alienUsed = 0
+		local pulseUsed = 0
+		local aliensFolder = Workspace:FindFirstChild("Aliens")
+		if aliensFolder then
+			for _, z in aliensFolder:GetChildren() do
+				if alienUsed >= #alienBlipPool then
+					break
+				end
+				if z:IsA("Model") then
+					local zh = z:FindFirstChildOfClass("Humanoid")
+					local zr = z:FindFirstChild("HumanoidRootPart") :: BasePart?
+					if zh and zr and zh.Health > 0 then
+						alienUsed += 1
+						local slot = alienBlipPool[alienUsed]
+						local radarPos = mapWorldToRadar(zr.Position, radarRange)
+						slot.Dot.Position = radarPos
+
+						local isBoss = (z:GetAttribute("IsBoss") == true)
+						local carrying = (tonumber(z:GetAttribute("CarriedCrystalSocket")) or 0) > 0
+						if carrying then
+							local blink = (math.floor(tClock * 9) % 2 == 0)
+							slot.Dot.Size = UDim2.fromOffset(11, 11)
+							slot.Dot.Rotation = 45
+							slot.Corner.CornerRadius = UDim.new(0, 2)
+							slot.Dot.BackgroundColor3 = if blink then Color3.fromRGB(255, 232, 74) else Color3.fromRGB(255, 64, 92)
+							slot.Stroke.Color = Color3.new(1, 1, 1)
+						elseif isBoss then
+							slot.Dot.Size = UDim2.fromOffset(12, 12)
+							slot.Dot.Rotation = 45
+							slot.Corner.CornerRadius = UDim.new(0, 2)
+							slot.Dot.BackgroundColor3 = Color3.fromRGB(255, 68, 134)
+							slot.Stroke.Color = UIStyle.Colors.GoldTop
+						else
+							slot.Dot.Size = UDim2.fromOffset(7, 7)
+							slot.Dot.Rotation = 0
+							slot.Corner.CornerRadius = UDim.new(1, 0)
+							slot.Dot.BackgroundColor3 = Color3.fromRGB(255, 86, 86)
+							slot.Stroke.Color = UIStyle.Colors.StrokeDark
+						end
+						slot.Dot.Visible = true
+
+						-- Pulsing Spawn-Portal Alert Ring on Mini-Map for 2.2s whenever an alien pops up!
+						local spawnedAt = tonumber(z:GetAttribute("SpawnedServerTime")) or 0
+						local age = nowServer - spawnedAt
+						if age >= 0 and age <= 2.2 and pulseUsed < #spawnPulsePool then
+							pulseUsed += 1
+							local pr = spawnPulsePool[pulseUsed]
+							local wave = (age * 1.4) % 1
+							local px = math.floor(10 + wave * 16)
+							pr.Ring.Position = radarPos
+							pr.Ring.Size = UDim2.fromOffset(px, px)
+							pr.Stroke.Transparency = wave * 0.85
+							pr.Stroke.Color = if isBoss then Color3.fromRGB(255, 92, 148) else Color3.fromRGB(255, 194, 72)
+							pr.Ring.Visible = true
+						end
+					end
+				end
+			end
+		end
+		for i = alienUsed + 1, #alienBlipPool do
+			alienBlipPool[i].Dot.Visible = false
+		end
+		for i = pulseUsed + 1, #spawnPulsePool do
+			spawnPulsePool[i].Ring.Visible = false
+		end
+
+		-- 2. Live Reload & Ammo State on Bottom-Center RELOAD Button
 		local ammo = tonumber(player:GetAttribute("EquippedAmmo")) or 32
 		local maxAmmo = math.max(1, tonumber(player:GetAttribute("EquippedMaxAmmo")) or 32)
 		local isReloading = (player:GetAttribute("IsReloading") == true)
@@ -3684,7 +4224,7 @@ RunService.RenderStepped:Connect(function()
 			reloadProgressFill.Size = UDim2.new(math.max(0.06, ratio), 0, 0, 7)
 		end
 
-		-- Live Grenade Cooldown State
+		-- 3. Live Grenade Cooldown State
 		local readyAt = tonumber(player:GetAttribute("GrenadeReadyAt")) or 0
 		local rem = readyAt - nowServer
 		local gDef = Config.getGrenade(profile.EquippedGrenade or "FragGrenade") or Config.Grenades[1]
@@ -3733,12 +4273,20 @@ Remotes.StageResult.OnClientEvent:Connect(function(result: any)
 	end
 end)
 
-for _, attr in { "Location", "CameraView", "IsDowned", "ClientSprinting" } do
+player:GetAttributeChangedSignal("Location"):Connect(function()
+	if activeModal ~= nil and activeModal ~= "SecondChance" then
+		setModal(nil)
+		return
+	end
+	refreshAll()
+end)
+for _, attr in { "CameraView", "IsDowned", "ClientSprinting" } do
 	player:GetAttributeChangedSignal(attr):Connect(refreshAll)
 end
 for _, attr in {
 	"Phase",
 	"Stage",
+	"NextWaveNumber",
 	"DirectionTag",
 	"AliensLeft",
 	"AliensTotal",
@@ -3749,6 +4297,15 @@ for _, attr in {
 	"ShelterMaxHP",
 	"ShelterBreached",
 	"ShelterTotalLevel",
+	"ShelterCommandLevel",
+	"Breached_North",
+	"Breached_South",
+	"Breached_West",
+	"Breached_East",
+	"WallPct_North",
+	"WallPct_South",
+	"WallPct_West",
+	"WallPct_East",
 	"CrystalsInVault",
 	"CrystalsCarried",
 	"CrystalsMax",
