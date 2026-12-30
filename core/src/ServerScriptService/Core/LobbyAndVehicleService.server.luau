@@ -32,6 +32,9 @@ local BASE_Z = Config.Fortress.CenterZ
 local GROUND_Y = Config.Fortress.GroundY
 
 local coreShared = ReplicatedStorage:WaitForChild("Core")
+if coreShared:GetAttribute("Difficulty") == nil then
+	coreShared:SetAttribute("Difficulty", Config.DefaultDifficulty)
+end
 local coreWorld = Workspace:WaitForChild("Core")
 local hangarStage = coreWorld:WaitForChild("HangarStage")
 local hangarSpawn = hangarStage:WaitForChild("HangarSpawn") :: BasePart
@@ -144,7 +147,13 @@ local function sendToHangar(player: Player)
 	PlayerProfile.applyCharacterLoadout(player)
 end
 
-local function deployPlayerToCity(player: Player, targetStage: number?, advanceNextStage: boolean, slotOffsetIndex: number?)
+local function deployPlayerToCity(
+	player: Player,
+	targetStage: number?,
+	advanceNextStage: boolean,
+	slotOffsetIndex: number?,
+	rawDifficulty: any?
+)
 	local now = os.clock()
 	if deployCooldown[player] and now - deployCooldown[player] < 0.30 then
 		return
@@ -152,7 +161,15 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 	deployCooldown[player] = now
 
 	local data = PlayerProfile.get(player)
+	local chosenDiff = Config.normalizeDifficulty(
+		if rawDifficulty ~= nil
+			then rawDifficulty
+			elseif data then data.PreferredDifficulty
+			else player:GetAttribute("PreferredDifficulty")
+	)
+
 	if data then
+		data.PreferredDifficulty = chosenDiff
 		if type(targetStage) == "number" then
 			local maxAllowed = math.max(1, data.HighestStage + 1)
 			data.CurrentStage = math.clamp(math.floor(targetStage), 1, maxAllowed)
@@ -164,9 +181,13 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 		end
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
+	else
+		player:SetAttribute("PreferredDifficulty", chosenDiff)
 	end
 
-	if #getCityPlayers(true) == 0 then
+	local startingFreshCityRun = (#getCityPlayers(true) == 0)
+	if startingFreshCityRun then
+		coreShared:SetAttribute("Difficulty", chosenDiff)
 		ShelterState.resetForNewRun()
 	else
 		ShelterState.rebuildFromPlayers(false)
@@ -191,6 +212,14 @@ local function deployPlayerToCity(player: Player, targetStage: number?, advanceN
 		character:PivotTo(cityDeploySpawn.CFrame * CFrame.new(idx * 2.4, 0.5, 0))
 	end
 	PlayerProfile.applyCharacterLoadout(player)
+
+	local activeDiffDef = Config.getDifficulty(coreShared:GetAttribute("Difficulty"))
+	local diffTone = if activeDiffDef.Id == "Hard" then "Red" elseif activeDiffDef.Id == "Medium" then "Gold" else "Green"
+	Remotes.Toast:FireClient(
+		player,
+		string.format("DIFFICULTY: %s (%s)!", activeDiffDef.Name, activeDiffDef.RewardTag),
+		diffTone
+	)
 end
 
 -- Hook RooftopUpgradeConsole ProximityPrompt on ShelterBase!
@@ -295,6 +324,7 @@ type PodRuntime = {
 	Radius: number,
 	Occupants: { Player },
 	SelectedStage: number,
+	SelectedDifficulty: Config.DifficultyId,
 	CountdownEndsAt: number?,
 }
 
@@ -309,6 +339,7 @@ for _, ch in podsFolder:GetChildren() do
 			Radius = tonumber(ch:GetAttribute("Radius")) or 8.4,
 			Occupants = {},
 			SelectedStage = 1,
+			SelectedDifficulty = Config.DefaultDifficulty,
 			CountdownEndsAt = nil,
 		}
 	end
@@ -316,12 +347,14 @@ end
 
 local function deployPodSquad(pod: PodRuntime)
 	local squad = table.clone(pod.Occupants)
+	local chosenStage = pod.SelectedStage
+	local chosenDiff = pod.SelectedDifficulty
 	pod.Occupants = {}
 	pod.CountdownEndsAt = nil
 	for idx, p in squad do
 		if p.Parent and (p:GetAttribute("Location") or "Hangar") == "Hangar" then
 			Remotes.PodState:FireClient(p, { InPod = false })
-			deployPlayerToCity(p, pod.SelectedStage, false, idx)
+			deployPlayerToCity(p, chosenStage, false, idx, chosenDiff)
 		end
 	end
 end
@@ -383,13 +416,17 @@ local function updateSquadPods(now: number)
 		if #nextOccupants == 0 then
 			pod.CountdownEndsAt = nil
 			pod.SelectedStage = 1
+			pod.SelectedDifficulty = Config.DefaultDifficulty
 		else
 			if prevCount == 0 then
 				local leaderProf = PlayerProfile.get(nextOccupants[1])
 				pod.SelectedStage = if leaderProf then math.max(1, leaderProf.CurrentStage) else 1
-				pod.CountdownEndsAt = now + 5.5
+				pod.SelectedDifficulty = if leaderProf
+					then Config.normalizeDifficulty(leaderProf.PreferredDifficulty)
+					else Config.DefaultDifficulty
+				pod.CountdownEndsAt = now + 6.5
 			elseif pod.CountdownEndsAt == nil then
-				pod.CountdownEndsAt = now + 5.5
+				pod.CountdownEndsAt = now + 6.5
 			end
 		end
 
@@ -407,6 +444,7 @@ local function updateSquadPods(now: number)
 		end
 
 		local secsLeft = if pod.CountdownEndsAt then math.max(0, math.ceil(pod.CountdownEndsAt - now)) else 0
+		local podDiffDef = Config.getDifficulty(pod.SelectedDifficulty)
 
 		local archHeader = pod.Model:FindFirstChild("ArchHeader")
 		local bb = archHeader and archHeader:FindFirstChild("PodBillboard")
@@ -418,9 +456,13 @@ local function updateSquadPods(now: number)
 				tLbl.Text = string.format("%s  (%d / 4)", pod.Title, #nextOccupants)
 			end
 			if sLbl then
-				sLbl.Text = if #nextOccupants > 0
-					then string.format("WAVE %d  -  START IN %ds", pod.SelectedStage, secsLeft)
-					else "3. STEP IN TO PLAY (1-4 PLAYERS)"
+				if #nextOccupants > 0 then
+					sLbl.Text = string.format("%s  -  WAVE %d  -  START IN %ds", podDiffDef.Name, pod.SelectedStage, secsLeft)
+					sLbl.TextColor3 = podDiffDef.Color
+				else
+					sLbl.Text = "3. STEP IN TO PLAY (EASY - MED - HARD)"
+					sLbl.TextColor3 = Color3.fromRGB(224, 240, 255)
+				end
 			end
 		end
 
@@ -440,6 +482,7 @@ local function updateSquadPods(now: number)
 					Max = 4,
 					SecondsLeft = secsLeft,
 					SelectedStage = pod.SelectedStage,
+					SelectedDifficulty = pod.SelectedDifficulty,
 					Checkpoints = checkpoints,
 					PlayerNames = names,
 				})
@@ -462,14 +505,15 @@ Remotes.SprintAction.OnServerEvent:Connect(function(player: Player, rawSprint: a
 	end
 end)
 
-Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, arg1: any)
+Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, arg2: any)
 	if action == "Deploy" then
 		local st = if type(arg1) == "number" then arg1 else nil
-		deployPlayerToCity(player, st, false, nil)
+		local diffArg = if type(arg2) == "string" then arg2 elseif type(arg1) == "string" then arg1 else nil
+		deployPlayerToCity(player, st, false, nil, diffArg)
 	elseif action == "NextStage" then
 		-- When already in City during StageCleared intermission, AlienService handles manual StartNextWave cleanly!
 		if (player:GetAttribute("Location") or "Hangar") ~= "City" then
-			deployPlayerToCity(player, nil, true, nil)
+			deployPlayerToCity(player, nil, true, nil, nil)
 		end
 	elseif action == "ReturnHangar" then
 		sendToHangar(player)
@@ -479,7 +523,7 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 		if pod and #pod.Occupants > 0 then
 			deployPodSquad(pod)
 		else
-			deployPlayerToCity(player, nil, false, nil)
+			deployPlayerToCity(player, nil, false, nil, nil)
 		end
 	elseif action == "SelectPodStage" then
 		local podId = tostring(player:GetAttribute("ActivePod") or "")
@@ -488,7 +532,15 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 			local data = PlayerProfile.get(player)
 			local maxAllowed = if data then math.max(1, data.HighestStage + 1) else 1
 			pod.SelectedStage = math.clamp(math.floor(arg1), 1, maxAllowed)
-			pod.CountdownEndsAt = os.clock() + 5.0
+			pod.CountdownEndsAt = os.clock() + 5.5
+		end
+	elseif action == "SelectPodDifficulty" or action == "SelectDifficulty" then
+		local chosenDiff = PlayerProfile.setPreferredDifficulty(player, arg1)
+		local podId = tostring(player:GetAttribute("ActivePod") or "")
+		local pod = podRuntimes[podId]
+		if pod then
+			pod.SelectedDifficulty = chosenDiff
+			pod.CountdownEndsAt = os.clock() + 5.5
 		end
 	elseif action == "LeavePod" then
 		podLeaveSuppressionUntil[player] = os.clock() + 2.5

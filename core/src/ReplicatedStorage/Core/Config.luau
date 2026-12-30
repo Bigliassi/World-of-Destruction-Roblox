@@ -11,6 +11,36 @@ local Config = {}
 export type RarityId = "COMMON" | "RARE" | "EPIC" | "GODLY"
 export type ItemCategory = "Weapon" | "Armor" | "Grenade"
 export type AttackDirection = "North" | "South" | "East" | "West"
+export type DifficultyId = "Easy" | "Medium" | "Hard"
+
+export type DifficultyDef = {
+	Id: DifficultyId,
+	Name: string,
+	ShortLabel: string,
+	RewardTag: string,
+	Summary: string,
+	Color: Color3,
+	HpMult: number,
+	LinearHpPerWave: number,
+	ExpHpBase: number,
+	BossHpMult: number,
+	DmgMult: number,
+	WallDmgMult: number,
+	SpeedOffset: number,
+	ThiefSpeedMult: number,
+	CountMult: number,
+	MaxAliveMult: number,
+	SpawnGapMult: number,
+	KillCoinMult: number,
+	ClearCoinMult: number,
+	XpMult: number,
+	DisplayRewardMult: number,
+	Flank3Wave: number,
+	Siege360Wave: number,
+	VanguardStartWave: number,
+	SpitterStartWave: number,
+	TwinBossWave: number,
+}
 
 export type ZombieArchetype = {
 	Id: string,
@@ -301,13 +331,128 @@ Config.Zombies = {
 
 Config.Aliens = Config.Zombies
 
--- Compound Horde Scaling: Wave 1-2 teach cleanly, Waves 3-15+ demand stronger blasters, upgrades & stronghold parts!
-function Config.getAlienScaleForStage(stage: number): (number, number, number)
+-- ============================================================================
+-- 3 TUNED DIFFICULTY MODES (EASY IS ALWAYS DEFAULT!)
+--   - EASY (Default): Welcoming Waves 1-3 (1-side North approach, slower crystal thieves, gentler wall damage)
+--     that smoothly ramps from Wave 4 -> 15+ so new/young players get hooked early AND still need Stronghold & Blaster upgrades!
+--   - MEDIUM (+35% Cash & XP): Tactical 3-side flanks at Wave 3, full 360° siege at Wave 5, Twin Overlords at Wave 10+.
+--   - HARD (+85% Cash & XP): Intense 3-side flanks at Wave 2, 360° siege at Wave 3, faster hordes & huge rewards for geared squads!
+-- ============================================================================
+Config.DefaultDifficulty = "Easy" :: DifficultyId
+Config.DifficultyOrder = { "Easy", "Medium", "Hard" } :: { DifficultyId }
+
+Config.Difficulties = {
+	Easy = {
+		Id = "Easy",
+		Name = "EASY",
+		ShortLabel = "EASY",
+		RewardTag = "1.0x $ & XP",
+		Summary = "Default: Gentle start, steady progression ramp",
+		Color = Color3.fromRGB(76, 214, 98),
+		HpMult = 0.76,
+		LinearHpPerWave = 0.18,
+		ExpHpBase = 1.072,
+		BossHpMult = 0.85,
+		DmgMult = 0.72,
+		WallDmgMult = 0.72,
+		SpeedOffset = -0.8,
+		ThiefSpeedMult = 0.86,
+		CountMult = 0.76,
+		MaxAliveMult = 0.78,
+		SpawnGapMult = 1.22,
+		KillCoinMult = 0.62,
+		ClearCoinMult = 0.72,
+		XpMult = 1.00,
+		DisplayRewardMult = 1.00,
+		Flank3Wave = 4,
+		Siege360Wave = 6,
+		VanguardStartWave = 4,
+		SpitterStartWave = 5,
+		TwinBossWave = 15,
+	},
+	Medium = {
+		Id = "Medium",
+		Name = "MEDIUM",
+		ShortLabel = "MEDIUM",
+		RewardTag = "1.35x $ & XP",
+		Summary = "Balanced 360 siege +35% Cash & XP",
+		Color = Color3.fromRGB(255, 196, 58),
+		HpMult = 1.02,
+		LinearHpPerWave = 0.21,
+		ExpHpBase = 1.088,
+		BossHpMult = 0.94,
+		DmgMult = 1.00,
+		WallDmgMult = 1.00,
+		SpeedOffset = 0.0,
+		ThiefSpeedMult = 1.00,
+		CountMult = 1.00,
+		MaxAliveMult = 1.00,
+		SpawnGapMult = 1.00,
+		KillCoinMult = 0.84,
+		ClearCoinMult = 0.97,
+		XpMult = 1.35,
+		DisplayRewardMult = 1.35,
+		Flank3Wave = 3,
+		Siege360Wave = 5,
+		VanguardStartWave = 3,
+		SpitterStartWave = 4,
+		TwinBossWave = 10,
+	},
+	Hard = {
+		Id = "Hard",
+		Name = "HARD",
+		ShortLabel = "HARD",
+		RewardTag = "1.85x $ & XP",
+		Summary = "Fast 360 hordes & fierce bosses +85% Cash & XP",
+		Color = Color3.fromRGB(246, 78, 84),
+		HpMult = 1.36,
+		LinearHpPerWave = 0.24,
+		ExpHpBase = 1.104,
+		BossHpMult = 1.02,
+		DmgMult = 1.30,
+		WallDmgMult = 1.28,
+		SpeedOffset = 1.15,
+		ThiefSpeedMult = 1.10,
+		CountMult = 1.30,
+		MaxAliveMult = 1.28,
+		SpawnGapMult = 0.82,
+		KillCoinMult = 1.15,
+		ClearCoinMult = 1.33,
+		XpMult = 1.85,
+		DisplayRewardMult = 1.85,
+		Flank3Wave = 2,
+		Siege360Wave = 3,
+		VanguardStartWave = 2,
+		SpitterStartWave = 3,
+		TwinBossWave = 10,
+	},
+} :: { [string]: DifficultyDef }
+
+function Config.normalizeDifficulty(raw: any): DifficultyId
+	if raw == "Medium" then
+		return "Medium"
+	elseif raw == "Hard" then
+		return "Hard"
+	end
+	return "Easy"
+end
+
+function Config.getDifficulty(raw: any): DifficultyDef
+	local id = Config.normalizeDifficulty(raw)
+	return Config.Difficulties[id] or Config.Difficulties.Easy
+end
+
+-- Compound Horde Scaling per Difficulty: Easy hooks smoothly on Waves 1-3 and ramps steadily across Waves 4-15+;
+-- Medium & Hard reward geared defenders and co-op squads with higher intensity and +35% / +85% rewards!
+function Config.getAlienScaleForStage(stage: number, rawDifficulty: any?): (number, number, number, number)
 	local s = math.max(1, math.floor(stage))
-	local hpScale = (1 + (s - 1) * 0.24) * math.pow(1.11, math.max(0, s - 2))
-	local dmgScale = 1 + (s - 1) * 0.14
-	local spdBonus = math.min(3.6, math.max(0, s - 1) * 0.24)
-	return hpScale, dmgScale, spdBonus
+	local d = Config.getDifficulty(rawDifficulty)
+	local easyCatchup = if d.Id == "Easy" then (1.0 + math.min(0.20, math.max(0, s - 3) * 0.022)) else 1.0
+	local hpScale = d.HpMult * easyCatchup * (1 + (s - 1) * d.LinearHpPerWave) * math.pow(d.ExpHpBase, math.max(0, s - 2))
+	local dmgScale = d.DmgMult * (1 + (s - 1) * 0.13)
+	local wallDmgScale = d.WallDmgMult * (1 + (s - 1) * 0.13)
+	local spdBonus = d.SpeedOffset + math.min(3.6, math.max(0, s - 1) * 0.22)
+	return hpScale, dmgScale, wallDmgScale, spdBonus
 end
 
 Config.Player = {
@@ -810,11 +955,12 @@ function Config.getUnlockedCheckpoints(highestStage: number): { number }
 	return list
 end
 
-function Config.getStageDirections(stage: number): { AttackDirection }
+function Config.getStageDirections(stage: number, rawDifficulty: any?): { AttackDirection }
 	local s = math.max(1, math.floor(stage))
-	if s <= 2 then
+	local d = Config.getDifficulty(rawDifficulty)
+	if s < d.Flank3Wave then
 		return { "North" }
-	elseif s <= 4 then
+	elseif s < d.Siege360Wave then
 		return { "North", "West", "East" }
 	else
 		return { "North", "South", "West", "East" }
@@ -953,9 +1099,10 @@ function Config.getCashPackForShortfall(missingCash: number): CashPackDef
 	return Config.CashPacks[#Config.CashPacks]
 end
 
--- Genuine Horde Progression: 8 -> 14 -> 21 -> 28 -> 36 -> 44 -> 52 -> 60 -> 68 -> 78+ Aliens!
-function Config.getStageDefinition(stage: number): {
+-- Genuine Difficulty-Aware Horde Progression (Easy Default, Medium +35%, Hard +85%)!
+function Config.getStageDefinition(stage: number, rawDifficulty: any?): {
 	Stage: number,
+	Difficulty: DifficultyId,
 	Title: string,
 	DirectionTag: string,
 	TotalZombies: number,
@@ -965,35 +1112,44 @@ function Config.getStageDefinition(stage: number): {
 	HasBoss: boolean,
 }
 	local s = math.max(1, math.floor(stage))
+	local d = Config.getDifficulty(rawDifficulty)
 	local hasBoss = (s % 5 == 0)
-	local total = if s == 1
+	local baseTotal = if s == 1
 		then 8
 		elseif s == 2 then 14
 		elseif s == 3 then 21
 		elseif s == 4 then 28
 		elseif s == 5 then 36
-		else math.min(86, 28 + (s - 4) * 7)
+		else math.min(82, 28 + (s - 4) * 6)
 	if hasBoss and s > 5 then
-		total = math.min(92, total + 6)
+		baseTotal = math.min(90, baseTotal + 6)
 	end
+	local minWaveCount = if d.Id == "Easy" then 6 else 8
+	local total = math.clamp(math.floor(baseTotal * d.CountMult + 0.5), minWaveCount, 98)
 
-	local maxAlive = if s == 1
+	local baseAlive = if s == 1
 		then 4
 		elseif s == 2 then 7
 		elseif s == 3 then 10
 		elseif s == 4 then 13
 		elseif s == 5 then 16
 		else math.min(24, 14 + math.floor((s - 4) * 1.4))
+	local minAlive = if d.Id == "Easy" then 3 else 4
+	local maxAlive = math.clamp(math.floor(baseAlive * d.MaxAliveMult + 0.5), minAlive, 28)
 
-	local bonusCash = 260 + s * 140 + (if hasBoss then 950 else 0)
-	local bonusXP = 75 + s * 42 + (if hasBoss then 240 else 0)
-	local dirs = Config.getStageDirections(s)
+	local rawBonusCash = 240 + s * 125 + (if hasBoss then 750 else 0)
+	local rawBonusXP = 75 + s * 42 + (if hasBoss then 240 else 0)
+	local bonusCash = math.max(100, math.floor(rawBonusCash * d.ClearCoinMult + 0.5))
+	local bonusXP = math.max(40, math.floor(rawBonusXP * d.XpMult + 0.5))
+
+	local dirs = Config.getStageDirections(s, d.Id)
 	local dirTag = if #dirs == 1 then "NORTH APPROACH" elseif #dirs == 3 then "3-SIDE FLANK" else "360 HORDE SIEGE"
 	if hasBoss then
-		dirTag = "OVERLORD 360 SIEGE"
+		dirTag = if #dirs == 4 then "OVERLORD 360 SIEGE" else "OVERLORD BOSS SIEGE"
 	end
 	return {
 		Stage = s,
+		Difficulty = d.Id,
 		Title = string.format("WAVE %d - %s", s, dirTag),
 		DirectionTag = dirTag,
 		TotalZombies = total,

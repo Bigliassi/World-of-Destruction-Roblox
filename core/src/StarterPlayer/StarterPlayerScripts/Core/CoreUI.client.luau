@@ -37,6 +37,7 @@ local profile: any = {
 	BoxesOwned = 0,
 	FreeGiftClaimed = false,
 	TutorialStep = 0,
+	PreferredDifficulty = Config.DefaultDifficulty,
 	EquippedWeapon = "AutoBlaster",
 	EquippedArmor = "ScoutVest",
 	EquippedGrenade = "FragGrenade",
@@ -93,6 +94,24 @@ end)
 local uiScale = Instance.new("UIScale")
 uiScale.Parent = screenGui
 
+local topLeftBoxRef: Frame? = nil
+local cityStatusRef: Frame? = nil
+local miniMapFrameRef: Frame? = nil
+
+local function applyTopLeftSafeOffset()
+	local sc = math.max(0.56, uiScale.Scale)
+	local topY = math.max(66, math.ceil(62 / sc))
+	if topLeftBoxRef then
+		topLeftBoxRef.Position = UDim2.fromOffset(20, topY)
+	end
+	if cityStatusRef then
+		cityStatusRef.Position = UDim2.fromOffset(16, topY)
+	end
+	if miniMapFrameRef then
+		miniMapFrameRef.Position = UDim2.fromOffset(16, topY + 92)
+	end
+end
+
 local function updateScale()
 	local cam = Workspace.CurrentCamera
 	if not cam then
@@ -102,6 +121,7 @@ local function updateScale()
 	local w = cam.ViewportSize.X
 	local base = math.min(w / 1280, h / 720)
 	uiScale.Scale = math.clamp(base, 0.56, 1.24)
+	applyTopLeftSafeOffset()
 end
 if Workspace.CurrentCamera then
 	Workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
@@ -181,6 +201,33 @@ end
 local function toggleCameraView()
 	local cur = tostring(player:GetAttribute("CameraView") or "FirstPerson")
 	player:SetAttribute("CameraView", if cur == "FirstPerson" then "ThirdPerson" else "FirstPerson")
+end
+
+local function getPreferredDifficulty(): Config.DifficultyId
+	return Config.normalizeDifficulty(profile.PreferredDifficulty or player:GetAttribute("PreferredDifficulty"))
+end
+
+local function getActiveCityDifficulty(): Config.DifficultyId
+	return Config.normalizeDifficulty(coreShared:GetAttribute("Difficulty") or getPreferredDifficulty())
+end
+
+local function selectDifficultyChoice(diffId: Config.DifficultyId, fromPod: boolean)
+	local normalized = Config.normalizeDifficulty(diffId)
+	profile.PreferredDifficulty = normalized
+	if latestPodState and latestPodState.InPod == true then
+		latestPodState.SelectedDifficulty = normalized
+	end
+	Remotes.StageAction:FireServer(if fromPod then "SelectPodDifficulty" else "SelectDifficulty", normalized)
+	refreshAll()
+end
+
+local function cycleDifficultyChoice(fromPod: boolean)
+	local cur = if fromPod and latestPodState and latestPodState.SelectedDifficulty
+		then Config.normalizeDifficulty(latestPodState.SelectedDifficulty)
+		else getPreferredDifficulty()
+	local idx = table.find(Config.DifficultyOrder, cur) or 1
+	local nextDiff = Config.DifficultyOrder[(idx % #Config.DifficultyOrder) + 1]
+	selectDifficultyChoice(nextDiff, fromPod)
 end
 
 local function sumProfileStrongholdLevels(s: any): number
@@ -332,13 +379,14 @@ lobbyStepLbl.Parent = lobbyStepBanner
 constrainTextSize(lobbyStepLbl, 13, 9)
 UIStyle.addTextStroke(lobbyStepLbl, 1.5)
 
--- Top-left header positioned at Y = 66 below Roblox Unibar
+-- Top-left header positioned dynamically below Roblox Unibar at all window heights
 local topLeftBox = Instance.new("Frame")
 topLeftBox.Name = "UnitHeader"
 topLeftBox.Position = UDim2.fromOffset(20, 66)
 topLeftBox.Size = UDim2.fromOffset(338, 148)
 topLeftBox.BackgroundTransparency = 1
 topLeftBox.Parent = hangarRoot
+topLeftBoxRef = topLeftBox
 
 local hangarViewBtn = Instance.new("TextButton")
 hangarViewBtn.Name = "ViewModeBtn"
@@ -579,34 +627,114 @@ for idx, track in Config.UpgradeTracks do
 	}
 end
 
--- 4-PLAYER SQUAD POD POPUP
+-- 4-PLAYER SQUAD POD BOOTH POPUP (WITH EASY [DEFAULT] / MEDIUM / HARD DIFFICULTY SELECTOR!)
 local podPopup = Instance.new("Frame")
 podPopup.Name = "SquadPodPopup"
 podPopup.AnchorPoint = Vector2.new(0.5, 0)
-podPopup.Position = UDim2.new(0.5, 0, 0, 12)
-podPopup.Size = UDim2.fromOffset(500, 148)
+podPopup.Position = UDim2.new(0.5, 0, 0, 10)
+podPopup.Size = UDim2.fromOffset(528, 206)
 podPopup.BackgroundColor3 = UIStyle.Colors.PanelHeader
 podPopup.BackgroundTransparency = 0.04
 podPopup.Visible = false
 podPopup.ZIndex = 30
 podPopup.Parent = hangarRoot
 UIStyle.addCorner(podPopup, 16)
-UIStyle.addStroke(podPopup, UIStyle.Colors.CyanShield, 2.6)
+local podPopupStroke = UIStyle.addStroke(podPopup, UIStyle.Colors.CyanShield, 2.6)
 
 local podHeaderLbl = Instance.new("TextLabel")
-podHeaderLbl.Position = UDim2.fromOffset(16, 7)
-podHeaderLbl.Size = UDim2.new(1, -32, 0, 24)
+podHeaderLbl.Position = UDim2.fromOffset(16, 6)
+podHeaderLbl.Size = UDim2.new(1, -32, 0, 23)
 podHeaderLbl.BackgroundTransparency = 1
 podHeaderLbl.Font = Enum.Font.GothamBlack
 podHeaderLbl.TextColor3 = UIStyle.Colors.CyanShield
-podHeaderLbl.Text = "SQUAD POD 1  -  1 / 4 PLAYERS  -  STARTING IN 5s"
+podHeaderLbl.Text = "SQUAD POD 1  -  1 / 4 PLAYERS  -  STARTING IN 6s"
 podHeaderLbl.ZIndex = 31
 podHeaderLbl.Parent = podPopup
-constrainTextSize(podHeaderLbl, 17, 11)
+constrainTextSize(podHeaderLbl, 16, 11)
 UIStyle.addTextStroke(podHeaderLbl, 1.6)
 
+-- Row 2: EASY (Default) / MEDIUM / HARD Difficulty Selector inside the Lobby Booth!
+local podDiffStrip = Instance.new("Frame")
+podDiffStrip.Name = "PodDifficultyStrip"
+podDiffStrip.Position = UDim2.fromOffset(14, 33)
+podDiffStrip.Size = UDim2.new(1, -28, 0, 48)
+podDiffStrip.BackgroundTransparency = 1
+podDiffStrip.ZIndex = 31
+podDiffStrip.Parent = podPopup
+registerGlyph(podDiffStrip, Enum.KeyCode.ButtonX, Vector2.new(1, 0.5), UDim2.new(1, 2, 0.5, 0), 20)
+
+local podDiffLayout = Instance.new("UIListLayout")
+podDiffLayout.FillDirection = Enum.FillDirection.Horizontal
+podDiffLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+podDiffLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+podDiffLayout.Padding = UDim.new(0, 8)
+podDiffLayout.SortOrder = Enum.SortOrder.LayoutOrder
+podDiffLayout.Parent = podDiffStrip
+
+local podDiffButtons: { [string]: { Btn: TextButton, Stroke: UIStroke, Sub: TextLabel } } = {}
+for orderIdx, diffId in Config.DifficultyOrder do
+	local dDef = Config.getDifficulty(diffId)
+	local dBtn = Instance.new("TextButton")
+	dBtn.Name = "PodDiff_" .. diffId
+	dBtn.LayoutOrder = orderIdx
+	dBtn.Size = UDim2.fromOffset(158, 44)
+	dBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+	dBtn.AutoButtonColor = true
+	dBtn.Text = ""
+	dBtn.ZIndex = 32
+	dBtn.Parent = podDiffStrip
+	UIStyle.addCorner(dBtn, 11)
+	local dStroke = UIStyle.addStroke(dBtn, UIStyle.Colors.StrokeDark, 2.0)
+
+	local topTxt = Instance.new("TextLabel")
+	topTxt.Position = UDim2.fromOffset(6, 3)
+	topTxt.Size = UDim2.new(1, -12, 0, 21)
+	topTxt.BackgroundTransparency = 1
+	topTxt.Font = Enum.Font.GothamBlack
+	topTxt.TextColor3 = Color3.new(1, 1, 1)
+	topTxt.Text = if diffId == "Easy" then "EASY (DEFAULT)" else dDef.Name
+	topTxt.ZIndex = 33
+	topTxt.Parent = dBtn
+	constrainTextSize(topTxt, 14, 9)
+	UIStyle.addTextStroke(topTxt, 1.5)
+
+	local subTxt = Instance.new("TextLabel")
+	subTxt.Position = UDim2.fromOffset(6, 23)
+	subTxt.Size = UDim2.new(1, -12, 0, 16)
+	subTxt.BackgroundTransparency = 1
+	subTxt.Font = Enum.Font.GothamBold
+	subTxt.TextColor3 = Color3.fromRGB(224, 236, 252)
+	subTxt.Text = dDef.RewardTag
+	subTxt.ZIndex = 33
+	subTxt.Parent = dBtn
+	constrainTextSize(subTxt, 11, 8)
+	UIStyle.addTextStroke(subTxt, 1.2)
+
+	dBtn.Activated:Connect(function()
+		selectDifficultyChoice(diffId, true)
+	end)
+	podDiffButtons[diffId] = { Btn = dBtn, Stroke = dStroke, Sub = subTxt }
+end
+
+local function refreshPodDifficultyButtons(selectedDiff: Config.DifficultyId)
+	local activeDef = Config.getDifficulty(selectedDiff)
+	podPopupStroke.Color = activeDef.Color
+	for _, diffId in Config.DifficultyOrder do
+		local entry = podDiffButtons[diffId]
+		local dDef = Config.getDifficulty(diffId)
+		if entry then
+			local isSel = (diffId == selectedDiff)
+			entry.Btn.BackgroundColor3 = if isSel then dDef.Color else UIStyle.Colors.CardDark
+			entry.Stroke.Color = if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark
+			entry.Stroke.Thickness = if isSel then 2.5 else 1.8
+			entry.Sub.TextColor3 = if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.TextMuted
+		end
+	end
+end
+refreshPodDifficultyButtons(Config.DefaultDifficulty)
+
 local podStageStrip = Instance.new("Frame")
-podStageStrip.Position = UDim2.fromOffset(14, 35)
+podStageStrip.Position = UDim2.fromOffset(14, 88)
 podStageStrip.Size = UDim2.new(1, -28, 0, 46)
 podStageStrip.BackgroundTransparency = 1
 podStageStrip.ZIndex = 31
@@ -621,8 +749,8 @@ podStageLayout.Parent = podStageStrip
 
 local podDeployNowBtn = Instance.new("TextButton")
 podDeployNowBtn.Name = "PodDeployNowBtn"
-podDeployNowBtn.Position = UDim2.fromOffset(18, 90)
-podDeployNowBtn.Size = UDim2.fromOffset(294, 48)
+podDeployNowBtn.Position = UDim2.fromOffset(18, 144)
+podDeployNowBtn.Size = UDim2.fromOffset(316, 48)
 podDeployNowBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 podDeployNowBtn.Font = Enum.Font.GothamBlack
 podDeployNowBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -643,8 +771,8 @@ end)
 local podLeaveBtn = Instance.new("TextButton")
 podLeaveBtn.Name = "PodLeaveBtn"
 podLeaveBtn.AnchorPoint = Vector2.new(1, 0)
-podLeaveBtn.Position = UDim2.new(1, -18, 0, 90)
-podLeaveBtn.Size = UDim2.fromOffset(156, 48)
+podLeaveBtn.Position = UDim2.new(1, -18, 0, 144)
+podLeaveBtn.Size = UDim2.fromOffset(162, 48)
 podLeaveBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 podLeaveBtn.Font = Enum.Font.GothamBlack
 podLeaveBtn.TextColor3 = UIStyle.Colors.TextWhite
@@ -675,13 +803,19 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	latestPodState = state
 	podPopup.Visible = true
 	lobbyStepBanner.Visible = false
+	local podDiff = Config.normalizeDifficulty(state.SelectedDifficulty or getPreferredDifficulty())
+	local podDiffDef = Config.getDifficulty(podDiff)
+	refreshPodDifficultyButtons(podDiff)
+
 	podHeaderLbl.Text = string.format(
-		"%s  -  %d / %d DEFENDERS  -  %ds",
+		"%s  -  %s  -  %d / %d DEFENDERS  -  %ds",
 		tostring(state.PodTitle or "SQUAD POD"),
+		podDiffDef.Name,
 		tonumber(state.Count) or 1,
 		tonumber(state.Max) or 4,
 		tonumber(state.SecondsLeft) or 5
 	)
+	podHeaderLbl.TextColor3 = podDiffDef.Color
 
 	for _, ch in podStageStrip:GetChildren() do
 		if ch:IsA("TextButton") then
@@ -933,6 +1067,52 @@ cityPassBtn.Activated:Connect(function()
 	setModal("Options")
 end)
 
+-- Pre-Deploy 1-Tap Difficulty Dock Card directly left of PLAY (74px tall, 100% clear of Mobile Touch JumpButton!)
+local lobbyDiffBar = Instance.new("Frame")
+lobbyDiffBar.Name = "LobbyDifficultyBar"
+lobbyDiffBar.AnchorPoint = Vector2.new(1, 1)
+lobbyDiffBar.Position = UDim2.new(1, -252, 1, -18)
+lobbyDiffBar.Size = UDim2.fromOffset(226, 74)
+lobbyDiffBar.BackgroundColor3 = UIStyle.Colors.PanelHeader
+lobbyDiffBar.BackgroundTransparency = 0.06
+lobbyDiffBar.Parent = hangarRoot
+UIStyle.addCorner(lobbyDiffBar, 16)
+UIStyle.addStroke(lobbyDiffBar, UIStyle.Colors.StrokeDark, 2.5)
+UIStyle.addGradient(lobbyDiffBar, Color3.fromRGB(52, 64, 88), Color3.fromRGB(30, 38, 54), 90)
+
+local lobbyDiffTitle = Instance.new("TextLabel")
+lobbyDiffTitle.Position = UDim2.fromOffset(10, 5)
+lobbyDiffTitle.Size = UDim2.new(1, -20, 0, 16)
+lobbyDiffTitle.BackgroundTransparency = 1
+lobbyDiffTitle.Font = Enum.Font.GothamBlack
+lobbyDiffTitle.TextColor3 = UIStyle.Colors.TextGold
+lobbyDiffTitle.Text = "DIFFICULTY (EASY DEFAULT)"
+lobbyDiffTitle.Parent = lobbyDiffBar
+constrainTextSize(lobbyDiffTitle, 11, 8)
+UIStyle.addTextStroke(lobbyDiffTitle, 1.3)
+
+local lobbyDiffPills: { [string]: { Btn: TextButton, Stroke: UIStroke } } = {}
+for idx, diffId in Config.DifficultyOrder do
+	local shortTag = if diffId == "Medium" then "MED" else string.upper(diffId)
+	local pBtn = Instance.new("TextButton")
+	pBtn.Name = "LobbyDiff_" .. diffId
+	pBtn.Position = UDim2.fromOffset(7 + (idx - 1) * 72, 25)
+	pBtn.Size = UDim2.fromOffset(68, 42)
+	pBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+	pBtn.Font = Enum.Font.GothamBlack
+	pBtn.TextColor3 = Color3.new(1, 1, 1)
+	pBtn.Text = shortTag
+	pBtn.Parent = lobbyDiffBar
+	constrainTextSize(pBtn, 13, 9)
+	UIStyle.addCorner(pBtn, 10)
+	local pStroke = UIStyle.addStroke(pBtn, UIStyle.Colors.StrokeDark, 1.8)
+	UIStyle.addTextStroke(pBtn, 1.4)
+	pBtn.Activated:Connect(function()
+		selectDifficultyChoice(diffId, false)
+	end)
+	lobbyDiffPills[diffId] = { Btn = pBtn, Stroke = pStroke }
+end
+
 local playBtn = Instance.new("TextButton")
 playBtn.Name = "PlayButton"
 playBtn.AnchorPoint = Vector2.new(1, 1)
@@ -964,13 +1144,13 @@ playSubtitle.Size = UDim2.new(1, -20, 0, 18)
 playSubtitle.BackgroundTransparency = 1
 playSubtitle.Font = Enum.Font.GothamBlack
 playSubtitle.TextColor3 = Color3.fromRGB(36, 28, 12)
-playSubtitle.Text = "WAVE 1 - NORTH APPROACH"
+playSubtitle.Text = "EASY  •  WAVE 1"
 playSubtitle.Parent = playBtn
 constrainTextSize(playSubtitle, 11, 8)
 
 playBtn.Activated:Connect(function()
 	setModal(nil)
-	Remotes.StageAction:FireServer("Deploy", profile.CurrentStage or 1)
+	Remotes.StageAction:FireServer("Deploy", profile.CurrentStage or 1, getPreferredDifficulty())
 end)
 
 -- =========================================================
@@ -987,12 +1167,12 @@ local stageBanner = Instance.new("Frame")
 stageBanner.Name = "StageBanner"
 stageBanner.AnchorPoint = Vector2.new(0.5, 0)
 stageBanner.Position = UDim2.new(0.5, 0, 0, 10)
-stageBanner.Size = UDim2.fromOffset(406, 50)
+stageBanner.Size = UDim2.fromOffset(468, 50)
 stageBanner.BackgroundColor3 = UIStyle.Colors.PanelHeader
 stageBanner.BackgroundTransparency = 0.08
 stageBanner.Parent = cityRoot
 UIStyle.addCorner(stageBanner, 14)
-UIStyle.addStroke(stageBanner, UIStyle.Colors.StrokeDark, 2.4)
+local stageBannerStroke = UIStyle.addStroke(stageBanner, UIStyle.Colors.StrokeDark, 2.4)
 
 local stageTitleLbl = Instance.new("TextLabel")
 stageTitleLbl.Position = UDim2.fromOffset(14, 5)
@@ -1000,9 +1180,10 @@ stageTitleLbl.Size = UDim2.new(1, -28, 0, 21)
 stageTitleLbl.BackgroundTransparency = 1
 stageTitleLbl.Font = Enum.Font.GothamBlack
 stageTitleLbl.TextColor3 = UIStyle.Colors.TextWhite
-stageTitleLbl.Text = "WAVE 1  -  8 / 8 ALIENS  (NORTH)"
+stageTitleLbl.TextWrapped = false
+stageTitleLbl.Text = "[EASY] WAVE 1  -  6 / 6 ALIENS  (NORTH)"
 stageTitleLbl.Parent = stageBanner
-constrainTextSize(stageTitleLbl, 15, 10)
+constrainTextSize(stageTitleLbl, 15, 7)
 UIStyle.addTextStroke(stageTitleLbl, 1.6)
 
 local stageBarBg = Instance.new("Frame")
@@ -1024,7 +1205,7 @@ local crystalBar = Instance.new("Frame")
 crystalBar.Name = "CrystalVaultHUD"
 crystalBar.AnchorPoint = Vector2.new(0.5, 0)
 crystalBar.Position = UDim2.new(0.5, 0, 0, 64)
-crystalBar.Size = UDim2.fromOffset(406, 38)
+crystalBar.Size = UDim2.fromOffset(468, 38)
 crystalBar.BackgroundColor3 = UIStyle.Colors.CardDark
 crystalBar.BackgroundTransparency = 0.08
 crystalBar.Parent = cityRoot
@@ -1149,7 +1330,7 @@ Remotes.HitFeedback.OnClientEvent:Connect(function(dmg: any, isHeadshot: any, is
 	end
 end)
 
--- Top-Left City Status Box (Y = 66..152)
+-- Top-Left City Status Box (dynamically positioned below Roblox Unibar at all window heights)
 local cityStatus = Instance.new("Frame")
 cityStatus.Name = "CityStatus"
 cityStatus.Position = UDim2.fromOffset(16, 66)
@@ -1157,6 +1338,7 @@ cityStatus.Size = UDim2.fromOffset(214, 86)
 cityStatus.BackgroundColor3 = UIStyle.Colors.CardDark
 cityStatus.BackgroundTransparency = 0.10
 cityStatus.Parent = cityRoot
+cityStatusRef = cityStatus
 UIStyle.addCorner(cityStatus, 14)
 UIStyle.addStroke(cityStatus, UIStyle.Colors.StrokeDark, 2.2)
 
@@ -1233,6 +1415,8 @@ miniMapFrame.BackgroundColor3 = Color3.fromRGB(16, 23, 36)
 miniMapFrame.BackgroundTransparency = 0.08
 miniMapFrame.ClipsDescendants = true
 miniMapFrame.Parent = cityRoot
+miniMapFrameRef = miniMapFrame
+applyTopLeftSafeOffset()
 UIStyle.addCorner(miniMapFrame, 14)
 local miniMapStroke = UIStyle.addStroke(miniMapFrame, UIStyle.Colors.CyanShield, 2.2)
 
@@ -2946,7 +3130,7 @@ end
 
 local function renderOptionsModal()
 	clearModalHost()
-	local panel = makeOuterPanel(920, 480, "OPTIONS", true, true, true)
+	local panel = makeOuterPanel(920, 566, "OPTIONS", true, true, true)
 
 	local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
 	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
@@ -3059,8 +3243,65 @@ local function renderOptionsModal()
 		end
 	)
 
+	-- Difficulty & Progression Mode Card (EASY is Default!)
+	local diffCard = Instance.new("Frame")
+	diffCard.Position = UDim2.fromOffset(20, 258)
+	diffCard.Size = UDim2.fromOffset(880, 86)
+	diffCard.BackgroundColor3 = UIStyle.Colors.PanelInner
+	diffCard.ZIndex = 24
+	diffCard.Parent = panel
+	UIStyle.addCorner(diffCard, 14)
+	UIStyle.addStroke(diffCard, UIStyle.Colors.StrokeDark, 2.2)
+
+	local curPrefDiff = getPreferredDifficulty()
+	local activeCityDiff = getActiveCityDifficulty()
+	local shownDiff = if inHangar then curPrefDiff else activeCityDiff
+
+	local diffHeader = Instance.new("TextLabel")
+	diffHeader.Position = UDim2.fromOffset(16, 8)
+	diffHeader.Size = UDim2.new(1, -32, 0, 20)
+	diffHeader.BackgroundTransparency = 1
+	diffHeader.Font = Enum.Font.GothamBlack
+	diffHeader.TextXAlignment = Enum.TextXAlignment.Left
+	diffHeader.TextColor3 = UIStyle.Colors.TextGold
+	diffHeader.Text = if inHangar
+		then "SELECT DEPLOYMENT DIFFICULTY  (EASY IS DEFAULT  •  HIGHER = MORE CASH & XP!)"
+		else string.format("ACTIVE RUN: %s  (NEXT LOBBY DEPLOYMENT: %s)", string.upper(activeCityDiff), string.upper(curPrefDiff))
+	diffHeader.ZIndex = 25
+	diffHeader.Parent = diffCard
+	constrainTextSize(diffHeader, 14, 10)
+	UIStyle.addTextStroke(diffHeader, 1.4)
+
+	for idx, diffId in Config.DifficultyOrder do
+		local dDef = Config.getDifficulty(diffId)
+		local isSel = (diffId == curPrefDiff)
+		local optDiffBtn = Instance.new("TextButton")
+		optDiffBtn.Name = "OptionsDiff_" .. diffId
+		optDiffBtn.Position = UDim2.fromOffset(16 + (idx - 1) * 286, 33)
+		optDiffBtn.Size = UDim2.fromOffset(276, 44)
+		optDiffBtn.BackgroundColor3 = if isSel then dDef.Color else UIStyle.Colors.CardDark
+		optDiffBtn.Font = Enum.Font.GothamBlack
+		optDiffBtn.TextColor3 = Color3.new(1, 1, 1)
+		optDiffBtn.Text = if diffId == "Easy"
+			then string.format("EASY (DEFAULT • %s)", dDef.RewardTag)
+			else string.format("%s (%s)", dDef.Name, dDef.RewardTag)
+		optDiffBtn.ZIndex = 26
+		optDiffBtn.Parent = diffCard
+		constrainTextSize(optDiffBtn, 14, 10)
+		UIStyle.addCorner(optDiffBtn, 11)
+		UIStyle.addStroke(optDiffBtn, if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark, if isSel then 2.4 else 1.8)
+		UIStyle.addTextStroke(optDiffBtn, 1.5)
+
+		optDiffBtn.Activated:Connect(function()
+			selectDifficultyChoice(diffId, false)
+			renderOptionsModal()
+			focusModalForGamepad()
+		end)
+	end
+	local _ = shownDiff
+
 	local stageCard = Instance.new("Frame")
-	stageCard.Position = UDim2.fromOffset(20, 262)
+	stageCard.Position = UDim2.fromOffset(20, 352)
 	stageCard.Size = UDim2.fromOffset(880, 124)
 	stageCard.BackgroundColor3 = UIStyle.Colors.PanelInner
 	stageCard.ZIndex = 24
@@ -3128,19 +3369,19 @@ local function renderOptionsModal()
 
 		sBtn.Activated:Connect(function()
 			setModal(nil)
-			Remotes.StageAction:FireServer("Deploy", stNum)
+			Remotes.StageAction:FireServer("Deploy", stNum, getPreferredDifficulty())
 		end)
 	end
 
 	local primaryBottomBtn = Instance.new("TextButton")
 	primaryBottomBtn.AnchorPoint = Vector2.new(0.5, 1)
 	primaryBottomBtn.Position = UDim2.new(0.5, 0, 1, -16)
-	primaryBottomBtn.Size = UDim2.fromOffset(420, 58)
+	primaryBottomBtn.Size = UDim2.fromOffset(440, 58)
 	primaryBottomBtn.BackgroundColor3 = if inHangar then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelHeader
 	primaryBottomBtn.Font = Enum.Font.GothamBlack
 	primaryBottomBtn.TextColor3 = if inHangar then Color3.new(1, 1, 1) else UIStyle.Colors.TextGold
 	primaryBottomBtn.Text = if inHangar
-		then string.format("DEPLOY TO WAVE %d NOW", curSel)
+		then string.format("DEPLOY WAVE %d (%s)", curSel, string.upper(getPreferredDifficulty()))
 		else "RETURN TO 3D COMMAND LOBBY"
 	primaryBottomBtn.ZIndex = 25
 	primaryBottomBtn.Parent = panel
@@ -3155,7 +3396,7 @@ local function renderOptionsModal()
 	primaryBottomBtn.Activated:Connect(function()
 		setModal(nil)
 		if inHangar then
-			Remotes.StageAction:FireServer("Deploy", curSel)
+			Remotes.StageAction:FireServer("Deploy", curSel, getPreferredDifficulty())
 		else
 			Remotes.StageAction:FireServer("ReturnHangar")
 		end
@@ -3330,13 +3571,19 @@ local function renderStageResultModal()
 	UIStyle.addCorner(infoBox, 14)
 	UIStyle.addStroke(infoBox, UIStyle.Colors.StrokeDark, 2.0)
 
+	local resDiffDef = Config.getDifficulty(lastStageResult.Difficulty or getActiveCityDifficulty())
 	local mainMsg = Instance.new("TextLabel")
 	mainMsg.Position = UDim2.fromOffset(16, 14)
 	mainMsg.Size = UDim2.new(1, -32, 0, 40)
 	mainMsg.BackgroundTransparency = 1
 	mainMsg.Font = Enum.Font.GothamBlack
 	mainMsg.TextColor3 = UIStyle.Colors.TextCash
-	mainMsg.Text = string.format("+$%s CASH   +%d XP", UIStyle.formatComma(lastStageResult.BonusCash or 0), lastStageResult.BonusXP or 0)
+	mainMsg.Text = string.format(
+		"+$%s CASH   +%d XP  (%s)",
+		UIStyle.formatComma(lastStageResult.BonusCash or 0),
+		lastStageResult.BonusXP or 0,
+		resDiffDef.Name
+	)
 	mainMsg.ZIndex = 25
 	mainMsg.Parent = infoBox
 	constrainTextSize(mainMsg, 27, 14)
@@ -3699,8 +3946,10 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			if podPopup.Visible then
 				Remotes.StageAction:FireServer("DeployPodNow")
 			else
-				Remotes.StageAction:FireServer("Deploy", profile.CurrentStage or 1)
+				Remotes.StageAction:FireServer("Deploy", profile.CurrentStage or 1, getPreferredDifficulty())
 			end
+		elseif (kc == Enum.KeyCode.ButtonX or kc == Enum.KeyCode.E) and podPopup.Visible then
+			cycleDifficultyChoice(true)
 		elseif kc == Enum.KeyCode.DPadUp then
 			if GamepadService.GamepadCursorEnabled or GuiService.SelectedObject ~= nil then
 				pcall(function()
@@ -3789,8 +4038,23 @@ refreshAll = function()
 	fgDot.Visible = not (profile.FreeGiftClaimed == true)
 
 	local curStage = math.max(1, profile.CurrentStage or 1)
-	local stageDef = Config.getStageDefinition(curStage)
-	playSubtitle.Text = stageDef.Title
+	local prefDiff = getPreferredDifficulty()
+	local prefDiffDef = Config.getDifficulty(prefDiff)
+	local stageDef = Config.getStageDefinition(curStage, prefDiff)
+	playSubtitle.Text = string.format("%s  •  WAVE %d (%s)", prefDiffDef.Name, curStage, prefDiffDef.RewardTag)
+	for _, diffId in Config.DifficultyOrder do
+		local pill = lobbyDiffPills[diffId]
+		local dDef = Config.getDifficulty(diffId)
+		if pill then
+			local isSel = (diffId == prefDiff)
+			pill.Btn.BackgroundColor3 = if isSel then dDef.Color else UIStyle.Colors.CardDark
+			pill.Stroke.Color = if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark
+			pill.Stroke.Thickness = if isSel then 2.2 else 1.5
+		end
+	end
+	if podPopup.Visible and latestPodState then
+		refreshPodDifficultyButtons(Config.normalizeDifficulty(latestPodState.SelectedDifficulty or prefDiff))
+	end
 	cpTierLabel.Text = string.format("CP WAVE %d  (BEST %d)", cpStage, math.max(1, profile.HighestStage or 1))
 	cpBarFill.Size = UDim2.fromScale(math.clamp(((profile.HighestStage or 0) % 5) / 5, 0.12, 1), 1)
 
@@ -3910,6 +4174,8 @@ refreshAll = function()
 	-- Stage / Boss / Calm Intermission Banner + Manual "START WAVE X >>" HUD Button!
 	local nextWaveNum = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or curStage) + 1)
 	local bossActive = (coreShared:GetAttribute("BossActive") == true)
+	local activeCityDiff = getActiveCityDifficulty()
+	local cityDiffDef = Config.getDifficulty(activeCityDiff)
 
 	startNextWaveHudBtn.Visible = inIntermission and (activeModal == nil)
 	if inIntermission then
@@ -3921,16 +4187,18 @@ refreshAll = function()
 			startNextWaveHudBtn.Text = string.format("TAP: START WAVE %d >>", nextWaveNum)
 		end
 		local clearedNum = tonumber(coreShared:GetAttribute("Stage")) or math.max(1, nextWaveNum - 1)
-		stageTitleLbl.Text = string.format("WAVE %d CLEARED  -  UPGRADE & PREPARE!", clearedNum)
+		stageTitleLbl.Text = string.format("[%s] WAVE %d CLEARED  -  UPGRADE & PREPARE!", cityDiffDef.Name, clearedNum)
 		stageTitleLbl.TextColor3 = UIStyle.Colors.TextCash
+		stageBannerStroke.Color = UIStyle.Colors.GreenTop
 		stageBarFill.BackgroundColor3 = UIStyle.Colors.GreenTop
 		stageBarFill.Size = UDim2.fromScale(1, 1)
 	elseif bossActive then
 		local bName = tostring(coreShared:GetAttribute("BossName") or "ALIEN OVERLORD")
 		local bHp = tonumber(coreShared:GetAttribute("BossHP")) or 1
 		local bMax = math.max(1, tonumber(coreShared:GetAttribute("BossMaxHP")) or 1)
-		stageTitleLbl.Text = string.format("BOSS: %s  (%d HP)", bName, bHp)
+		stageTitleLbl.Text = string.format("[%s] BOSS: %s  (%d HP)", cityDiffDef.Name, bName, bHp)
 		stageTitleLbl.TextColor3 = UIStyle.Colors.TextGold
+		stageBannerStroke.Color = UIStyle.Colors.RedClose
 		stageBarFill.BackgroundColor3 = UIStyle.Colors.RedClose
 		stageBarFill.Size = UDim2.fromScale(math.clamp(bHp / bMax, 0, 1), 1)
 	else
@@ -3938,8 +4206,9 @@ refreshAll = function()
 		local left = tonumber(coreShared:GetAttribute("AliensLeft")) or 0
 		local total = math.max(1, tonumber(coreShared:GetAttribute("AliensTotal")) or 1)
 		local dTag = tostring(coreShared:GetAttribute("DirectionTag") or "NORTH")
-		stageTitleLbl.Text = string.format("WAVE %d  -  %d / %d ALIENS  (%s)", sNum, left, total, dTag)
+		stageTitleLbl.Text = string.format("[%s] WAVE %d  -  %d / %d ALIENS  (%s)", cityDiffDef.Name, sNum, left, total, dTag)
 		stageTitleLbl.TextColor3 = UIStyle.Colors.TextWhite
+		stageBannerStroke.Color = cityDiffDef.Color
 		stageBarFill.BackgroundColor3 = UIStyle.Colors.GoldTop
 		stageBarFill.Size = UDim2.fromScale(math.clamp(left / total, 0, 1), 1)
 	end
@@ -4280,10 +4549,11 @@ player:GetAttributeChangedSignal("Location"):Connect(function()
 	end
 	refreshAll()
 end)
-for _, attr in { "CameraView", "IsDowned", "ClientSprinting" } do
+for _, attr in { "CameraView", "IsDowned", "ClientSprinting", "PreferredDifficulty" } do
 	player:GetAttributeChangedSignal(attr):Connect(refreshAll)
 end
 for _, attr in {
+	"Difficulty",
 	"Phase",
 	"Stage",
 	"NextWaveNumber",

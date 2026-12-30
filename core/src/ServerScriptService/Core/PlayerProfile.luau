@@ -37,6 +37,7 @@ export type ProfileData = {
 	BoxesOwned: number,
 	FreeGiftClaimed: boolean,
 	TutorialStep: number,
+	PreferredDifficulty: Config.DifficultyId,
 	EquippedWeapon: string,
 	EquippedArmor: string,
 	EquippedGrenade: string,
@@ -109,6 +110,7 @@ local function makeDefaultProfile(): ProfileData
 		BoxesOwned = 0,
 		FreeGiftClaimed = false,
 		TutorialStep = 0,
+		PreferredDifficulty = Config.DefaultDifficulty,
 		EquippedWeapon = "AutoBlaster",
 		EquippedArmor = "ScoutVest",
 		EquippedGrenade = "FragGrenade",
@@ -167,6 +169,7 @@ local function reconcile(raw: any): ProfileData
 	if type(raw.TutorialStep) == "number" then
 		def.TutorialStep = math.clamp(math.floor(raw.TutorialStep), 0, 3)
 	end
+	def.PreferredDifficulty = Config.normalizeDifficulty(raw.PreferredDifficulty)
 	if type(raw.OwnedWeapons) == "table" then
 		for k, v in raw.OwnedWeapons do
 			if type(k) == "string" and v == true and Config.getWeapon(k) then
@@ -280,6 +283,21 @@ function PlayerProfile.markDirty(player: Player)
 	dirty[player] = true
 end
 
+function PlayerProfile.setPreferredDifficulty(player: Player, rawDifficulty: any): Config.DifficultyId
+	local normalized = Config.normalizeDifficulty(rawDifficulty)
+	local data = profiles[player]
+	if data then
+		if data.PreferredDifficulty ~= normalized then
+			data.PreferredDifficulty = normalized
+			dirty[player] = true
+		end
+		PlayerProfile.syncAttributesAndClient(player)
+	else
+		player:SetAttribute("PreferredDifficulty", normalized)
+	end
+	return normalized
+end
+
 function PlayerProfile.resetRunToCheckpoint(player: Player): number
 	local data = profiles[player]
 	if not data then
@@ -333,6 +351,7 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	player:SetAttribute("HighestStage", data.HighestStage)
 	player:SetAttribute("UnlockedCheckpoint", data.UnlockedCheckpoint)
 	player:SetAttribute("TutorialStep", data.TutorialStep)
+	player:SetAttribute("PreferredDifficulty", Config.normalizeDifficulty(data.PreferredDifficulty))
 	player:SetAttribute("EquippedWeapon", data.EquippedWeapon)
 	player:SetAttribute("EquippedArmor", data.EquippedArmor)
 	player:SetAttribute("EquippedGrenade", data.EquippedGrenade)

@@ -1315,6 +1315,7 @@ end
 local function spawnWaveAlien(
 	archetypeId: string,
 	stageNum: number,
+	activeDifficulty: Config.DifficultyId,
 	spawnIndex: number,
 	spawnPoint: BasePart,
 	attackDir: Config.AttackDirection,
@@ -1322,6 +1323,7 @@ local function spawnWaveAlien(
 	onRemoved: () -> ()
 )
 	local archetype = Config.Zombies[archetypeId] or Config.Zombies.WalkerZombie
+	local diffDef = Config.getDifficulty(activeDifficulty)
 	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("WalkerZombie")
 	if not template then
 		onRemoved()
@@ -1332,6 +1334,7 @@ local function spawnWaveAlien(
 	model.Name = archetype.Id
 	model:SetAttribute("AttackDirection", attackDir)
 	model:SetAttribute("IsBoss", archetype.IsBoss)
+	model:SetAttribute("Difficulty", diffDef.Id)
 	model:SetAttribute("SpawnedServerTime", Workspace:GetServerTimeNow())
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
@@ -1339,15 +1342,19 @@ local function spawnWaveAlien(
 
 	humanoid.BreakJointsOnDeath = false
 
-	local hpScale, dmgScale, spdBonus = Config.getAlienScaleForStage(stageNum)
-	local maxHp = math.floor(archetype.MaxHealth * hpScale + 0.5)
+	local hpScale, dmgScale, wallDmgScale, spdBonus = Config.getAlienScaleForStage(stageNum, diffDef.Id)
+	local bossHpMult = if archetype.IsBoss then diffDef.BossHpMult else 1.0
+	local maxHp = math.max(20, math.floor(archetype.MaxHealth * hpScale * bossHpMult + 0.5))
 	local scaledAttackDmg = math.max(1, math.floor(archetype.AttackDamage * dmgScale + 0.5))
-	local scaledWallDmg = math.max(1, math.floor(archetype.WallDamage * dmgScale + 0.5))
+	local scaledWallDmg = math.max(1, math.floor(archetype.WallDamage * wallDmgScale + 0.5))
 	local scaledRangedDmg = if archetype.RangedDamage > 0 then math.max(1, math.floor(archetype.RangedDamage * dmgScale + 0.5)) else 0
 
 	humanoid.MaxHealth = maxHp
 	humanoid.Health = maxHp
-	local baseSpd = if stageNum == 1 then math.min(archetype.WalkSpeed, 8.2) else (archetype.WalkSpeed + spdBonus)
+	local rawBaseSpd = if stageNum == 1
+		then (math.min(archetype.WalkSpeed, 8.2) + diffDef.SpeedOffset * 0.65)
+		else (archetype.WalkSpeed + spdBonus)
+	local baseSpd = math.clamp(rawBaseSpd, 5.8, 22.0)
 	humanoid.WalkSpeed = if isTutorialSlow then 4.6 else baseSpd
 
 	for _, part in model:GetDescendants() do
@@ -1497,11 +1504,13 @@ local function spawnWaveAlien(
 			end
 			local killerId = tonumber(model:GetAttribute("LastDamagerUserId"))
 			local killer = if killerId then Players:GetPlayerByUserId(killerId) else nil
+			local killCoins = math.max(1, math.floor(archetype.Coins * diffDef.KillCoinMult + 0.5))
+			local killXP = math.max(1, math.floor(archetype.XP * diffDef.XpMult + 0.5))
 			if killer and killer.Parent then
-				PlayerProfile.awardRewards(killer, archetype.Coins, archetype.XP, true)
+				PlayerProfile.awardRewards(killer, killCoins, killXP, true)
 			else
 				for _, p in getCityPlayers(true) do
-					PlayerProfile.awardRewards(p, archetype.Coins, archetype.XP, true)
+					PlayerProfile.awardRewards(p, killCoins, killXP, true)
 				end
 			end
 
@@ -1545,7 +1554,7 @@ local function spawnWaveAlien(
 			local slowUntil = tonumber(model:GetAttribute("SlowUntil")) or 0
 			local slowMult = if now < slowUntil then (tonumber(model:GetAttribute("SlowMult")) or 0.5) else 1.0
 			local rawSpd = if isCarrying
-				then ((archetype.ThiefCarrySpeed + spdBonus * 0.4) * thiefTetherMult)
+				then ((archetype.ThiefCarrySpeed + math.max(0, spdBonus) * 0.35) * diffDef.ThiefSpeedMult * thiefTetherMult)
 				elseif model:GetAttribute("TutorialTarget") == true then 4.6
 				else baseSpd
 			local desiredSpd = rawSpd * slowMult
@@ -1730,43 +1739,41 @@ local function spawnWaveAlien(
 	end)
 end
 
-local function chooseAlienArchetype(stage: number, index: number, total: number, hasBoss: boolean): string
+local function chooseAlienArchetype(
+	stage: number,
+	index: number,
+	total: number,
+	hasBoss: boolean,
+	activeDifficulty: Config.DifficultyId
+): string
+	local diffDef = Config.getDifficulty(activeDifficulty)
 	if hasBoss and index == total then
 		return "MutantBoss"
 	end
-	if stage >= 10 and hasBoss and index == math.floor(total * 0.5) then
-		return "MutantBoss" -- Twin Overlords on Wave 10, 15, 20+!
+	if stage >= diffDef.TwinBossWave and hasBoss and index == math.floor(total * 0.5) then
+		return "MutantBoss" -- Twin Overlords on high waves!
 	end
 	if stage == 1 then
-		return if index >= 7 then "RunnerZombie" else "WalkerZombie"
-	elseif stage == 2 then
-		return if index % 2 == 0 then "RunnerZombie" else "WalkerZombie"
-	elseif stage == 3 then
-		if index % 4 == 0 then
-			return "ArmoredZombie"
-		elseif index % 2 == 0 then
-			return "RunnerZombie"
+		if diffDef.Id == "Hard" then
+			return if index % 2 == 0 then "RunnerZombie" else "WalkerZombie"
+		elseif diffDef.Id == "Medium" then
+			return if index >= math.max(2, total - 1) then "RunnerZombie" else "WalkerZombie"
+		else
+			return if index == total then "RunnerZombie" else "WalkerZombie"
 		end
-		return "WalkerZombie"
-	elseif stage == 4 then
-		if index % 5 == 0 then
-			return "ArmoredZombie"
-		elseif index % 3 == 0 then
-			return "ToxicZombie"
-		elseif index % 2 == 0 then
-			return "RunnerZombie"
-		end
-		return "WalkerZombie"
-	else
-		if index % 4 == 0 then
-			return "ArmoredZombie"
-		elseif index % 3 == 0 then
-			return "ToxicZombie"
-		elseif index % 2 == 0 then
-			return "RunnerZombie"
-		end
-		return "WalkerZombie"
 	end
+
+	local vanguardMod = if diffDef.Id == "Hard" and stage >= 4 then 3 else 4
+	local spitterMod = if diffDef.Id == "Hard" then 3 else 4
+
+	if stage >= diffDef.VanguardStartWave and index % vanguardMod == 0 then
+		return "ArmoredZombie"
+	elseif stage >= diffDef.SpitterStartWave and index % spitterMod == 1 and index > 1 then
+		return "ToxicZombie"
+	elseif index % 2 == 0 then
+		return "RunnerZombie"
+	end
+	return "WalkerZombie"
 end
 
 local function clearAllAliens()
@@ -1872,6 +1879,9 @@ task.spawn(function()
 		end
 	end
 
+	if coreShared:GetAttribute("Difficulty") == nil then
+		coreShared:SetAttribute("Difficulty", Config.DefaultDifficulty)
+	end
 	coreShared:SetAttribute("NextWaveNumber", 1)
 	setWaveBeaconReady(false, 1)
 	setStageAttributes("WaitingInHangar", 1, 0, 0, "NORTH APPROACH")
@@ -1887,6 +1897,8 @@ task.spawn(function()
 			continue
 		end
 
+		local activeDifficulty = Config.normalizeDifficulty(coreShared:GetAttribute("Difficulty"))
+		local diffDef = Config.getDifficulty(activeDifficulty)
 		local activeStage = 1
 		local needsTutorialSlow = false
 		for _, p in cityAll do
@@ -1895,14 +1907,14 @@ task.spawn(function()
 				if prof.CurrentStage > activeStage then
 					activeStage = prof.CurrentStage
 				end
-				if prof.TutorialStep < 2 then
+				if prof.TutorialStep < 2 and activeDifficulty == "Easy" then
 					needsTutorialSlow = true
 				end
 			end
 		end
 
-		local stageDef = Config.getStageDefinition(activeStage)
-		local activeDirs = Config.getStageDirections(activeStage)
+		local stageDef = Config.getStageDefinition(activeStage, activeDifficulty)
+		local activeDirs = Config.getStageDirections(activeStage, activeDifficulty)
 		local remaining = stageDef.TotalZombies
 		local spawned = 0
 		manualNextWaveRequested = false
@@ -1966,21 +1978,22 @@ task.spawn(function()
 				local chosenDir = activeDirs[((spawned - 1) % #activeDirs) + 1]
 				local dirList = spawnsByDir[chosenDir]
 				local sp = dirList[((spawned - 1) % math.max(1, #dirList)) + 1]
-				local archId = chooseAlienArchetype(activeStage, spawned, stageDef.TotalZombies, stageDef.HasBoss)
+				local archId = chooseAlienArchetype(activeStage, spawned, stageDef.TotalZombies, stageDef.HasBoss, activeDifficulty)
 				local slowFirst = (needsTutorialSlow and activeStage == 1 and spawned == 1)
 
 				if sp then
-					spawnWaveAlien(archId, activeStage, spawned, sp, chosenDir, slowFirst, function()
+					spawnWaveAlien(archId, activeStage, activeDifficulty, spawned, sp, chosenDir, slowFirst, function()
 						remaining = math.max(0, remaining - 1)
 						setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies, stageDef.DirectionTag)
 					end)
 				else
 					remaining = math.max(0, remaining - 1)
 				end
-				local spawnGap = if activeStage == 1
+				local rawGap = if activeStage == 1
 					then 0.95
 					elseif activeStage <= 3 then 0.68
 					else math.max(0.36, 0.64 - activeStage * 0.025)
+				local spawnGap = math.clamp(rawGap * diffDef.SpawnGapMult, 0.26, 1.35)
 				task.wait(spawnGap)
 			else
 				task.wait(0.18)
@@ -2040,6 +2053,8 @@ task.spawn(function()
 						Victory = true,
 						Stage = activeStage,
 						NextWave = nextWaveNum,
+						Difficulty = activeDifficulty,
+						RewardTag = diffDef.RewardTag,
 						BonusCash = earnedCash,
 						BonusXP = earnedXP,
 						NewCheckpoint = if unlockedNewCP then newCP else nil,
