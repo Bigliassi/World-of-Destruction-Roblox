@@ -1,11 +1,12 @@
 --!strict
--- Spawns and drives the 4 R15 3D alien archetypes (AlienScout, AlienStalker, AlienBrute, AlienOverlord Boss)
--- with strict Safe House sanctuary boundaries, first-alien onboarding pacing, death fall + plasma burst,
--- coin/XP awards, and reusable Mothership guard spawning.
+-- Focused, bug-free Stage Defense loop on Grand Avenue.
+-- Spawns 3D R15 Alien Scouts, Stalkers, Brutes, and Stage 5/10 Overlord Bosses down Grand Avenue,
+-- flies the overhead 3D AlienUFO on UFO Stages as atmospheric spectacle, and awards Stage Clear jackpots.
 local CollectionService = game:GetService("CollectionService")
 local PathfindingService = game:GetService("PathfindingService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerScriptService = game:GetService("ServerScriptService")
 local ServerStorage = game:GetService("ServerStorage")
 local TweenService = game:GetService("TweenService")
@@ -16,7 +17,6 @@ local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
 
 local DEFAULTS = Config.AlienDefaults
-local WAVES = Config.Waves
 local AIM_ASSIST_TAG = "Target"
 local NON_STATIC_TAG = "NonStatic"
 
@@ -24,7 +24,6 @@ local coreShared = ReplicatedStorage:WaitForChild("Core")
 local templates = ServerStorage:WaitForChild("AlienTemplates")
 local coreWorld = Workspace:WaitForChild("Core")
 local spawnPoints = coreWorld:WaitForChild("AlienSpawns")
-local safeBounds = coreWorld:WaitForChild("SafeHouse"):WaitForChild("SafeZoneBounds") :: BasePart
 
 local aliveFolder = Workspace:FindFirstChild("Aliens") :: Folder?
 if not aliveFolder then
@@ -35,7 +34,6 @@ if not aliveFolder then
 end
 
 local aliveCount = 0
-local remainingInWave = 0
 
 local groundParams = RaycastParams.new()
 groundParams.FilterType = Enum.RaycastFilterType.Exclude
@@ -44,10 +42,7 @@ groundParams.FilterDescendantsInstances = { aliveFolder :: Instance }
 local sightParams = RaycastParams.new()
 sightParams.FilterType = Enum.RaycastFilterType.Exclude
 
---------------------------------------------------------------------------------
--- Blaster Hit & Kill Attribution Hook
---------------------------------------------------------------------------------
-
+-- Blaster hit attribution + first-shot tutorial completion
 local blasterEvents = ServerScriptService:WaitForChild("Blaster"):WaitForChild("Events")
 local taggedEvent = blasterEvents:WaitForChild("Tagged") :: BindableEvent
 
@@ -57,22 +52,18 @@ taggedEvent.Event:Connect(function(shooter: Player, taggedHumanoid: Humanoid, _d
 		model:SetAttribute("LastDamagerUserId", shooter.UserId)
 	end
 	local profile = PlayerProfile.get(shooter)
-	if profile and not profile.TutorialShotDone then
-		profile.TutorialShotDone = true
+	if profile and profile.TutorialStep < 2 then
+		profile.TutorialStep = 2
 		PlayerProfile.markDirty(shooter)
 		PlayerProfile.syncAttributesAndClient(shooter)
 	end
 end)
 
---------------------------------------------------------------------------------
--- Helpers
---------------------------------------------------------------------------------
-
-local function setState(phase: string, wave: number, left: number, countdown: number?)
+local function setStageAttributes(phase: string, stage: number, left: number, total: number)
 	coreShared:SetAttribute("Phase", phase)
-	coreShared:SetAttribute("Wave", wave)
+	coreShared:SetAttribute("Stage", stage)
 	coreShared:SetAttribute("AliensLeft", left)
-	coreShared:SetAttribute("Countdown", countdown or 0)
+	coreShared:SetAttribute("AliensTotal", total)
 end
 
 local function loadTrack(animator: Animator, animationId: string, priority: Enum.AnimationPriority, looped: boolean): AnimationTrack?
@@ -94,33 +85,31 @@ end
 
 type Target = { player: Player, character: Model, root: BasePart, humanoid: Humanoid }
 
-local function isNearSafeHouse(pos: Vector3): boolean
-	local rel = safeBounds.CFrame:PointToObjectSpace(pos)
-	local half = safeBounds.Size * 0.5 + Vector3.new(4.5, 4.0, 4.5)
-	return math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z
+local function getActiveCityPlayers(): { Player }
+	local list = {}
+	for _, p in Players:GetPlayers() do
+		if (p:GetAttribute("Location") or "Hangar") == "City" then
+			local c = p.Character
+			local h = c and c:FindFirstChildOfClass("Humanoid")
+			if h and h.Health > 0 then
+				table.insert(list, p)
+			end
+		end
+	end
+	return list
 end
 
-local function findNearestPlayer(position: Vector3, requiredLocation: string): Target?
+local function findNearestPlayer(position: Vector3): Target?
 	local best: Target? = nil
 	local bestDistance = DEFAULTS.AggroRange
 	for _, player in Players:GetPlayers() do
-		if (player:GetAttribute("Location") or "Lobby") ~= requiredLocation then
-			continue
-		end
-		if player:GetAttribute("PlayingIntro") == true then
-			continue
-		end
-		-- Sanctuary rule: City aliens NEVER target or follow players inside the Safe House!
-		if requiredLocation == "City" and player:GetAttribute("InSafeHouse") == true then
+		if (player:GetAttribute("Location") or "Hangar") ~= "City" then
 			continue
 		end
 		local character = player.Character
 		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if character and humanoid and root and humanoid.Health > 0 then
-			if requiredLocation == "City" and isNearSafeHouse(root.Position) then
-				continue
-			end
 			local distance = (root.Position - position).Magnitude
 			if distance < bestDistance then
 				bestDistance = distance
@@ -139,7 +128,7 @@ local function hasLineOfSight(fromPart: BasePart, target: Target): boolean
 end
 
 local function findGroundPosition(position: Vector3): Vector3
-	local result = Workspace:Raycast(position + Vector3.new(0, 10, 0), Vector3.new(0, -30, 0), groundParams)
+	local result = Workspace:Raycast(position + Vector3.new(0, 12, 0), Vector3.new(0, -30, 0), groundParams)
 	return if result then result.Position else position
 end
 
@@ -148,7 +137,7 @@ local function playDeathPlasmaPop(position: Vector3, isBoss: boolean)
 	popPart.Name = "AlienPlasmaPop"
 	popPart.Shape = Enum.PartType.Ball
 	popPart.Material = Enum.Material.Neon
-	popPart.Color = if isBoss then Color3.fromRGB(190, 95, 255) else Color3.fromRGB(95, 245, 175)
+	popPart.Color = if isBoss then Color3.fromRGB(255, 196, 68) else Color3.fromRGB(95, 245, 165)
 	popPart.Size = Vector3.new(1.2, 1.2, 1.2)
 	popPart.Position = position + Vector3.new(0, 1.2, 0)
 	popPart.Anchored = true
@@ -161,7 +150,7 @@ local function playDeathPlasmaPop(position: Vector3, isBoss: boolean)
 
 	local sparks = Instance.new("ParticleEmitter")
 	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Color = ColorSequence.new(popPart.Color, Color3.fromRGB(220, 255, 245))
+	sparks.Color = ColorSequence.new(popPart.Color, Color3.fromRGB(255, 255, 255))
 	sparks.Size = NumberSequence.new({
 		NumberSequenceKeypoint.new(0, if isBoss then 0.9 else 0.5),
 		NumberSequenceKeypoint.new(1, 0),
@@ -194,25 +183,28 @@ local function attachAlienHealthBar(model: Model, archetype: Config.AlienArchety
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "AlienHealthBar"
 	bb.Adornee = head
-	bb.Size = if archetype.IsBoss then UDim2.fromOffset(140, 28) else UDim2.fromOffset(82, 14)
-	bb.StudsOffset = Vector3.new(0, if archetype.IsBoss then 3.6 else 2.2, 0)
-	bb.MaxDistance = if archetype.IsBoss then 200 else 110
+	bb.Size = if archetype.IsBoss then UDim2.fromOffset(148, 28) else UDim2.fromOffset(76, 12)
+	bb.StudsOffset = Vector3.new(0, if archetype.IsBoss then 3.8 else 2.2, 0)
+	bb.MaxDistance = if archetype.IsBoss then 220 else 130
 	bb.AlwaysOnTop = false
 	bb.Parent = model
 
 	local bg = Instance.new("Frame")
-	bg.Size = UDim2.fromScale(1, 0.55)
-	bg.Position = UDim2.fromScale(0, 0.45)
-	bg.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
-	bg.BackgroundTransparency = 0.2
+	bg.Size = UDim2.fromScale(1, if archetype.IsBoss then 0.52 else 1)
+	bg.Position = UDim2.fromScale(0, if archetype.IsBoss then 0.48 else 0)
+	bg.BackgroundColor3 = Color3.fromRGB(20, 26, 36)
 	bg.Parent = bb
 	local bgCorner = Instance.new("UICorner")
 	bgCorner.CornerRadius = UDim.new(1, 0)
 	bgCorner.Parent = bg
+	local bgStroke = Instance.new("UIStroke")
+	bgStroke.Color = Color3.fromRGB(10, 14, 20)
+	bgStroke.Thickness = 1.5
+	bgStroke.Parent = bg
 
 	local fill = Instance.new("Frame")
 	fill.Size = UDim2.fromScale(1, 1)
-	fill.BackgroundColor3 = if archetype.IsBoss then Color3.fromRGB(214, 92, 255) else Color3.fromRGB(255, 92, 108)
+	fill.BackgroundColor3 = if archetype.IsBoss then Color3.fromRGB(255, 196, 58) else Color3.fromRGB(244, 88, 88)
 	fill.Parent = bg
 	local fillCorner = Instance.new("UICorner")
 	fillCorner.CornerRadius = UDim.new(1, 0)
@@ -222,9 +214,9 @@ local function attachAlienHealthBar(model: Model, archetype: Config.AlienArchety
 		local nameLbl = Instance.new("TextLabel")
 		nameLbl.Size = UDim2.fromScale(1, 0.45)
 		nameLbl.BackgroundTransparency = 1
-		nameLbl.FontFace = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
+		nameLbl.Font = Enum.Font.GothamBlack
 		nameLbl.TextScaled = true
-		nameLbl.TextColor3 = Color3.fromRGB(245, 220, 255)
+		nameLbl.TextColor3 = Color3.fromRGB(255, 224, 96)
 		nameLbl.Text = archetype.DisplayName
 		nameLbl.Parent = bb
 	end
@@ -238,16 +230,12 @@ local function attachAlienHealthBar(model: Model, archetype: Config.AlienArchety
 	end)
 end
 
---------------------------------------------------------------------------------
--- Boss Telegraphed Shockwave Ring (AlienOverlord)
---------------------------------------------------------------------------------
-
 local function performBossShockwave(root: BasePart, humanoid: Humanoid)
 	local ring = Instance.new("Part")
 	ring.Name = "OverlordShockwave"
 	ring.Shape = Enum.PartType.Cylinder
 	ring.Material = Enum.Material.Neon
-	ring.Color = Color3.fromRGB(196, 88, 255)
+	ring.Color = Color3.fromRGB(255, 176, 56)
 	ring.Size = Vector3.new(0.35, 3, 3)
 	ring.CFrame = CFrame.new(root.Position - Vector3.new(0, 2.4, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	ring.Anchored = true
@@ -258,27 +246,24 @@ local function performBossShockwave(root: BasePart, humanoid: Humanoid)
 	CollectionService:AddTag(ring, "RayExclude")
 	ring.Parent = Workspace
 
-	local radius = 20
+	local radius = 18
 	TweenService:Create(
 		ring,
 		TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
-		{ Size = Vector3.new(0.35, radius * 2, radius * 2), Transparency = 0.75 }
+		{ Size = Vector3.new(0.35, radius * 2, radius * 2), Transparency = 0.78 }
 	):Play()
 
 	task.wait(0.72)
 	if humanoid.Health > 0 then
-		for _, player in Players:GetPlayers() do
-			if player:GetAttribute("Location") == "City" and player:GetAttribute("InSafeHouse") ~= true then
-				local pChar = player.Character
-				local pHum = pChar and pChar:FindFirstChildOfClass("Humanoid")
-				local pRoot = pChar and pChar:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if pHum and pRoot and pHum.Health > 0 then
-					local delta = pRoot.Position - root.Position
-					local flat = Vector3.new(delta.X, 0, delta.Z).Magnitude
-					-- Jumping over the low ring dodges the shockwave!
-					if flat <= radius and math.abs(delta.Y) <= 3.8 then
-						pHum:TakeDamage(18)
-					end
+		for _, player in getActiveCityPlayers() do
+			local pChar = player.Character
+			local pHum = pChar and pChar:FindFirstChildOfClass("Humanoid")
+			local pRoot = pChar and pChar:FindFirstChild("HumanoidRootPart") :: BasePart?
+			if pHum and pRoot and pHum.Health > 0 then
+				local delta = pRoot.Position - root.Position
+				local flat = Vector3.new(delta.X, 0, delta.Z).Magnitude
+				if flat <= radius and math.abs(delta.Y) <= 3.6 then
+					pHum:TakeDamage(16)
 				end
 			end
 		end
@@ -288,16 +273,53 @@ local function performBossShockwave(root: BasePart, humanoid: Humanoid)
 	end)
 end
 
---------------------------------------------------------------------------------
--- Single Alien AI Loop (works for both City Wave Aliens & Mothership Guards)
---------------------------------------------------------------------------------
+local function spawnWaveAlien(archetypeId: string, stageNum: number, spawnPoint: BasePart, isTutorialSlow: boolean, onKilled: () -> ())
+	local archetype = Config.Aliens[archetypeId] or Config.Aliens.AlienScout
+	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("AlienScout")
+	if not template then
+		onKilled()
+		return
+	end
 
-local function runAlien(model: Model, archetype: Config.AlienArchetype, requiredLocation: string, isWaveAlien: boolean)
+	local model = template:Clone()
+	model.Name = archetype.Id
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
+
+	-- Gentle stage HP scaling & Stage 1 friendly intro pace
+	local hpScale = 1 + math.max(0, stageNum - 1) * 0.14
+	local maxHp = math.floor(archetype.MaxHealth * hpScale + 0.5)
+	humanoid.MaxHealth = maxHp
+	humanoid.Health = maxHp
+	local baseSpd = if stageNum == 1 then math.min(archetype.WalkSpeed, 7.2) else archetype.WalkSpeed
+	humanoid.WalkSpeed = if isTutorialSlow then 4.0 else baseSpd
+
+	for _, part in model:GetDescendants() do
+		if part:IsA("BasePart") then
+			part.CollisionGroup = "Aliens"
+		end
+	end
+
+	CollectionService:AddTag(model, AIM_ASSIST_TAG)
+	CollectionService:AddTag(model, NON_STATIC_TAG)
+	if isTutorialSlow then
+		model:SetAttribute("TutorialTarget", true)
+	end
+
+	local groundPos = findGroundPosition(spawnPoint.Position)
+	model:PivotTo(CFrame.lookAt(groundPos + Vector3.new(0, 3.0, 0), Vector3.new(352, groundPos.Y + 3.0, 312)))
+	model.Parent = aliveFolder
+	aliveCount += 1
+
+	if archetype.IsBoss then
+		coreShared:SetAttribute("BossActive", true)
+		coreShared:SetAttribute("BossName", archetype.DisplayName)
+		coreShared:SetAttribute("BossMaxHP", maxHp)
+		coreShared:SetAttribute("BossHP", maxHp)
+	end
+
 	local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator")
 	animator.Parent = humanoid
-
 	attachAlienHealthBar(model, archetype, humanoid)
 
 	local anims = Config.Animations
@@ -315,20 +337,21 @@ local function runAlien(model: Model, archetype: Config.AlienArchetype, required
 		if not walkTrack or humanoid.Health <= 0 then
 			return
 		end
-		if speed > 0.6 then
+		if speed > 0.5 then
 			if not walkTrack.IsPlaying then
 				walkTrack:Play(0.2)
 			end
-			walkTrack:AdjustSpeed(math.clamp(speed / 12, 0.55, 1.65))
+			walkTrack:AdjustSpeed(math.clamp(speed / 11, 0.5, 1.55))
 		elseif walkTrack.IsPlaying then
-			walkTrack:Stop(0.25)
+			walkTrack:Stop(0.2)
 		end
 	end)
 
 	local flash = Instance.new("Highlight")
 	flash.FillColor = Color3.new(1, 1, 1)
-	flash.FillTransparency = 0.45
-	flash.OutlineTransparency = 1
+	flash.FillTransparency = 0.4
+	flash.OutlineColor = Color3.fromRGB(255, 120, 100)
+	flash.OutlineTransparency = 0.35
 	flash.DepthMode = Enum.HighlightDepthMode.Occluded
 	flash.Enabled = false
 	flash.Parent = model
@@ -336,11 +359,16 @@ local function runAlien(model: Model, archetype: Config.AlienArchetype, required
 	local lastHealth = humanoid.Health
 	local lastHitReact = 0
 	local attacking = false
+
 	humanoid.HealthChanged:Connect(function(health: number)
 		local tookDamage = health < lastHealth
 		lastHealth = health
 		if not tookDamage or health <= 0 then
 			return
+		end
+		if model:GetAttribute("TutorialTarget") == true then
+			model:SetAttribute("TutorialTarget", false)
+			humanoid.WalkSpeed = archetype.WalkSpeed
 		end
 		flash.Enabled = true
 		task.delay(0.07, function()
@@ -352,7 +380,7 @@ local function runAlien(model: Model, archetype: Config.AlienArchetype, required
 		if hitTrack and not attacking and now - lastHitReact > DEFAULTS.HitReactCooldown then
 			lastHitReact = now
 			hitTrack:Play(0.05, 1, 2.5)
-			task.delay(0.45, function()
+			task.delay(0.42, function()
 				if hitTrack.IsPlaying then
 					hitTrack:Stop(0.15)
 				end
@@ -360,11 +388,14 @@ local function runAlien(model: Model, archetype: Config.AlienArchetype, required
 		end
 	end)
 
-	humanoid.Died:Connect(function()
-		CollectionService:RemoveTag(model, AIM_ASSIST_TAG)
-		if model:GetAttribute("TutorialTarget") == true then
-			model:SetAttribute("TutorialTarget", false)
+	local handledDeath = false
+	local function finalizeDeath(awardLoot: boolean)
+		if handledDeath then
+			return
 		end
+		handledDeath = true
+		aliveCount = math.max(0, aliveCount - 1)
+		CollectionService:RemoveTag(model, AIM_ASSIST_TAG)
 		if archetype.IsBoss then
 			coreShared:SetAttribute("BossActive", false)
 		end
@@ -372,404 +403,352 @@ local function runAlien(model: Model, archetype: Config.AlienArchetype, required
 		if hb then
 			hb:Destroy()
 		end
-		flash:Destroy()
-		for _, track in animator:GetPlayingAnimationTracks() do
-			track:Stop(0.1)
+		if flash.Parent then
+			flash:Destroy()
 		end
 
-		local deathPos = root.Position
-		root.Anchored = true
-		for _, part in model:GetDescendants() do
-			if part:IsA("BasePart") then
-				part.CanCollide = false
-				part.CanQuery = false
-			end
-		end
-
-		-- Award Coins & XP to the killer (or nearby active defenders in co-op!)
-		local killerId = tonumber(model:GetAttribute("LastDamagerUserId"))
-		local killer = if killerId then Players:GetPlayerByUserId(killerId) else nil
-		if killer and killer.Parent then
-			PlayerProfile.awardRewards(killer, archetype.Coins, archetype.XP, nil, deathPos)
-		else
-			for _, p in Players:GetPlayers() do
-				if p:GetAttribute("Location") == requiredLocation then
-					PlayerProfile.awardRewards(p, archetype.Coins, archetype.XP, nil, deathPos)
-				end
-			end
-		end
-
-		if deathTrack then
-			deathTrack:Play(0.05, 1, 3.2)
-			deathTrack.Stopped:Once(function()
-				deathTrack:Play(0, 1, 0)
-				deathTrack.TimePosition = math.max(0, deathTrack.Length - 0.05)
-			end)
-		end
-
-		-- Fall on ground, then pop/explode with alien plasma sparks!
-		task.delay(0.75, function()
-			playDeathPlasmaPop(deathPos, archetype.IsBoss)
-		end)
-
-		if isWaveAlien then
-			aliveCount = math.max(0, aliveCount - 1)
-			remainingInWave = math.max(0, remainingInWave - 1)
-			coreShared:SetAttribute("AliensLeft", remainingInWave)
-		end
-
-		task.delay(DEFAULTS.CorpseTime, function()
-			local fade = TweenInfo.new(DEFAULTS.FadeTime, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		if awardLoot and root.Parent then
+			local deathPos = root.Position
+			root.Anchored = true
 			for _, part in model:GetDescendants() do
-				if part:IsA("BasePart") and part.Transparency < 1 then
-					TweenService:Create(part, fade, { Transparency = 1 }):Play()
-				elseif part:IsA("Decal") then
-					TweenService:Create(part, fade, { Transparency = 1 }):Play()
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+					part.CanQuery = false
 				end
 			end
-			task.wait(DEFAULTS.FadeTime + 0.1)
-			model:Destroy()
-		end)
-	end)
-
-	local function attack(target: Target)
-		attacking = true
-		if walkTrack and walkTrack.IsPlaying then
-			walkTrack:Stop(0.1)
-		end
-		if attackTrack then
-			attackTrack:Play(0.08, 1, 2.4)
-		end
-		task.wait(archetype.AttackWindup)
-		if humanoid.Health > 0 and target.humanoid.Health > 0 then
-			if requiredLocation ~= "City" or target.player:GetAttribute("InSafeHouse") ~= true then
-				local distance = (target.root.Position - root.Position).Magnitude
-				if distance <= archetype.AttackHitRange then
-					local dmg = if target.humanoid.Sit then math.max(2, math.floor(archetype.AttackDamage * 0.35)) else archetype.AttackDamage
-					target.humanoid:TakeDamage(dmg)
-				end
-			end
-		end
-		task.wait(0.32)
-		if attackTrack and attackTrack.IsPlaying then
-			attackTrack:Stop(0.2)
-		end
-		attacking = false
-	end
-
-	local function faceTowards(position: Vector3)
-		local flat = Vector3.new(position.X, root.Position.Y, position.Z)
-		if (flat - root.Position).Magnitude > 0.1 then
-			root.CFrame = CFrame.lookAt(root.Position, flat)
-		end
-	end
-
-	local path = PathfindingService:CreatePath({
-		AgentRadius = 2,
-		AgentHeight = 5.5,
-		AgentCanJump = false,
-		WaypointSpacing = 6,
-	})
-
-	local lastAttack = 0
-	local lastShockwave = os.clock()
-	local lastPosition = root.Position
-	local lastProgressCheck = os.clock()
-
-	if requiredLocation == "Spaceship" then
-		-- Brief wakeup pause so newly abducted players have 1.4s to orient before chamber guards engage
-		task.wait(1.4)
-	end
-
-	while model.Parent and humanoid.Health > 0 do
-		local target = findNearestPlayer(root.Position, requiredLocation)
-		if not target then
-			-- Hold street position cleanly when players are inside Safe House or Lobby
-			humanoid:MoveTo(root.Position)
-			task.wait(0.45)
-			continue
-		end
-
-		-- Bullet-time onboarding: Wave 1's first TutorialTarget moves slowly until the player fires their first shot!
-		if model:GetAttribute("TutorialTarget") == true and target.player:GetAttribute("TutorialShotDone") ~= true then
-			humanoid.WalkSpeed = 3.2
-		else
-			humanoid.WalkSpeed = archetype.WalkSpeed
-		end
-
-		local distance = (target.root.Position - root.Position).Magnitude
-
-		-- Never let street aliens walk into the Safe House threshold
-		if requiredLocation == "City" and isNearSafeHouse(root.Position) then
-			local retreatPos = Vector3.new(350, root.Position.Y, root.Position.Z)
-			humanoid:MoveTo(retreatPos)
-			task.wait(0.35)
-			continue
-		end
-
-		if archetype.IsBoss and distance <= 22 and os.clock() - lastShockwave >= 7.0 then
-			lastShockwave = os.clock()
-			humanoid:MoveTo(root.Position)
-			faceTowards(target.root.Position)
-			performBossShockwave(root, humanoid)
-			continue
-		end
-
-		if distance <= archetype.AttackRange then
-			humanoid:MoveTo(root.Position)
-			faceTowards(target.root.Position)
-			if model:GetAttribute("TutorialTarget") == true and target.player:GetAttribute("TutorialShotDone") ~= true then
-				task.wait(0.2)
-			elseif os.clock() - lastAttack >= archetype.AttackCooldown then
-				lastAttack = os.clock()
-				attack(target)
+			local killerId = tonumber(model:GetAttribute("LastDamagerUserId"))
+			local killer = if killerId then Players:GetPlayerByUserId(killerId) else nil
+			if killer and killer.Parent then
+				PlayerProfile.awardRewards(killer, archetype.Coins, archetype.XP, true)
 			else
-				task.wait(0.1)
+				for _, p in getActiveCityPlayers() do
+					PlayerProfile.awardRewards(p, archetype.Coins, archetype.XP, true)
+				end
 			end
-		elseif requiredLocation == "Spaceship" or (distance <= DEFAULTS.DirectChaseRange and hasLineOfSight(root, target)) then
-			humanoid:MoveTo(target.root.Position)
-			task.wait(0.2)
-		else
-			local ok = pcall(function()
-				path:ComputeAsync(root.Position, target.root.Position)
+
+			if deathTrack then
+				deathTrack:Play(0.08)
+			end
+			task.delay(0.42, function()
+				playDeathPlasmaPop(deathPos, archetype.IsBoss)
 			end)
-			if ok and path.Status == Enum.PathStatus.Success then
-				local waypoints = path:GetWaypoints()
-				local deadline = os.clock() + DEFAULTS.RepathInterval
-				for index = 2, #waypoints do
-					if humanoid.Health <= 0 or os.clock() > deadline then
-						break
-					end
-					if isNearSafeHouse(waypoints[index].Position) then
-						break
-					end
-					humanoid:MoveTo(waypoints[index].Position)
-					local reached = humanoid.MoveToFinished:Wait()
-					if not reached then
-						break
-					end
+			task.delay(1.6, function()
+				if model.Parent then
+					model:Destroy()
 				end
-			else
-				humanoid:MoveTo(target.root.Position)
-				task.wait(0.3)
+			end)
+		else
+			if model.Parent then
+				model:Destroy()
 			end
 		end
 
-		if os.clock() - lastProgressCheck > 2 then
-			if (root.Position - lastPosition).Magnitude < 1.5 and distance > archetype.AttackRange then
-				humanoid.Jump = true
-			end
-			lastPosition = root.Position
-			lastProgressCheck = os.clock()
+		onKilled()
+	end
+
+	humanoid.Died:Connect(function()
+		finalizeDeath(true)
+	end)
+	model.AncestryChanged:Connect(function()
+		if not model:IsDescendantOf(Workspace) then
+			finalizeDeath(false)
 		end
-	end
-end
-
---------------------------------------------------------------------------------
--- Spawning Helpers (Street Wave Aliens + Reusable Mothership Guards)
---------------------------------------------------------------------------------
-
-local function createAlienInstance(
-	archetypeId: string,
-	spawnCf: CFrame,
-	parentFolder: Instance,
-	requiredLocation: string,
-	isWaveAlien: boolean,
-	healthScale: number?
-): Model?
-	local archetype = Config.Aliens[archetypeId] or Config.Aliens.AlienScout
-	local template = (templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("AlienScout")) :: Model?
-	if not template then
-		warn("[AlienService] Missing alien template:", archetypeId)
-		return nil
-	end
-
-	local model = template:Clone()
-	model.Name = archetype.Id
-	model:SetAttribute("ArchetypeId", archetype.Id)
-	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
-	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
-
-	local scaledHp = math.floor(archetype.MaxHealth * (healthScale or 1) + 0.5)
-	humanoid.MaxHealth = scaledHp
-	humanoid.Health = scaledHp
-	humanoid.WalkSpeed = archetype.WalkSpeed
-	humanoid.BreakJointsOnDeath = false
-	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
-
-	for _, d in model:GetDescendants() do
-		if d:IsA("BasePart") then
-			d.CollisionGroup = "Aliens"
-			d.CanQuery = true
-		end
-	end
-
-	local height = humanoid.HipHeight + root.Size.Y / 2
-	model:PivotTo(CFrame.new(spawnCf.Position + Vector3.new(0, height + 0.1, 0)) * spawnCf.Rotation)
-
-	CollectionService:AddTag(model, AIM_ASSIST_TAG)
-	CollectionService:AddTag(model, NON_STATIC_TAG)
-	model.Parent = parentFolder
-	pcall(function()
-		root:SetNetworkOwner(nil)
 	end)
 
-	if archetype.IsBoss and isWaveAlien then
-		coreShared:SetAttribute("BossActive", true)
-		coreShared:SetAttribute("BossName", archetype.DisplayName)
-		coreShared:SetAttribute("BossHP", scaledHp)
-		coreShared:SetAttribute("BossMaxHP", scaledHp)
+	-- AI chase & attack thread
+	task.spawn(function()
+		local lastAttack = 0
+		local lastShockwave = os.clock()
+		local path = PathfindingService:CreatePath({
+			AgentRadius = 2,
+			AgentHeight = 5,
+			AgentCanJump = true,
+		})
+
+		while humanoid.Health > 0 and model.Parent do
+			local target = findNearestPlayer(root.Position)
+			if not target then
+				humanoid:MoveTo(root.Position)
+				task.wait(0.35)
+				continue
+			end
+
+			local dist = (target.root.Position - root.Position).Magnitude
+			local now = os.clock()
+
+			-- Interactive Tutorial Pause: hold first Stage 1 alien safely 22 studs ahead without attacking until player fires first shot!
+			if model:GetAttribute("TutorialTarget") == true and dist <= 24 then
+				humanoid:MoveTo(root.Position)
+				local flatTarget = Vector3.new(target.root.Position.X, root.Position.Y, target.root.Position.Z)
+				if (flatTarget - root.Position).Magnitude > 0.1 then
+					root.CFrame = CFrame.lookAt(root.Position, flatTarget)
+				end
+				task.wait(0.2)
+				continue
+			end
+
+			if archetype.IsBoss and dist <= 20 and now - lastShockwave >= 7.5 then
+				lastShockwave = now
+				humanoid:MoveTo(root.Position)
+				performBossShockwave(root, humanoid)
+				continue
+			end
+
+			local effectiveAttackRange = if target.humanoid.Sit then math.max(archetype.AttackRange, 10.2) else archetype.AttackRange
+			local effectiveHitRange = if target.humanoid.Sit then math.max(archetype.AttackHitRange, 11.8) else archetype.AttackHitRange
+
+			if dist <= effectiveAttackRange then
+				humanoid:MoveTo(root.Position)
+				local flatTarget = Vector3.new(target.root.Position.X, root.Position.Y, target.root.Position.Z)
+				if (flatTarget - root.Position).Magnitude > 0.1 then
+					root.CFrame = CFrame.lookAt(root.Position, flatTarget)
+				end
+				if now - lastAttack >= archetype.AttackCooldown then
+					lastAttack = now
+					attacking = true
+					if attackTrack then
+						attackTrack:Play(0.08)
+					end
+					task.wait(archetype.AttackWindup)
+					if humanoid.Health > 0 and target.humanoid.Health > 0 then
+						if (target.root.Position - root.Position).Magnitude <= effectiveHitRange then
+							target.humanoid:TakeDamage(archetype.AttackDamage)
+						end
+					end
+					attacking = false
+				end
+				task.wait(0.15)
+			elseif dist <= DEFAULTS.DirectChaseRange or hasLineOfSight(root, target) then
+				humanoid:MoveTo(target.root.Position)
+				task.wait(0.25)
+			else
+				local ok = pcall(function()
+					path:ComputeAsync(root.Position, target.root.Position)
+				end)
+				if ok and path.Status == Enum.PathStatus.Success then
+					local waypoints = path:GetWaypoints()
+					local nextWp = waypoints[2] or waypoints[1]
+					if nextWp then
+						if nextWp.Action == Enum.PathWaypointAction.Jump then
+							humanoid.Jump = true
+						end
+						humanoid:MoveTo(nextWp.Position)
+					end
+				else
+					humanoid:MoveTo(target.root.Position)
+				end
+				task.wait(DEFAULTS.RepathInterval)
+			end
+		end
+	end)
+end
+
+-- Overhead 3D AlienUFO spectacle on UFO stages (hovers cleanly above Grand Avenue, zero annoying kidnapping!)
+local activeUfo: Model? = nil
+local ufoConn: RBXScriptConnection? = nil
+
+local function setOverheadUFO(enabled: boolean)
+	if not enabled then
+		if ufoConn then
+			ufoConn:Disconnect()
+			ufoConn = nil
+		end
+		if activeUfo and activeUfo.Parent then
+			activeUfo:Destroy()
+		end
+		activeUfo = nil
+		return
 	end
-
-	if isWaveAlien then
-		aliveCount += 1
+	if activeUfo and activeUfo.Parent then
+		return
 	end
-	task.spawn(runAlien, model, archetype, requiredLocation, isWaveAlien)
-	return model
+	local ufoTemplate = ServerStorage:FindFirstChild("AlienUFO") or templates:FindFirstChild("AlienUFO")
+	if not ufoTemplate then
+		return
+	end
+	local ufo = ufoTemplate:Clone()
+	ufo.Name = "OverheadUFO"
+	for _, d in ufo:GetDescendants() do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanQuery = false
+		elseif d:IsA("LuaSourceContainer") then
+			d:Destroy()
+		end
+	end
+	ufo:PivotTo(CFrame.new(352, 66, 200))
+	ufo.Parent = Workspace
+	activeUfo = ufo
+
+	local t0 = os.clock()
+	ufoConn = RunService.Heartbeat:Connect(function()
+		if not activeUfo or not activeUfo.Parent then
+			return
+		end
+		local elapsed = os.clock() - t0
+		local x = 352 + math.sin(elapsed * 0.45) * 14
+		local z = 205 + math.cos(elapsed * 0.32) * 24
+		local y = 64 + math.sin(elapsed * 1.4) * 2.0
+		activeUfo:PivotTo(CFrame.new(x, y, z) * CFrame.Angles(0, elapsed * 0.7, math.rad(math.sin(elapsed) * 3)))
+	end)
 end
 
--- Expose BindableFunction so MissionAndSpaceshipService can spawn real animated guards in the Mothership
-local spawnGuardFn = ServerStorage:FindFirstChild("SpawnSpaceshipGuard") :: BindableFunction?
-if not spawnGuardFn then
-	local bf = Instance.new("BindableFunction")
-	bf.Name = "SpawnSpaceshipGuard"
-	bf.Parent = ServerStorage
-	spawnGuardFn = bf
-end
-(spawnGuardFn :: BindableFunction).OnInvoke = function(archetypeId: string, pos: Vector3, parentFolder: Instance, hpScale: number?): Model?
-	local cf = CFrame.lookAt(pos, pos + Vector3.new(0, 0, 1))
-	return createAlienInstance(archetypeId, cf, parentFolder, "Spaceship", false, hpScale)
-end
-
-local function pickArchetypeForWave(wave: number, indexInWave: number, totalInWave: number): string
-	if wave % 4 == 0 and indexInWave == totalInWave then
+-- Choose alien archetype for a given Stage & spawn index
+local function chooseArchetype(stage: number, index: number, total: number, hasBoss: boolean): string
+	if hasBoss and index == total then
 		return "AlienOverlord"
 	end
-	if wave == 1 then
+	if stage == 1 then
 		return "AlienScout"
-	elseif wave == 2 then
-		return if indexInWave % 2 == 0 then "AlienStalker" else "AlienScout"
+	elseif stage == 2 then
+		return if index % 2 == 0 then "AlienStalker" else "AlienScout"
 	else
-		local roll = indexInWave % 5
-		if roll == 0 then
+		if index % 4 == 0 then
 			return "AlienBrute"
-		elseif roll == 2 or roll == 4 then
+		elseif index % 2 == 0 then
 			return "AlienStalker"
 		end
 		return "AlienScout"
 	end
 end
 
-local function spawnWaveAlien(wave: number, indexInWave: number, totalInWave: number)
-	local archetypeId = pickArchetypeForWave(wave, indexInWave, totalInWave)
-	local points = spawnPoints:GetChildren()
-	if #points == 0 then
-		return
-	end
-
-	local spawnCf: CFrame
-	if wave == 1 and indexInWave == 1 then
-		-- Spawn Wave 1's very first AlienScout directly ahead on Grand Avenue in clear view of CityDeploySpawn!
-		local ground = findGroundPosition(Vector3.new(352, 2, 276))
-		spawnCf = CFrame.lookAt(ground, Vector3.new(352, ground.Y, 322))
-	else
-		local point = points[math.random(1, #points)] :: BasePart
-		local offset = Vector3.new(math.random(-4, 4), 0, math.random(-4, 4))
-		local ground = findGroundPosition(point.Position + offset)
-		spawnCf = CFrame.new(ground) * point.CFrame.Rotation
-	end
-
-	local hpScale = 1 + math.max(0, wave - 1) * 0.12
-	local model = createAlienInstance(archetypeId, spawnCf, aliveFolder :: Folder, "City", true, hpScale)
-	if model and wave == 1 and indexInWave == 1 then
-		model:SetAttribute("TutorialTarget", true)
-	end
-end
-
---------------------------------------------------------------------------------
--- Wave Loop (Runs Only When Defenders Are Deployed in Leo's City)
---------------------------------------------------------------------------------
-
-local function anyCityDefenderReady(): boolean
-	for _, player in Players:GetPlayers() do
-		if player:GetAttribute("Location") == "City" and player:GetAttribute("PlayingIntro") ~= true then
-			local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-			if humanoid and humanoid.Health > 0 then
-				return true
-			end
-		end
-	end
-	return false
-end
-
-local function countdown(phase: string, wave: number, seconds: number)
-	for remaining = seconds, 1, -1 do
-		while not anyCityDefenderReady() do
-			setState("Waiting", wave - 1, 0, 0)
-			task.wait(0.5)
-		end
-		setState(phase, wave, 0, remaining)
-		task.wait(1)
-	end
-end
-
+-- Main Stage Loop: runs cleanly whenever >= 1 player is deployed in Leo's City!
 task.spawn(function()
-	setState("Waiting", 0, 0, 0)
-	coreShared:SetAttribute("BossActive", false)
-
-	while not anyCityDefenderReady() do
-		task.wait(0.4)
+	local spawns = {}
+	for _, child in spawnPoints:GetChildren() do
+		if child:IsA("BasePart") then
+			table.insert(spawns, child)
+		end
 	end
-	countdown("Intermission", 1, WAVES.FirstWaveDelay)
 
-	local wave = 0
+	setStageAttributes("WaitingInHangar", 1, 0, 0)
+
 	while true do
-		while not anyCityDefenderReady() do
-			setState("Waiting", wave, 0, 0)
-			task.wait(0.5)
-		end
-
-		wave += 1
-		local total = WAVES.BaseCount + (wave - 1) * WAVES.ExtraPerWave
-		remainingInWave = total
-		setState("Wave", wave, total, 0)
-
-		local spawned = 0
-		while spawned < total do
-			if not anyCityDefenderReady() then
-				task.wait(0.5)
-				continue
+		local cityPlayers = getActiveCityPlayers()
+		if #cityPlayers == 0 then
+			setOverheadUFO(false)
+			for _, child in (aliveFolder :: Folder):GetChildren() do
+				child:Destroy()
 			end
-			if aliveCount < WAVES.MaxAlive then
-				spawned += 1
-				spawnWaveAlien(wave, spawned, total)
-				task.wait(WAVES.SpawnInterval)
-			else
-				task.wait(0.4)
-			end
+			aliveCount = 0
+			coreShared:SetAttribute("BossActive", false)
+			setStageAttributes("WaitingInHangar", 1, 0, 0)
+			task.wait(0.25)
+			continue
 		end
 
-		while remainingInWave > 0 do
-			task.wait(0.4)
-		end
-
-		coreShared:SetAttribute("BossActive", false)
-
-		-- Reward every active City Defender for clearing the wave!
-		local waveCoins = 65 + wave * 25
-		local waveXp = 55 + wave * 20
-		for _, player in Players:GetPlayers() do
-			if player:GetAttribute("Location") == "City" then
-				local profile = PlayerProfile.get(player)
-				if profile and wave > profile.HighestWave then
-					profile.HighestWave = wave
-					PlayerProfile.markDirty(player)
+		-- Pick highest selected CurrentStage among active defenders on Grand Avenue
+		local activeStage = 1
+		local needsTutorialSlow = false
+		for _, p in cityPlayers do
+			local prof = PlayerProfile.get(p)
+			if prof then
+				if prof.CurrentStage > activeStage then
+					activeStage = prof.CurrentStage
 				end
-				PlayerProfile.awardRewards(player, waveCoins, waveXp, string.format("WAVE %d CLEARED!", wave), nil)
+				if prof.TutorialStep < 2 then
+					needsTutorialSlow = true
+				end
 			end
 		end
 
-		countdown("Intermission", wave + 1, WAVES.BreakBetweenWaves)
+		local stageDef = Config.getStageDefinition(activeStage)
+		setOverheadUFO(stageDef.HasUFO)
+		local remaining = stageDef.TotalAliens
+		local spawned = 0
+		setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalAliens)
+
+		task.wait(1.0)
+
+		while remaining > 0 do
+			if #getActiveCityPlayers() == 0 then
+				break
+			end
+			if spawned < stageDef.TotalAliens and aliveCount < stageDef.MaxAlive then
+				-- Hold additional Stage 1 spawns while the player hasn't fired their first tutorial shot yet!
+				if needsTutorialSlow and activeStage == 1 and spawned >= 1 then
+					local stillTutorial = false
+					for _, p in getActiveCityPlayers() do
+						local prof = PlayerProfile.get(p)
+						if prof and prof.TutorialStep < 2 then
+							stillTutorial = true
+							break
+						end
+					end
+					if stillTutorial then
+						task.wait(0.25)
+						continue
+					else
+						needsTutorialSlow = false
+					end
+				end
+				spawned += 1
+				local sp = spawns[((spawned - 1) % math.max(1, #spawns)) + 1]
+				local archId = chooseArchetype(activeStage, spawned, stageDef.TotalAliens, stageDef.HasBoss)
+				local slowFirst = (needsTutorialSlow and activeStage == 1 and spawned == 1)
+				spawnWaveAlien(archId, activeStage, sp, slowFirst, function()
+					remaining = math.max(0, remaining - 1)
+					setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalAliens)
+				end)
+				task.wait(if activeStage == 1 then 1.35 else 1.0)
+			else
+				task.wait(0.2)
+			end
+		end
+
+		-- Check if Stage was genuinely cleared while defenders are still in City!
+		local survivors = getActiveCityPlayers()
+		if remaining == 0 and #survivors > 0 then
+			setStageAttributes("StageCleared", activeStage, 0, stageDef.TotalAliens)
+			setOverheadUFO(false)
+
+			for _, p in survivors do
+				local prof = PlayerProfile.get(p)
+				if prof then
+					if activeStage > prof.HighestStage then
+						prof.HighestStage = activeStage
+					end
+					local earnedCash, earnedXP = PlayerProfile.awardRewards(p, stageDef.ClearBonusCash, stageDef.ClearBonusXP, true)
+					Remotes.StageResult:FireClient(p, {
+						Victory = true,
+						Stage = activeStage,
+						BonusCash = earnedCash,
+						BonusXP = earnedXP,
+					})
+				end
+			end
+
+			-- Wait while players inspect Stage Cleared card (either returning to Hangar or clicking Next Stage!)
+			local waitStart = os.clock()
+			while os.clock() - waitStart < 7.0 do
+				local curPlayers = getActiveCityPlayers()
+				if #curPlayers == 0 then
+					break
+				end
+				local someoneAdvanced = false
+				for _, p in curPlayers do
+					local prof = PlayerProfile.get(p)
+					if prof and prof.CurrentStage > activeStage then
+						someoneAdvanced = true
+						break
+					end
+				end
+				if someoneAdvanced then
+					break
+				end
+				task.wait(0.2)
+			end
+
+			-- Auto-advance any players still standing on Grand Avenue after 7s
+			for _, p in getActiveCityPlayers() do
+				local prof = PlayerProfile.get(p)
+				if prof and prof.CurrentStage <= activeStage then
+					prof.CurrentStage = activeStage + 1
+					PlayerProfile.markDirty(p)
+					PlayerProfile.syncAttributesAndClient(p)
+				end
+			end
+		end
 	end
 end)

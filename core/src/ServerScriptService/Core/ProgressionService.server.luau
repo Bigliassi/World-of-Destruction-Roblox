@@ -1,6 +1,6 @@
 --!strict
--- Handles player profile lifecycle, ShopAction purchases/equips (Weapons, Vehicles, Armors, Upgrades),
--- GamePass completions, idempotent ProcessReceipt for Developer Products, and periodic auto-save.
+-- Handles player profile lifecycle, ShopAction purchases/equips (Vehicles, Weapons, Upgrades, Crates,
+-- Rewards, FreeGift), tutorial step persistence, GamePass unlocks, and Developer Product receipts.
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,13 +9,9 @@ local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 local PlayerProfile = require(script.Parent.PlayerProfile)
 
---------------------------------------------------------------------------------
--- Player Join / Leave / Auto-Save
---------------------------------------------------------------------------------
-
 local function onPlayerAdded(player: Player)
 	if player:GetAttribute("Location") == nil then
-		player:SetAttribute("Location", "Lobby")
+		player:SetAttribute("Location", "Hangar")
 	end
 	PlayerProfile.load(player)
 	player.CharacterAdded:Connect(function()
@@ -54,31 +50,19 @@ task.spawn(function()
 	end
 end)
 
---------------------------------------------------------------------------------
--- Remotes: GetProfile & ShopAction
---------------------------------------------------------------------------------
-
 Remotes.GetProfile.OnServerInvoke = function(player: Player)
 	return PlayerProfile.waitFor(player)
 end
 
-Remotes.IntroAction.OnServerEvent:Connect(function(player: Player, action: any)
-	local data = PlayerProfile.get(player)
-	if not data then
+Remotes.TutorialAction.OnServerEvent:Connect(function(player: Player, stepCompleted: any)
+	if type(stepCompleted) ~= "number" then
 		return
 	end
-	if action == "FinishedIntro" then
-		data.SeenIntro = true
+	local data = PlayerProfile.get(player)
+	if data and stepCompleted > data.TutorialStep then
+		data.TutorialStep = math.clamp(math.floor(stepCompleted), 0, 3)
 		PlayerProfile.markDirty(player)
-		player:SetAttribute("PlayingIntro", false)
 		PlayerProfile.syncAttributesAndClient(player)
-		PlayerProfile.applyCharacterLoadout(player)
-	elseif action == "TutorialShotDone" then
-		if not data.TutorialShotDone then
-			data.TutorialShotDone = true
-			PlayerProfile.markDirty(player)
-			PlayerProfile.syncAttributesAndClient(player)
-		end
 	end
 end)
 
@@ -88,7 +72,7 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 	end
 	local data = PlayerProfile.get(player)
 	if not data then
-		return false, "Profile loading"
+		return false, "Loading profile"
 	end
 
 	if category == "Weapon" then
@@ -97,11 +81,8 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return false, "Unknown blaster"
 		end
 		if not data.OwnedWeapons[itemId] then
-			if data.Level < def.MinLevel then
-				return false, string.format("Requires Level %d", def.MinLevel)
-			end
 			if data.Coins < def.CostCoins then
-				return false, string.format("Need %d Coins", def.CostCoins)
+				return false, string.format("Need $%d", def.CostCoins)
 			end
 			data.Coins -= def.CostCoins
 			data.OwnedWeapons[itemId] = true
@@ -118,11 +99,8 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			return false, "Unknown vehicle"
 		end
 		if not data.OwnedVehicles[itemId] then
-			if data.Level < def.MinLevel then
-				return false, string.format("Requires Level %d", def.MinLevel)
-			end
 			if data.Coins < def.CostCoins then
-				return false, string.format("Need %d Coins", def.CostCoins)
+				return false, string.format("Need $%d", def.CostCoins)
 			end
 			data.Coins -= def.CostCoins
 			data.OwnedVehicles[itemId] = true
@@ -130,73 +108,106 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		data.EquippedVehicle = itemId
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
-		-- If player is already deployed in Leo's City, notify Vehicle service via attribute
-		if player:GetAttribute("Location") == "City" then
-			Remotes.Toast:FireClient(player, def.Name .. " selected! Step onto the Street Car Pad to drive.", "Mint")
-		end
+		PlayerProfile.applyCharacterLoadout(player)
 		return true, "Selected " .. def.Name
 
-	elseif category == "Armor" then
-		local def = Config.getArmor(itemId)
-		if not def then
-			return false, "Unknown armor"
-		end
-		if not data.OwnedArmors[itemId] then
-			if data.Level < def.MinLevel then
-				return false, string.format("Requires Level %d", def.MinLevel)
-			end
-			if data.Coins < def.CostCoins then
-				return false, string.format("Need %d Coins", def.CostCoins)
-			end
-			data.Coins -= def.CostCoins
-			data.OwnedArmors[itemId] = true
-		end
-		data.EquippedArmor = itemId
-		PlayerProfile.markDirty(player)
-		PlayerProfile.syncAttributesAndClient(player)
-		PlayerProfile.applyCharacterLoadout(player)
-		return true, "Equipped " .. def.Name
-
 	elseif category == "Upgrade" then
-		local trackFound: Config.UpgradeTrackDef? = nil
-		for _, t in Config.UpgradeTracks do
-			if t.Id == itemId then
-				trackFound = t
-				break
-			end
-		end
-		if not trackFound then
+		local track = Config.getUpgradeTrack(itemId)
+		if not track then
 			return false, "Unknown upgrade"
 		end
 		local cur = data.Upgrades[itemId] or 0
-		if cur >= trackFound.MaxLevel then
-			return false, "Max level reached"
+		if cur >= track.MaxLevel then
+			return false, "MAX LEVEL"
 		end
 		local cost = Config.getUpgradeCost(itemId, cur)
 		if data.Coins < cost then
-			return false, string.format("Need %d Coins", cost)
+			return false, string.format("Need $%d", cost)
 		end
 		data.Coins -= cost
 		data.Upgrades[itemId] = cur + 1
+		if data.TutorialStep < 3 then
+			data.TutorialStep = 3
+		end
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		PlayerProfile.applyCharacterLoadout(player)
-		return true, string.format("%s Lv.%d!", trackFound.Name, cur + 1)
+		return true, string.format("%s %d/5!", track.Name, cur + 2)
+
+	elseif category == "BuyCrateCash" then
+		local count = if itemId == "3" then 3 elseif itemId == "10" then 10 else 1
+		local cost = if count == 3 then Config.CratePrices.ThreeBoxesCash elseif count == 10 then Config.CratePrices.TenBoxesCash else Config.CratePrices.OneBoxCash
+		if data.Coins < cost then
+			return false, string.format("Need $%d", cost)
+		end
+		data.Coins -= cost
+		PlayerProfile.openCrates(player, count)
+		return true, string.format("Opened %d Box%s!", count, if count > 1 then "es" else "")
+
+	elseif category == "OpenOwnedBoxes" then
+		if data.BoxesOwned <= 0 then
+			return false, "No boxes owned"
+		end
+		local toOpen = data.BoxesOwned
+		data.BoxesOwned = 0
+		PlayerProfile.openCrates(player, toOpen)
+		return true, "Opened Box!"
+
+	elseif category == "ClaimReward" then
+		local idx = tonumber(itemId)
+		if not idx then
+			return false, "Invalid reward"
+		end
+		local card: Config.RewardCardDef? = nil
+		for _, c in Config.RewardCards do
+			if c.Index == idx then
+				card = c
+				break
+			end
+		end
+		if not card then
+			return false, "Unknown reward"
+		end
+		local key = "Card_" .. tostring(card.Index)
+		if data.ClaimedRewards[key] then
+			return false, "Already claimed"
+		end
+		if data.HighestStage < card.RequiredStage then
+			return false, string.format("Clear Stage %d first!", card.RequiredStage)
+		end
+		data.ClaimedRewards[key] = true
+		if card.CashReward > 0 then
+			data.Coins += card.CashReward
+		end
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		if card.CrateReward > 0 then
+			PlayerProfile.openCrates(player, card.CrateReward)
+		end
+		return true, "Reward Claimed!"
+
+	elseif category == "ClaimFreeGift" then
+		if data.FreeGiftClaimed then
+			return false, "Already claimed"
+		end
+		data.FreeGiftClaimed = true
+		data.Coins += Config.FreeGift.CashReward
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		if Config.FreeGift.CrateReward > 0 then
+			PlayerProfile.openCrates(player, Config.FreeGift.CrateReward)
+		end
+		return true, "Free Gift Claimed!"
 	end
 
 	return false, "Unsupported action"
 end
 
---------------------------------------------------------------------------------
--- MarketplaceService: GamePasses & Developer Products
---------------------------------------------------------------------------------
-
+-- GamePasses
 local passIdToKey: { [number]: string } = {
 	[2134084334] = "DoubleCash",
 	[2133493837] = "OmegaDisruptorPass",
 	[2134036319] = "ExoticCyberHover",
-	[2133892540] = "NebulaHypercar",
-	[2133918623] = "ApexCommanderExo",
 	[2133958643] = "VIPBundle",
 }
 
@@ -211,31 +222,25 @@ MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Playe
 	end
 	data.OwnedPasses[passKey] = true
 	PlayerProfile.applyPassEntitlements(data)
-
 	if passKey == "OmegaDisruptorPass" or passKey == "VIPBundle" then
 		data.EquippedWeapon = "OmegaDisruptor"
 	end
 	if passKey == "ExoticCyberHover" or passKey == "VIPBundle" then
 		data.EquippedVehicle = "CyberInterceptor"
-	elseif passKey == "NebulaHypercar" then
-		data.EquippedVehicle = "ApexSupercar"
 	end
-	if passKey == "ApexCommanderExo" or passKey == "VIPBundle" then
-		data.EquippedArmor = "ApexExoArmor"
-	end
-
 	PlayerProfile.markDirty(player)
 	PlayerProfile.syncAttributesAndClient(player)
 	PlayerProfile.applyCharacterLoadout(player)
 	PlayerProfile.save(player, true)
-	Remotes.Toast:FireClient(player, "VIP Pass Unlocked! Gear added to your loadout.", "Gold")
+	Remotes.Toast:FireClient(player, "PREMIUM UNLOCKED!", "Gold")
 end)
 
-local productGrants: { [number]: { Coins: number, XP: number, Label: string } } = {
-	[3752829129] = { Coins = 1200, XP = 0, Label = "Starter Coin Crate" },
-	[3752829117] = { Coins = 3200, XP = 350, Label = "Tactical Supply Cache" },
-	[3752829378] = { Coins = 8000, XP = 0, Label = "Commander Coin Vault" },
-	[3752829124] = { Coins = 24000, XP = 1500, Label = "Mega Defense Treasury" },
+-- Developer Products
+local productRewards: { [number]: { Cash: number, XP: number } } = {
+	[3752829129] = { Cash = 1500, XP = 50 },
+	[3752829117] = { Cash = 3800, XP = 180 },
+	[3752829378] = { Cash = 9500, XP = 350 },
+	[3752829124] = { Cash = 28000, XP = 1000 },
 }
 
 MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): Enum.ProductPurchaseDecision
@@ -247,33 +252,27 @@ MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): En
 	if not data then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
-
 	local purchaseId = tostring(receiptInfo.PurchaseId)
-	if table.find(data.ProcessedReceipts, purchaseId) then
-		return Enum.ProductPurchaseDecision.PurchaseGranted
+	for _, seen in data.ProcessedReceipts do
+		if seen == purchaseId then
+			return Enum.ProductPurchaseDecision.PurchaseGranted
+		end
 	end
 
-	local grant = productGrants[receiptInfo.ProductId]
-	if not grant then
+	local reward = productRewards[receiptInfo.ProductId]
+	if not reward then
 		return Enum.ProductPurchaseDecision.NotProcessedYet
 	end
 
-	data.Coins += grant.Coins
-	data.XP += grant.XP
-	while data.XP >= Config.getXpForNextLevel(data.Level) do
-		data.XP -= Config.getXpForNextLevel(data.Level)
-		data.Level += 1
-		data.Coins += Config.getMilestonePrizeCoins(data.Level)
-	end
-
+	data.Coins += reward.Cash
+	PlayerProfile.awardRewards(player, 0, reward.XP, false)
 	table.insert(data.ProcessedReceipts, purchaseId)
 	while #data.ProcessedReceipts > 40 do
 		table.remove(data.ProcessedReceipts, 1)
 	end
-
 	PlayerProfile.markDirty(player)
 	PlayerProfile.syncAttributesAndClient(player)
 	PlayerProfile.save(player, true)
-	Remotes.Toast:FireClient(player, string.format("%s Delivered! +%d Coins", grant.Label, grant.Coins), "Gold")
+	Remotes.Toast:FireClient(player, string.format("+$%d CASH ADDED!", reward.Cash), "Gold")
 	return Enum.ProductPurchaseDecision.PurchaseGranted
 end

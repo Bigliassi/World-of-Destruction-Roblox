@@ -1,5 +1,5 @@
 --!strict
--- Lazily creates and returns shared RemoteEvents / RemoteFunctions under ReplicatedStorage.Core.Remotes.
+-- Shared RemoteEvents / RemoteFunctions under ReplicatedStorage.Core.RemoteEndpoints.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
@@ -53,12 +53,12 @@ local Remotes = {
 	ShopAction = ensureFunction(remotesFolder, "ShopAction"),
 	GetProfile = ensureFunction(remotesFolder, "GetProfile"),
 	ProfileUpdated = ensureEvent(remotesFolder, "ProfileUpdated"),
-	PodAction = ensureEvent(remotesFolder, "PodAction"),
-	PodState = ensureEvent(remotesFolder, "PodState"),
-	IntroAction = ensureEvent(remotesFolder, "IntroAction"),
+	StageAction = ensureEvent(remotesFolder, "StageAction"),
+	StageResult = ensureEvent(remotesFolder, "StageResult"),
+	CrateUnboxed = ensureEvent(remotesFolder, "CrateUnboxed"),
 	VehicleAction = ensureEvent(remotesFolder, "VehicleAction"),
+	TutorialAction = ensureEvent(remotesFolder, "TutorialAction"),
 	Toast = ensureEvent(remotesFolder, "Toast"),
-	RewardOrb = ensureEvent(remotesFolder, "RewardOrb"),
 }
 
 return Remotes

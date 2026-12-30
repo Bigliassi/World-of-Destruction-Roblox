@@ -1,33 +1,33 @@
 --!strict
--- Shared server module holding per-player profile data, DataStore persistence ("User_" .. UserId
--- with RTBF userIds metadata), weapon/armor loadout application, and coin/XP milestone awards.
+-- Per-player profile data, DataStore persistence ("User_" .. UserId with RTBF userIds metadata),
+-- Hangar upgrade & vehicle/weapon loadout application, Crate rolling, and Cash/XP rewards.
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local ServerStorage = game:GetService("ServerStorage")
 
 local Config = require(ReplicatedStorage.Core.Config)
 local Remotes = require(ReplicatedStorage.Core.Remotes)
 
-local STORE_NAME = "WODCoreProfile_v1"
+local STORE_NAME = "WODCoreProfile_v2"
 
 export type ProfileData = {
 	Coins: number,
 	Level: number,
 	XP: number,
-	HighestWave: number,
-	RescuesCompleted: number,
-	SpaceshipsCleared: number,
-	SeenIntro: boolean,
-	TutorialShotDone: boolean,
+	CurrentStage: number,
+	HighestStage: number,
+	BoxesOwned: number,
+	FreeGiftClaimed: boolean,
+	TutorialStep: number, -- 0 = tap Play, 1 = first shot, 2 = first upgrade, 3 = complete
 	EquippedWeapon: string,
 	EquippedVehicle: string,
-	EquippedArmor: string,
 	OwnedWeapons: { [string]: boolean },
 	OwnedVehicles: { [string]: boolean },
-	OwnedArmors: { [string]: boolean },
 	OwnedPasses: { [string]: boolean },
+	ClaimedRewards: { [string]: boolean },
 	Upgrades: { [string]: number },
 	ProcessedReceipts: { string },
 }
@@ -47,22 +47,22 @@ local function makeDefaultProfile(): ProfileData
 		Coins = Config.Player.StartingCoins,
 		Level = 1,
 		XP = 0,
-		HighestWave = 0,
-		RescuesCompleted = 0,
-		SpaceshipsCleared = 0,
-		SeenIntro = false,
-		TutorialShotDone = false,
+		CurrentStage = 1,
+		HighestStage = 0,
+		BoxesOwned = 0,
+		FreeGiftClaimed = false,
+		TutorialStep = 0,
 		EquippedWeapon = "AutoBlaster",
 		EquippedVehicle = "CivicSedan",
-		EquippedArmor = "RecruitVest",
 		OwnedWeapons = { AutoBlaster = true },
 		OwnedVehicles = { CivicSedan = true },
-		OwnedArmors = { RecruitVest = true },
 		OwnedPasses = {},
+		ClaimedRewards = {},
 		Upgrades = {
-			WeaponPower = 0,
-			SprintBoots = 0,
-			CoinMagnet = 0,
+			BlasterPower = 0,
+			RapidFire = 0,
+			DefenderArmor = 0,
+			TurboEngine = 0,
 		},
 		ProcessedReceipts = {},
 	}
@@ -82,20 +82,20 @@ local function reconcile(raw: any): ProfileData
 	if type(raw.XP) == "number" then
 		def.XP = math.max(0, math.floor(raw.XP))
 	end
-	if type(raw.HighestWave) == "number" then
-		def.HighestWave = math.max(0, math.floor(raw.HighestWave))
+	if type(raw.CurrentStage) == "number" then
+		def.CurrentStage = math.max(1, math.floor(raw.CurrentStage))
 	end
-	if type(raw.RescuesCompleted) == "number" then
-		def.RescuesCompleted = math.max(0, math.floor(raw.RescuesCompleted))
+	if type(raw.HighestStage) == "number" then
+		def.HighestStage = math.max(0, math.floor(raw.HighestStage))
 	end
-	if type(raw.SpaceshipsCleared) == "number" then
-		def.SpaceshipsCleared = math.max(0, math.floor(raw.SpaceshipsCleared))
+	if type(raw.BoxesOwned) == "number" then
+		def.BoxesOwned = math.max(0, math.floor(raw.BoxesOwned))
 	end
-	if type(raw.SeenIntro) == "boolean" then
-		def.SeenIntro = raw.SeenIntro
+	if type(raw.FreeGiftClaimed) == "boolean" then
+		def.FreeGiftClaimed = raw.FreeGiftClaimed
 	end
-	if type(raw.TutorialShotDone) == "boolean" then
-		def.TutorialShotDone = raw.TutorialShotDone
+	if type(raw.TutorialStep) == "number" then
+		def.TutorialStep = math.clamp(math.floor(raw.TutorialStep), 0, 3)
 	end
 	if type(raw.OwnedWeapons) == "table" then
 		for k, v in raw.OwnedWeapons do
@@ -111,17 +111,17 @@ local function reconcile(raw: any): ProfileData
 			end
 		end
 	end
-	if type(raw.OwnedArmors) == "table" then
-		for k, v in raw.OwnedArmors do
-			if type(k) == "string" and v == true and Config.getArmor(k) then
-				def.OwnedArmors[k] = true
-			end
-		end
-	end
 	if type(raw.OwnedPasses) == "table" then
 		for k, v in raw.OwnedPasses do
 			if type(k) == "string" and v == true then
 				def.OwnedPasses[k] = true
+			end
+		end
+	end
+	if type(raw.ClaimedRewards) == "table" then
+		for k, v in raw.ClaimedRewards do
+			if type(k) == "string" and v == true then
+				def.ClaimedRewards[k] = true
 			end
 		end
 	end
@@ -138,9 +138,6 @@ local function reconcile(raw: any): ProfileData
 	end
 	if type(raw.EquippedVehicle) == "string" and def.OwnedVehicles[raw.EquippedVehicle] then
 		def.EquippedVehicle = raw.EquippedVehicle
-	end
-	if type(raw.EquippedArmor) == "string" and def.OwnedArmors[raw.EquippedArmor] then
-		def.EquippedArmor = raw.EquippedArmor
 	end
 	if type(raw.ProcessedReceipts) == "table" then
 		for _, id in raw.ProcessedReceipts do
@@ -164,12 +161,16 @@ function PlayerProfile.waitFor(player: Player): ProfileData?
 	return profiles[player]
 end
 
+function PlayerProfile.markDirty(player: Player)
+	dirty[player] = true
+end
+
 function PlayerProfile.applyPassEntitlements(data: ProfileData)
 	if data.OwnedPasses.VIPBundle then
 		data.OwnedPasses.DoubleCash = true
 		data.OwnedPasses.OmegaDisruptorPass = true
 		data.OwnedPasses.ExoticCyberHover = true
-		data.OwnedPasses.ApexCommanderExo = true
+		data.OwnedVehicles.ResponderTruck = true
 	end
 	if data.OwnedPasses.OmegaDisruptorPass then
 		data.OwnedWeapons.OmegaDisruptor = true
@@ -177,12 +178,15 @@ function PlayerProfile.applyPassEntitlements(data: ProfileData)
 	if data.OwnedPasses.ExoticCyberHover then
 		data.OwnedVehicles.CyberInterceptor = true
 	end
-	if data.OwnedPasses.NebulaHypercar then
-		data.OwnedVehicles.ApexSupercar = true
+end
+
+function PlayerProfile.getCashMultiplier(data: ProfileData): number
+	local vDef = Config.getVehicle(data.EquippedVehicle)
+	local mult = if vDef then vDef.CashMultiplier else 1.0
+	if data.OwnedPasses.DoubleCash or data.OwnedPasses.VIPBundle then
+		mult *= 2.0
 	end
-	if data.OwnedPasses.ApexCommanderExo then
-		data.OwnedArmors.ApexExoArmor = true
-	end
+	return mult
 end
 
 function PlayerProfile.syncAttributesAndClient(player: Player)
@@ -194,19 +198,18 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	player:SetAttribute("Level", data.Level)
 	player:SetAttribute("XP", data.XP)
 	player:SetAttribute("NextXP", Config.getXpForNextLevel(data.Level))
-	player:SetAttribute("RankTitle", Config.getRankTitle(data.Level))
+	player:SetAttribute("CurrentStage", data.CurrentStage)
+	player:SetAttribute("HighestStage", data.HighestStage)
+	player:SetAttribute("TutorialStep", data.TutorialStep)
 	player:SetAttribute("EquippedWeapon", data.EquippedWeapon)
 	player:SetAttribute("EquippedVehicle", data.EquippedVehicle)
-	player:SetAttribute("EquippedArmor", data.EquippedArmor)
-	player:SetAttribute("SeenIntro", data.SeenIntro)
-	player:SetAttribute("TutorialShotDone", data.TutorialShotDone)
 
 	local leaderstats = player:FindFirstChild("leaderstats")
 	if leaderstats then
-		local lvlVal = leaderstats:FindFirstChild("Level") :: IntValue?
-		local coinVal = leaderstats:FindFirstChild("Coins") :: IntValue?
-		if lvlVal then
-			lvlVal.Value = data.Level
+		local stageVal = leaderstats:FindFirstChild("Stage") :: IntValue?
+		local coinVal = leaderstats:FindFirstChild("Cash") :: IntValue?
+		if stageVal then
+			stageVal.Value = math.max(1, data.HighestStage)
 		end
 		if coinVal then
 			coinVal.Value = data.Coins
@@ -225,21 +228,18 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		return
 	end
 
-	-- Apply Armor + SprintBoots stats
-	local armorDef = Config.getArmor(data.EquippedArmor)
-	local bonusHp = if armorDef then armorDef.BonusHealth else 0
-	local targetMaxHp = Config.Player.BaseHealth + bonusHp
-	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.25, 1) else 1
+	local vehicleDef = Config.getVehicle(data.EquippedVehicle)
+	local vehicleHp = if vehicleDef then vehicleDef.BonusHealth else 0
+	local armorLv = data.Upgrades.DefenderArmor or 0
+	local targetMaxHp = Config.Player.BaseHealth + vehicleHp + armorLv * 45
+	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.35, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
 	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
 
-	local sprintLv = data.Upgrades.SprintBoots or 0
-	humanoid.WalkSpeed = Config.Player.BaseWalkSpeed * (1 + sprintLv * 0.05)
+	local engineLv = data.Upgrades.TurboEngine or 0
+	humanoid.WalkSpeed = Config.Player.BaseWalkSpeed * (1 + engineLv * 0.04)
 
-	-- Only give live blasters when deployed outside Lobby and not playing the intro film
-	local location = player:GetAttribute("Location") or "Lobby"
-	local playingIntro = player:GetAttribute("PlayingIntro") == true
-
+	-- Clear existing tools
 	for _, child in character:GetChildren() do
 		if child:IsA("Tool") then
 			child:Destroy()
@@ -251,21 +251,25 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		end
 	end
 
-	if location == "Lobby" or playingIntro then
+	-- Equip upgraded blaster only when deployed in Leo's City
+	if (player:GetAttribute("Location") or "Hangar") ~= "City" then
 		return
 	end
 
 	local weaponTools = ServerStorage:FindFirstChild("WeaponTools")
-	local template = weaponTools and weaponTools:FindFirstChild(data.EquippedWeapon)
-	if not template then
-		template = weaponTools and weaponTools:FindFirstChild("AutoBlaster")
-	end
+	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("AutoBlaster"))
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
-		local baseDmg = tonumber(tool:GetAttribute("damage")) or 18
-		local powerLv = data.Upgrades.WeaponPower or 0
-		local scaledDmg = math.floor(baseDmg * (1 + powerLv * 0.06) + 0.5)
-		tool:SetAttribute("damage", scaledDmg)
+		local baseDmg = tonumber(tool:GetAttribute("damage")) or 20
+		local baseRof = tonumber(tool:GetAttribute("rateOfFire")) or 500
+		local pwrLv = data.Upgrades.BlasterPower or 0
+		local rofLv = data.Upgrades.RapidFire or 0
+		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.20) + 0.5))
+		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
+		local range = tonumber(tool:GetAttribute("range")) or 800
+		if range > 980 then
+			tool:SetAttribute("range", 980)
+		end
 		tool.Parent = backpack
 		if humanoid.Health > 0 and not humanoid.Sit then
 			humanoid:EquipTool(tool)
@@ -273,122 +277,147 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	end
 end
 
-function PlayerProfile.awardRewards(player: Player, baseCoins: number, baseXp: number, reason: string?, worldOrbPos: Vector3?)
+function PlayerProfile.awardRewards(player: Player, baseCoins: number, baseXP: number, applyMultiplier: boolean): (number, number)
 	local data = profiles[player]
 	if not data then
-		return
+		return 0, 0
 	end
+	local mult = if applyMultiplier then PlayerProfile.getCashMultiplier(data) else 1.0
+	local finalCoins = math.max(0, math.floor(baseCoins * mult + 0.5))
+	local xpMult = if (data.OwnedPasses.DoubleCash or data.OwnedPasses.VIPBundle) then 2.0 else 1.0
+	local finalXP = math.max(0, math.floor(baseXP * xpMult + 0.5))
 
-	local coinMult = 1 + (data.Upgrades.CoinMagnet or 0) * 0.07
-	local xpMult = 1
-	if data.OwnedPasses.DoubleCash then
-		coinMult *= 2
-		xpMult *= 2
-	end
+	data.Coins += finalCoins
+	data.XP += finalXP
 
-	local addCoins = math.max(0, math.floor(baseCoins * coinMult + 0.5))
-	local addXp = math.max(0, math.floor(baseXp * xpMult + 0.5))
-
-	data.Coins += addCoins
-	data.XP += addXp
-	dirty[player] = true
-
-	if worldOrbPos and addCoins > 0 then
-		Remotes.RewardOrb:FireClient(player, worldOrbPos, addCoins)
-	end
-
-	-- Check level-ups & award Milestone Prizes!
-	local leveledUp = false
-	local totalPrize = 0
 	while data.XP >= Config.getXpForNextLevel(data.Level) do
 		data.XP -= Config.getXpForNextLevel(data.Level)
 		data.Level += 1
-		local prize = Config.getMilestonePrizeCoins(data.Level)
-		data.Coins += prize
-		totalPrize += prize
-		leveledUp = true
+		local bonus = 150 + data.Level * 75
+		data.Coins += bonus
+		Remotes.Toast:FireClient(player, string.format("LEVEL %d! +$%d BONUS", data.Level, bonus), "Gold")
 	end
 
+	dirty[player] = true
 	PlayerProfile.syncAttributesAndClient(player)
-
-	if leveledUp then
-		Remotes.Toast:FireClient(
-			player,
-			string.format("LEVEL %d! %s  (+%d Milestone Coins)", data.Level, Config.getRankTitle(data.Level), totalPrize),
-			"Gold"
-		)
-	elseif reason and reason ~= "" then
-		Remotes.Toast:FireClient(player, string.format("%s  +%d Coins", reason, addCoins), "Mint")
-	end
+	return finalCoins, finalXP
 end
 
-function PlayerProfile.markDirty(player: Player)
-	if profiles[player] then
-		dirty[player] = true
+function PlayerProfile.openCrates(player: Player, count: number): { { Name: string, Rarity: string, IsDuplicate: boolean, DuplicateCash: number, Kind: string, ItemId: string } }
+	local data = profiles[player]
+	local results = {}
+	if not data or count <= 0 then
+		return results
 	end
+
+	local totalWeight = 0
+	for _, d in Config.CrateDrops do
+		totalWeight += d.Weight
+	end
+
+	for _ = 1, count do
+		local roll = math.random() * totalWeight
+		local acc = 0
+		local chosen = Config.CrateDrops[1]
+		for _, d in Config.CrateDrops do
+			acc += d.Weight
+			if roll <= acc then
+				chosen = d
+				break
+			end
+		end
+
+		local alreadyOwned = false
+		if chosen.Kind == "Vehicle" then
+			if data.OwnedVehicles[chosen.ItemId] then
+				alreadyOwned = true
+			else
+				data.OwnedVehicles[chosen.ItemId] = true
+				data.EquippedVehicle = chosen.ItemId
+			end
+		else
+			if data.OwnedWeapons[chosen.ItemId] then
+				alreadyOwned = true
+			else
+				data.OwnedWeapons[chosen.ItemId] = true
+				data.EquippedWeapon = chosen.ItemId
+			end
+		end
+
+		local dupCash = 0
+		if alreadyOwned then
+			dupCash = chosen.DuplicateCash
+			data.Coins += dupCash
+		end
+
+		table.insert(results, {
+			Name = chosen.Name,
+			Rarity = chosen.Rarity,
+			IsDuplicate = alreadyOwned,
+			DuplicateCash = dupCash,
+			Kind = chosen.Kind,
+			ItemId = chosen.ItemId,
+		})
+	end
+
+	dirty[player] = true
+	PlayerProfile.syncAttributesAndClient(player)
+	PlayerProfile.applyCharacterLoadout(player)
+	Remotes.CrateUnboxed:FireClient(player, results)
+	return results
 end
 
 function PlayerProfile.load(player: Player): ProfileData
-	local loaded: any = nil
-	if dataStore and player.UserId > 0 then
-		local key = "User_" .. tostring(player.UserId)
-		local ok, res = pcall(function()
-			return dataStore:GetAsync(key)
-		end)
-		if ok then
-			loaded = res
-		end
-	end
-
-	local data = reconcile(loaded)
-
-	-- Check live owned GamePasses asynchronously so returning Robux buyers keep everything
-	if player.UserId > 0 then
-		for _, offer in Config.VipOffers do
-			if offer.Kind == "GamePass" then
-				local ok, owns = pcall(function()
-					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, offer.RobloxId)
-				end)
-				if ok and owns then
-					data.OwnedPasses[offer.Id] = true
-				end
-			end
-		end
-		for _, v in Config.Vehicles do
-			if v.GamePassId and v.Id == "ApexSupercar" then
-				local ok, owns = pcall(function()
-					return MarketplaceService:UserOwnsGamePassAsync(player.UserId, v.GamePassId :: number)
-				end)
-				if ok and owns then
-					data.OwnedPasses.NebulaHypercar = true
-				end
-			end
-		end
-	end
-
-	PlayerProfile.applyPassEntitlements(data)
-	profiles[player] = data
-	dirty[player] = false
-
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
 	leaderstats.Parent = player
 
-	local levelVal = Instance.new("IntValue")
-	levelVal.Name = "Level"
-	levelVal.Value = data.Level
-	levelVal.Parent = leaderstats
+	local stageVal = Instance.new("IntValue")
+	stageVal.Name = "Stage"
+	stageVal.Value = 1
+	stageVal.Parent = leaderstats
 
-	local coinsVal = Instance.new("IntValue")
-	coinsVal.Name = "Coins"
-	coinsVal.Value = data.Coins
-	coinsVal.Parent = leaderstats
+	local coinVal = Instance.new("IntValue")
+	coinVal.Name = "Cash"
+	coinVal.Value = Config.Player.StartingCoins
+	coinVal.Parent = leaderstats
 
+	local loadedRaw: any = nil
+	if dataStore and player.UserId > 0 then
+		local key = "User_" .. tostring(player.UserId)
+		pcall(function()
+			loadedRaw = dataStore:GetAsync(key)
+		end)
+	end
+
+	local data = reconcile(loadedRaw)
+
+	-- Live GamePass entitlement check (skipped in Studio / Creator account unless explicitly test-purchased via Robux prompt so creator sees authentic progression!)
+	local passChecks = {
+		{ Id = 2134084334, Key = "DoubleCash" },
+		{ Id = 2133493837, Key = "OmegaDisruptorPass" },
+		{ Id = 2134036319, Key = "ExoticCyberHover" },
+		{ Id = 2133958643, Key = "VIPBundle" },
+	}
+	if player.UserId > 0 and not RunService:IsStudio() and player.UserId ~= game.CreatorId then
+		for _, entry in passChecks do
+			local ok, owns = pcall(function()
+				return MarketplaceService:UserOwnsGamePassAsync(player.UserId, entry.Id)
+			end)
+			if ok and owns then
+				data.OwnedPasses[entry.Key] = true
+			end
+		end
+	end
+	PlayerProfile.applyPassEntitlements(data)
+
+	profiles[player] = data
+	dirty[player] = false
 	PlayerProfile.syncAttributesAndClient(player)
 	return data
 end
 
-function PlayerProfile.save(player: Player, force: boolean?)
+function PlayerProfile.save(player: Player, force: boolean)
 	local data = profiles[player]
 	if not data then
 		return
@@ -399,9 +428,8 @@ function PlayerProfile.save(player: Player, force: boolean?)
 	dirty[player] = false
 	if dataStore and player.UserId > 0 then
 		local key = "User_" .. tostring(player.UserId)
-		local userIds = { player.UserId }
 		pcall(function()
-			dataStore:SetAsync(key, data, userIds)
+			dataStore:SetAsync(key, data, { player.UserId })
 		end)
 	end
 end
