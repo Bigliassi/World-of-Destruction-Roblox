@@ -1,15 +1,14 @@
 --!strict
--- Physical 3D Builder & 60-FPS Articulated Animation Engine for the 106-Level 8-Track Stronghold
--- in Leo's Plaza (284, 1.76, 198):
---   1. WallLevel (Lv.1-15): Multi-tier Bastion Walls, Sloped Titanium Plating, Steel Buttresses & Energy Crests
---   2. TurretLevel (Lv.0-15): Up to 8 Articulated Dual-Plasma Rotary Auto-Turrets (4 Rooftop + 4 Outer Corner Bunkers)
---      with 60-FPS smooth Yaw + Downward Pitch tracking, idle radar sweeps, and alternating Left/Right barrel recoil!
---   3. TrapLevel (Lv.0-12): 360° Electric Trench + 4..12 Physical 3D Tesla Coil Pylons
---   4. TowerLevel (Lv.0-12): 4 Corner Watchtower Bunkers + Walkable Y=14.8 Central Sniper Overlook Deck with Stairs!
---   5. ShieldLevel (Lv.0-12): 4 Inner Vault Laser Archways + Overhead Faceted ForceField Aegis Dome
---   6. DroneLevel (Lv.0-12): Automated Twin-Tube Plasma Rail-Mortar + 1..4 Orbiting 3D Defense Hover Drones
---   7. CommandLevel (Lv.0-12): Spinning 3D Rooftop Radar Dish + 4..8 Perimeter Stadium Searchlight Towers
---   8. CoreLevel (Lv.1-16): 8 / 8 Physical Glowing Power Crystals + Spinning Reactor Containment Rings & Conduits!
+-- Physical 3D Builder & 60-FPS Articulated Animation Engine for the 106-Level 8-Track Human-Engineered Stronghold
+-- in Leo's Plaza (284, 1.76, 198) — Consistent with LeoCity urban concrete, brick, sandbags & gunmetal steel:
+--   1. WallLevel (Lv.1-15): Sandbags -> Concrete Jersey Barriers -> Rolled Steel Armor Plates, Matte Yellow Caution Trim & I-Beam Buttresses (+25% Wall Shield at Lv.15 MAX!)
+--   2. TurretLevel (Lv.0-15): Up to 8 Articulated Gunmetal/Olive .50-Cal & 20mm C-RAM Auto-Turrets (zero rainbow neon!)
+--   3. TrapLevel (Lv.0-12): 360° Steel Spike Grate & Barbed-Wire Electrified Defense Trench
+--   4. TowerLevel (Lv.0-12): 4 Concrete Corner Guard Pillboxes + Walkable Y=14.8 Structural Steel Sniper Overlook Deck with Stairs!
+--   5. ShieldLevel (Lv.0-12): 4 Heavy Steel Courtyard Security Gates + Open-Air Structural Steel & Clear Armored Glass Blast Canopy (ZERO flickering ForceField!)
+--   6. DroneLevel (Lv.0-12): Olive Twin Artillery Mortar Emplacement + 1..5 Patrolling Military Quad-Rotor Mini-Helicopters
+--   7. CommandLevel (Lv.0-12): Spinning Military Lattice Radar Dish + 4..8 Steady Warm-White Halogen Stadium Floodlights
+--   8. CoreLevel (Lv.1-16): Bolted Steel Generator Housing & Diamond-Plate Cable Conduits protecting 8 steady Power Crystals!
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -72,6 +71,7 @@ type TurretRigState = {
 
 type OrbitDroneState = {
 	Model: Model,
+	RotorSpinPart: BasePart?,
 	PhaseOffset: number,
 	OrbitRadius: number,
 	OrbitHeight: number,
@@ -105,8 +105,6 @@ local turretRigs: { TurretRigState } = {}
 local orbitDrones: { OrbitDroneState } = {}
 local mortarModel: Model? = nil
 local spinningRadarModel: Model? = nil
-local reactorRingA: BasePart? = nil
-local reactorRingB: BasePart? = nil
 
 local maxCrystals = 8
 local crystalStates: { [number]: CrystalState } = {}
@@ -136,14 +134,12 @@ local function makeArchPart(
 	p.CFrame = cf
 	p.Color = color
 	p.Material = mat
+	p.Reflectance = 0
 	p.Anchored = true
 	p.CanCollide = collide
 	p.CanQuery = false
 	p.CanTouch = false
 	p.Transparency = trans or 0
-	if mat == Enum.Material.Metal then
-		p.Reflectance = 0.08
-	end
 	CollectionService:AddTag(p, "RayExclude")
 	p.Parent = parent
 	return p
@@ -236,10 +232,15 @@ local function refreshVaultCrystalVisuals()
 							p.CanCollide = false
 							p.CanQuery = false
 							p.CanTouch = false
+							p.Reflectance = 0
 							CollectionService:AddTag(p, "RayExclude")
+						elseif p:IsA("Light") then
+							p.Color = Color3.fromRGB(255, 224, 152)
+							p.Brightness = 0.55
+							p.Range = 9
 						end
 					end
-					local restY = sock.Position.Y + 1.55
+					local restY = sock.Position.Y + 1.45
 					vaultCrystalRestY[i] = restY
 					c:PivotTo(CFrame.new(sock.Position.X, restY, sock.Position.Z) * CFrame.Angles(0, math.rad(i * 45), 0))
 					c.Parent = dynamicFolder
@@ -282,9 +283,9 @@ function ShelterState.isSideBreached(dir: Config.AttackDirection): boolean
 	return (sideHP[dir] or 0) <= 0
 end
 
-function ShelterState.getWallAttackSpot(dir: Config.AttackDirection, slotIndex: number): (Vector3, Vector3)
+function ShelterState.getWallAttackSpot(dir: Config.AttackDirection, slotIndex: number, extraStandBack: number?): (Vector3, Vector3)
 	local spread = ((slotIndex % 7) - 3) * 5.8
-	local stopDist = WALL_HALF + 2.4
+	local stopDist = WALL_HALF + 2.4 + (extraStandBack or 0)
 	local wallDist = WALL_HALF
 	if dir == "North" then
 		return Vector3.new(BASE_X + spread, GROUND_Y, BASE_Z - stopDist), Vector3.new(BASE_X + spread, GROUND_Y + 1.5, BASE_Z - wallDist)
@@ -318,8 +319,6 @@ function ShelterState.getMortarMuzzlePosition(): Vector3?
 	return nil
 end
 
--- Sets live target for Turret #idx, snaps aim cleanly toward target, triggers alternating Left/Right barrel recoil,
--- and returns the exact MuzzleTip world position!
 function ShelterState.fireTurretVisual(turretIndex: number, targetPos: Vector3): Vector3
 	local rig = turretRigs[turretIndex]
 	if not rig or not rig.Model.Parent then
@@ -332,7 +331,7 @@ function ShelterState.fireTurretVisual(turretIndex: number, targetPos: Vector3):
 	local delta = targetPos - rig.BaseOrigin
 	if delta.Magnitude > 0.25 then
 		local flatMag = math.max(0.5, Vector2.new(delta.X, delta.Z).Magnitude)
-		local clampedY = math.clamp(delta.Y, -flatMag * 0.92, flatMag * 0.55) -- downward pitch up to ~42 deg!
+		local clampedY = math.clamp(delta.Y, -flatMag * 0.92, flatMag * 0.75)
 		local desired = Vector3.new(delta.X, clampedY, delta.Z).Unit
 		rig.CurrentAim = rig.CurrentAim:Lerp(desired, 0.72).Unit
 	end
@@ -363,8 +362,6 @@ function ShelterState.fireTurretVisual(turretIndex: number, targetPos: Vector3):
 	return rig.BaseOrigin + rig.CurrentAim * 2.1
 end
 
--- Runs every Heartbeat (60 FPS): smoothly pans & pitches all active turrets (tracking targets or sweeping radar arcs),
--- recovers alternating barrel recoil, spins the 3D Radar Dish & Reactor Rings, bobs Vault Crystals, and orbits Defense Drones!
 function ShelterState.stepAnimations(dt: number)
 	animClock += dt
 	local now = os.clock()
@@ -379,13 +376,12 @@ function ShelterState.stepAnimations(dt: number)
 				local delta = rig.TargetPos - rig.BaseOrigin
 				if delta.Magnitude > 0.25 then
 					local flatMag = math.max(0.5, Vector2.new(delta.X, delta.Z).Magnitude)
-					local clampedY = math.clamp(delta.Y, -flatMag * 0.92, flatMag * 0.55)
+					local clampedY = math.clamp(delta.Y, -flatMag * 0.92, flatMag * 0.75)
 					desiredDir = Vector3.new(delta.X, clampedY, delta.Z).Unit
 				end
 			else
-				-- Smooth sinusoidal idle surveillance sweep (-46 deg .. +46 deg yaw, -10 deg street watch pitch)
-				local sweepYaw = math.sin(animClock * 1.35 + rig.ScanPhase) * math.rad(46)
-				local scanPitch = math.rad(-10 + math.sin(animClock * 0.9 + rig.ScanPhase) * 4)
+				local sweepYaw = math.sin(animClock * 1.15 + rig.ScanPhase) * math.rad(42)
+				local scanPitch = math.rad(-8 + math.sin(animClock * 0.75 + rig.ScanPhase) * 3)
 				local outCF = CFrame.lookAt(Vector3.zero, rig.OutwardFlat) * CFrame.Angles(0, sweepYaw, 0) * CFrame.Angles(scanPitch, 0, 0)
 				desiredDir = outCF.LookVector
 			end
@@ -412,45 +408,29 @@ function ShelterState.stepAnimations(dt: number)
 		end
 	end
 
-	-- Spin 3D Rooftop Radar Dish
+	-- Steady rotation for military lattice radar dish (zero flickering lights!)
 	if spinningRadarModel and spinningRadarModel.Parent then
 		local p = spinningRadarModel:GetPivot().Position
-		spinningRadarModel:PivotTo(CFrame.new(p) * CFrame.Angles(0, animClock * 1.45, 0))
+		spinningRadarModel:PivotTo(CFrame.new(p) * CFrame.Angles(0, animClock * 1.1, 0))
 	end
 
-	-- Spin 8-Crystal Reactor Containment Rings & gently hover Vault Crystals
-	if reactorRingA and reactorRingA.Parent then
-		reactorRingA.CFrame = CFrame.new(BASE_X, GROUND_Y + 3.6, BASE_Z)
-			* CFrame.Angles(math.rad(16), animClock * 1.2, math.rad(90))
-	end
-	if reactorRingB and reactorRingB.Parent then
-		reactorRingB.CFrame = CFrame.new(BASE_X, GROUND_Y + 3.6, BASE_Z)
-			* CFrame.Angles(math.rad(-16), -animClock * 0.95, math.rad(90))
-	end
-	for idx = 1, 8 do
-		local cm = vaultCrystalModels[idx]
-		if cm and cm.Parent then
-			local p = cm:GetPivot().Position
-			local restY = vaultCrystalRestY[idx] or p.Y
-			local bob = math.sin(animClock * 2.4 + idx * 0.8) * 0.16
-			cm:PivotTo(CFrame.new(p.X, restY + bob, p.Z) * CFrame.Angles(0, animClock * 0.75 + idx * 0.78, 0))
-		end
-	end
-
-	-- Orbit 3D Defense Hover Drones around Stronghold Perimeter!
+	-- Patrol military mini-helicopters around Stronghold perimeter
 	for _, dr in orbitDrones do
 		if dr.Model.Parent then
-			local ang = animClock * 0.85 + dr.PhaseOffset
+			local ang = animClock * 0.72 + dr.PhaseOffset
 			local x = BASE_X + math.cos(ang) * dr.OrbitRadius
 			local z = BASE_Z + math.sin(ang) * dr.OrbitRadius
-			local y = dr.OrbitHeight + math.sin(animClock * 2.8 + dr.PhaseOffset) * 0.45
-			local tangent = Vector3.new(-math.sin(ang), -0.14, math.cos(ang)).Unit
-			dr.Model:PivotTo(CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x, y, z) + tangent) * CFrame.Angles(0, 0, math.rad(-12)))
+			local y = dr.OrbitHeight + math.sin(animClock * 2.0 + dr.PhaseOffset) * 0.28
+			local tangent = Vector3.new(-math.sin(ang), -0.06, math.cos(ang)).Unit
+			local bodyCF = CFrame.lookAt(Vector3.new(x, y, z), Vector3.new(x, y, z) + tangent) * CFrame.Angles(0, 0, math.rad(-8))
+			dr.Model:PivotTo(bodyCF)
+			if dr.RotorSpinPart and dr.RotorSpinPart.Parent then
+				dr.RotorSpinPart.CFrame = bodyCF * CFrame.new(0, 0.62, 0) * CFrame.Angles(0, animClock * 18, math.rad(90))
+			end
 		end
 	end
 end
 
--- Crystal Vault Theft & Recovery APIs
 function ShelterState.getAvailableVaultCrystal(): number?
 	for i = 1, maxCrystals do
 		if (crystalStates[i] or "InVault") == "InVault" then
@@ -503,34 +483,11 @@ function ShelterState.stealCrystal(socketIdx: number, thiefModel: Model): boolea
 			motor.C0 = offset
 			motor.Parent = p
 		elseif p:IsA("PointLight") then
-			p.Color = Color3.fromRGB(255, 92, 92)
-			p.Brightness = 2.6
-			p.Range = 18
+			p.Color = Color3.fromRGB(255, 118, 92)
+			p.Brightness = 1.2
+			p.Range = 14
 		end
 	end
-
-	local beacon = Instance.new("Part")
-	beacon.Name = "ThiefAlertBeam"
-	beacon.Shape = Enum.PartType.Cylinder
-	beacon.Size = Vector3.new(26, 0.85, 0.85)
-	beacon.Material = Enum.Material.Neon
-	beacon.Color = Color3.fromRGB(255, 84, 84)
-	beacon.Transparency = 0.35
-	beacon.Anchored = false
-	beacon.CanCollide = false
-	beacon.CanQuery = false
-	beacon.CanTouch = false
-	beacon.Massless = true
-	CollectionService:AddTag(beacon, "RayExclude")
-	local beamOffset = CFrame.new(0, 14, 0) * CFrame.Angles(0, 0, math.rad(90))
-	beacon.CFrame = upperTorso.CFrame * beamOffset
-	beacon.Parent = carried
-
-	local bm = Instance.new("Motor6D")
-	bm.Part0 = upperTorso
-	bm.Part1 = beacon
-	bm.C0 = beamOffset
-	bm.Parent = beacon
 
 	syncAttributes()
 	return true
@@ -557,7 +514,7 @@ function ShelterState.loseCrystalEscaped(socketIdx: number): number
 end
 
 -- ============================================================================
--- 8 MULTI-PART 3D STRONGHOLD ARCHITECTURAL BUILDERS (106 TOTAL LEVELS!)
+-- 8 HUMAN-ENGINEERED URBAN MILITARY STRONGHOLD BUILDERS (ZERO RAINBOW/FLICKERING NEON!)
 -- ============================================================================
 local function makeSandbagCluster(parent: Instance, segCF: CFrame, collide: boolean)
 	for row = 0, 2 do
@@ -575,7 +532,7 @@ local function makeSandbagCluster(parent: Instance, segCF: CFrame, collide: bool
 	end
 end
 
--- Track 1: Bastion Perimeter Walls (Lv. 1..15) + 4 Outer Corner Bastion Turret Towers
+-- Track 1: Reinforced Perimeter Barricades & Concrete/Steel Bastions (Lv. 1..15)
 local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 	wallModelsByDir = {}
 	local barrierTemplate = shelterAssets:FindFirstChild("ConcreteBarrier")
@@ -614,6 +571,9 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 							p.CanCollide = intact
 							p.CanQuery = false
 							p.CanTouch = false
+							p.Reflectance = 0
+							p.Material = Enum.Material.Concrete
+							p.Color = Color3.fromRGB(122, 120, 114)
 							CollectionService:AddTag(p, "RayExclude")
 						end
 					end
@@ -623,7 +583,11 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 				end
 
 				if wallLevel >= 6 then
-					local plateCol = if wallLevel >= 13 then Color3.fromRGB(78, 66, 36) else Color3.fromRGB(46, 58, 78)
+					-- Rolled homogeneous military steel armor plating + matte painted road-yellow caution trim (NOT Neon!)
+					local plateCol = if wallLevel >= 15
+						then Color3.fromRGB(64, 72, 58)
+						elseif wallLevel >= 11 then Color3.fromRGB(72, 80, 68)
+						else Color3.fromRGB(62, 66, 70)
 					local plate = makeArchPart(
 						sideModel,
 						"ArmorPlate",
@@ -636,19 +600,18 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 					makeArchPart(
 						sideModel,
 						"HazardStripe",
-						Vector3.new(6.1, 0.24, 0.42),
+						Vector3.new(6.1, 0.26, 0.42),
 						plate.CFrame * CFrame.new(0, 0.78, -0.02),
-						if wallLevel >= 13 then Color3.fromRGB(255, 214, 72) else Color3.fromRGB(68, 214, 255),
-						Enum.Material.Neon,
+						Color3.fromRGB(198, 158, 52),
+						Enum.Material.Concrete,
 						false
 					)
-					-- Angled Steel Buttress Ribs between segments
 					makeArchPart(
 						sideModel,
 						"ArmorButtress",
-						Vector3.new(0.55, 2.9, 1.35),
+						Vector3.new(0.58, 2.9, 1.35),
 						segCF * CFrame.new(3.15, 1.45, -0.35) * CFrame.Angles(math.rad(14), 0, 0),
-						Color3.fromRGB(36, 44, 60),
+						Color3.fromRGB(48, 52, 56),
 						Enum.Material.Metal,
 						false
 					)
@@ -656,21 +619,33 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 			end
 		end
 
+		-- Lv. 10+: Sloped Steel Ballistic Parapet Crest + Armored Viewing Slit (replaces sci-fi Neon EnergyShieldWall!)
 		if wallLevel >= 10 then
 			makeArchPart(
 				sideModel,
-				"EnergyShieldWall",
-				Vector3.new(47.6, 2.2, 0.22),
-				basisCF * CFrame.new(0, 3.4, -0.35),
-				if wallLevel >= 13 then Color3.fromRGB(255, 216, 84) else Color3.fromRGB(64, 224, 255),
-				Enum.Material.Neon,
-				false,
-				0.64
+				"BallisticSteelCrest",
+				Vector3.new(47.2, 1.35, 0.42),
+				basisCF * CFrame.new(0, 3.35, -0.32) * CFrame.Angles(math.rad(-12), 0, 0),
+				if wallLevel >= 15 then Color3.fromRGB(78, 88, 68) else Color3.fromRGB(58, 62, 66),
+				Enum.Material.Metal,
+				false
 			)
+			if wallLevel >= 15 then
+				-- Lv.15 MAX Extra Citadel I-Beam Top Coping
+				makeArchPart(
+					sideModel,
+					"CitadelCopingBeam",
+					Vector3.new(47.6, 0.36, 0.72),
+					basisCF * CFrame.new(0, 4.08, -0.22),
+					Color3.fromRGB(184, 148, 58),
+					Enum.Material.Metal,
+					false
+				)
+			end
 		end
 	end
 
-	-- 4 Outer Corner Citadel Bastion Pylons (expand into Armored Outer Turret Towers when TurretLevel >= 5 or WallLevel >= 8!)
+	-- 4 Outer Corner Concrete & Steel Pillbox Turret Bastions (zero neon rings!)
 	local towerTall = (turretLevel >= 5) or (wallLevel >= 8)
 	local pHeight = if towerTall then 5.2 else 3.4
 	for _, sx in { -WALL_HALF, WALL_HALF } do
@@ -680,33 +655,22 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 			makeArchPart(
 				dynamicFolder,
 				"CornerBastionPylon",
-				Vector3.new(if towerTall then 4.4 else 2.8, pHeight, if towerTall then 4.4 else 2.8),
+				Vector3.new(if towerTall then 4.6 else 3.2, pHeight, if towerTall then 4.6 else 3.2),
 				CFrame.new(cx, GROUND_Y + pHeight * 0.5, cz),
-				Color3.fromRGB(44, 54, 72),
-				Enum.Material.Metal,
+				Color3.fromRGB(112, 110, 104),
+				Enum.Material.Concrete,
 				true
 			)
 			if towerTall then
 				makeArchPart(
 					dynamicFolder,
 					"CornerBastionCap",
-					Vector3.new(0.45, 5.2, 5.2),
-					CFrame.new(cx, GROUND_Y + pHeight + 0.22, cz) * CFrame.Angles(0, 0, math.rad(90)),
-					Color3.fromRGB(58, 72, 96),
-					Enum.Material.Metal,
+					Vector3.new(0.48, 5.4, 5.4),
+					CFrame.new(cx, GROUND_Y + pHeight + 0.24, cz) * CFrame.Angles(0, 0, math.rad(90)),
+					Color3.fromRGB(64, 68, 72),
+					Enum.Material.DiamondPlate,
 					true,
 					0,
-					Enum.PartType.Cylinder
-				)
-				makeArchPart(
-					dynamicFolder,
-					"CornerBastionRim",
-					Vector3.new(0.22, 5.5, 5.5),
-					CFrame.new(cx, GROUND_Y + pHeight + 0.22, cz) * CFrame.Angles(0, 0, math.rad(90)),
-					if wallLevel >= 13 then Color3.fromRGB(255, 214, 74) else Color3.fromRGB(72, 214, 255),
-					Enum.Material.Neon,
-					false,
-					0.15,
 					Enum.PartType.Cylinder
 				)
 			end
@@ -714,7 +678,7 @@ local function buildFourPerimeterWalls(wallLevel: number, turretLevel: number)
 	end
 end
 
--- Track 2: Up to 8 Articulated Moving & Barrel-Recoiling Rotary Auto-Turrets (4 Rooftop + 4 Outer Corner Bastions!)
+-- Track 2: Up to 8 Articulated Military .50-Cal & 20mm C-RAM Auto-Turrets (zero neon!)
 local function buildRotaryTurrets(turretLevel: number)
 	turretModels = {}
 	turretRigs = {}
@@ -727,10 +691,10 @@ local function buildRotaryTurrets(turretLevel: number)
 		return
 	end
 
-	local tierTint = if turretLevel >= 13
-		then Color3.fromRGB(255, 198, 86)
-		elseif turretLevel >= 9 then Color3.fromRGB(168, 224, 255)
-		else Color3.fromRGB(220, 232, 248)
+	local tierTint = if turretLevel >= 15
+		then Color3.fromRGB(142, 122, 68) -- Max Lv.15 Brass/Olive Heavy C-RAM
+		elseif turretLevel >= 9 then Color3.fromRGB(76, 86, 68) -- Olive Drab
+		else Color3.fromRGB(84, 88, 92) -- Gunmetal Steel
 
 	local mountCoords: { Vector3 } = {}
 	local roofNames = { "TurretMount_NW", "TurretMount_NE", "TurretMount_SW", "TurretMount_SE" }
@@ -740,7 +704,6 @@ local function buildRotaryTurrets(turretLevel: number)
 			table.insert(mountCoords, m.Position + Vector3.new(0, m.Size.X * 0.5, 0))
 		end
 	end
-	-- Slots 5..8: 4 Outer Corner Bastion Turret Towers around the 50x50 perimeter!
 	local outerTopY = GROUND_Y + 5.2 + 0.45
 	table.insert(mountCoords, Vector3.new(BASE_X - WALL_HALF, outerTopY, BASE_Z - WALL_HALF))
 	table.insert(mountCoords, Vector3.new(BASE_X + WALL_HALF, outerTopY, BASE_Z - WALL_HALF))
@@ -764,7 +727,13 @@ local function buildRotaryTurrets(turretLevel: number)
 				p.CanCollide = false
 				p.CanQuery = false
 				p.CanTouch = false
+				p.Reflectance = 0
+				if p.Material == Enum.Material.Neon or p.Material == Enum.Material.ForceField then
+					p.Material = Enum.Material.Metal
+					p.Color = Color3.fromRGB(58, 62, 66)
+				end
 				if p.Name == "TurretHead" or p.Name == "TopArmorHood" then
+					p.Material = Enum.Material.Metal
 					p.Color = tierTint
 				end
 				CollectionService:AddTag(p, "RayExclude")
@@ -806,79 +775,57 @@ local function buildRotaryTurrets(turretLevel: number)
 	end
 end
 
--- Track 3: 360° Electric Trench & Physical 3D Tesla Coil Pylons (Lv. 0..12)
-local function build360TeslaMoat(trapLevel: number)
+-- Track 3: 360° Human Steel Spike Grate & Barbed-Wire Electrified Defense Trench (Lv. 0..12 — zero neon slabs!)
+local function build360SpikeWireTrench(trapLevel: number)
 	if trapLevel <= 0 then
 		return
 	end
 	local moatGroup = Instance.new("Model")
-	moatGroup.Name = "ShockMoat360"
+	moatGroup.Name = "SpikeWireTrench360"
 	moatGroup.Parent = dynamicFolder
 
 	local _, _, outerR = Config.getMoatStats(trapLevel, currentLevels.TechLevel)
-	local ringColor = if trapLevel >= 9
-		then Color3.fromRGB(152, 248, 255)
-		elseif trapLevel >= 5 then Color3.fromRGB(76, 218, 255)
-		else Color3.fromRGB(72, 184, 248)
-
 	local stripWidth = outerR - Config.Fortress.MoatInnerRadius
 	local midDist = (outerR + Config.Fortress.MoatInnerRadius) * 0.5
 	local span = midDist * 2
 
 	local strips = {
-		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.08, BASE_Z - midDist), Size = Vector3.new(span, 0.14, stripWidth) },
-		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.08, BASE_Z + midDist), Size = Vector3.new(span, 0.14, stripWidth) },
-		{ Pos = Vector3.new(BASE_X - midDist, GROUND_Y + 0.08, BASE_Z), Size = Vector3.new(stripWidth, 0.14, span - stripWidth * 2) },
-		{ Pos = Vector3.new(BASE_X + midDist, GROUND_Y + 0.08, BASE_Z), Size = Vector3.new(stripWidth, 0.14, span - stripWidth * 2) },
+		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.06, BASE_Z - midDist), Size = Vector3.new(span, 0.12, stripWidth), AlongX = true },
+		{ Pos = Vector3.new(BASE_X, GROUND_Y + 0.06, BASE_Z + midDist), Size = Vector3.new(span, 0.12, stripWidth), AlongX = true },
+		{ Pos = Vector3.new(BASE_X - midDist, GROUND_Y + 0.06, BASE_Z), Size = Vector3.new(stripWidth, 0.12, span - stripWidth * 2), AlongX = false },
+		{ Pos = Vector3.new(BASE_X + midDist, GROUND_Y + 0.06, BASE_Z), Size = Vector3.new(stripWidth, 0.12, span - stripWidth * 2), AlongX = false },
 	}
 	for idx, st in strips do
-		makeArchPart(moatGroup, "MoatStrip_" .. tostring(idx), st.Size, CFrame.new(st.Pos), ringColor, Enum.Material.Neon, false, 0.66)
+		-- Dark diamond-plate steel trench grate
+		makeArchPart(moatGroup, "TrenchGrate_" .. tostring(idx), st.Size, CFrame.new(st.Pos), Color3.fromRGB(54, 58, 60), Enum.Material.DiamondPlate, false)
+		-- Steel barbed-wire coil rods running along the trench centerline
+		local coilLen = if st.AlongX then (st.Size.X - 2) else (st.Size.Z - 2)
+		local coilCF = if st.AlongX
+			then CFrame.new(st.Pos + Vector3.new(0, 0.45, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			else CFrame.new(st.Pos + Vector3.new(0, 0.45, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+		makeArchPart(moatGroup, "BarbedWireCoil_" .. tostring(idx), Vector3.new(coilLen, 0.78, 0.78), coilCF, Color3.fromRGB(88, 92, 96), Enum.Material.Metal, false, 0.35, Enum.PartType.Cylinder)
 	end
 
-	-- Mount physical 3D ShockMedicPod Tesla Coil Pylons around the 4 moat sides!
-	local pylonTemplate = shelterAssets:FindFirstChild("ShockMedicPod")
-	if pylonTemplate and pylonTemplate:IsA("Model") then
-		local pylonCoords: { Vector3 } = {
-			Vector3.new(BASE_X, GROUND_Y, BASE_Z - outerR),
-			Vector3.new(BASE_X, GROUND_Y, BASE_Z + outerR),
-			Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z),
-			Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z),
-		}
-		if trapLevel >= 5 then
-			table.insert(pylonCoords, Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z - outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z - outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z + outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z + outerR))
-		end
-		if trapLevel >= 9 then
-			table.insert(pylonCoords, Vector3.new(BASE_X - 13, GROUND_Y, BASE_Z - outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X + 13, GROUND_Y, BASE_Z - outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X - 13, GROUND_Y, BASE_Z + outerR))
-			table.insert(pylonCoords, Vector3.new(BASE_X + 13, GROUND_Y, BASE_Z + outerR))
-		end
-
-		local cf, sz = pylonTemplate:GetBoundingBox()
-		for idx, pPos in pylonCoords do
-			local c = pylonTemplate:Clone()
-			c.Name = "TeslaPylon_" .. tostring(idx)
-			c.WorldPivot = CFrame.new(cf.Position)
-			c:ScaleTo(c:GetScale() * 0.72)
-			for _, p in c:GetDescendants() do
-				if p:IsA("BasePart") then
-					p.Anchored = true
-					p.CanCollide = false
-					p.CanQuery = false
-					p.CanTouch = false
-					CollectionService:AddTag(p, "RayExclude")
-				end
-			end
-			c:PivotTo(CFrame.new(pPos + Vector3.new(0, sz.Y * 0.36, 0)))
-			c.Parent = moatGroup
-		end
+	-- Sandbagged Field Transformer Posts at corners & midpoints
+	local postCoords: { Vector3 } = {
+		Vector3.new(BASE_X, GROUND_Y, BASE_Z - outerR),
+		Vector3.new(BASE_X, GROUND_Y, BASE_Z + outerR),
+		Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z),
+		Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z),
+	}
+	if trapLevel >= 5 then
+		table.insert(postCoords, Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z - outerR))
+		table.insert(postCoords, Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z - outerR))
+		table.insert(postCoords, Vector3.new(BASE_X - outerR, GROUND_Y, BASE_Z + outerR))
+		table.insert(postCoords, Vector3.new(BASE_X + outerR, GROUND_Y, BASE_Z + outerR))
+	end
+	for idx, pPos in postCoords do
+		makeArchPart(moatGroup, "WirePost_" .. tostring(idx), Vector3.new(0.45, 2.2, 0.45), CFrame.new(pPos + Vector3.new(0, 1.1, 0)), Color3.fromRGB(64, 72, 60), Enum.Material.Metal, false)
+		makeArchPart(moatGroup, "PostBaseBag_" .. tostring(idx), Vector3.new(1.8, 0.65, 1.8), CFrame.new(pPos + Vector3.new(0, 0.32, 0)), Color3.fromRGB(158, 142, 106), Enum.Material.Sand, false)
 	end
 end
 
--- Track 4: Corner Watchtower Bunkers + Walkable Y = 14.8 Elevated Sniper Overlook Deck with Stairs! (Lv. 0..12)
+-- Track 4: Concrete Corner Guard Pillboxes + Walkable Y=14.8 Structural Steel Sniper Overlook Deck with Stairs!
 local function buildWatchtowersAndSniperDeck(towerLevel: number)
 	if towerLevel <= 0 then
 		return
@@ -910,6 +857,12 @@ local function buildWatchtowersAndSniperDeck(towerLevel: number)
 					p.CanCollide = false
 					p.CanQuery = false
 					p.CanTouch = false
+					p.Reflectance = 0
+					if p.Material == Enum.Material.Neon then
+						p.Material = Enum.Material.Glass
+						p.Color = Color3.fromRGB(184, 194, 200)
+						p.Transparency = 0.45
+					end
 					CollectionService:AddTag(p, "RayExclude")
 				end
 			end
@@ -918,7 +871,7 @@ local function buildWatchtowersAndSniperDeck(towerLevel: number)
 		end
 	end
 
-	-- Lv. 5+: Build Walkable 2nd-Story Y = 14.8 Central Sniper Overlook Deck + Walk-Up Stairs!
+	-- Lv. 5+: Walkable 2nd-Story Y=14.8 Steel & Concrete Sniper Overlook Platform + Walk-Up Stairs!
 	if towerLevel >= 5 then
 		local colHeight = SNIPER_Y - DECK_Y
 		for _, sx in { -5.6, 5.6 } do
@@ -926,29 +879,27 @@ local function buildWatchtowersAndSniperDeck(towerLevel: number)
 				makeArchPart(
 					towerGroup,
 					"SniperColumn",
-					Vector3.new(0.85, colHeight, 0.85),
+					Vector3.new(0.95, colHeight, 0.95),
 					CFrame.new(BASE_X + sx, DECK_Y + colHeight * 0.5, BASE_Z + sz),
-					Color3.fromRGB(52, 64, 84),
+					Color3.fromRGB(58, 62, 66),
 					Enum.Material.Metal,
 					true
 				)
 			end
 		end
 
-		-- Ring Deck framing a central armored glass skylight so players still see the 8 Crystals right below!
-		makeArchPart(towerGroup, "SniperDeckN", Vector3.new(13.2, 0.45, 3.6), CFrame.new(BASE_X, SNIPER_Y, BASE_Z - 4.8), Color3.fromRGB(64, 78, 102), Enum.Material.Metal, true)
-		makeArchPart(towerGroup, "SniperDeckS", Vector3.new(13.2, 0.45, 3.6), CFrame.new(BASE_X, SNIPER_Y, BASE_Z + 4.8), Color3.fromRGB(64, 78, 102), Enum.Material.Metal, true)
-		makeArchPart(towerGroup, "SniperDeckW", Vector3.new(3.6, 0.45, 6.0), CFrame.new(BASE_X - 4.8, SNIPER_Y, BASE_Z), Color3.fromRGB(64, 78, 102), Enum.Material.Metal, true)
-		makeArchPart(towerGroup, "SniperDeckE", Vector3.new(3.6, 0.45, 6.0), CFrame.new(BASE_X + 4.8, SNIPER_Y, BASE_Z), Color3.fromRGB(64, 78, 102), Enum.Material.Metal, true)
-		makeArchPart(towerGroup, "SniperCenterGlass", Vector3.new(6.0, 0.35, 6.0), CFrame.new(BASE_X, SNIPER_Y, BASE_Z), Color3.fromRGB(132, 224, 255), Enum.Material.Glass, true, 0.45)
+		makeArchPart(towerGroup, "SniperDeckN", Vector3.new(13.2, 0.45, 3.6), CFrame.new(BASE_X, SNIPER_Y, BASE_Z - 4.8), Color3.fromRGB(74, 78, 80), Enum.Material.DiamondPlate, true)
+		makeArchPart(towerGroup, "SniperDeckS", Vector3.new(13.2, 0.45, 3.6), CFrame.new(BASE_X, SNIPER_Y, BASE_Z + 4.8), Color3.fromRGB(74, 78, 80), Enum.Material.DiamondPlate, true)
+		makeArchPart(towerGroup, "SniperDeckW", Vector3.new(3.6, 0.45, 6.0), CFrame.new(BASE_X - 4.8, SNIPER_Y, BASE_Z), Color3.fromRGB(74, 78, 80), Enum.Material.DiamondPlate, true)
+		makeArchPart(towerGroup, "SniperDeckE", Vector3.new(3.6, 0.45, 6.0), CFrame.new(BASE_X + 4.8, SNIPER_Y, BASE_Z), Color3.fromRGB(74, 78, 80), Enum.Material.DiamondPlate, true)
+		makeArchPart(towerGroup, "SniperCenterGlass", Vector3.new(6.0, 0.35, 6.0), CFrame.new(BASE_X, SNIPER_Y, BASE_Z), Color3.fromRGB(178, 190, 198), Enum.Material.Glass, true, 0.55)
 
-		-- Waist-high glowing ballistic sniper rails (north, east, west; south left open in center for stairs!)
-		local railCol = if towerLevel >= 10 then Color3.fromRGB(255, 206, 78) else Color3.fromRGB(78, 218, 255)
-		makeArchPart(towerGroup, "SniperShieldN", Vector3.new(12.8, 1.8, 0.24), CFrame.new(BASE_X, SNIPER_Y + 1.1, BASE_Z - 6.45), railCol, Enum.Material.Neon, false, 0.52)
-		makeArchPart(towerGroup, "SniperShieldW", Vector3.new(0.24, 1.8, 12.8), CFrame.new(BASE_X - 6.45, SNIPER_Y + 1.1, BASE_Z), railCol, Enum.Material.Neon, false, 0.52)
-		makeArchPart(towerGroup, "SniperShieldE", Vector3.new(0.24, 1.8, 12.8), CFrame.new(BASE_X + 6.45, SNIPER_Y + 1.1, BASE_Z), railCol, Enum.Material.Neon, false, 0.52)
+		-- Waist-high olive-steel & clear ballistic-glass sniper parapets (zero neon!)
+		local parapetCol = if towerLevel >= 12 then Color3.fromRGB(78, 88, 68) else Color3.fromRGB(68, 72, 74)
+		makeArchPart(towerGroup, "SniperParapetN", Vector3.new(12.8, 1.45, 0.32), CFrame.new(BASE_X, SNIPER_Y + 0.95, BASE_Z - 6.45), parapetCol, Enum.Material.Metal, false)
+		makeArchPart(towerGroup, "SniperParapetW", Vector3.new(0.32, 1.45, 12.8), CFrame.new(BASE_X - 6.45, SNIPER_Y + 0.95, BASE_Z), parapetCol, Enum.Material.Metal, false)
+		makeArchPart(towerGroup, "SniperParapetE", Vector3.new(0.32, 1.45, 12.8), CFrame.new(BASE_X + 6.45, SNIPER_Y + 0.95, BASE_Z), parapetCol, Enum.Material.Metal, false)
 
-		-- Walk-up 7-Step Staircase on South face (Z = 208.8 -> 204.5, X = 284, Y = 10.2 -> 14.8)!
 		local steps = 7
 		for st = 1, steps do
 			local frac = st / steps
@@ -959,21 +910,21 @@ local function buildWatchtowersAndSniperDeck(towerLevel: number)
 				"SniperStair_" .. tostring(st),
 				Vector3.new(3.8, 0.36, 0.88),
 				CFrame.new(BASE_X, stepY, stepZ),
-				Color3.fromRGB(82, 98, 126),
-				Enum.Material.Metal,
+				Color3.fromRGB(82, 86, 88),
+				Enum.Material.DiamondPlate,
 				true
 			)
 		end
 	end
 end
 
--- Track 5: 4 Inner Vault Laser Gates + Overhead Faceted ForceField Aegis Dome (Lv. 0..12)
-local function buildLaserGatesAndDome(shieldLevel: number)
+-- Track 5: 4 Heavy Steel Courtyard Security Gates + Open-Air Structural Steel & Clear Skylight Blast Canopy (ZERO flickering ForceField!)
+local function buildSteelGatesAndRoofCanopy(shieldLevel: number)
 	if shieldLevel <= 0 then
 		return
 	end
 	local shieldGroup = Instance.new("Model")
-	shieldGroup.Name = "VaultGatesAndAegisDome"
+	shieldGroup.Name = "SteelGatesAndBlastCanopy"
 	shieldGroup.Parent = dynamicFolder
 
 	local gateTemplate = shelterAssets:FindFirstChild("ForcefieldGate")
@@ -987,7 +938,7 @@ local function buildLaserGatesAndDome(shieldLevel: number)
 		}
 		for idx, gs in gateSpots do
 			local g = gateTemplate:Clone()
-			g.Name = "VaultLaserGate_" .. tostring(idx)
+			g.Name = "VaultSecurityGate_" .. tostring(idx)
 			g.WorldPivot = CFrame.new(cf.Position)
 			for _, p in g:GetDescendants() do
 				if p:IsA("BasePart") then
@@ -995,6 +946,12 @@ local function buildLaserGatesAndDome(shieldLevel: number)
 					p.CanCollide = false
 					p.CanQuery = false
 					p.CanTouch = false
+					p.Reflectance = 0
+					if p.Material == Enum.Material.ForceField or p.Material == Enum.Material.Neon then
+						p.Material = Enum.Material.Metal
+						p.Color = Color3.fromRGB(72, 76, 80)
+						p.Transparency = 0.25
+					end
 					CollectionService:AddTag(p, "RayExclude")
 				end
 			end
@@ -1003,50 +960,42 @@ local function buildLaserGatesAndDome(shieldLevel: number)
 		end
 	end
 
-	-- Lv. 6+: Overhead Translucent ForceField Aegis Canopy Dome + 4 Energy Emitter Ribs!
+	-- Lv. 6+: High-Clearance Open-Air Structural Steel Truss & Clear Armored Glass Blast Canopy (Y=22.6 — never blocks player view or flickers!)
 	if shieldLevel >= 6 then
-		local domeCol = if shieldLevel >= 10 then Color3.fromRGB(112, 242, 255) else Color3.fromRGB(64, 198, 255)
-		makeArchPart(
-			shieldGroup,
-			"StrongholdAegisDome",
-			Vector3.new(54, 24, 54),
-			CFrame.new(BASE_X, DECK_Y + 7.5, BASE_Z),
-			domeCol,
-			Enum.Material.ForceField,
-			false,
-			0.55,
-			Enum.PartType.Ball
-		)
-		makeArchPart(
-			shieldGroup,
-			"AegisApexCrownRing",
-			Vector3.new(0.35, 16, 16),
-			CFrame.new(BASE_X, DECK_Y + 19.2, BASE_Z) * CFrame.Angles(0, 0, math.rad(90)),
-			domeCol,
-			Enum.Material.Neon,
-			false,
-			0.38,
-			Enum.PartType.Cylinder
-		)
+		local canopyY = DECK_Y + 12.4
+		local colH = canopyY - DECK_Y
+		for _, sx in { -11.8, 11.8 } do
+			for _, sz in { -11.8, 11.8 } do
+				makeArchPart(shieldGroup, "CanopySteelPillar", Vector3.new(0.75, colH, 0.75), CFrame.new(BASE_X + sx, DECK_Y + colH * 0.5, BASE_Z + sz), Color3.fromRGB(52, 56, 60), Enum.Material.Metal, false)
+			end
+		end
+		-- Structural Steel Roof Frame Beams
+		makeArchPart(shieldGroup, "CanopyBeamN", Vector3.new(25.0, 0.7, 0.75), CFrame.new(BASE_X, canopyY, BASE_Z - 11.8), Color3.fromRGB(52, 56, 60), Enum.Material.Metal, false)
+		makeArchPart(shieldGroup, "CanopyBeamS", Vector3.new(25.0, 0.7, 0.75), CFrame.new(BASE_X, canopyY, BASE_Z + 11.8), Color3.fromRGB(52, 56, 60), Enum.Material.Metal, false)
+		makeArchPart(shieldGroup, "CanopyBeamW", Vector3.new(0.75, 0.7, 25.0), CFrame.new(BASE_X - 11.8, canopyY, BASE_Z), Color3.fromRGB(52, 56, 60), Enum.Material.Metal, false)
+		makeArchPart(shieldGroup, "CanopyBeamE", Vector3.new(0.75, 0.7, 25.0), CFrame.new(BASE_X + 11.8, canopyY, BASE_Z), Color3.fromRGB(52, 56, 60), Enum.Material.Metal, false)
+		makeArchPart(shieldGroup, "CanopyCrossBeam", Vector3.new(24.4, 0.55, 0.55), CFrame.new(BASE_X, canopyY, BASE_Z), Color3.fromRGB(58, 62, 66), Enum.Material.Metal, false)
+		-- Clear Armored Ballistic Glass Skylight Roof
+		makeArchPart(shieldGroup, "BallisticGlassCanopy", Vector3.new(24.2, 0.25, 24.2), CFrame.new(BASE_X, canopyY + 0.35, BASE_Z), Color3.fromRGB(186, 198, 206), Enum.Material.Glass, false, 0.76)
 	end
 end
 
--- Track 6: Rooftop Automated Twin-Tube Plasma Rail-Mortar + 1..4 Orbiting 3D Defense Hover Drones (Lv. 0..12)
-local function buildMortarAndDrones(droneLevel: number)
+-- Track 6: Olive Twin Artillery Mortar Emplacement + 1..5 Patrolling Military Mini-Helicopters!
+local function buildMortarAndCopters(droneLevel: number)
 	orbitDrones = {}
 	mortarModel = nil
 	if droneLevel <= 0 then
 		return
 	end
 	local droneGroup = Instance.new("Model")
-	droneGroup.Name = "MortarAndOrbitDrones"
+	droneGroup.Name = "MortarAndPatrolCopters"
 	droneGroup.Parent = dynamicFolder
 
 	local mortarTemplate = shelterAssets:FindFirstChild("RailMortarDrone")
 	if mortarTemplate and mortarTemplate:IsA("Model") then
 		local cf, sz = mortarTemplate:GetBoundingBox()
 		local m = mortarTemplate:Clone()
-		m.Name = "RooftopRailMortar"
+		m.Name = "RooftopArtilleryMortar"
 		m.WorldPivot = CFrame.new(cf.Position)
 		for _, p in m:GetDescendants() do
 			if p:IsA("BasePart") then
@@ -1054,6 +1003,11 @@ local function buildMortarAndDrones(droneLevel: number)
 				p.CanCollide = false
 				p.CanQuery = false
 				p.CanTouch = false
+				p.Reflectance = 0
+				if p.Material == Enum.Material.Neon then
+					p.Material = Enum.Material.Metal
+					p.Color = Color3.fromRGB(58, 62, 66)
+				end
 				CollectionService:AddTag(p, "RayExclude")
 			end
 		end
@@ -1065,31 +1019,34 @@ local function buildMortarAndDrones(droneLevel: number)
 	local droneCount, _, _, _ = Config.getDroneStats(droneLevel, currentLevels.TechLevel)
 	for i = 1, droneCount do
 		local d = Instance.new("Model")
-		d.Name = "OrbitDefenseDrone_" .. tostring(i)
-		local hub = makeArchPart(d, "DroneCore", Vector3.new(1.5, 0.75, 1.8), CFrame.new(BASE_X, DECK_Y + 8, BASE_Z), Color3.fromRGB(48, 60, 80), Enum.Material.Metal, false)
+		d.Name = "PatrolGunshipCopter_" .. tostring(i)
+		local hub = makeArchPart(d, "CopterFuselage", Vector3.new(1.3, 0.9, 2.4), CFrame.new(BASE_X, DECK_Y + 9, BASE_Z), Color3.fromRGB(72, 82, 66), Enum.Material.Metal, false)
 		d.PrimaryPart = hub
-		makeArchPart(d, "DroneEye", Vector3.new(0.55, 0.45, 0.55), hub.CFrame * CFrame.new(0, 0, -0.88), Color3.fromRGB(255, 102, 128), Enum.Material.Neon, false, 0, Enum.PartType.Ball)
-		for _, sx in { -1.35, 1.35 } do
-			makeArchPart(d, "DroneRotorRing", Vector3.new(0.18, 1.35, 1.35), hub.CFrame * CFrame.new(sx, 0.1, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(82, 224, 255), Enum.Material.Neon, false, 0.12, Enum.PartType.Cylinder)
-		end
+		makeArchPart(d, "CockpitCanopy", Vector3.new(1.05, 0.55, 0.95), hub.CFrame * CFrame.new(0, 0.08, -0.82), Color3.fromRGB(168, 182, 192), Enum.Material.Glass, false, 0.28)
+		makeArchPart(d, "TailBoom", Vector3.new(0.32, 0.32, 1.85), hub.CFrame * CFrame.new(0, 0.14, 1.85), Color3.fromRGB(58, 64, 54), Enum.Material.Metal, false)
+		makeArchPart(d, "TailFin", Vector3.new(0.14, 0.78, 0.48), hub.CFrame * CFrame.new(0, 0.36, 2.65), Color3.fromRGB(186, 152, 54), Enum.Material.Metal, false)
+		makeArchPart(d, "SkidL", Vector3.new(0.14, 0.14, 2.0), hub.CFrame * CFrame.new(-0.58, -0.62, 0), Color3.fromRGB(48, 52, 56), Enum.Material.Metal, false)
+		makeArchPart(d, "SkidR", Vector3.new(0.14, 0.14, 2.0), hub.CFrame * CFrame.new(0.58, -0.62, 0), Color3.fromRGB(48, 52, 56), Enum.Material.Metal, false)
+		local rotor = makeArchPart(d, "RotorBlurDisc", Vector3.new(0.08, 3.4, 3.4), hub.CFrame * CFrame.new(0, 0.62, 0) * CFrame.Angles(0, 0, math.rad(90)), Color3.fromRGB(42, 46, 50), Enum.Material.SmoothPlastic, false, 0.55, Enum.PartType.Cylinder)
 		d.Parent = droneGroup
 		table.insert(orbitDrones, {
 			Model = d,
+			RotorSpinPart = rotor,
 			PhaseOffset = (i / droneCount) * math.pi * 2,
-			OrbitRadius = 21.5 + (i % 2) * 3.0,
-			OrbitHeight = DECK_Y + 7.2 + (i % 2) * 1.4,
+			OrbitRadius = 22.0 + (i % 2) * 3.2,
+			OrbitHeight = DECK_Y + 8.2 + (i % 2) * 1.5,
 		})
 	end
 end
 
--- Track 7: Spinning 3D Rooftop Radar Dish + Perimeter Stadium Searchlight Towers (Lv. 0..12)
-local function buildRadarAndSearchlights(commandLevel: number)
+-- Track 7: Military Lattice Radar Dish + Steady Warm-White Stadium Halogen Floodlights (zero glare/flicker!)
+local function buildRadarAndFloodlights(commandLevel: number)
 	spinningRadarModel = nil
 	if commandLevel <= 0 then
 		return
 	end
 	local cmdGroup = Instance.new("Model")
-	cmdGroup.Name = "RadarAndSearchlights"
+	cmdGroup.Name = "RadarAndFloodlights"
 	cmdGroup.Parent = dynamicFolder
 
 	local radarTemplate = shelterAssets:FindFirstChild("RadarCommandArray")
@@ -1104,6 +1061,11 @@ local function buildRadarAndSearchlights(commandLevel: number)
 				p.CanCollide = false
 				p.CanQuery = false
 				p.CanTouch = false
+				p.Reflectance = 0
+				if p.Material == Enum.Material.Neon then
+					p.Material = Enum.Material.Metal
+					p.Color = Color3.fromRGB(168, 138, 68)
+				end
 				CollectionService:AddTag(p, "RayExclude")
 			end
 		end
@@ -1112,7 +1074,6 @@ local function buildRadarAndSearchlights(commandLevel: number)
 		spinningRadarModel = r
 	end
 
-	-- 4..8 Perimeter Stadium Searchlight Towers illuminating incoming alien streets!
 	local lightSpots: { Vector3 } = {
 		Vector3.new(BASE_X - 10, DECK_Y, 185.4),
 		Vector3.new(BASE_X + 10, DECK_Y, 185.4),
@@ -1127,80 +1088,89 @@ local function buildRadarAndSearchlights(commandLevel: number)
 	end
 	for idx, ls in lightSpots do
 		local out = Vector3.new(ls.X - BASE_X, -0.42, ls.Z - BASE_Z).Unit
-		makeArchPart(cmdGroup, "SearchlightPost_" .. idx, Vector3.new(0.45, 2.4, 0.45), CFrame.new(ls + Vector3.new(0, 1.2, 0)), Color3.fromRGB(48, 60, 80), Enum.Material.Metal, false)
-		local lamp = makeArchPart(
+		makeArchPart(cmdGroup, "FloodlightMast_" .. idx, Vector3.new(0.45, 2.6, 0.45), CFrame.new(ls + Vector3.new(0, 1.3, 0)), Color3.fromRGB(54, 58, 62), Enum.Material.Metal, false)
+		local hood = makeArchPart(
 			cmdGroup,
-			"SearchlightHead_" .. idx,
-			Vector3.new(1.3, 0.75, 0.65),
-			CFrame.lookAt(ls + Vector3.new(0, 2.45, 0), ls + Vector3.new(0, 2.45, 0) + out),
-			Color3.fromRGB(244, 250, 255),
-			Enum.Material.Neon,
+			"FloodlightHood_" .. idx,
+			Vector3.new(1.35, 0.80, 0.72),
+			CFrame.lookAt(ls + Vector3.new(0, 2.65, 0), ls + Vector3.new(0, 2.65, 0) + out),
+			Color3.fromRGB(48, 52, 56),
+			Enum.Material.Metal,
 			false
+		)
+		makeArchPart(
+			cmdGroup,
+			"FloodlightLens_" .. idx,
+			Vector3.new(1.15, 0.62, 0.08),
+			hood.CFrame * CFrame.new(0, 0, -0.35),
+			Color3.fromRGB(246, 236, 212),
+			Enum.Material.Glass,
+			false,
+			0.18
 		)
 		local sl = Instance.new("SpotLight")
 		sl.Face = Enum.NormalId.Front
-		sl.Angle = 56
-		sl.Brightness = 2.2
-		sl.Range = 54
-		sl.Color = Color3.fromRGB(224, 242, 255)
+		sl.Angle = 54
+		sl.Brightness = 1.25
+		sl.Range = 52
+		sl.Color = Color3.fromRGB(255, 240, 214)
 		sl.Shadows = false
-		sl.Parent = lamp
+		sl.Parent = hood
 	end
 end
 
--- Track 8: 8-Crystal Reactor Core Containment Rings & Power Conduits (Lv. 1..16)
-local function buildCrystalReactorCore(coreLevel: number)
-	reactorRingA = nil
-	reactorRingB = nil
+-- Track 8: Bolted Steel Power Generator Vault & Heavy Diamond-Plate Cable Trays (replaces spinning purple/cyan neon rings!)
+local function buildPowerGeneratorVault(coreLevel: number)
 	if coreLevel <= 1 then
 		return
 	end
 	local coreGroup = Instance.new("Model")
-	coreGroup.Name = "CrystalReactorAssembly"
+	coreGroup.Name = "PowerGeneratorVaultAssembly"
 	coreGroup.Parent = dynamicFolder
 
-	local ringCol = if coreLevel >= 12
-		then Color3.fromRGB(255, 214, 78)
-		elseif coreLevel >= 6 then Color3.fromRGB(168, 118, 255)
-		else Color3.fromRGB(74, 228, 255)
+	local trimCol = if coreLevel >= 16 then Color3.fromRGB(198, 158, 58) else Color3.fromRGB(146, 126, 68)
 
-	-- 4 Glowing Floor Power Conduits connecting the 8-Crystal Vault out to the 4 Perimeter Walls
+	-- Armored Diamond-Plate Floor Cable Trays connecting Vault out to the 4 Perimeter Walls
 	for _, rotDeg in { 0, 90 } do
 		makeArchPart(
 			coreGroup,
-			"ReactorPowerConduit",
-			Vector3.new(0.65, 0.08, 46.0),
+			"ArmoredCableTray",
+			Vector3.new(1.15, 0.08, 46.0),
 			CFrame.new(BASE_X, GROUND_Y + 0.07, BASE_Z) * CFrame.Angles(0, math.rad(rotDeg), 0),
-			ringCol,
-			Enum.Material.Neon,
-			false,
-			0.35
+			Color3.fromRGB(58, 62, 66),
+			Enum.Material.DiamondPlate,
+			false
+		)
+		makeArchPart(
+			coreGroup,
+			"CableCautionStripe",
+			Vector3.new(0.24, 0.09, 46.0),
+			CFrame.new(BASE_X, GROUND_Y + 0.075, BASE_Z) * CFrame.Angles(0, math.rad(rotDeg), 0),
+			trimCol,
+			Enum.Material.Concrete,
+			false
 		)
 	end
 
-	reactorRingA = makeArchPart(
-		coreGroup,
-		"ReactorContainmentRingA",
-		Vector3.new(0.26, 11.6, 11.6),
-		CFrame.new(BASE_X, GROUND_Y + 3.6, BASE_Z) * CFrame.Angles(math.rad(16), 0, math.rad(90)),
-		ringCol,
-		Enum.Material.Neon,
-		false,
-		0.45,
-		Enum.PartType.Cylinder
-	)
+	-- 4 Bolted Steel Protective Stanchion Ribs framing the Central 8-Crystal Generator Pad
 	if coreLevel >= 5 then
-		reactorRingB = makeArchPart(
-			coreGroup,
-			"ReactorContainmentRingB",
-			Vector3.new(0.26, 9.4, 9.4),
-			CFrame.new(BASE_X, GROUND_Y + 3.6, BASE_Z) * CFrame.Angles(math.rad(-16), 0, math.rad(90)),
-			Color3.fromRGB(84, 238, 255),
-			Enum.Material.Neon,
-			false,
-			0.45,
-			Enum.PartType.Cylinder
-		)
+		for _, sx in { -5.8, 5.8 } do
+			for _, sz in { -5.8, 5.8 } do
+				makeArchPart(
+					coreGroup,
+					"GeneratorStanchion",
+					Vector3.new(0.65, 5.2, 0.65),
+					CFrame.new(BASE_X + sx, GROUND_Y + 2.6, BASE_Z + sz),
+					Color3.fromRGB(54, 58, 62),
+					Enum.Material.Metal,
+					false
+				)
+			end
+		end
+		makeArchPart(coreGroup, "VaultFrameN", Vector3.new(12.2, 0.45, 0.45), CFrame.new(BASE_X, GROUND_Y + 5.2, BASE_Z - 5.8), trimCol, Enum.Material.Metal, false)
+		makeArchPart(coreGroup, "VaultFrameS", Vector3.new(12.2, 0.45, 0.45), CFrame.new(BASE_X, GROUND_Y + 5.2, BASE_Z + 5.8), trimCol, Enum.Material.Metal, false)
+		makeArchPart(coreGroup, "VaultFrameW", Vector3.new(0.45, 0.45, 12.2), CFrame.new(BASE_X - 5.8, GROUND_Y + 5.2, BASE_Z), trimCol, Enum.Material.Metal, false)
+		makeArchPart(coreGroup, "VaultFrameE", Vector3.new(0.45, 0.45, 12.2), CFrame.new(BASE_X + 5.8, GROUND_Y + 5.2, BASE_Z), trimCol, Enum.Material.Metal, false)
 	end
 end
 
@@ -1212,15 +1182,12 @@ local function applySideBreachVisual(dir: Config.AttackDirection)
 	local breached = (sideHP[dir] or 0) <= 0
 	for _, p in m:GetDescendants() do
 		if p:IsA("BasePart") then
-			if p.Name == "EnergyShieldWall" then
+			if p.Name == "BallisticSteelCrest" or p.Name == "CitadelCopingBeam" or p.Name == "ArmorPlate" or p.Name == "HazardStripe" or p.Name == "ArmorButtress" then
 				p.CanCollide = false
-				p.Transparency = if breached then 0.94 else 0.64
-			elseif p.Name == "ArmorPlate" or p.Name == "HazardStripe" or p.Name == "ArmorButtress" then
-				p.CanCollide = false
-				p.Transparency = if breached then 0.72 else 0
+				p.Transparency = if breached then 0.78 else 0
 			else
 				p.CanCollide = not breached
-				p.Transparency = if breached then 0.65 else 0
+				p.Transparency = if breached then 0.68 else 0
 			end
 		end
 	end
@@ -1288,12 +1255,12 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 		vaultCrystalModels = {}
 		buildFourPerimeterWalls(best.WallLevel, best.TurretLevel)
 		buildRotaryTurrets(best.TurretLevel)
-		build360TeslaMoat(best.TrapLevel)
+		build360SpikeWireTrench(best.TrapLevel)
 		buildWatchtowersAndSniperDeck(best.TowerLevel)
-		buildLaserGatesAndDome(best.ShieldLevel)
-		buildMortarAndDrones(best.DroneLevel)
-		buildRadarAndSearchlights(best.CommandLevel)
-		buildCrystalReactorCore(best.CoreLevel)
+		buildSteelGatesAndRoofCanopy(best.ShieldLevel)
+		buildMortarAndCopters(best.DroneLevel)
+		buildRadarAndFloodlights(best.CommandLevel)
+		buildPowerGeneratorVault(best.CoreLevel)
 	end
 
 	ensureCrystalSlots(8, false)
@@ -1305,29 +1272,6 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 	for _, p in Players:GetPlayers() do
 		PlayerProfile.refreshEquippedToolBonuses(p)
 	end
-
-	if playFlash then
-		local pulse = Instance.new("Part")
-		pulse.Shape = Enum.PartType.Cylinder
-		pulse.Material = Enum.Material.Neon
-		pulse.Color = Color3.fromRGB(255, 214, 78)
-		pulse.Size = Vector3.new(0.4, 14, 14)
-		pulse.CFrame = CFrame.new(BASE_X, DECK_Y + 0.3, BASE_Z) * CFrame.Angles(0, 0, math.rad(90))
-		pulse.Anchored = true
-		pulse.CanCollide = false
-		pulse.CanQuery = false
-		pulse.CanTouch = false
-		pulse.Transparency = 0.25
-		CollectionService:AddTag(pulse, "RayExclude")
-		pulse.Parent = Workspace
-		TweenService:Create(pulse, TweenInfo.new(0.48, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.4, 62, 62),
-			Transparency = 1,
-		}):Play()
-		task.delay(0.52, function()
-			pulse:Destroy()
-		end)
-	end
 end
 
 local wallShudderActive: { [string]: boolean } = {}
@@ -1337,7 +1281,10 @@ function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number
 	if cur <= 0 or amount <= 0 then
 		return
 	end
-	local nextHP = math.max(0, cur - amount)
+	-- Apply WallLevel Lv.15 MAX Bonus: 25% Wall Damage Reduction!
+	local dmgMult = Config.getWallDamageTakenMult(currentLevels.WallLevel)
+	local reducedAmount = math.max(1, math.floor(amount * dmgMult + 0.5))
+	local nextHP = math.max(0, cur - reducedAmount)
 	sideHP[dir] = nextHP
 	if nextHP <= 0 then
 		applySideBreachVisual(dir)
@@ -1352,7 +1299,7 @@ function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number
 			elseif dir == "South" then Vector3.new(0, 0, -1)
 			elseif dir == "West" then Vector3.new(1, 0, 0)
 			else Vector3.new(-1, 0, 0)
-		local joltMag = if isHeavySlam then 0.34 else 0.18
+		local joltMag = if isHeavySlam then 0.30 else 0.15
 		local basePivot = wallModel:GetPivot()
 		wallModel:PivotTo(basePivot + inVec * joltMag)
 		task.delay(0.11, function()
@@ -1364,45 +1311,41 @@ function ShelterState.damageSideWall(dir: Config.AttackDirection, amount: number
 	end
 
 	if hitPos then
-		local accent = if isHeavySlam then Color3.fromRGB(255, 118, 54) else Color3.fromRGB(255, 184, 72)
-
-		local sparkHost = Instance.new("Part")
-		sparkHost.Name = "WallImpactFlash"
-		sparkHost.Size = Vector3.new(0.85, 0.85, 0.85)
-		sparkHost.Shape = Enum.PartType.Ball
-		sparkHost.Material = Enum.Material.Neon
-		sparkHost.Color = accent
-		sparkHost.Position = hitPos
-		sparkHost.Anchored = true
-		sparkHost.CanCollide = false
-		sparkHost.CanQuery = false
-		sparkHost.CanTouch = false
-		sparkHost.Transparency = 0.15
-		CollectionService:AddTag(sparkHost, "RayExclude")
-		sparkHost.Parent = Workspace
+		-- Subtle concrete dust & steel spark puff (NOT a giant bright neon flash ball!)
+		local dustHost = Instance.new("Part")
+		dustHost.Name = "WallImpactDust"
+		dustHost.Size = Vector3.new(0.4, 0.4, 0.4)
+		dustHost.Position = hitPos
+		dustHost.Anchored = true
+		dustHost.CanCollide = false
+		dustHost.CanQuery = false
+		dustHost.CanTouch = false
+		dustHost.Transparency = 1
+		CollectionService:AddTag(dustHost, "RayExclude")
+		dustHost.Parent = Workspace
 
 		local emitter = Instance.new("ParticleEmitter")
-		emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-		emitter.Color = ColorSequence.new(accent, Color3.fromRGB(255, 245, 210))
-		emitter.Size = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, if isHeavySlam then 0.55 else 0.34),
-			NumberSequenceKeypoint.new(1, 0),
+		emitter.Texture = "rbxasset://textures/particles/smoke_main.dds"
+		emitter.Color = ColorSequence.new(Color3.fromRGB(148, 142, 132), Color3.fromRGB(88, 86, 82))
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.38),
+			NumberSequenceKeypoint.new(1, 1.0),
 		})
-		emitter.Lifetime = NumberRange.new(0.22, 0.42)
-		emitter.Speed = NumberRange.new(10, if isHeavySlam then 24 else 16)
-		emitter.SpreadAngle = Vector2.new(160, 160)
-		emitter.Acceleration = Vector3.new(0, -28, 0)
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, if isHeavySlam then 1.4 else 0.75),
+			NumberSequenceKeypoint.new(1, if isHeavySlam then 3.2 else 1.6),
+		})
+		emitter.Lifetime = NumberRange.new(0.25, 0.48)
+		emitter.Speed = NumberRange.new(5, if isHeavySlam then 14 else 9)
+		emitter.SpreadAngle = Vector2.new(140, 140)
 		emitter.Rate = 0
-		emitter.Parent = sparkHost
-		emitter:Emit(if isHeavySlam then 22 else 11)
+		emitter.Parent = dustHost
+		emitter:Emit(if isHeavySlam then 12 else 6)
 
-		local endRadius = if isHeavySlam then 4.2 else 2.5
-		TweenService:Create(sparkHost, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(endRadius, endRadius, endRadius),
-			Transparency = 1,
-		}):Play()
-		task.delay(0.46, function()
-			sparkHost:Destroy()
+		task.delay(0.55, function()
+			if dustHost.Parent then
+				dustHost:Destroy()
+			end
 		end)
 	end
 end

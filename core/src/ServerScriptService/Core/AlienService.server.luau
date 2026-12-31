@@ -1,13 +1,11 @@
 --!strict
--- 360° Alien Crystal Defense Horde & AI Engine in Leo's Plaza (284, 1.76, 198) — Core v5:
---   - 8 / 8 Physical Glowing Power Crystals in the Reactor Vault from Wave 1
---   - PAUSED INTERMISSION BETWEEN WAVES: Clearing a wave NEVER auto-starts the next wave! Players get unlimited
---     calm time to build their 106-Level Stronghold, buy Blasters/Shields/Grenades, and repair walls until they
---     explicitly press "START WAVE X >>" or activate the 3D Rooftop Wave Command Beacon!
---   - Escalating Horde Waves (8 -> 14 -> 21 -> 28 -> 36 -> 78+ Aliens) with compound HP & Wall-Damage scaling
---   - 3D Dimensional Warp Portal & Sky Drop-Beam Arrival VFX + 3D Spatial Arrival Sound (AudioPlayer -> Wire -> AudioEmitter)
---   - 5 Species Signature Attack Choreographies + Aegis Dome Ranged Damage Shielding
---   - Physical Ragdoll Knockback Collapse + 3D Alien Death Screech + Ground Core Overload Explosion VFX & 3D Boom Audio!
+-- 360° Alien Crystal Defense Horde, Dynamic Multi-Street Spawning & Godzilla Overlord Titan Engine:
+--   - 8 / 8 Physical Power Crystals in the Generator Vault from Wave 1
+--   - PAUSED INTERMISSION BETWEEN WAVES: Never auto-starts next wave while players build/upgrade!
+--   - 28 Street-Snapped 360° Spawn Nodes + Shuffled Wave Assault Formations & Varied Species Pools
+--     (never spawns the same alien sequence from the same fixed spot wave after wave!)
+--   - GODZILLA-SIZED COLOSSAL OVERLORD TITAN WAVES (Waves 10, 15, 20, 25+): ~65-stud-tall Kaiju Overlord
+--     striding down wide city avenues with seismic ground-tremor footsteps & 5-orb volcanic plasma barrages!
 local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -34,7 +32,6 @@ local GROUND_Y = Config.Fortress.GroundY
 local DECK_Y = Config.Fortress.DeckY
 local VAULT_POS = Vector3.new(BASE_X, GROUND_Y, BASE_Z)
 
-local AIM_ASSIST_TAG = "Target"
 local NON_STATIC_TAG = "NonStatic"
 
 local R15_COLLIDE_LIMBS: { [string]: boolean } = {
@@ -77,9 +74,6 @@ local groundParams = RaycastParams.new()
 groundParams.FilterType = Enum.RaycastFilterType.Exclude
 groundParams.FilterDescendantsInstances = { aliveFolder :: Instance }
 
--- ============================================================================
--- 3D SPATIAL AUDIO HELPER (Modern AudioPlayer -> Wire -> AudioEmitter)
--- ============================================================================
 local lastSpawnAudioAt = 0
 local lastDeathAudioAt = 0
 
@@ -114,8 +108,8 @@ local function emit3DSpatialAudio(
 
 	local ae = Instance.new("AudioEmitter")
 	ae:SetDistanceAttenuation({
-		[12] = 1.0,
-		[math.max(25, math.floor(maxDistance * 0.42))] = 0.48,
+		[14] = 1.0,
+		[math.max(28, math.floor(maxDistance * 0.42))] = 0.48,
 		[maxDistance] = 0.0,
 	})
 	ae.Parent = host
@@ -133,7 +127,7 @@ local function emit3DSpatialAudio(
 	end)
 end
 
--- Blaster hit attribution + Headshot feedback + Knockback origin tracking
+-- Blaster hit attribution + Exact Per-Limb Headshot feedback + Knockback origin tracking
 local blasterEvents = ServerScriptService:WaitForChild("Blaster"):WaitForChild("Events")
 local taggedEvent = blasterEvents:WaitForChild("Tagged") :: BindableEvent
 
@@ -222,7 +216,6 @@ local function damagePlayerWithFeedback(targetPlayer: Player, targetHum: Humanoi
 	end
 end
 
--- Register 49 R$ Second Chance redemption callback with PlayerProfile
 PlayerProfile.setSecondChanceHandler(function(buyer: Player): boolean
 	if not wipePending then
 		return false
@@ -265,10 +258,13 @@ PlayerProfile.setSecondChanceHandler(function(buyer: Player): boolean
 					end
 					ShelterState.returnCrystal(sock)
 				end
+				local isCol = (al:GetAttribute("IsColossus") == true)
 				local delta = Vector3.new(r.Position.X - BASE_X, 0, r.Position.Z - BASE_Z)
 				local outUnit = if delta.Magnitude > 0.5 then delta.Unit else Vector3.new(0, 0, -1)
-				if delta.Magnitude < 38 then
-					al:PivotTo(CFrame.lookAt(VAULT_POS + outUnit * 40 + Vector3.new(0, 3, 0), VAULT_POS + Vector3.new(0, 3, 0)))
+				local minPush = if isCol then 58 else 40
+				local yOff = if isCol then 49.0 else 3.2
+				if delta.Magnitude < minPush then
+					al:PivotTo(CFrame.lookAt(VAULT_POS + outUnit * minPush + Vector3.new(0, yOff, 0), VAULT_POS + Vector3.new(0, yOff, 0)))
 				end
 			end
 		end
@@ -292,10 +288,19 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any)
 		wipeForceSkip = true
 	elseif action == "StartNextWave" or action == "NextStage" then
 		requestManualNextWave(player)
+	elseif action == "Deploy" then
+		task.defer(function()
+			if player.Parent then
+				requestManualNextWave(player)
+			end
+		end)
+	elseif action == "EnsureWeaponEquipped" then
+		if (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("IsDowned") ~= true then
+			PlayerProfile.applyCharacterLoadout(player)
+		end
 	end
 end)
 
--- Hook physical 3D Rooftop Wave Command Beacon ProximityPrompt!
 local function findWaveBeaconPrompt(): ProximityPrompt?
 	local beacon = shelterBase:FindFirstChild("RooftopWaveBeacon")
 	local pr = beacon and beacon:FindFirstChild("StartNextWavePrompt", true)
@@ -323,8 +328,8 @@ local function setWaveBeaconReady(ready: boolean, nextWaveNum: number)
 	local beacon = shelterBase:FindFirstChild("RooftopWaveBeacon")
 	local orb = beacon and beacon:FindFirstChild("BeaconCoreOrb") :: BasePart?
 	if orb then
-		orb.Color = if ready then Color3.fromRGB(112, 252, 96) else Color3.fromRGB(92, 118, 148)
-		orb.Transparency = if ready then 0.04 else 0.45
+		orb.Color = if ready then Color3.fromRGB(118, 196, 98) else Color3.fromRGB(92, 98, 104)
+		orb.Transparency = if ready then 0.08 else 0.35
 	end
 end
 
@@ -376,12 +381,17 @@ local function findNearestStandingPlayer(position: Vector3, maxRange: number): T
 end
 
 local function findGroundPosition(position: Vector3): Vector3
-	local result = Workspace:Raycast(position + Vector3.new(0, 14, 0), Vector3.new(0, -34, 0), groundParams)
-	return if result then result.Position else position
+	local result = Workspace:Raycast(position + Vector3.new(0, 18, 0), Vector3.new(0, -42, 0), groundParams)
+	if result and result.Position.Y <= 7.5 then
+		return result.Position
+	end
+	return Vector3.new(position.X, GROUND_Y, position.Z)
 end
 
 local function getSpeciesColor(archetype: Config.ZombieArchetype): Color3
-	if archetype.IsBoss then
+	if archetype.IsColossus then
+		return Color3.fromRGB(255, 118, 36)
+	elseif archetype.IsBoss then
 		return Color3.fromRGB(255, 76, 122)
 	elseif archetype.AcidSplash then
 		return Color3.fromRGB(118, 255, 78)
@@ -393,52 +403,47 @@ local function getSpeciesColor(archetype: Config.ZombieArchetype): Color3
 	return Color3.fromRGB(76, 228, 255)
 end
 
--- ============================================================================
--- 3D ALIEN ARRIVAL WARP PORTAL + UFO SKY DROP-BEAM VFX & 3D SPATIAL AUDIO!
--- ============================================================================
+local function triggerSeismicShakeNear(worldPos: Vector3, maxRadius: number, peakStrength: number)
+	for _, p in getCityPlayers(true) do
+		local c = p.Character
+		local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if r then
+			local dist = (r.Position - worldPos).Magnitude
+			if dist <= maxRadius then
+				local falloff = math.clamp(1 - (dist / maxRadius), 0.2, 1.0)
+				p:SetAttribute("OverlordStepShake", math.floor(peakStrength * falloff * 1000 + 0.5) / 1000 + (math.random() * 0.002))
+			end
+		end
+	end
+end
+
 local function playAlienSpawnPortalVFX(groundPos: Vector3, archetype: Config.ZombieArchetype, model: Model, spawnIdx: number)
 	local accent = getSpeciesColor(archetype)
-	local ringEndDiam = if archetype.IsBoss then 15.5 else 7.8
-	local beamHeight = if archetype.IsBoss then 38.0 else 24.0
-	local beamRadius = if archetype.IsBoss then 4.6 else 2.2
+	local isCol = (archetype.IsColossus == true)
+	local ringEndDiam = if isCol then 44.0 elseif archetype.IsBoss then 16.0 else 7.8
+	local beamHeight = if isCol then 115.0 elseif archetype.IsBoss then 38.0 else 24.0
+	local beamRadius = if isCol then 13.5 elseif archetype.IsBoss then 4.6 else 2.2
 
-	-- 1. Ground Dimensional Rift Ring
 	local riftRing = Instance.new("Part")
 	riftRing.Name = "AlienWarpPortalRing"
 	riftRing.Shape = Enum.PartType.Cylinder
 	riftRing.Material = Enum.Material.Neon
 	riftRing.Color = accent
-	riftRing.Size = Vector3.new(0.24, 1.4, 1.4)
+	riftRing.Size = Vector3.new(0.28, 2.0, 2.0)
 	riftRing.CFrame = CFrame.new(groundPos + Vector3.new(0, 0.14, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	riftRing.Anchored = true
 	riftRing.CanCollide = false
 	riftRing.CanQuery = false
 	riftRing.CanTouch = false
-	riftRing.Transparency = 0.08
+	riftRing.Transparency = 0.10
 	CollectionService:AddTag(riftRing, "RayExclude")
 	riftRing.Parent = Workspace
 
-	local portalSparks = Instance.new("ParticleEmitter")
-	portalSparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	portalSparks.Color = ColorSequence.new(accent, Color3.new(1, 1, 1))
-	portalSparks.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, if archetype.IsBoss then 1.0 else 0.52),
-		NumberSequenceKeypoint.new(1, 0),
-	})
-	portalSparks.Lifetime = NumberRange.new(0.35, 0.68)
-	portalSparks.Speed = NumberRange.new(12, if archetype.IsBoss then 28 else 18)
-	portalSparks.SpreadAngle = Vector2.new(38, 38)
-	portalSparks.EmissionDirection = Enum.NormalId.Right
-	portalSparks.Rate = 0
-	portalSparks.Parent = riftRing
-	portalSparks:Emit(if archetype.IsBoss then 36 else 18)
-
-	TweenService:Create(riftRing, TweenInfo.new(0.68, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(0.14, ringEndDiam, ringEndDiam),
+	TweenService:Create(riftRing, TweenInfo.new(if isCol then 1.05 else 0.68, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(0.16, ringEndDiam, ringEndDiam),
 		Transparency = 1,
 	}):Play()
 
-	-- 2. Vertical Orbital UFO Teleport Drop-Beam
 	local dropBeam = Instance.new("Part")
 	dropBeam.Name = "AlienOrbitalDropBeam"
 	dropBeam.Shape = Enum.PartType.Cylinder
@@ -450,30 +455,29 @@ local function playAlienSpawnPortalVFX(groundPos: Vector3, archetype: Config.Zom
 	dropBeam.CanCollide = false
 	dropBeam.CanQuery = false
 	dropBeam.CanTouch = false
-	dropBeam.Transparency = 0.30
+	dropBeam.Transparency = 0.32
 	CollectionService:AddTag(dropBeam, "RayExclude")
 	dropBeam.Parent = Workspace
 
-	TweenService:Create(dropBeam, TweenInfo.new(0.58, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(beamHeight, 0.25, 0.25),
+	TweenService:Create(dropBeam, TweenInfo.new(if isCol then 0.92 else 0.58, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = Vector3.new(beamHeight, 0.35, 0.35),
 		Transparency = 1,
 	}):Play()
 
-	-- 3. Materialization Hologram Shimmer on the Alien Rig
 	local spawnHl = Instance.new("Highlight")
 	spawnHl.Name = "SpawnWarpShimmer"
 	spawnHl.FillColor = accent
-	spawnHl.FillTransparency = 0.18
+	spawnHl.FillTransparency = 0.22
 	spawnHl.OutlineColor = Color3.new(1, 1, 1)
-	spawnHl.OutlineTransparency = 0.05
+	spawnHl.OutlineTransparency = 0.08
 	spawnHl.DepthMode = Enum.HighlightDepthMode.Occluded
 	spawnHl.Parent = model
-	TweenService:Create(spawnHl, TweenInfo.new(0.52, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	TweenService:Create(spawnHl, TweenInfo.new(0.55, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 		FillTransparency = 1,
 		OutlineTransparency = 1,
 	}):Play()
 
-	task.delay(0.72, function()
+	task.delay(1.1, function()
 		if riftRing.Parent then
 			riftRing:Destroy()
 		end
@@ -485,21 +489,20 @@ local function playAlienSpawnPortalVFX(groundPos: Vector3, archetype: Config.Zom
 		end
 	end)
 
-	-- 4. Verified 3D Spatial Warp Arrival Sound!
 	local now = os.clock()
-	if archetype.IsBoss then
+	if isCol then
+		emit3DSpatialAudio(groundPos + Vector3.new(0, 25, 0), Config.Audio.BossSpawnRoar, 3.4, 0.64, 420, 7.5)
+		triggerSeismicShakeNear(groundPos, 280, 0.38)
+	elseif archetype.IsBoss then
 		emit3DSpatialAudio(groundPos + Vector3.new(0, 3, 0), Config.Audio.BossSpawnRoar, 2.5, 1.0, 260, 6.5)
 	elseif now - lastSpawnAudioAt >= 0.22 then
 		lastSpawnAudioAt = now
 		local soundId = if spawnIdx % 2 == 0 then Config.Audio.AlienSpawnAlt else Config.Audio.AlienSpawnPortal
 		local pitch = 0.94 + ((spawnIdx % 5) * 0.05)
-		emit3DSpatialAudio(groundPos + Vector3.new(0, 2.2, 0), soundId, 1.35, pitch, 195, 2.4)
+		emit3DSpatialAudio(groundPos + Vector3.new(0, 2.2, 0), soundId, 1.30, pitch, 195, 2.4)
 	end
 end
 
--- ============================================================================
--- 3D ALIEN SIGNATURE ATTACK VFX & CHOREOGRAPHY
--- ============================================================================
 local function spawnClawSlashArc(slashCF: CFrame, rollDeg: number, arcColor: Color3, span: number)
 	local slash = Instance.new("Part")
 	slash.Name = "AlienClawSlashArc"
@@ -538,7 +541,7 @@ local function spawnGroundShockRing(centerPos: Vector3, startDiam: number, endDi
 	ring.CanCollide = false
 	ring.CanQuery = false
 	ring.CanTouch = false
-	ring.Transparency = 0.18
+	ring.Transparency = 0.22
 	CollectionService:AddTag(ring, "RayExclude")
 	ring.Parent = Workspace
 
@@ -555,9 +558,9 @@ local function pulseAlienAttackGlow(model: Model, glowColor: Color3, duration: n
 	local hl = Instance.new("Highlight")
 	hl.Name = "AttackTelegraphGlow"
 	hl.FillColor = glowColor
-	hl.FillTransparency = 0.48
+	hl.FillTransparency = 0.52
 	hl.OutlineColor = Color3.new(1, 1, 1)
-	hl.OutlineTransparency = 0.15
+	hl.OutlineTransparency = 0.20
 	hl.DepthMode = Enum.HighlightDepthMode.Occluded
 	hl.Parent = model
 	TweenService:Create(hl, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
@@ -610,24 +613,8 @@ local function fireVenomAcidGlob(
 	local startPos = jawAnchor.Position + fromRoot.CFrame.LookVector * 1.2
 	chargeOrb.Position = startPos
 
-	if fromRoot.Parent and not fromRoot.Anchored then
-		fromRoot.CFrame = fromRoot.CFrame * CFrame.new(0, 0, 0.35)
-	end
-
-	local trailParticles = Instance.new("ParticleEmitter")
-	trailParticles.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	trailParticles.Color = ColorSequence.new(boltColor, Color3.fromRGB(210, 255, 150))
-	trailParticles.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.38),
-		NumberSequenceKeypoint.new(1, 0),
-	})
-	trailParticles.Lifetime = NumberRange.new(0.18, 0.32)
-	trailParticles.Speed = NumberRange.new(1, 3)
-	trailParticles.Rate = 36
-	trailParticles.Parent = chargeOrb
-
 	task.spawn(function()
-		local dist = math.clamp((targetPos - startPos).Magnitude, 6, 92)
+		local dist = math.clamp((targetPos - startPos).Magnitude, 6, 96)
 		local flightTime = math.clamp(dist / 36.0, 0.32, 2.2)
 		local arcHeight = math.clamp(dist * 0.14, 2.2, 8.5)
 		local elapsed = 0
@@ -671,12 +658,11 @@ local function fireVenomAcidGlob(
 			end
 		end
 
-		trailParticles.Enabled = false
 		TweenService:Create(chargeOrb, TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
 			Size = Vector3.new(5.2, 1.2, 5.2),
 			Transparency = 1,
 		}):Play()
-		task.delay(0.28, function()
+		task.delay(0.26, function()
 			if chargeOrb.Parent then
 				chargeOrb:Destroy()
 			end
@@ -684,19 +670,29 @@ local function fireVenomAcidGlob(
 	end)
 end
 
-local function fireOverlordVoidVolley(bossModel: Model, bossHum: Humanoid, fromRoot: BasePart, targetRoot: BasePart, damage: number)
-	local voidColor = Color3.fromRGB(255, 68, 128)
-	local coreColor = Color3.fromRGB(255, 212, 92)
+local function fireOverlordVoidVolley(
+	bossModel: Model,
+	bossHum: Humanoid,
+	fromRoot: BasePart,
+	targetRoot: BasePart,
+	damage: number,
+	isColossus: boolean
+)
+	local voidColor = if isColossus then Color3.fromRGB(255, 118, 38) else Color3.fromRGB(255, 68, 128)
+	local coreColor = Color3.fromRGB(255, 218, 96)
 	pulseAlienAttackGlow(bossModel, voidColor, 0.56)
 
-	local chargePos = fromRoot.Position + Vector3.new(0, 4.4, 0)
+	local headPart = bossModel:FindFirstChild("Head") :: BasePart?
+	local launchOrigin = if headPart then (headPart.Position + fromRoot.CFrame.LookVector * (if isColossus then 6.5 else 1.8)) else (fromRoot.Position + Vector3.new(0, if isColossus then 18.0 else 3.8, 0))
 	local singularity = Instance.new("Part")
 	singularity.Name = "OverlordVoidCharge"
 	singularity.Shape = Enum.PartType.Ball
 	singularity.Material = Enum.Material.Neon
 	singularity.Color = coreColor
-	singularity.Size = Vector3.new(0.7, 0.7, 0.7)
-	singularity.Position = chargePos
+	local startSz = if isColossus then 2.4 else 0.7
+	local chargeSz = if isColossus then 6.2 else 2.4
+	singularity.Size = Vector3.new(startSz, startSz, startSz)
+	singularity.Position = launchOrigin
 	singularity.Anchored = true
 	singularity.CanCollide = false
 	singularity.CanQuery = false
@@ -704,35 +700,38 @@ local function fireOverlordVoidVolley(bossModel: Model, bossHum: Humanoid, fromR
 	CollectionService:AddTag(singularity, "RayExclude")
 	singularity.Parent = Workspace
 
-	TweenService:Create(singularity, TweenInfo.new(0.52, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-		Size = Vector3.new(2.4, 2.4, 2.4),
+	TweenService:Create(singularity, TweenInfo.new(0.54, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = Vector3.new(chargeSz, chargeSz, chargeSz),
 		Color = voidColor,
 	}):Play()
 
-	task.wait(0.54)
+	task.wait(0.56)
 	if not bossModel.Parent or bossHum.Health <= 0 then
 		singularity:Destroy()
 		return
 	end
 
-	local launchOrigin = fromRoot.Position + Vector3.new(0, 3.8, 0)
+	launchOrigin = if headPart and headPart.Parent then (headPart.Position + fromRoot.CFrame.LookVector * (if isColossus then 6.5 else 1.8)) else launchOrigin
 	local aimPos = targetRoot.Position + Vector3.new(0, 0.6, 0)
 	singularity:Destroy()
 
+	local maxRange = if isColossus then 155 else 98
 	local baseDelta = aimPos - launchOrigin
-	if baseDelta.Magnitude < 4 or baseDelta.Magnitude > 98 then
+	if baseDelta.Magnitude < 4 or baseDelta.Magnitude > maxRange then
 		return
 	end
 	local baseCF = CFrame.lookAt(launchOrigin, aimPos)
+	local yawAngles = if isColossus then { -18, -9, 0, 9, 18 } else { -13, 0, 13 }
+	local orbSz = if isColossus then 2.6 else 1.35
 
-	for _, yawDeg in { -13, 0, 13 } do
+	for _, yawDeg in yawAngles do
 		local dir = (baseCF * CFrame.Angles(0, math.rad(yawDeg), 0)).LookVector
 		local orb = Instance.new("Part")
 		orb.Name = "OverlordVoidOrb"
 		orb.Shape = Enum.PartType.Ball
 		orb.Material = Enum.Material.Neon
 		orb.Color = if yawDeg == 0 then coreColor else voidColor
-		orb.Size = Vector3.new(1.35, 1.35, 1.35)
+		orb.Size = Vector3.new(orbSz, orbSz, orbSz)
 		orb.Position = launchOrigin
 		orb.Anchored = true
 		orb.CanCollide = false
@@ -742,10 +741,11 @@ local function fireOverlordVoidVolley(bossModel: Model, bossHum: Humanoid, fromR
 		orb.Parent = Workspace
 
 		task.spawn(function()
-			local speed = 36
+			local speed = if isColossus then 46 else 36
 			local traveled = 0
 			local pos = launchOrigin
-			while traveled < 100 and orb.Parent do
+			local hitRadius = if isColossus then 4.4 else 3.1
+			while traveled < (maxRange + 15) and orb.Parent do
 				local dt = RunService.Heartbeat:Wait()
 				local step = speed * dt
 				pos += dir * step
@@ -756,7 +756,7 @@ local function fireOverlordVoidVolley(bossModel: Model, bossHum: Humanoid, fromR
 					local c = p.Character
 					local h = c and c:FindFirstChildOfClass("Humanoid")
 					local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if h and r and h.Health > 0 and (r.Position - pos).Magnitude <= 3.1 then
+					if h and r and h.Health > 0 and (r.Position - pos).Magnitude <= hitRadius then
 						damagePlayerWithFeedback(p, h, damage, launchOrigin, "VoidBolt")
 						orb:Destroy()
 						return
@@ -767,8 +767,9 @@ local function fireOverlordVoidVolley(bossModel: Model, bossHum: Humanoid, fromR
 				end
 			end
 			if orb.Parent then
-				TweenService:Create(orb, TweenInfo.new(0.16), { Size = Vector3.new(3.2, 3.2, 3.2), Transparency = 1 }):Play()
-				task.delay(0.18, function()
+				local endBurst = if isColossus then 7.5 else 3.2
+				TweenService:Create(orb, TweenInfo.new(0.18), { Size = Vector3.new(endBurst, endBurst, endBurst), Transparency = 1 }):Play()
+				task.delay(0.20, function()
 					if orb.Parent then
 						orb:Destroy()
 					end
@@ -788,6 +789,7 @@ local function performAlienCloseAttack(
 	onImpact: (impactPos: Vector3, isHeavySlam: boolean) -> ()
 )
 	local accent = getSpeciesColor(archetype)
+	local isCol = (archetype.IsColossus == true)
 	local flatLook = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
 	if (flatLook - root.Position).Magnitude > 0.15 then
 		root.CFrame = CFrame.lookAt(root.Position, flatLook)
@@ -798,15 +800,20 @@ local function performAlienCloseAttack(
 
 	pulseAlienAttackGlow(model, accent, archetype.AttackWindup + 0.12)
 	if attackTrack then
-		attackTrack:Play(0.06, 1, if isRaptor then 1.35 else 1.05)
+		attackTrack:Play(0.06, 1, if isCol then 0.72 elseif isRaptor then 1.35 else 1.05)
 	end
 
 	local originPos = root.Position
-	local forwardFlat = root.CFrame.LookVector
+	local forwardFlat = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+	if forwardFlat.Magnitude > 0.05 then
+		forwardFlat = forwardFlat.Unit
+	else
+		forwardFlat = Vector3.new(0, 0, -1)
+	end
+
 	if isHeavy then
-		spawnGroundShockRing(originPos + forwardFlat * 2.0, 2.0, if archetype.IsBoss then 13.5 else 8.5, accent, archetype.AttackWindup)
-	elseif root.Parent and not root.Anchored then
-		root.CFrame = root.CFrame * CFrame.new(0, 0, 0.32)
+		local teleRing = if isCol then 34.0 elseif archetype.IsBoss then 13.5 else 8.5
+		spawnGroundShockRing(originPos + forwardFlat * (if isCol then 10.0 else 2.0), 3.0, teleRing, accent, archetype.AttackWindup)
 	end
 
 	task.wait(archetype.AttackWindup)
@@ -814,41 +821,26 @@ local function performAlienCloseAttack(
 		return
 	end
 
-	local lungeDist = if isRaptor then 2.8 elseif isHeavy then 0.9 else 1.55
+	local lungeDist = if isCol then 2.2 elseif isRaptor then 2.8 elseif isHeavy then 0.9 else 1.55
 	local currentLook = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
 	local dirUnit = if currentLook.Magnitude > 0.15 then currentLook.Unit else forwardFlat
-	local maxSafeAdvance = math.max(0.4, currentLook.Magnitude - 1.7)
+	local minClearance = if isCol then 14.0 else 1.7
+	local maxSafeAdvance = math.max(0.2, currentLook.Magnitude - minClearance)
 	local stepForward = math.min(lungeDist, maxSafeAdvance)
 	local strikeOrigin = root.Position + dirUnit * stepForward
 	root.CFrame = CFrame.lookAt(strikeOrigin, strikeOrigin + dirUnit)
 
-	local impactPoint = strikeOrigin + dirUnit * 2.1 + Vector3.new(0, 0.7, 0)
-	local slashBasis = CFrame.lookAt(impactPoint, impactPoint + dirUnit)
+	local reachFwd = if isCol then 14.5 else 2.1
+	local groundImpact = findGroundPosition(strikeOrigin + dirUnit * reachFwd) + Vector3.new(0, 1.0, 0)
+	local slashBasis = CFrame.lookAt(groundImpact, groundImpact + dirUnit)
 
-	if archetype.IsBoss then
-		emit3DSpatialAudio(impactPoint, Config.Audio.BossGroundSlam, 2.1, 1.05, 210, 4.0)
+	if isCol then
+		emit3DSpatialAudio(groundImpact, Config.Audio.BossGroundSlam, 3.2, 0.62, 340, 4.5)
+		triggerSeismicShakeNear(groundImpact, 240, 0.34)
+		spawnGroundShockRing(groundImpact, 6.0, 42.0, accent, 0.55)
+	elseif archetype.IsBoss then
+		emit3DSpatialAudio(groundImpact, Config.Audio.BossGroundSlam, 2.1, 1.05, 210, 4.0)
 		spawnGroundShockRing(strikeOrigin + dirUnit * 1.6, 3.0, 17.0, accent, 0.40)
-		local dome = Instance.new("Part")
-		dome.Name = "OverlordSlamDome"
-		dome.Shape = Enum.PartType.Ball
-		dome.Material = Enum.Material.Neon
-		dome.Color = accent
-		dome.Size = Vector3.new(3.2, 3.2, 3.2)
-		dome.Position = impactPoint
-		dome.Anchored = true
-		dome.CanCollide = false
-		dome.CanQuery = false
-		dome.CanTouch = false
-		dome.Transparency = 0.28
-		CollectionService:AddTag(dome, "RayExclude")
-		dome.Parent = Workspace
-		TweenService:Create(dome, TweenInfo.new(0.34, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = Vector3.new(13.5, 9.5, 13.5),
-			Transparency = 1,
-		}):Play()
-		task.delay(0.38, function()
-			dome:Destroy()
-		end)
 	elseif archetype.Id == "ArmoredZombie" then
 		spawnGroundShockRing(strikeOrigin + dirUnit * 1.5, 2.2, 11.2, accent, 0.34)
 		spawnClawSlashArc(slashBasis, 0, accent, 5.4)
@@ -860,25 +852,14 @@ local function performAlienCloseAttack(
 		spawnClawSlashArc(slashBasis, tilt, accent, 4.4)
 	end
 
-	onImpact(impactPoint, isHeavy)
-
-	if not isRaptor and stepForward > 0.8 then
-		task.delay(0.14, function()
-			if model.Parent and humanoid.Health > 0 and root.Parent and not root.Anchored then
-				root.CFrame = root.CFrame * CFrame.new(0, 0, 0.45)
-			end
-		end)
-	end
+	onImpact(groundImpact, isHeavy)
 end
 
--- ============================================================================
--- PHYSICAL RAGDOLL COLLAPSE + 3D DEATH SCREECH + GROUND CORE EXPLOSION & AUDIO!
--- ============================================================================
 local function spawnBouncingChitinShards(origin: Vector3, shardColor: Color3, count: number, isBoss: boolean)
 	for i = 1, count do
 		local shard = Instance.new("Part")
 		shard.Name = "AlienOverloadShard"
-		local s = if isBoss then (0.48 + (i % 3) * 0.18) else (0.30 + (i % 3) * 0.11)
+		local s = if isBoss then (0.55 + (i % 3) * 0.22) else (0.30 + (i % 3) * 0.11)
 		shard.Size = Vector3.new(s * 1.35, s * 0.65, s)
 		shard.Material = if i % 2 == 0 then Enum.Material.Neon else Enum.Material.Metal
 		shard.Color = if i % 2 == 0 then shardColor else Color3.fromRGB(36, 42, 58)
@@ -892,8 +873,8 @@ local function spawnBouncingChitinShards(origin: Vector3, shardColor: Color3, co
 		shard.Parent = Workspace
 
 		local angle = (i / count) * math.pi * 2 + (math.random() - 0.5) * 0.5
-		local outSpd = (if isBoss then 18 else 11) + math.random() * 9
-		local upSpd = (if isBoss then 20 else 13) + math.random() * 7
+		local outSpd = (if isBoss then 20 else 11) + math.random() * 9
+		local upSpd = (if isBoss then 22 else 13) + math.random() * 7
 		shard.AssemblyLinearVelocity = Vector3.new(math.cos(angle) * outSpd, upSpd, math.sin(angle) * outSpd)
 		shard.AssemblyAngularVelocity = Vector3.new(math.random(-14, 14), math.random(-14, 14), math.random(-14, 14))
 
@@ -914,7 +895,7 @@ local function spawnBouncingChitinShards(origin: Vector3, shardColor: Color3, co
 end
 
 local function playHeadshotSkullOverload(headPos: Vector3)
-	emit3DSpatialAudio(headPos, Config.Audio.HeadshotElectricPop, 1.4, 1.12, 180, 2.8)
+	emit3DSpatialAudio(headPos, Config.Audio.HeadshotElectricPop, 1.45, 1.12, 185, 2.8)
 
 	local flash = Instance.new("Part")
 	flash.Name = "HeadshotSkullPop"
@@ -931,183 +912,62 @@ local function playHeadshotSkullOverload(headPos: Vector3)
 	CollectionService:AddTag(flash, "RayExclude")
 	flash.Parent = Workspace
 
-	local sparks = Instance.new("ParticleEmitter")
-	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Color = ColorSequence.new(Color3.fromRGB(255, 232, 92), Color3.fromRGB(92, 238, 255))
-	sparks.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.55),
-		NumberSequenceKeypoint.new(1, 0),
-	})
-	sparks.Lifetime = NumberRange.new(0.22, 0.42)
-	sparks.Speed = NumberRange.new(14, 24)
-	sparks.SpreadAngle = Vector2.new(180, 180)
-	sparks.Rate = 0
-	sparks.Parent = flash
-	sparks:Emit(18)
-
 	TweenService:Create(flash, TweenInfo.new(0.24, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-		Size = Vector3.new(4.2, 4.2, 4.2),
+		Size = Vector3.new(4.4, 4.4, 4.4),
 		Transparency = 1,
 	}):Play()
-	task.delay(0.45, function()
+	task.delay(0.30, function()
 		flash:Destroy()
 	end)
 end
 
 local function playAlienDeathBurst(position: Vector3, archetype: Config.ZombieArchetype, wasHeadshot: boolean)
 	local burstColor = getSpeciesColor(archetype)
+	local isCol = (archetype.IsColossus == true)
 	local groundPos = findGroundPosition(position)
 
-	-- 0. Verified 3D Spatial Core Overload Explosion Audio!
 	emit3DSpatialAudio(
 		groundPos + Vector3.new(0, 1.2, 0),
 		Config.Audio.AlienCoreExplosion,
-		if archetype.IsBoss then 2.6 else 1.55,
-		if archetype.IsBoss then 0.85 else (1.02 + math.random() * 0.14),
-		215,
-		3.2
+		if isCol then 3.2 elseif archetype.IsBoss then 2.6 else 1.55,
+		if isCol then 0.62 elseif archetype.IsBoss then 0.85 else (1.02 + math.random() * 0.14),
+		if isCol then 360 else 215,
+		3.8
 	)
+	if isCol then
+		triggerSeismicShakeNear(groundPos, 280, 0.42)
+	end
 
-	-- 1. Ground Shockwave Ring + Ground Scorch Crater Decal Disc
-	spawnGroundShockRing(groundPos, 1.6, if archetype.IsBoss then 18.0 else 9.0, burstColor, if archetype.IsBoss then 0.48 else 0.36)
+	spawnGroundShockRing(groundPos, 2.0, if isCol then 46.0 elseif archetype.IsBoss then 18.0 else 9.0, burstColor, if isCol then 0.72 elseif archetype.IsBoss then 0.48 else 0.36)
 
-	local scorch = Instance.new("Part")
-	scorch.Name = "GroundOverloadScorch"
-	scorch.Shape = Enum.PartType.Cylinder
-	scorch.Material = Enum.Material.Slate
-	scorch.Color = Color3.fromRGB(22, 26, 34)
-	local scorchDiam = if archetype.IsBoss then 9.5 else 4.6
-	scorch.Size = Vector3.new(0.08, scorchDiam, scorchDiam)
-	scorch.CFrame = CFrame.new(groundPos + Vector3.new(0, 0.05, 0)) * CFrame.Angles(0, 0, math.rad(90))
-	scorch.Anchored = true
-	scorch.CanCollide = false
-	scorch.CanQuery = false
-	scorch.CanTouch = false
-	scorch.Transparency = 0.25
-	CollectionService:AddTag(scorch, "RayExclude")
-	scorch.Parent = Workspace
-	task.delay(1.8, function()
-		if scorch.Parent then
-			TweenService:Create(scorch, TweenInfo.new(0.7), { Transparency = 1 }):Play()
-			task.delay(0.75, function()
-				if scorch.Parent then
-					scorch:Destroy()
-				end
-			end)
-		end
-	end)
-
-	-- 2. Expanding Core Overload Plasma Sphere + Sparks + Rising Dark Plasma Smoke Plume!
 	local popPart = Instance.new("Part")
 	popPart.Name = "AlienDeathPop"
 	popPart.Shape = Enum.PartType.Ball
 	popPart.Material = Enum.Material.Neon
 	popPart.Color = if wasHeadshot then Color3.fromRGB(255, 224, 84) else burstColor
-	popPart.Size = Vector3.new(1.6, 1.6, 1.6)
-	popPart.Position = Vector3.new(position.X, math.max(groundPos.Y + 0.9, position.Y), position.Z)
+	popPart.Size = Vector3.new(2.0, 2.0, 2.0)
+	popPart.Position = Vector3.new(position.X, math.max(groundPos.Y + 1.0, position.Y), position.Z)
 	popPart.Anchored = true
 	popPart.CanCollide = false
 	popPart.CanQuery = false
 	popPart.CanTouch = false
-	popPart.Transparency = 0.10
+	popPart.Transparency = 0.12
 	CollectionService:AddTag(popPart, "RayExclude")
 	popPart.Parent = Workspace
 
-	local sparks = Instance.new("ParticleEmitter")
-	sparks.Texture = "rbxasset://textures/particles/sparkles_main.dds"
-	sparks.Color = ColorSequence.new(burstColor, Color3.fromRGB(255, 255, 255))
-	sparks.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, if archetype.IsBoss then 1.25 else 0.68),
-		NumberSequenceKeypoint.new(1, 0),
-	})
-	sparks.Lifetime = NumberRange.new(0.38, 0.75)
-	sparks.Speed = NumberRange.new(15, if archetype.IsBoss then 34 else 24)
-	sparks.SpreadAngle = Vector2.new(180, 180)
-	sparks.Acceleration = Vector3.new(0, -28, 0)
-	sparks.Rate = 0
-	sparks.Parent = popPart
-	sparks:Emit(if archetype.IsBoss then 48 else 28)
-
-	local smoke = Instance.new("ParticleEmitter")
-	smoke.Texture = "rbxasset://textures/particles/smoke_main.dds"
-	smoke.Color = ColorSequence.new(burstColor, Color3.fromRGB(34, 40, 54))
-	smoke.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 0.35),
-		NumberSequenceKeypoint.new(1, 1.0),
-	})
-	smoke.Size = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, if archetype.IsBoss then 2.2 else 1.1),
-		NumberSequenceKeypoint.new(1, if archetype.IsBoss then 5.5 else 2.8),
-	})
-	smoke.Lifetime = NumberRange.new(0.55, 0.95)
-	smoke.Speed = NumberRange.new(6, 13)
-	smoke.SpreadAngle = Vector2.new(55, 55)
-	smoke.Rate = 0
-	smoke.Parent = popPart
-	smoke:Emit(if archetype.IsBoss then 18 else 9)
-
-	local targetRadius = if archetype.IsBoss then 14.0 else 7.4
+	local targetRadius = if isCol then 34.0 elseif archetype.IsBoss then 14.0 else 7.4
 	TweenService:Create(
 		popPart,
-		TweenInfo.new(0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		TweenInfo.new(if isCol then 0.58 else 0.38, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
 		{ Size = Vector3.new(targetRadius, targetRadius, targetRadius), Transparency = 1 }
 	):Play()
-	task.delay(1.0, function()
+	task.delay(0.85, function()
 		if popPart.Parent then
 			popPart:Destroy()
 		end
 	end)
 
-	-- 3. Physical Bouncing 3D Glowing Chitin & Core Shards on the Pavement!
-	spawnBouncingChitinShards(popPart.Position, burstColor, if archetype.IsBoss then 10 else 6, archetype.IsBoss)
-
-	-- 4. Venom Spitter Bio-Acid Hazard Pool
-	if archetype.AcidSplash then
-		local puddle = Instance.new("Part")
-		puddle.Name = "VenomAcidPuddle"
-		puddle.Shape = Enum.PartType.Cylinder
-		puddle.Material = Enum.Material.Neon
-		puddle.Color = Color3.fromRGB(118, 255, 78)
-		puddle.Transparency = 0.35
-		puddle.Size = Vector3.new(0.16, 2.2, 2.2)
-		puddle.CFrame = CFrame.new(groundPos + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90))
-		puddle.Anchored = true
-		puddle.CanCollide = false
-		puddle.CanQuery = false
-		puddle.CanTouch = false
-		CollectionService:AddTag(puddle, "RayExclude")
-		puddle.Parent = Workspace
-
-		TweenService:Create(puddle, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Size = Vector3.new(0.16, 8.2, 8.2),
-		}):Play()
-
-		task.spawn(function()
-			for _ = 1, 4 do
-				task.wait(0.55)
-				if not puddle.Parent then
-					break
-				end
-				for _, p in getCityPlayers(false) do
-					local c = p.Character
-					local h = c and c:FindFirstChildOfClass("Humanoid")
-					local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
-					if h and r and h.Health > 0 and math.abs(r.Position.Y - groundPos.Y) <= 3.5 then
-						local flat = Vector3.new(r.Position.X - groundPos.X, 0, r.Position.Z - groundPos.Z).Magnitude
-						if flat <= 4.1 then
-							damagePlayerWithFeedback(p, h, 6, groundPos, "AcidPool")
-						end
-					end
-				end
-			end
-			if puddle.Parent then
-				TweenService:Create(puddle, TweenInfo.new(0.35), { Transparency = 1 }):Play()
-				task.delay(0.4, function()
-					puddle:Destroy()
-				end)
-			end
-		end)
-	end
+	spawnBouncingChitinShards(popPart.Position, burstColor, if isCol then 14 elseif archetype.IsBoss then 10 else 6, archetype.IsBoss)
 end
 
 local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, root: BasePart, archetype: Config.ZombieArchetype)
@@ -1115,16 +975,16 @@ local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, 
 	local wasBlast = (model:GetAttribute("LastBlastKill") == true)
 	local rawOrigin = model:GetAttribute("LastDamageOrigin")
 
-	-- Emit 3D Species-Pitched Alien Death Screech right as it collapses!
 	local now = os.clock()
 	if archetype.IsBoss or (now - lastDeathAudioAt >= 0.14) then
 		lastDeathAudioAt = now
-		local pitch = if archetype.IsBoss
-			then 0.70
+		local pitch = if archetype.IsColossus
+			then 0.52
+			elseif archetype.IsBoss then 0.70
 			elseif archetype.Id == "ArmoredZombie" then 0.86
 			elseif archetype.Id == "RunnerZombie" then 1.28
 			else 1.08
-		emit3DSpatialAudio(root.Position + Vector3.new(0, 1.5, 0), Config.Audio.AlienDeathScreech, if archetype.IsBoss then 2.2 else 1.25, pitch, 195, 4.2)
+		emit3DSpatialAudio(root.Position + Vector3.new(0, 1.5, 0), Config.Audio.AlienDeathScreech, if archetype.IsBoss then 2.4 else 1.25, pitch, 240, 4.5)
 	end
 
 	local animator = humanoid:FindFirstChildOfClass("Animator")
@@ -1141,7 +1001,6 @@ local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, 
 
 	local upperTorso = (model:FindFirstChild("UpperTorso") or root) :: BasePart
 	local headPart = model:FindFirstChild("Head") :: BasePart?
-	local coreParts: { BasePart } = {}
 
 	for _, desc in model:GetDescendants() do
 		if desc:IsA("AnimationConstraint") then
@@ -1161,14 +1020,6 @@ local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, 
 				if desc ~= root then
 					desc.Massless = true
 				end
-			end
-			if
-				desc.Name == "AlienDorsalCore"
-				or desc.Name == "AlienChestShell"
-				or desc.Name == "BossCrystalSpire"
-				or desc.Name == "Bio_ChestReactor"
-			then
-				table.insert(coreParts, desc)
 			end
 		end
 	end
@@ -1200,38 +1051,17 @@ local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, 
 	local overloadHl = Instance.new("Highlight")
 	overloadHl.Name = "DeathOverloadHighlight"
 	overloadHl.FillColor = accent
-	overloadHl.FillTransparency = 0.65
+	overloadHl.FillTransparency = 0.55
 	overloadHl.OutlineColor = Color3.new(1, 1, 1)
 	overloadHl.OutlineTransparency = 0.25
 	overloadHl.DepthMode = Enum.HighlightDepthMode.Occluded
 	overloadHl.Parent = model
 
 	task.spawn(function()
-		local pulses = if archetype.IsBoss then 5 else 3
-		local stepWait = if archetype.IsBoss then 0.17 else 0.18
-		for i = 1, pulses do
-			if not model.Parent then
-				return
-			end
-			local bright = (i % 2 == 1)
-			overloadHl.FillColor = if bright then Color3.new(1, 1, 1) else accent
-			overloadHl.FillTransparency = if bright then 0.18 else 0.55
-			for _, cp in coreParts do
-				if cp.Parent then
-					cp.Material = Enum.Material.Neon
-					cp.Color = if bright then Color3.new(1, 1, 1) else accent
-				end
-			end
-			if archetype.IsBoss and i >= 2 and i <= 4 and upperTorso.Parent then
-				spawnBouncingChitinShards(upperTorso.Position + Vector3.new(0, 1.4, 0), accent, 2, true)
-			end
-			task.wait(stepWait)
-		end
-
+		task.wait(if archetype.IsBoss then 0.75 else 0.52)
 		if not model.Parent then
 			return
 		end
-
 		local detonatePos = if upperTorso.Parent
 			then upperTorso.Position
 			elseif root.Parent then root.Position
@@ -1239,42 +1069,38 @@ local function triggerAlienRagdollAndOverload(model: Model, humanoid: Humanoid, 
 
 		playAlienDeathBurst(detonatePos, archetype, wasHeadshot)
 
-		overloadHl.FillColor = accent
-		overloadHl.FillTransparency = 0.05
-		TweenService:Create(overloadHl, TweenInfo.new(0.28), {
-			FillTransparency = 1,
-			OutlineTransparency = 1,
-		}):Play()
+		TweenService:Create(overloadHl, TweenInfo.new(0.26), { FillTransparency = 1, OutlineTransparency = 1 }):Play()
 		for _, desc in model:GetDescendants() do
 			if desc:IsA("BasePart") then
-				TweenService:Create(desc, TweenInfo.new(0.28, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				TweenService:Create(desc, TweenInfo.new(0.26, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
 					Transparency = 1,
 				}):Play()
 			end
 		end
-
-		task.wait(0.32)
+		task.wait(0.30)
 		if model.Parent then
 			model:Destroy()
 		end
 	end)
 end
 
--- Clean ZERO-TEXT health bar pill (hidden until damaged or carrying a stolen crystal)
 local function attachAlienHealthBar(model: Model, archetype: Config.ZombieArchetype, humanoid: Humanoid)
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	humanoid.HealthDisplayType = Enum.HumanoidHealthDisplayType.AlwaysOff
 
-	local head = (model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart")) :: BasePart?
+	local isCol = (archetype.IsColossus == true)
+	local head = (if isCol
+		then (model:FindFirstChild("AlienSculptedHead") or model:FindFirstChild("Head"))
+		else (model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart"))) :: BasePart?
 	if not head then
 		return
 	end
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "ZombieHealthBar"
 	bb.Adornee = head
-	bb.Size = if archetype.IsBoss then UDim2.fromOffset(112, 12) else UDim2.fromOffset(66, 9)
-	bb.StudsOffset = Vector3.new(0, if archetype.IsBoss then 3.8 else 2.3, 0)
-	bb.MaxDistance = if archetype.IsBoss then 210 else 135
+	bb.Size = if isCol then UDim2.fromOffset(176, 16) elseif archetype.IsBoss then UDim2.fromOffset(112, 12) else UDim2.fromOffset(66, 9)
+	bb.StudsOffset = Vector3.new(0, if isCol then 14.0 elseif archetype.IsBoss then 3.8 else 2.3, 0)
+	bb.MaxDistance = if isCol then 360 elseif archetype.IsBoss then 210 else 135
 	bb.AlwaysOnTop = false
 	bb.Enabled = archetype.IsBoss
 	bb.Parent = model
@@ -1294,7 +1120,10 @@ local function attachAlienHealthBar(model: Model, archetype: Config.ZombieArchet
 	local fill = Instance.new("Frame")
 	fill.Name = "Fill"
 	fill.Size = UDim2.fromScale(1, 1)
-	fill.BackgroundColor3 = if archetype.IsBoss then Color3.fromRGB(255, 196, 58) else Color3.fromRGB(244, 88, 88)
+	fill.BackgroundColor3 = if isCol
+		then Color3.fromRGB(255, 132, 38)
+		elseif archetype.IsBoss then Color3.fromRGB(255, 196, 58)
+		else Color3.fromRGB(244, 88, 88)
 	fill.Parent = bg
 	local fillCorner = Instance.new("UICorner")
 	fillCorner.CornerRadius = UDim.new(1, 0)
@@ -1312,6 +1141,16 @@ local function attachAlienHealthBar(model: Model, archetype: Config.ZombieArchet
 	end)
 end
 
+local function nearestWallDirForPos(pos: Vector3): Config.AttackDirection
+	local dx = pos.X - BASE_X
+	local dz = pos.Z - BASE_Z
+	if math.abs(dz) >= math.abs(dx) then
+		return if dz < 0 then "North" else "South"
+	else
+		return if dx < 0 then "West" else "East"
+	end
+end
+
 local function spawnWaveAlien(
 	archetypeId: string,
 	stageNum: number,
@@ -1324,23 +1163,37 @@ local function spawnWaveAlien(
 )
 	local archetype = Config.Zombies[archetypeId] or Config.Zombies.WalkerZombie
 	local diffDef = Config.getDifficulty(activeDifficulty)
-	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("WalkerZombie")
+	local template = templates:FindFirstChild(archetype.Id) or templates:FindFirstChild("MutantBoss") or templates:FindFirstChild("WalkerZombie")
 	if not template then
 		onRemoved()
 		return
 	end
 
+	local isCol = (archetype.IsColossus == true)
 	local model = template:Clone()
 	model.Name = archetype.Id
 	model:SetAttribute("AttackDirection", attackDir)
 	model:SetAttribute("IsBoss", archetype.IsBoss)
+	model:SetAttribute("IsColossus", isCol)
 	model:SetAttribute("Difficulty", diffDef.Id)
 	model:SetAttribute("SpawnedServerTime", Workspace:GetServerTimeNow())
 
 	local humanoid = model:FindFirstChildOfClass("Humanoid") :: Humanoid
 	local root = model:FindFirstChild("HumanoidRootPart") :: BasePart
-
 	humanoid.BreakJointsOnDeath = false
+	if isCol then
+		-- Prevent Humanoid AutomaticScalingEnabled from double-applying BodyHeightScale on top of Model:ScaleTo(5.25),
+		-- set animated walk HipHeight=39.2 so talons sit flush at Y=1.45, and prevent building awnings from tipping the Titan!
+		humanoid.AutomaticScalingEnabled = false
+		for _, ch in humanoid:GetChildren() do
+			if ch:IsA("NumberValue") then
+				ch:Destroy()
+			end
+		end
+		humanoid.HipHeight = 39.2
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+		humanoid:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+	end
 
 	local hpScale, dmgScale, wallDmgScale, spdBonus = Config.getAlienScaleForStage(stageNum, diffDef.Id)
 	local bossHpMult = if archetype.IsBoss then diffDef.BossHpMult else 1.0
@@ -1351,8 +1204,9 @@ local function spawnWaveAlien(
 
 	humanoid.MaxHealth = maxHp
 	humanoid.Health = maxHp
-	local rawBaseSpd = if stageNum == 1
-		then (math.min(archetype.WalkSpeed, 8.2) + diffDef.SpeedOffset * 0.65)
+	local rawBaseSpd = if isCol
+		then (archetype.WalkSpeed + math.min(1.6, spdBonus * 0.45))
+		elseif stageNum == 1 then (math.min(archetype.WalkSpeed, 8.2) + diffDef.SpeedOffset * 0.65)
 		else (archetype.WalkSpeed + spdBonus)
 	local baseSpd = math.clamp(rawBaseSpd, 5.8, 22.0)
 	humanoid.WalkSpeed = if isTutorialSlow then 4.6 else baseSpd
@@ -1360,22 +1214,32 @@ local function spawnWaveAlien(
 	for _, part in model:GetDescendants() do
 		if part:IsA("BasePart") then
 			part.CollisionGroup = "Aliens"
+			part:SetAttribute("HeadshotRadius", nil)
+			if part.Name == "Head" or part.Name == "AlienSculptedHead" then
+				part.CanQuery = true
+				part:SetAttribute("IsHeadHitbox", true)
+			end
 		end
 	end
 
-	CollectionService:AddTag(model, AIM_ASSIST_TAG)
 	CollectionService:AddTag(model, NON_STATIC_TAG)
 	if isTutorialSlow then
 		model:SetAttribute("TutorialTarget", true)
 	end
 
-	local groundPos = findGroundPosition(spawnPoint.Position)
+	local jitter = if isCol
+		then Vector3.zero
+		else Vector3.new((math.random() - 0.5) * 6.5, 0, (math.random() - 0.5) * 6.5)
+	local groundPos = findGroundPosition(spawnPoint.Position + jitter)
+	local rootYOffset = archetype.RootHeightOffset or (if isCol then 49.0 elseif archetype.IsBoss then 5.8 else 3.1)
 	local escapeOrigin = Vector3.new(groundPos.X, GROUND_Y, groundPos.Z)
-	model:PivotTo(CFrame.lookAt(groundPos + Vector3.new(0, 3.1, 0), Vector3.new(BASE_X, groundPos.Y + 3.1, BASE_Z)))
+	local resolvedDir = nearestWallDirForPos(groundPos)
+	model:SetAttribute("AttackDirection", resolvedDir)
+
+	model:PivotTo(CFrame.lookAt(groundPos + Vector3.new(0, rootYOffset, 0), Vector3.new(BASE_X, groundPos.Y + rootYOffset, BASE_Z)))
 	model.Parent = aliveFolder
 	aliveCount += 1
 
-	-- 3D Dimensional Warp Portal & UFO Drop-Beam VFX + 3D Arrival Audio!
 	playAlienSpawnPortalVFX(groundPos, archetype, model, spawnIndex)
 
 	if archetype.IsBoss then
@@ -1407,7 +1271,8 @@ local function spawnWaveAlien(
 			if not walkTrack.IsPlaying then
 				walkTrack:Play(0.2)
 			end
-			walkTrack:AdjustSpeed(math.clamp(speed / 10.5, 0.5, 1.85))
+			local animScale = if isCol then math.clamp(speed / 16.5, 0.36, 0.72) else math.clamp(speed / 10.5, 0.5, 1.85)
+			walkTrack:AdjustSpeed(animScale)
 		elseif walkTrack.IsPlaying then
 			walkTrack:Stop(0.2)
 		end
@@ -1442,7 +1307,7 @@ local function spawnWaveAlien(
 			end
 		end)
 		local now = os.clock()
-		if hitTrack and not attacking and now - lastHitReact > DEFAULTS.HitReactCooldown then
+		if hitTrack and not isCol and not attacking and now - lastHitReact > DEFAULTS.HitReactCooldown then
 			lastHitReact = now
 			hitTrack:Play(0.05, 1, 2.5)
 			task.delay(0.36, function()
@@ -1460,9 +1325,21 @@ local function spawnWaveAlien(
 		end
 		handledRemoval = true
 		aliveCount = math.max(0, aliveCount - 1)
-		CollectionService:RemoveTag(model, AIM_ASSIST_TAG)
 		if archetype.IsBoss then
-			coreShared:SetAttribute("BossActive", false)
+			-- Only clear BossActive if no other boss remains alive
+			local anotherBoss = false
+			for _, other in (aliveFolder :: Folder):GetChildren() do
+				if other ~= model and other:GetAttribute("IsBoss") == true then
+					local oh = other:FindFirstChildOfClass("Humanoid")
+					if oh and oh.Health > 0 then
+						anotherBoss = true
+						break
+					end
+				end
+			end
+			if not anotherBoss then
+				coreShared:SetAttribute("BossActive", false)
+			end
 		end
 		local hb = model:FindFirstChild("ZombieHealthBar")
 		if hb then
@@ -1506,7 +1383,13 @@ local function spawnWaveAlien(
 			local killer = if killerId then Players:GetPlayerByUserId(killerId) else nil
 			local killCoins = math.max(1, math.floor(archetype.Coins * diffDef.KillCoinMult + 0.5))
 			local killXP = math.max(1, math.floor(archetype.XP * diffDef.XpMult + 0.5))
-			if killer and killer.Parent then
+			if isCol then
+				-- Everyone in the squad celebrates and earns full Titan bounty!
+				for _, p in getCityPlayers(true) do
+					PlayerProfile.awardRewards(p, killCoins, killXP, true)
+					Remotes.Toast:FireClient(p, "COLOSSAL OVERLORD TITAN DEFEATED! MASSIVE BOUNTY!", "Gold")
+				end
+			elseif killer and killer.Parent then
 				PlayerProfile.awardRewards(killer, killCoins, killXP, true)
 			else
 				for _, p in getCityPlayers(true) do
@@ -1533,7 +1416,25 @@ local function spawnWaveAlien(
 		end
 	end)
 
-	-- Crystal-Stealing, Signature Species Attack & Perimeter Wall Siege AI Thread
+	-- Godzilla-Sized Overlord Titan Seismic Footstep Thread!
+	if isCol then
+		task.spawn(function()
+			while humanoid.Health > 0 and model.Parent do
+				task.wait(1.15)
+				if humanoid.Health > 0 and model.Parent and not attacking and not wipePending then
+					local flatVel = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude
+					if flatVel > 1.2 then
+						local footPos = findGroundPosition(root.Position)
+						emit3DSpatialAudio(footPos, Config.Audio.BossGroundSlam, 1.55, 0.58, 280, 2.2)
+						spawnGroundShockRing(footPos, 4.0, 18.0, Color3.fromRGB(255, 132, 48), 0.34)
+						triggerSeismicShakeNear(footPos, 210, 0.16)
+					end
+				end
+			end
+		end)
+	end
+
+	-- AI Combat Thread
 	task.spawn(function()
 		local lastAttack = 0
 		local lastRanged = os.clock() - math.random() * 1.8
@@ -1552,7 +1453,8 @@ local function spawnWaveAlien(
 			local lvls = ShelterState.getLevels()
 			local _, _, thiefTetherMult = Config.getCoreBonuses(lvls.CoreLevel)
 			local slowUntil = tonumber(model:GetAttribute("SlowUntil")) or 0
-			local slowMult = if now < slowUntil then (tonumber(model:GetAttribute("SlowMult")) or 0.5) else 1.0
+			local rawSlow = if now < slowUntil then (tonumber(model:GetAttribute("SlowMult")) or 0.5) else 1.0
+			local slowMult = if isCol then math.max(0.65, rawSlow) else rawSlow
 			local rawSpd = if isCarrying
 				then ((archetype.ThiefCarrySpeed + math.max(0, spdBonus) * 0.35) * diffDef.ThiefSpeedMult * thiefTetherMult)
 				elseif model:GetAttribute("TutorialTarget") == true then 4.6
@@ -1572,7 +1474,6 @@ local function spawnWaveAlien(
 				continue
 			end
 
-			-- STATE 1: ESCAPING WITH A STOLEN 3D POWER CRYSTAL!
 			if isCarrying then
 				if distFromVault >= Config.Fortress.CrystalEscapeRadius then
 					finalizeRemoval(false, true)
@@ -1585,9 +1486,10 @@ local function spawnWaveAlien(
 				continue
 			end
 
-			-- Telegraphed Ranged Attacks: Venom Spitter Arcing Bio-Acid Glob & Alien Overlord 3-Orb Fan Void Volley!
-			if scaledRangedDmg > 0 and (now - lastRanged) >= archetype.RangedCooldown and distFromVault <= 64 then
-				local roofTarget = findNearestStandingPlayer(root.Position, 74)
+			local groundSearchOrigin = if isCol then Vector3.new(root.Position.X, GROUND_Y + 3.0, root.Position.Z) else root.Position
+			local rangedMaxDist = if isCol then 125 else 64
+			if scaledRangedDmg > 0 and (now - lastRanged) >= archetype.RangedCooldown and distFromVault <= rangedMaxDist then
+				local roofTarget = findNearestStandingPlayer(groundSearchOrigin, if isCol then 135 else 74)
 				if roofTarget then
 					lastRanged = now
 					attacking = true
@@ -1600,34 +1502,34 @@ local function spawnWaveAlien(
 						attackTrack:Play(0.08)
 					end
 					if archetype.IsBoss then
-						fireOverlordVoidVolley(model, humanoid, root, roofTarget.root, scaledRangedDmg)
+						fireOverlordVoidVolley(model, humanoid, root, roofTarget.root, scaledRangedDmg, isCol)
 					else
 						fireVenomAcidGlob(model, humanoid, root, roofTarget.root.Position + Vector3.new(0, 0.4, 0), scaledRangedDmg, nil)
 					end
 					attacking = false
 					continue
-				elseif not ShelterState.isSideBreached(attackDir) and distFromVault <= 44 and distFromVault >= 29 and not archetype.IsBoss then
+				elseif not ShelterState.isSideBreached(resolvedDir) and distFromVault <= 44 and distFromVault >= 29 and not archetype.IsBoss then
 					lastRanged = now
 					attacking = true
-					local _, wallHitPos = ShelterState.getWallAttackSpot(attackDir, spawnIndex)
+					local _, wallHitPos = ShelterState.getWallAttackSpot(resolvedDir, spawnIndex)
 					humanoid:MoveTo(root.Position)
 					root.CFrame = CFrame.lookAt(root.Position, Vector3.new(wallHitPos.X, root.Position.Y, wallHitPos.Z))
 					if attackTrack then
 						attackTrack:Play(0.08)
 					end
-					fireVenomAcidGlob(model, humanoid, root, wallHitPos, scaledRangedDmg, attackDir)
+					fireVenomAcidGlob(model, humanoid, root, wallHitPos, scaledRangedDmg, resolvedDir)
 					attacking = false
 					continue
 				end
 			end
 
-			-- Ground-level melee check
-			local detectRange = if archetype.Id == "RunnerZombie" then 11.5 else 10.0
-			local triggerRange = if archetype.Id == "RunnerZombie" then (archetype.AttackRange + 3.2) else archetype.AttackRange
-			local groundDefender = findNearestStandingPlayer(root.Position, detectRange)
-			if groundDefender and math.abs(groundDefender.root.Position.Y - root.Position.Y) <= 3.9 then
-				local dPlayer = (groundDefender.root.Position - root.Position).Magnitude
-				if dPlayer <= triggerRange then
+			local detectRange = if isCol then 28.0 elseif archetype.Id == "RunnerZombie" then 11.5 else 10.0
+			local triggerRange = if isCol then archetype.AttackRange elseif archetype.Id == "RunnerZombie" then (archetype.AttackRange + 3.2) else archetype.AttackRange
+			local groundDefender = findNearestStandingPlayer(groundSearchOrigin, detectRange)
+			local maxVertGap = if isCol then 64.0 else 3.9
+			if groundDefender and math.abs(groundDefender.root.Position.Y - root.Position.Y) <= maxVertGap then
+				local flatDistPlayer = Vector3.new(groundDefender.root.Position.X - root.Position.X, 0, groundDefender.root.Position.Z - root.Position.Z).Magnitude
+				if flatDistPlayer <= triggerRange then
 					humanoid:MoveTo(root.Position)
 					if now - lastAttack >= archetype.AttackCooldown then
 						lastAttack = now
@@ -1641,8 +1543,12 @@ local function spawnWaveAlien(
 							groundDefender.root.Position,
 							function(impactPos: Vector3, isHeavySlam: boolean)
 								if humanoid.Health > 0 and groundDefender.humanoid.Health > 0 then
-									local hitReach = if isHeavySlam then (archetype.AttackHitRange + 1.8) else (archetype.AttackHitRange + 1.0)
-									if (groundDefender.root.Position - root.Position).Magnitude <= hitReach then
+									local hitReach = if isCol
+										then archetype.AttackHitRange
+										elseif isHeavySlam then (archetype.AttackHitRange + 1.8)
+										else (archetype.AttackHitRange + 1.0)
+									local curFlat = Vector3.new(groundDefender.root.Position.X - root.Position.X, 0, groundDefender.root.Position.Z - root.Position.Z).Magnitude
+									if curFlat <= hitReach then
 										damagePlayerWithFeedback(
 											groundDefender.player,
 											groundDefender.humanoid,
@@ -1650,36 +1556,29 @@ local function spawnWaveAlien(
 											impactPos,
 											if isHeavySlam then "HeavySlam" else "ClawSlash"
 										)
-										if archetype.IsBoss and groundDefender.root.Parent then
-											local push = Vector3.new(
-												groundDefender.root.Position.X - root.Position.X,
-												0,
-												groundDefender.root.Position.Z - root.Position.Z
-											)
-											local pushDir = if push.Magnitude > 0.2 then push.Unit else root.CFrame.LookVector
-											groundDefender.root.AssemblyLinearVelocity = pushDir * 32 + Vector3.new(0, 14, 0)
-										end
 									end
 								end
 							end
 						)
 						attacking = false
 					end
-					task.wait(0.14)
+					task.wait(0.16)
 					continue
-				else
+				elseif not isCol then
 					humanoid:MoveTo(groundDefender.root.Position)
 					task.wait(0.18)
 					continue
 				end
 			end
 
-			-- STATE 2: SIEGE OUR DIRECTION'S PERIMETER WALL WHILE INTACT!
-			if not ShelterState.isSideBreached(attackDir) and distFromVault >= (Config.Fortress.WallHalfSpan - 1.5) then
-				local wallStandPos, wallHitPos = ShelterState.getWallAttackSpot(attackDir, spawnIndex)
+			-- Godzilla Colossus stops outside the 50x50 stronghold perimeter and batters the walls with colossal seismic slams!
+			local wallStandExtra = if isCol then 14.0 else 0.0
+			if isCol or (not ShelterState.isSideBreached(resolvedDir) and distFromVault >= (Config.Fortress.WallHalfSpan - 1.5)) then
+				local wallStandPos, wallHitPos = ShelterState.getWallAttackSpot(resolvedDir, spawnIndex, wallStandExtra)
 				local distToSlot = Vector3.new(wallStandPos.X - root.Position.X, 0, wallStandPos.Z - root.Position.Z).Magnitude
+				local slotReach = if isCol then 10.5 else 4.5
 
-				if distToSlot <= 4.5 then
+				if distToSlot <= slotReach then
 					humanoid:MoveTo(root.Position)
 					if now - lastAttack >= archetype.AttackCooldown then
 						lastAttack = now
@@ -1692,22 +1591,31 @@ local function spawnWaveAlien(
 							attackTrack,
 							wallHitPos,
 							function(impactPos: Vector3, isHeavySlam: boolean)
-								if humanoid.Health > 0 and not ShelterState.isSideBreached(attackDir) then
-									ShelterState.damageSideWall(attackDir, scaledWallDmg, impactPos, isHeavySlam)
+								if humanoid.Health > 0 then
+									if not ShelterState.isSideBreached(resolvedDir) then
+										ShelterState.damageSideWall(resolvedDir, scaledWallDmg, impactPos, isHeavySlam)
+									elseif isCol then
+										-- If this wall is already breached, seismic shockwave damages adjacent intact walls or defenders!
+										for _, altDir in { "North" :: Config.AttackDirection, "South", "East", "West" } do
+											if not ShelterState.isSideBreached(altDir) then
+												ShelterState.damageSideWall(altDir, math.floor(scaledWallDmg * 0.65), impactPos, true)
+												break
+											end
+										end
+									end
 								end
 							end
 						)
 						attacking = false
 					end
-					task.wait(0.14)
+					task.wait(0.18)
 				else
 					humanoid:MoveTo(wallStandPos)
-					task.wait(0.24)
+					task.wait(0.26)
 				end
 				continue
 			end
 
-			-- STATE 3: WALL BREACHED — STORM THE CENTRAL 8-CRYSTAL REACTOR VAULT & STEAL A POWER CRYSTAL!
 			local availCrystal = ShelterState.getAvailableVaultCrystal()
 			if availCrystal ~= nil and archetype.CanStealCrystal then
 				if distFromVault <= Config.Fortress.VaultGrabRadius then
@@ -1739,41 +1647,128 @@ local function spawnWaveAlien(
 	end)
 end
 
-local function chooseAlienArchetype(
+-- Dynamic Varied Species Composition per Wave (randomized weighted pools + wave themes instead of static modulo!)
+local function buildVariedWaveRoster(
 	stage: number,
-	index: number,
 	total: number,
 	hasBoss: boolean,
+	hasColossus: boolean,
 	activeDifficulty: Config.DifficultyId
-): string
+): { string }
 	local diffDef = Config.getDifficulty(activeDifficulty)
-	if hasBoss and index == total then
-		return "MutantBoss"
-	end
-	if stage >= diffDef.TwinBossWave and hasBoss and index == math.floor(total * 0.5) then
-		return "MutantBoss" -- Twin Overlords on high waves!
-	end
-	if stage == 1 then
-		if diffDef.Id == "Hard" then
-			return if index % 2 == 0 then "RunnerZombie" else "WalkerZombie"
-		elseif diffDef.Id == "Medium" then
-			return if index >= math.max(2, total - 1) then "RunnerZombie" else "WalkerZombie"
-		else
-			return if index == total then "RunnerZombie" else "WalkerZombie"
+	local roster: { string } = {}
+
+	-- Pick a dynamic tactical theme for this wave so waves feel distinct and unpredictable!
+	local themeIdx = ((stage * 3 + math.random(0, 3)) % 5)
+	-- 0: Balanced Mixed, 1: Raptor Blitz, 2: Armored Breakers, 3: Spitter Barrage, 4: Raider Swarm
+	local wWalker = 36
+	local wRunner = if stage >= 2 then 28 else 14
+	local wArmored = if stage >= diffDef.VanguardStartWave then 18 else 0
+	local wToxic = if stage >= diffDef.SpitterStartWave then 18 else 0
+
+	if stage >= 3 then
+		if themeIdx == 1 then
+			wRunner += 28
+		elseif themeIdx == 2 and wArmored > 0 then
+			wArmored += 24
+		elseif themeIdx == 3 and wToxic > 0 then
+			wToxic += 24
+		elseif themeIdx == 4 then
+			wRunner += 15
+			wWalker += 15
 		end
 	end
 
-	local vanguardMod = if diffDef.Id == "Hard" and stage >= 4 then 3 else 4
-	local spitterMod = if diffDef.Id == "Hard" then 3 else 4
+	local poolSum = math.max(1, wWalker + wRunner + wArmored + wToxic)
 
-	if stage >= diffDef.VanguardStartWave and index % vanguardMod == 0 then
-		return "ArmoredZombie"
-	elseif stage >= diffDef.SpitterStartWave and index % spitterMod == 1 and index > 1 then
-		return "ToxicZombie"
-	elseif index % 2 == 0 then
-		return "RunnerZombie"
+	for i = 1, total do
+		if stage == 1 and diffDef.Id == "Easy" then
+			table.insert(roster, if i == total then "RunnerZombie" else "WalkerZombie")
+		else
+			local r = math.random() * poolSum
+			if r <= wWalker then
+				table.insert(roster, "WalkerZombie")
+			elseif r <= (wWalker + wRunner) then
+				table.insert(roster, "RunnerZombie")
+			elseif r <= (wWalker + wRunner + wArmored) then
+				table.insert(roster, "ArmoredZombie")
+			else
+				table.insert(roster, "ToxicZombie")
+			end
+		end
 	end
-	return "WalkerZombie"
+
+	-- Inject Bosses & Godzilla-Sized Colossal Overlord Titans!
+	if hasColossus then
+		-- Spawn the Godzilla-Sized Colossal Overlord Titan early-mid wave so players fight it while fending off raiders!
+		local titanSlot = math.clamp(math.floor(total * 0.35), 2, total)
+		roster[titanSlot] = "ColossusOverlord"
+		roster[total] = "MutantBoss" -- Escort Lieutenant Overlord at climax!
+		if stage >= diffDef.TwinBossWave and total >= 12 then
+			roster[math.clamp(math.floor(total * 0.75), 4, total - 1)] = "ColossusOverlord"
+		end
+	elseif hasBoss then
+		roster[total] = "MutantBoss"
+		if stage >= diffDef.TwinBossWave and total >= 8 then
+			roster[math.floor(total * 0.5)] = "MutantBoss"
+		end
+	end
+
+	return roster
+end
+
+-- Builds a shuffled non-repeating sequence of street spawn nodes across active directions!
+local function buildShuffledSpawnPlan(
+	total: number,
+	activeDirs: { Config.AttackDirection },
+	spawnsByDir: { [string]: { BasePart } },
+	overlordSpawns: { BasePart },
+	roster: { string }
+): { { Point: BasePart, Dir: Config.AttackDirection } }
+	local candidatePool: { { Point: BasePart, Dir: Config.AttackDirection } } = {}
+	for _, dir in activeDirs do
+		local list = spawnsByDir[dir]
+		if list then
+			for _, pt in list do
+				table.insert(candidatePool, { Point = pt, Dir = dir })
+			end
+		end
+	end
+
+	local plan: { { Point: BasePart, Dir: Config.AttackDirection } } = {}
+	if #candidatePool == 0 then
+		return plan
+	end
+
+	local bag: { { Point: BasePart, Dir: Config.AttackDirection } } = {}
+	local lastPicked: BasePart? = nil
+
+	for i = 1, total do
+		local archId = roster[i]
+		if archId == "ColossusOverlord" and #overlordSpawns > 0 then
+			local oPt = overlordSpawns[math.random(1, #overlordSpawns)]
+			table.insert(plan, { Point = oPt, Dir = nearestWallDirForPos(oPt.Position) })
+			continue
+		end
+
+		if #bag == 0 then
+			bag = table.clone(candidatePool)
+			-- Fisher-Yates shuffle!
+			for j = #bag, 2, -1 do
+				local k = math.random(1, j)
+				bag[j], bag[k] = bag[k], bag[j]
+			end
+			if #bag > 1 and bag[#bag].Point == lastPicked then
+				bag[1], bag[#bag] = bag[#bag], bag[1]
+			end
+		end
+
+		local entry = table.remove(bag) :: { Point: BasePart, Dir: Config.AttackDirection }
+		lastPicked = entry.Point
+		table.insert(plan, entry)
+	end
+
+	return plan
 end
 
 local function clearAllAliens()
@@ -1859,7 +1854,7 @@ local function runWipeSecondChanceSequence(activeStage: number, reasonText: stri
 end
 
 -- ============================================================================
--- MAIN 360° HORDE WAVE LOOP WITH PAUSED MANUAL-START INTERMISSIONS!
+-- MAIN 360° HORDE WAVE LOOP WITH DYNAMIC SPAWNS & GODZILLA OVERLORD WAVES!
 -- ============================================================================
 task.spawn(function()
 	local spawnsByDir: { [string]: { BasePart } } = {
@@ -1868,16 +1863,39 @@ task.spawn(function()
 		West = {},
 		East = {},
 	}
-	for dirName in spawnsByDir do
-		local sub = spawnFoldersRoot:FindFirstChild(dirName)
-		if sub then
-			for _, ch in sub:GetChildren() do
+	local overlordSpawns: { BasePart } = {}
+
+	local function reloadSpawnPoints()
+		for dirName in spawnsByDir do
+			table.clear(spawnsByDir[dirName])
+			local sub = spawnFoldersRoot:FindFirstChild(dirName)
+			if sub then
+				for _, ch in sub:GetChildren() do
+					if ch:IsA("BasePart") then
+						table.insert(spawnsByDir[dirName], ch)
+					end
+				end
+			end
+		end
+		table.clear(overlordSpawns)
+		local ovSub = spawnFoldersRoot:FindFirstChild("Overlord")
+		if ovSub then
+			for _, ch in ovSub:GetChildren() do
 				if ch:IsA("BasePart") then
-					table.insert(spawnsByDir[dirName], ch)
+					table.insert(overlordSpawns, ch)
+				end
+			end
+		end
+		if #overlordSpawns == 0 then
+			for _, dirName in { "North", "South", "East", "West" } do
+				local first = spawnsByDir[dirName][1]
+				if first then
+					table.insert(overlordSpawns, first)
 				end
 			end
 		end
 	end
+	reloadSpawnPoints()
 
 	if coreShared:GetAttribute("Difficulty") == nil then
 		coreShared:SetAttribute("Difficulty", Config.DefaultDifficulty)
@@ -1897,6 +1915,7 @@ task.spawn(function()
 			continue
 		end
 
+		reloadSpawnPoints()
 		local activeDifficulty = Config.normalizeDifficulty(coreShared:GetAttribute("Difficulty"))
 		local diffDef = Config.getDifficulty(activeDifficulty)
 		local activeStage = 1
@@ -1915,6 +1934,21 @@ task.spawn(function()
 
 		local stageDef = Config.getStageDefinition(activeStage, activeDifficulty)
 		local activeDirs = Config.getStageDirections(activeStage, activeDifficulty)
+		local waveRoster = buildVariedWaveRoster(
+			activeStage,
+			stageDef.TotalZombies,
+			stageDef.HasBoss,
+			stageDef.HasColossusOverlord,
+			activeDifficulty
+		)
+		local spawnPlan = buildShuffledSpawnPlan(
+			stageDef.TotalZombies,
+			activeDirs,
+			spawnsByDir,
+			overlordSpawns,
+			waveRoster
+		)
+
 		local remaining = stageDef.TotalZombies
 		local spawned = 0
 		manualNextWaveRequested = false
@@ -1922,16 +1956,13 @@ task.spawn(function()
 		coreShared:SetAttribute("NextWaveNumber", activeStage + 1)
 		setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies, stageDef.DirectionTag)
 
-		if #activeDirs == 3 then
-			for _, p in cityAll do
-				Remotes.Toast:FireClient(p, string.format("WAVE %d: NORTH, EAST & WEST FLANKS!", activeStage), "Gold")
-			end
-		elseif #activeDirs == 4 then
-			for _, p in cityAll do
-				local msg = if stageDef.HasBoss
-					then string.format("WAVE %d: 360 HORDE + ALIEN OVERLORD BOSS!", activeStage)
-					else string.format("WAVE %d: 360 HORDE SIEGE FROM ALL 4 SIDES!", activeStage)
-				Remotes.Toast:FireClient(p, msg, "Red")
+		for _, p in cityAll do
+			if stageDef.HasColossusOverlord then
+				Remotes.Toast:FireClient(p, string.format("WARNING! WAVE %d: GODZILLA-CLASS OVERLORD TITAN APPROACHING!", activeStage), "Red")
+			elseif stageDef.HasBoss then
+				Remotes.Toast:FireClient(p, string.format("WAVE %d: 360 HORDE + ALIEN OVERLORD BOSS!", activeStage), "Red")
+			elseif #activeDirs >= 2 then
+				Remotes.Toast:FireClient(p, string.format("WAVE %d: %s — CHECK MINI-MAP!", activeStage, stageDef.DirectionTag), "Gold")
 			end
 		end
 
@@ -1975,25 +2006,30 @@ task.spawn(function()
 				end
 
 				spawned += 1
-				local chosenDir = activeDirs[((spawned - 1) % #activeDirs) + 1]
-				local dirList = spawnsByDir[chosenDir]
-				local sp = dirList[((spawned - 1) % math.max(1, #dirList)) + 1]
-				local archId = chooseAlienArchetype(activeStage, spawned, stageDef.TotalZombies, stageDef.HasBoss, activeDifficulty)
+				local archId = waveRoster[spawned] or "WalkerZombie"
+				local planEntry = spawnPlan[spawned]
 				local slowFirst = (needsTutorialSlow and activeStage == 1 and spawned == 1)
 
-				if sp then
-					spawnWaveAlien(archId, activeStage, activeDifficulty, spawned, sp, chosenDir, slowFirst, function()
+				if planEntry and planEntry.Point then
+					if archId == "ColossusOverlord" then
+						for _, p in getCityPlayers(true) do
+							Remotes.Toast:FireClient(p, string.format("COLOSSAL OVERLORD TITAN SPOTTED (%s AVENUE)!", string.upper(planEntry.Dir)), "Red")
+						end
+					end
+					spawnWaveAlien(archId, activeStage, activeDifficulty, spawned, planEntry.Point, planEntry.Dir, slowFirst, function()
 						remaining = math.max(0, remaining - 1)
 						setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies, stageDef.DirectionTag)
 					end)
 				else
 					remaining = math.max(0, remaining - 1)
 				end
+
 				local rawGap = if activeStage == 1
 					then 0.95
 					elseif activeStage <= 3 then 0.68
-					else math.max(0.36, 0.64 - activeStage * 0.025)
-				local spawnGap = math.clamp(rawGap * diffDef.SpawnGapMult, 0.26, 1.35)
+					else math.max(0.34, 0.64 - activeStage * 0.025)
+				local jitterMult = 0.82 + math.random() * 0.36
+				local spawnGap = math.clamp(rawGap * diffDef.SpawnGapMult * jitterMult, 0.24, 1.45)
 				task.wait(spawnGap)
 			else
 				task.wait(0.18)
@@ -2030,9 +2066,9 @@ task.spawn(function()
 							rg:Destroy()
 						end
 						h.Health = math.max(h.Health, h.MaxHealth * 0.65)
-						PlayerProfile.applyCharacterLoadout(p)
 					end
 				end
+				PlayerProfile.applyCharacterLoadout(p)
 
 				local prof = PlayerProfile.get(p)
 				if prof then
@@ -2062,8 +2098,6 @@ task.spawn(function()
 				end
 			end
 
-			-- PAUSED CALM INTERMISSION: NEVER AUTO-ADVANCE!
-			-- Wait indefinitely until a player explicitly clicks "START WAVE X >>" or uses the Rooftop Wave Beacon!
 			while not manualNextWaveRequested do
 				if #getCityPlayers(true) == 0 then
 					break
@@ -2074,7 +2108,7 @@ task.spawn(function()
 			setWaveBeaconReady(false, nextWaveNum)
 
 			if #getCityPlayers(true) > 0 and manualNextWaveRequested then
-				emit3DSpatialAudio(Vector3.new(BASE_X, DECK_Y + 3, BASE_Z), Config.Audio.StrongholdPowerUp, 1.5, 1.15, 220, 4.0)
+				emit3DSpatialAudio(Vector3.new(BASE_X, DECK_Y + 3, BASE_Z), Config.Audio.StrongholdPowerUp, 1.4, 1.12, 220, 4.0)
 				for _, p in getCityPlayers(true) do
 					local prof = PlayerProfile.get(p)
 					if prof and prof.CurrentStage < nextWaveNum then

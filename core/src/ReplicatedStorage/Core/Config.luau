@@ -1,10 +1,10 @@
 --!strict
--- High-polish configuration for World of Destruction: Alien City Defense (Core v5).
---   - 8 / 8 Physical Glowing Power Crystals in the Reactor Vault from Wave 1
---   - 5 Multi-Material 3D Blasters (2.0x - 2.3x Headshots + Tower Crit Bonus), 4 Avatar-Safe 3D Exo-Shields, 3 3D Grenades
---   - 8 Physical Multi-Part Stronghold Upgrade Tracks (106 Total Levels!) transforming Leo's Plaza into a massive fortified Citadel
---   - Deep Escalating Horde & Gear-Check Wave Progression (8 -> 14 -> 21 -> 28 -> 36 -> 78+ Aliens)
---   - Verified 3D Spatial Audio Asset IDs + Live Universe 10794658101 Robux GamePasses & Developer Products
+-- High-polish configuration for World of Destruction: Alien City Defense (Cloud Version 21).
+--   - Zero Aim Assist: Pure crosshair precision with exact per-limb Headshots (3.0x - 3.5x base + Weapon Max Mastery + Watchtower Crit!)
+--   - 9 Blasters with 10-Level Per-Weapon Upgrades + Max-Level Weapon Mastery Bonus!
+--   - High-Impact Grenades (620 / 920 / 1,450+ base blast damage + cluster scaling)
+--   - 8 Human-Engineered Urban Military Stronghold Tracks (106 Total Levels!) with Max-Level Base Mastery Bonuses!
+--   - Godzilla-Sized 65-Stud Colossal Overlord Titan Milestone Waves (Waves 10, 15, 20, 25+!)
 
 local Config = {}
 
@@ -59,6 +59,8 @@ export type ZombieArchetype = {
 	Coins: number,
 	XP: number,
 	IsBoss: boolean,
+	IsColossus: boolean?,
+	RootHeightOffset: number?,
 	AcidSplash: boolean,
 	CanStealCrystal: boolean,
 }
@@ -83,7 +85,11 @@ export type WeaponDef = {
 	BaseDamage: number,
 	Pellets: number?,
 	BaseRateOfFire: number,
+	BaseMagSize: number,
+	BaseReloadTime: number,
 	HeadshotMultiplier: number,
+	UpgradeBaseCost: number,
+	MaxBonusSummary: string,
 	Stats: SegmentedStats,
 }
 
@@ -138,6 +144,7 @@ export type ShelterTrackDef = {
 	BaseCost: number,
 	CostGrowth: number,
 	Summary: string,
+	MaxBonusLabel: string,
 }
 
 export type CrateDropDef = {
@@ -182,10 +189,10 @@ export type PremiumCardDef = {
 }
 
 Config.RarityColors = {
-	COMMON = Color3.fromRGB(142, 158, 184),
-	RARE = Color3.fromRGB(58, 174, 255),
-	EPIC = Color3.fromRGB(182, 98, 255),
-	GODLY = Color3.fromRGB(252, 88, 88),
+	COMMON = Color3.fromRGB(132, 144, 158),
+	RARE = Color3.fromRGB(58, 158, 228),
+	EPIC = Color3.fromRGB(168, 96, 232),
+	GODLY = Color3.fromRGB(232, 82, 76),
 } :: { [string]: Color3 }
 
 -- Verified Working 3D Spatial Audio Asset IDs (AudioPlayer + Wire + AudioEmitter)
@@ -202,34 +209,34 @@ Config.Audio = {
 	StrongholdPowerUp = "rbxassetid://140155177473232",
 }
 
--- Leo's Plaza 360° Elevated Stronghold Coordinates
+-- Leo's Plaza 360° Human-Engineered Stronghold Coordinates
 Config.Fortress = {
 	CenterX = 284.0,
 	CenterZ = 198.0,
 	GroundY = 1.76,
 	DeckY = 10.20,
 	SniperDeckY = 14.80,
-	WallHalfSpan = 25.0, -- 50x50 perimeter square around (284, 198)
+	WallHalfSpan = 25.0,
 	VaultGrabRadius = 6.8,
-	CrystalEscapeRadius = 68.0, -- 43 studs outside the 25-stud wall line!
+	CrystalEscapeRadius = 68.0,
 	MoatInnerRadius = 25.6,
 	MoatOuterBase = 31.5,
-	MaxVaultCrystals = 8, -- Always 8 / 8 Power Crystals to defend!
-	TotalMaxLevels = 106, -- 15 + 15 + 12 + 12 + 12 + 12 + 12 + 16 = 106 Stronghold Levels!
+	MaxVaultCrystals = 8,
+	TotalMaxLevels = 106,
 	SecondChanceProductId = 3752829129,
 	SecondChanceRobux = 49,
 }
 
 Config.AlienDefaults = {
-	AggroRange = 360,
-	DirectChaseRange = 150,
+	AggroRange = 380,
+	DirectChaseRange = 160,
 	RepathInterval = 0.50,
 	HitReactCooldown = 0.35,
 	CorpseTime = 1.6,
 	FadeTime = 0.5,
 }
 
--- 5 Biomechanical 3D Alien Invader Species (Tuned for Real Gear-Check Progression!)
+-- 6 Alien Invader Species (including the 65-stud Godzilla-Scale ColossusOverlord Titan!)
 Config.Zombies = {
 	WalkerZombie = {
 		Id = "WalkerZombie",
@@ -248,6 +255,8 @@ Config.Zombies = {
 		Coins = 38,
 		XP = 24,
 		IsBoss = false,
+		IsColossus = false,
+		RootHeightOffset = 3.1,
 		AcidSplash = false,
 		CanStealCrystal = true,
 	},
@@ -268,6 +277,8 @@ Config.Zombies = {
 		Coins = 56,
 		XP = 36,
 		IsBoss = false,
+		IsColossus = false,
+		RootHeightOffset = 3.2,
 		AcidSplash = false,
 		CanStealCrystal = true,
 	},
@@ -288,6 +299,8 @@ Config.Zombies = {
 		Coins = 110,
 		XP = 64,
 		IsBoss = false,
+		IsColossus = false,
+		RootHeightOffset = 3.2,
 		AcidSplash = false,
 		CanStealCrystal = true,
 	},
@@ -308,6 +321,8 @@ Config.Zombies = {
 		Coins = 95,
 		XP = 56,
 		IsBoss = false,
+		IsColossus = false,
+		RootHeightOffset = 3.1,
 		AcidSplash = true,
 		CanStealCrystal = true,
 	},
@@ -328,8 +343,32 @@ Config.Zombies = {
 		Coins = 720,
 		XP = 360,
 		IsBoss = true,
+		IsColossus = false,
+		RootHeightOffset = 5.8,
 		AcidSplash = false,
 		CanStealCrystal = true,
+	},
+	ColossusOverlord = {
+		Id = "ColossusOverlord",
+		DisplayName = "COLOSSAL OVERLORD TITAN",
+		MaxHealth = 7200,
+		WalkSpeed = 7.4,
+		ThiefCarrySpeed = 5.8,
+		AttackRange = 22.5,
+		AttackHitRange = 27.5,
+		AttackDamage = 46,
+		WallDamage = 148,
+		RangedDamage = 26,
+		RangedCooldown = 4.6,
+		AttackWindup = 0.64,
+		AttackCooldown = 2.25,
+		Coins = 1950,
+		XP = 900,
+		IsBoss = true,
+		IsColossus = true,
+		RootHeightOffset = 49.0,
+		AcidSplash = false,
+		CanStealCrystal = false,
 	},
 } :: { [string]: ZombieArchetype }
 
@@ -337,10 +376,6 @@ Config.Aliens = Config.Zombies
 
 -- ============================================================================
 -- 3 TUNED DIFFICULTY MODES (EASY IS ALWAYS DEFAULT!)
---   - EASY (Default): Welcoming Waves 1-3 (1-side North approach, slower crystal thieves, gentler wall damage)
---     that smoothly ramps from Wave 4 -> 15+ so new/young players get hooked early AND still need Stronghold & Blaster upgrades!
---   - MEDIUM (+35% Cash & XP): Tactical 3-side flanks at Wave 3, full 360° siege at Wave 5, Twin Overlords at Wave 10+.
---   - HARD (+85% Cash & XP): Intense 3-side flanks at Wave 2, 360° siege at Wave 3, faster hordes & huge rewards for geared squads!
 -- ============================================================================
 Config.DefaultDifficulty = "Easy" :: DifficultyId
 Config.DifficultyOrder = { "Easy", "Medium", "Hard" } :: { DifficultyId }
@@ -368,11 +403,11 @@ Config.Difficulties = {
 		ClearCoinMult = 0.72,
 		XpMult = 1.00,
 		DisplayRewardMult = 1.00,
-		Flank3Wave = 4,
-		Siege360Wave = 6,
+		Flank3Wave = 3,
+		Siege360Wave = 5,
 		VanguardStartWave = 4,
 		SpitterStartWave = 5,
-		TwinBossWave = 15,
+		TwinBossWave = 20,
 	},
 	Medium = {
 		Id = "Medium",
@@ -396,11 +431,11 @@ Config.Difficulties = {
 		ClearCoinMult = 0.97,
 		XpMult = 1.35,
 		DisplayRewardMult = 1.35,
-		Flank3Wave = 3,
-		Siege360Wave = 5,
+		Flank3Wave = 2,
+		Siege360Wave = 4,
 		VanguardStartWave = 3,
 		SpitterStartWave = 4,
-		TwinBossWave = 10,
+		TwinBossWave = 15,
 	},
 	Hard = {
 		Id = "Hard",
@@ -428,7 +463,7 @@ Config.Difficulties = {
 		Siege360Wave = 3,
 		VanguardStartWave = 2,
 		SpitterStartWave = 3,
-		TwinBossWave = 10,
+		TwinBossWave = 15,
 	},
 } :: { [string]: DifficultyDef }
 
@@ -446,8 +481,6 @@ function Config.getDifficulty(raw: any): DifficultyDef
 	return Config.Difficulties[id] or Config.Difficulties.Easy
 end
 
--- Compound Horde Scaling per Difficulty: Easy hooks smoothly on Waves 1-3 and ramps steadily across Waves 4-15+;
--- Medium & Hard reward geared defenders and co-op squads with higher intensity and +35% / +85% rewards!
 function Config.getAlienScaleForStage(stage: number, rawDifficulty: any?): (number, number, number, number)
 	local s = math.max(1, math.floor(stage))
 	local d = Config.getDifficulty(rawDifficulty)
@@ -484,71 +517,30 @@ Config.Animations = {
 	Death = "rbxassetid://118842336357426",
 }
 
--- Difficulty-Scaled Aim Assist Profiles (Strongest & most forgiving on Easy!)
-export type AimAssistProfile = {
-	TouchPadConeDeg: number,
-	MouseConeDeg: number,
-	MagnetStrength: number,
-	Friction: number,
-	Tracking: number,
-	Fov: number,
-	Range: number,
-	HeadBias: number,
-}
+-- ============================================================================
+-- 9 BLASTERS WITH PER-WEAPON 10-LEVEL UPGRADES & MAX-OUT MASTERY BONUSES!
+--   - Exact Headshots Only: Base 3.0x - 3.5x Headshot Damage (+0.5x extra at Weapon Lv.10 MAX!)
+--   - Each Weapon Level (Lv.1 -> Lv.10): +12% Damage, +5% Fire Rate, +8% Mag Size, -4% Reload Time
+--   - Maxing a Weapon (Lv.10 MAX): Unlocks EXTRA +30% Overcharge Damage, +30% Bonus Mag, & +0.5x Headshot Crit!
+-- ============================================================================
+Config.WeaponMaxLevel = 10
 
-Config.AimAssist = {
-	Easy = {
-		TouchPadConeDeg = 9.5,
-		MouseConeDeg = 6.5,
-		MagnetStrength = 0.88,
-		Friction = 0.78,
-		Tracking = 0.72,
-		Fov = 28,
-		Range = 165,
-		HeadBias = 0.65,
-	},
-	Medium = {
-		TouchPadConeDeg = 5.2,
-		MouseConeDeg = 3.0,
-		MagnetStrength = 0.72,
-		Friction = 0.54,
-		Tracking = 0.48,
-		Fov = 22,
-		Range = 145,
-		HeadBias = 0.35,
-	},
-	Hard = {
-		TouchPadConeDeg = 2.8,
-		MouseConeDeg = 1.2,
-		MagnetStrength = 0.50,
-		Friction = 0.35,
-		Tracking = 0.30,
-		Fov = 16,
-		Range = 130,
-		HeadBias = 0.15,
-	},
-} :: { [string]: AimAssistProfile }
-
-function Config.getAimAssist(rawDifficulty: any?): AimAssistProfile
-	local id = Config.normalizeDifficulty(rawDifficulty)
-	return Config.AimAssist[id] or Config.AimAssist.Easy
-end
-
--- 9 Distinct Multi-Material 3D Sci-Fi Blasters:
---   Single Pistol -> Double Pistols -> Compact Sub-Auto SMG -> Pump Shotgun -> Assault Carbine
---   -> Cryo Sub-Auto -> Twin-Barrel Plasma Shotgun -> 6-Barrel Vortex Gatling -> Robux-Only Omega Railgun!
 Config.Weapons = {
 	{
 		Id = "PulsePistol",
 		Name = "Pulse Pistol",
 		CategoryTag = "SINGLE PISTOL",
 		Rarity = "COMMON",
-		Tagline = "Fast starter tactical pistol (2x HS)",
+		Tagline = "Precision tactical sidearm (3.0x HS)",
 		CostCoins = 0,
 		BaseDamage = 22,
 		Pellets = 1,
 		BaseRateOfFire = 420,
-		HeadshotMultiplier = 2.0,
+		BaseMagSize = 18,
+		BaseReloadTime = 0.95,
+		HeadshotMultiplier = 3.0,
+		UpgradeBaseCost = 150,
+		MaxBonusSummary = "MAX BONUS: +30% Overcharge DMG, +30% Mag & 3.5x Headshot!",
 		Stats = { Armor = 5, Power = 4, FireRate = 6, Speed = 10 },
 	},
 	{
@@ -556,12 +548,16 @@ Config.Weapons = {
 		Name = "Twin Pistols",
 		CategoryTag = "DOUBLE PISTOLS",
 		Rarity = "COMMON",
-		Tagline = "Akimbo left + right dual rapid pistols",
+		Tagline = "Akimbo left + right dual pistols (3.0x HS)",
 		CostCoins = 550,
 		BaseDamage = 19,
 		Pellets = 1,
 		BaseRateOfFire = 720,
-		HeadshotMultiplier = 2.0,
+		BaseMagSize = 36,
+		BaseReloadTime = 1.25,
+		HeadshotMultiplier = 3.0,
+		UpgradeBaseCost = 220,
+		MaxBonusSummary = "MAX BONUS: +30% Akimbo DMG, 68-Rd Drums & 3.5x Headshot!",
 		Stats = { Armor = 5, Power = 6, FireRate = 10, Speed = 10 },
 	},
 	{
@@ -569,12 +565,16 @@ Config.Weapons = {
 		Name = "Stinger SMG",
 		CategoryTag = "SUBAUTOMATIC",
 		Rarity = "RARE",
-		Tagline = "860-RPM compact subautomatic shredder",
+		Tagline = "860-RPM subautomatic shredder (3.0x HS)",
 		CostCoins = 1250,
 		BaseDamage = 18,
 		Pellets = 1,
 		BaseRateOfFire = 860,
-		HeadshotMultiplier = 2.0,
+		BaseMagSize = 42,
+		BaseReloadTime = 1.15,
+		HeadshotMultiplier = 3.0,
+		UpgradeBaseCost = 310,
+		MaxBonusSummary = "MAX BONUS: +30% Shredder DMG, +30% Mag & 3.5x Headshot!",
 		Stats = { Armor = 6, Power = 7, FireRate = 12, Speed = 11 },
 	},
 	{
@@ -582,12 +582,16 @@ Config.Weapons = {
 		Name = "Pump Shotgun",
 		CategoryTag = "SHOTGUN (6x)",
 		Rarity = "RARE",
-		Tagline = "6-pellet heavy pump breacher shotgun",
+		Tagline = "6-pellet heavy pump breacher (3.0x HS)",
 		CostCoins = 2100,
 		BaseDamage = 16,
 		Pellets = 6,
 		BaseRateOfFire = 135,
-		HeadshotMultiplier = 2.0,
+		BaseMagSize = 8,
+		BaseReloadTime = 1.40,
+		HeadshotMultiplier = 3.0,
+		UpgradeBaseCost = 420,
+		MaxBonusSummary = "MAX BONUS: +30% Buckshot DMG, +30% Shells & 3.5x Headshot!",
 		Stats = { Armor = 7, Power = 9, FireRate = 5, Speed = 8 },
 	},
 	{
@@ -595,12 +599,16 @@ Config.Weapons = {
 		Name = "Pulse Carbine",
 		CategoryTag = "ASSAULT RIFLE",
 		Rarity = "RARE",
-		Tagline = "Precision reflex assault rifle (2.1x HS)",
+		Tagline = "Marksman assault carbine (3.2x HS)",
 		CostCoins = 3400,
 		BaseDamage = 29,
 		Pellets = 1,
 		BaseRateOfFire = 620,
-		HeadshotMultiplier = 2.1,
+		BaseMagSize = 32,
+		BaseReloadTime = 1.30,
+		HeadshotMultiplier = 3.2,
+		UpgradeBaseCost = 560,
+		MaxBonusSummary = "MAX BONUS: +30% Rifle DMG, +30% Mag & 3.7x Headshot!",
 		Stats = { Armor = 8, Power = 9, FireRate = 9, Speed = 9 },
 	},
 	{
@@ -608,12 +616,16 @@ Config.Weapons = {
 		Name = "Cryo Sub-Auto",
 		CategoryTag = "SUBAUTOMATIC",
 		Rarity = "EPIC",
-		Tagline = "840-RPM frost vector subautomatic",
+		Tagline = "840-RPM vector subautomatic (3.2x HS)",
 		CostCoins = 5200,
 		BaseDamage = 36,
 		Pellets = 1,
 		BaseRateOfFire = 840,
-		HeadshotMultiplier = 2.1,
+		BaseMagSize = 40,
+		BaseReloadTime = 1.25,
+		HeadshotMultiplier = 3.2,
+		UpgradeBaseCost = 740,
+		MaxBonusSummary = "MAX BONUS: +30% Cryo-Core DMG, +30% Mag & 3.7x Headshot!",
 		Stats = { Armor = 9, Power = 11, FireRate = 13, Speed = 11 },
 	},
 	{
@@ -621,12 +633,16 @@ Config.Weapons = {
 		Name = "Twin Shotgun",
 		CategoryTag = "SHOTGUN (8x)",
 		Rarity = "EPIC",
-		Tagline = "8-pellet double-barrel plasma shotgun",
+		Tagline = "8-pellet double combat shotgun (3.2x HS)",
 		CostCoins = 7600,
 		BaseDamage = 24,
 		Pellets = 8,
 		BaseRateOfFire = 175,
-		HeadshotMultiplier = 2.1,
+		BaseMagSize = 12,
+		BaseReloadTime = 1.50,
+		HeadshotMultiplier = 3.2,
+		UpgradeBaseCost = 960,
+		MaxBonusSummary = "MAX BONUS: +30% Slug DMG, +30% Drum & 3.7x Headshot!",
 		Stats = { Armor = 10, Power = 12, FireRate = 7, Speed = 8 },
 	},
 	{
@@ -634,12 +650,16 @@ Config.Weapons = {
 		Name = "Vortex Gatling",
 		CategoryTag = "6-BARREL MINIGUN",
 		Rarity = "EPIC",
-		Tagline = "900-RPM 6-barrel rotary horde minigun",
+		Tagline = "900-RPM 6-barrel rotary minigun (3.25x HS)",
 		CostCoins = 11500,
 		BaseDamage = 52,
 		Pellets = 1,
 		BaseRateOfFire = 900,
-		HeadshotMultiplier = 2.15,
+		BaseMagSize = 65,
+		BaseReloadTime = 1.80,
+		HeadshotMultiplier = 3.25,
+		UpgradeBaseCost = 1250,
+		MaxBonusSummary = "MAX BONUS: +30% Rotary DMG, 145-Rd Belt & 3.75x Headshot!",
 		Stats = { Armor = 11, Power = 13, FireRate = 14, Speed = 8 },
 	},
 	{
@@ -647,7 +667,7 @@ Config.Weapons = {
 		Name = "Omega Railgun",
 		CategoryTag = "ROBUX EXCLUSIVE",
 		Rarity = "GODLY",
-		Tagline = "Twin-rail singularity cannon (2.3x HS!)",
+		Tagline = "Twin-rail singularity cannon (3.5x HS!)",
 		CostCoins = 0,
 		RobuxOnly = true,
 		GamePassId = 2133493837,
@@ -655,10 +675,62 @@ Config.Weapons = {
 		BaseDamage = 82,
 		Pellets = 2,
 		BaseRateOfFire = 560,
-		HeadshotMultiplier = 2.3,
+		BaseMagSize = 36,
+		BaseReloadTime = 1.35,
+		HeadshotMultiplier = 3.5,
+		UpgradeBaseCost = 1100,
+		MaxBonusSummary = "MAX BONUS: +30% Rail DMG, +30% Cells & 4.0x Headshot!",
 		Stats = { Armor = 14, Power = 14, FireRate = 13, Speed = 13 },
 	},
 } :: { WeaponDef }
+
+function Config.getWeaponUpgradeCost(weaponId: string, currentLevel: number): number
+	local wDef = Config.getWeapon(weaponId)
+	if not wDef then
+		return 999999
+	end
+	local lv = math.clamp(math.floor(currentLevel), 1, Config.WeaponMaxLevel)
+	if lv >= Config.WeaponMaxLevel then
+		return 999999
+	end
+	local raw = wDef.UpgradeBaseCost * math.pow(1.33, lv - 1)
+	return math.floor((raw + 5) / 10) * 10
+end
+
+function Config.getWeaponComputedStats(
+	weaponId: string,
+	weaponLevel: number,
+	globalPowerLv: number,
+	globalRofLv: number,
+	commandLv: number,
+	towerLv: number
+): (number, number, number, number, number, boolean)
+	local wDef = Config.getWeapon(weaponId)
+	if not wDef then
+		return 22, 420, 3.0, 18, 1.0, false
+	end
+	local wLv = math.clamp(math.floor(weaponLevel or 1), 1, Config.WeaponMaxLevel)
+	local isMax = (wLv >= Config.WeaponMaxLevel)
+	local bonusSteps = wLv - 1
+
+	local cmdMult, _ = Config.getCommandBonuses(commandLv)
+	local hsTowerBonus = Config.getTowerHeadshotBonus(towerLv)
+
+	-- Per-level weapon upgrades + EXTRA Max-Level Mastery jump at Lv.10!
+	local weaponDmgMult = (1 + bonusSteps * 0.12) * (if isMax then 1.30 else 1.0)
+	local weaponRofMult = (1 + bonusSteps * 0.05) * (if isMax then 1.12 else 1.0)
+	local weaponMagMult = (1 + bonusSteps * 0.08) * (if isMax then 1.30 else 1.0)
+	local weaponReloadMult = math.clamp((1 - bonusSteps * 0.035) * (if isMax then 0.82 else 1.0), 0.45, 1.0)
+	local weaponHsBonus = if isMax then 0.50 else (bonusSteps * 0.02)
+
+	local finalDmg = math.max(1, math.floor(wDef.BaseDamage * weaponDmgMult * (1 + globalPowerLv * 0.22) * cmdMult + 0.5))
+	local finalRof = math.max(40, math.floor(wDef.BaseRateOfFire * weaponRofMult * (1 + globalRofLv * 0.14) + 0.5))
+	local finalHs = math.floor((wDef.HeadshotMultiplier + weaponHsBonus + hsTowerBonus) * 100 + 0.5) / 100
+	local finalMag = math.max(2, math.floor(wDef.BaseMagSize * weaponMagMult + 0.5))
+	local finalReload = math.max(0.35, math.floor(wDef.BaseReloadTime * weaponReloadMult * 100 + 0.5) / 100)
+
+	return finalDmg, finalRof, finalHs, finalMag, finalReload, isMax
+end
 
 -- 4 Sleek Avatar-Safe 3D Exo-Shield Harnesses (Apex Exo-Core is strictly Robux-Exclusive!)
 Config.Armors = {
@@ -667,7 +739,7 @@ Config.Armors = {
 		Name = "Recon Belt",
 		Rarity = "COMMON",
 		CashMultiplier = 1.0,
-		Tagline = "Tactical emitter belt",
+		Tagline = "Tactical utility belt",
 		CostCoins = 0,
 		BonusHealth = 0,
 		WalkSpeedBonus = 0,
@@ -711,47 +783,47 @@ Config.Armors = {
 	},
 } :: { ArmorDef }
 
--- 3 High-Detail 3D Sci-Fi Grenades
+-- 3 High-Impact Tactical Grenades (Substantially buffed blast damage & radius!)
 Config.Grenades = {
 	{
 		Id = "FragGrenade",
 		Name = "Thermal Frag",
 		Rarity = "COMMON",
-		Tagline = "Armored high-explosive blast sphere",
+		Tagline = "Heavy 620-DMG fragmentation charge",
 		CostCoins = 0,
-		Damage = 210,
-		Radius = 15,
-		Cooldown = 6.6,
+		Damage = 620,
+		Radius = 18,
+		Cooldown = 5.8,
 		SlowPct = 0,
 		SlowDuration = 0,
 		ClusterCount = 0,
-		Stats = { Armor = 5, Power = 8, FireRate = 7, Speed = 8 },
+		Stats = { Armor = 5, Power = 9, FireRate = 8, Speed = 8 },
 	},
 	{
 		Id = "CryoGrenade",
 		Name = "Cryo Canister",
 		Rarity = "RARE",
-		Tagline = "Freezes & slows crystal thieves 65%",
+		Tagline = "920-DMG blast + freezes horde 70%",
 		CostCoins = 1650,
-		Damage = 290,
-		Radius = 17,
-		Cooldown = 5.8,
-		SlowPct = 0.65,
-		SlowDuration = 4.8,
+		Damage = 920,
+		Radius = 20,
+		Cooldown = 5.2,
+		SlowPct = 0.70,
+		SlowDuration = 5.2,
 		ClusterCount = 0,
-		Stats = { Armor = 9, Power = 10, FireRate = 10, Speed = 11 },
+		Stats = { Armor = 9, Power = 11, FireRate = 10, Speed = 11 },
 	},
 	{
 		Id = "PlasmaGrenade",
-		Name = "Plasma Orb",
+		Name = "Cluster Bomb",
 		Rarity = "EPIC",
-		Tagline = "Singularity blast + 4 plasma sub-orbs",
+		Tagline = "1,450-DMG detonation + 4 cluster charges",
 		CostCoins = 4600,
-		Damage = 480,
-		Radius = 19,
-		Cooldown = 5.2,
-		SlowPct = 0.32,
-		SlowDuration = 2.8,
+		Damage = 1450,
+		Radius = 22,
+		Cooldown = 4.8,
+		SlowPct = 0.35,
+		SlowDuration = 3.0,
 		ClusterCount = 4,
 		Stats = { Armor = 11, Power = 14, FireRate = 12, Speed = 12 },
 	},
@@ -763,7 +835,7 @@ Config.UpgradeTracks = {
 		Id = "BlasterPower",
 		Name = "BLASTER",
 		ShortLabel = "BLASTER",
-		Color = Color3.fromRGB(242, 92, 84),
+		Color = Color3.fromRGB(224, 92, 78),
 		MaxLevel = 4,
 		Costs = { 180, 460, 1100, 2400 },
 		PerLevelLabel = "+22% Damage",
@@ -772,7 +844,7 @@ Config.UpgradeTracks = {
 		Id = "RapidFire",
 		Name = "FIRE RATE",
 		ShortLabel = "FIRE RATE",
-		Color = Color3.fromRGB(255, 208, 68),
+		Color = Color3.fromRGB(232, 184, 64),
 		MaxLevel = 4,
 		Costs = { 180, 460, 1100, 2400 },
 		PerLevelLabel = "+14% Fire Rate",
@@ -781,7 +853,7 @@ Config.UpgradeTracks = {
 		Id = "DefenderArmor",
 		Name = "SHIELD HP",
 		ShortLabel = "SHIELD HP",
-		Color = Color3.fromRGB(56, 182, 255),
+		Color = Color3.fromRGB(68, 162, 224),
 		MaxLevel = 4,
 		Costs = { 180, 460, 1100, 2400 },
 		PerLevelLabel = "+55 Max HP",
@@ -790,7 +862,7 @@ Config.UpgradeTracks = {
 		Id = "ShelterCore",
 		Name = "BASE TECH",
 		ShortLabel = "BASE TECH",
-		Color = Color3.fromRGB(116, 228, 104),
+		Color = Color3.fromRGB(112, 188, 96),
 		MaxLevel = 4,
 		Costs = { 180, 460, 1100, 2400 },
 		PerLevelLabel = "+25% Base Power",
@@ -798,185 +870,209 @@ Config.UpgradeTracks = {
 } :: { UpgradeTrackDef }
 
 -- ============================================================================
--- 106 TOTAL LEVELS OF MULTI-PART 3D STRONGHOLD UPGRADES (8 ARCHITECTURAL TRACKS!)
--- (15 + 15 + 12 + 12 + 12 + 12 + 12 + 16 = 106 Levels!)
+-- 106 TOTAL LEVELS OF HUMAN-MADE URBAN MILITARY STRONGHOLD UPGRADES (8 TRACKS!)
+-- Every track grants a powerful EXTRA MAX-LEVEL MASTERY BONUS when maxed out!
 -- ============================================================================
 Config.ShelterRepairCost = 150
 
 Config.ShelterTracks = {
 	{
 		Id = "WallLevel",
-		Name = "BASTION WALLS",
+		Name = "REINFORCED WALLS",
 		IconTag = "WALL",
 		PreviewAsset = "ConcreteBarrier",
-		Color = Color3.fromRGB(82, 176, 255),
+		Color = Color3.fromRGB(132, 142, 152),
 		StartLevel = 1,
 		MaxLevel = 15,
 		BaseCost = 180,
 		CostGrowth = 1.30,
-		Summary = "Multi-tier armored walls, steel buttresses & energy crests blocking hordes",
+		Summary = "Sandbags -> concrete Jersey barriers -> heavy steel plates & I-beam buttresses",
+		MaxBonusLabel = "MAX BONUS: +40% Wall HP & 25% Wall Damage Shield!",
 	},
 	{
 		Id = "TurretLevel",
-		Name = "ROTARY TURRETS",
+		Name = "AUTO-TURRETS",
 		IconTag = "GUNS",
 		PreviewAsset = "SentryTurret",
-		Color = Color3.fromRGB(255, 196, 68),
+		Color = Color3.fromRGB(214, 168, 68),
 		StartLevel = 0,
 		MaxLevel = 15,
 		BaseCost = 260,
 		CostGrowth = 1.29,
-		Summary = "Lv.1-4: 4 Rooftop Sentries; Lv.5-8: +4 Outer Bastion Turrets (8 Moving Guns!)",
+		Summary = "Up to 8 articulated .50-cal & 20mm rotary autocannon emplacements",
+		MaxBonusLabel = "MAX BONUS: +45% Autocannon DMG & +25% Fire Speed!",
 	},
 	{
 		Id = "TrapLevel",
-		Name = "TESLA MOAT",
-		IconTag = "MOAT",
+		Name = "SPIKE & WIRE TRENCH",
+		IconTag = "WIRE",
 		PreviewAsset = "ShockMedicPod",
-		Color = Color3.fromRGB(98, 236, 168),
+		Color = Color3.fromRGB(118, 168, 104),
 		StartLevel = 0,
 		MaxLevel = 12,
 		BaseCost = 240,
 		CostGrowth = 1.32,
-		Summary = "360 electric trench & 3D Tesla coil pylons shocking & slowing thieves",
+		Summary = "360° steel spike grates & electrified barbed-wire perimeter trench",
+		MaxBonusLabel = "MAX BONUS: +55% Razor Trench DPS & 70% Heavy Slow!",
 	},
 	{
 		Id = "TowerLevel",
-		Name = "SNIPER TOWERS",
+		Name = "WATCHTOWERS",
 		IconTag = "TOWR",
 		PreviewAsset = "WatchtowerBunker",
-		Color = Color3.fromRGB(244, 148, 72),
+		Color = Color3.fromRGB(196, 138, 76),
 		StartLevel = 0,
 		MaxLevel = 12,
 		BaseCost = 310,
 		CostGrowth = 1.32,
-		Summary = "4 corner watchtowers + raised Y=15 Sniper Overlook Deck & +Headshot Crit",
+		Summary = "4 concrete corner pillboxes + walkable 2nd-story Sniper Overlook Deck",
+		MaxBonusLabel = "MAX BONUS: +0.55x Extra Squad Headshot Crit!",
 	},
 	{
 		Id = "ShieldLevel",
-		Name = "LASER DOME",
-		IconTag = "DOME",
+		Name = "STEEL GATES & ROOF",
+		IconTag = "ROOF",
 		PreviewAsset = "ForcefieldGate",
-		Color = Color3.fromRGB(76, 224, 255),
+		Color = Color3.fromRGB(106, 156, 196),
 		StartLevel = 0,
 		MaxLevel = 12,
 		BaseCost = 330,
 		CostGrowth = 1.33,
-		Summary = "4 inner Vault Laser Gates + overhead Aegis Forcefield Dome vs acid fire",
+		Summary = "4 steel courtyard security gates + armored steel-and-glass blast canopy",
+		MaxBonusLabel = "MAX BONUS: 85% Acid/Bolt Block & +60% Gate DPS!",
 	},
 	{
 		Id = "DroneLevel",
-		Name = "MORTAR & DRONES",
-		IconTag = "DRON",
+		Name = "MORTAR & COPTERS",
+		IconTag = "AIR",
 		PreviewAsset = "RailMortarDrone",
-		Color = Color3.fromRGB(252, 108, 124),
+		Color = Color3.fromRGB(198, 98, 88),
 		StartLevel = 0,
 		MaxLevel = 12,
 		BaseCost = 370,
 		CostGrowth = 1.33,
-		Summary = "Automated Twin-Tube Plasma Mortar + up to 4 orbiting 3D Defense Drones",
+		Summary = "Twin artillery mortar pit + patrolling military quad-rotor gunships",
+		MaxBonusLabel = "MAX BONUS: +1 Bonus Gunship (5x) & +45% Mortar DMG!",
 	},
 	{
 		Id = "CommandLevel",
-		Name = "RADAR & LIGHTS",
+		Name = "RADAR & FLOODLIGHTS",
 		IconTag = "RADR",
 		PreviewAsset = "RadarCommandArray",
-		Color = Color3.fromRGB(142, 232, 96),
+		Color = Color3.fromRGB(134, 188, 96),
 		StartLevel = 0,
 		MaxLevel = 12,
 		BaseCost = 290,
 		CostGrowth = 1.32,
-		Summary = "Spinning 3D Radar Dish & 8 Stadium Searchlights (+48% Squad Blaster DMG)",
+		Summary = "Military radar array & warm halogen stadium floodlights (+Squad DMG)",
+		MaxBonusLabel = "MAX BONUS: +28% Extra Squad Weapon & Grenade DMG!",
 	},
 	{
 		Id = "CoreLevel",
-		Name = "CRYSTAL REACTOR",
-		IconTag = "CORE",
+		Name = "POWER GENERATOR",
+		IconTag = "GEN",
 		PreviewAsset = "PowerCrystal",
-		Color = Color3.fromRGB(178, 118, 255),
+		Color = Color3.fromRGB(218, 178, 82),
 		StartLevel = 1,
 		MaxLevel = 16,
 		BaseCost = 270,
 		CostGrowth = 1.30,
-		Summary = "Spinning 8-Crystal containment rings, wall auto-repair & squad medic aura",
+		Summary = "Steel generator vault protecting 8 Power Crystals + wall repair & medic aura",
+		MaxBonusLabel = "MAX BONUS: 2x Wall Auto-Repair & 2x Squad Medic Heal!",
 	},
 } :: { ShelterTrackDef }
 
 function Config.getShelterTierTitle(trackId: string, level: number): string
 	if trackId == "WallLevel" then
-		if level <= 3 then
+		if level >= 15 then
+			return "Lv.15 MAX Steel Citadel"
+		elseif level <= 3 then
 			return string.format("Lv.%d Sandbag Line", level)
 		elseif level <= 6 then
-			return string.format("Lv.%d Concrete Bastion", level)
-		elseif level <= 9 then
-			return string.format("Lv.%d Sloped Titanium", level)
-		elseif level <= 12 then
-			return string.format("Lv.%d Plasma Crest Wall", level)
+			return string.format("Lv.%d Concrete Jersey Wall", level)
+		elseif level <= 10 then
+			return string.format("Lv.%d Rolled Steel Bastion", level)
 		else
-			return string.format("Lv.%d Apex Citadel Wall", level)
+			return string.format("Lv.%d Armored Bunker Wall", level)
 		end
 	elseif trackId == "TurretLevel" then
-		if level == 0 then
+		if level >= 15 then
+			return "Lv.15 MAX 8x C-RAM Guns"
+		elseif level == 0 then
 			return "No Turrets Built"
 		elseif level <= 4 then
-			return string.format("Lv.%d (%d Rooftop Turrets)", level, level)
+			return string.format("Lv.%d (%d Roof Sentries)", level, level)
 		elseif level <= 8 then
-			return string.format("Lv.%d (%d Active Turrets!)", level, level)
-		elseif level <= 12 then
-			return string.format("Lv.%d 8x Twin-Plasma", level)
+			return string.format("Lv.%d (%d Active Turrets)", level, level)
 		else
-			return string.format("Lv.%d 8x Omega Rotary", level)
+			return string.format("Lv.%d 8x Heavy Autocannons", level)
 		end
 	elseif trackId == "TrapLevel" then
-		if level == 0 then
-			return "No Moat Built"
+		if level >= 12 then
+			return "Lv.12 MAX Razor Trench"
+		elseif level == 0 then
+			return "No Trench Built"
 		elseif level <= 4 then
-			return string.format("Lv.%d 4x Tesla Coils", level)
+			return string.format("Lv.%d Steel Spike Grate", level)
 		elseif level <= 8 then
-			return string.format("Lv.%d 8x Cryo-Tesla Grid", level)
+			return string.format("Lv.%d Barbed-Wire Trench", level)
 		else
-			return string.format("Lv.%d 12x Storm Pylons", level)
+			return string.format("Lv.%d High-Volt Wire Grid", level)
 		end
 	elseif trackId == "TowerLevel" then
-		if level == 0 then
+		if level >= 12 then
+			return "Lv.12 MAX Marksman Tower"
+		elseif level == 0 then
 			return "No Watchtowers"
 		elseif level <= 4 then
-			return string.format("Lv.%d (%d Corner Bunkers)", level, level)
-		elseif level <= 8 then
-			return string.format("Lv.%d Upper Sniper Deck", level)
+			return string.format("Lv.%d (%d Corner Pillboxes)", level, level)
 		else
-			return string.format("Lv.%d Citadel Overlook", level)
+			return string.format("Lv.%d Steel Sniper Deck", level)
 		end
 	elseif trackId == "ShieldLevel" then
-		if level == 0 then
-			return "No Laser Gates"
+		if level >= 12 then
+			return "Lv.12 MAX Blast Canopy"
+		elseif level == 0 then
+			return "No Security Gates"
 		elseif level <= 5 then
-			return string.format("Lv.%d 4x Vault Laser Gates", level)
+			return string.format("Lv.%d 4x Steel Security Gates", level)
 		else
-			return string.format("Lv.%d Full Aegis Dome", level)
+			return string.format("Lv.%d Steel & Glass Canopy", level)
 		end
 	elseif trackId == "DroneLevel" then
-		if level == 0 then
-			return "No Drones / Mortar"
+		if level >= 12 then
+			return "Lv.12 MAX Mortar + 5 Copters"
+		elseif level == 0 then
+			return "No Mortar / Copters"
 		else
 			local dCount = math.clamp(math.ceil(level / 3), 1, 4)
-			return string.format("Lv.%d Mortar + %d Drones", level, dCount)
+			return string.format("Lv.%d Mortar + %d Copters", level, dCount)
 		end
 	elseif trackId == "CommandLevel" then
-		if level == 0 then
+		if level >= 12 then
+			return "Lv.12 MAX (+76% Squad DMG)"
+		elseif level == 0 then
 			return "No Radar Array"
 		else
 			return string.format("Lv.%d (+%d%% Squad DMG)", level, level * 4)
 		end
 	else
-		return string.format("Lv.%d (8-Crystal Core)", level)
+		if level >= 16 then
+			return "Lv.16 MAX Overdrive Vault"
+		end
+		return string.format("Lv.%d Generator Vault", level)
 	end
 end
 
 function Config.getWallSideMaxHP(wallLevel: number, techLevel: number): number
 	local lv = math.clamp(wallLevel, 1, 15)
 	local base = math.floor(480 + (lv - 1) * 310 + math.pow(lv - 1, 1.9) * 48)
-	return math.floor(base * (1 + techLevel * 0.25) + 0.5)
+	local maxBonusMult = if lv >= 15 then 1.40 else 1.0
+	return math.floor(base * (1 + techLevel * 0.25) * maxBonusMult + 0.5)
+end
+
+function Config.getWallDamageTakenMult(wallLevel: number): number
+	return if wallLevel >= 15 then 0.75 else 1.0
 end
 
 function Config.getActiveTurretCount(turretLevel: number): number
@@ -990,11 +1086,13 @@ function Config.getTurretStats(turretLevel: number, techLevel: number): (number,
 	if turretLevel <= 0 then
 		return 0, 1.0, 92
 	end
-	local bonusSteps = math.max(0, turretLevel - 1)
+	local lv = math.clamp(turretLevel, 1, 15)
+	local isMax = (lv >= 15)
+	local bonusSteps = math.max(0, lv - 1)
 	local baseDmg = 18 + bonusSteps * 8.5
-	local dmg = math.floor(baseDmg * (1 + techLevel * 0.25) + 0.5)
-	local interval = math.clamp(0.64 - bonusSteps * 0.028, 0.20, 0.64)
-	local range = math.min(148, 96 + bonusSteps * 3.6)
+	local dmg = math.floor(baseDmg * (1 + techLevel * 0.25) * (if isMax then 1.45 else 1.0) + 0.5)
+	local interval = math.clamp((0.64 - bonusSteps * 0.028) * (if isMax then 0.78 else 1.0), 0.15, 0.64)
+	local range = math.min(168, 96 + bonusSteps * 3.6 + (if isMax then 18 else 0))
 	return dmg, interval, range
 end
 
@@ -1002,15 +1100,18 @@ function Config.getMoatStats(trapLevel: number, techLevel: number): (number, num
 	if trapLevel <= 0 then
 		return 0, 1.0, Config.Fortress.MoatInnerRadius
 	end
-	local dps = (14 + trapLevel * 11.5) * (1 + techLevel * 0.25)
-	local slowMult = math.clamp(0.75 - trapLevel * 0.032, 0.36, 0.75)
-	local outerRadius = Config.Fortress.MoatOuterBase + math.min(10.0, trapLevel * 0.80)
+	local lv = math.clamp(trapLevel, 1, 12)
+	local isMax = (lv >= 12)
+	local dps = (14 + lv * 11.5) * (1 + techLevel * 0.25) * (if isMax then 1.55 else 1.0)
+	local slowMult = if isMax then 0.30 else math.clamp(0.75 - lv * 0.032, 0.36, 0.75)
+	local outerRadius = Config.Fortress.MoatOuterBase + math.min(10.0, lv * 0.80) + (if isMax then 2.0 else 0)
 	return dps, slowMult, outerRadius
 end
 
 function Config.getTowerHeadshotBonus(towerLevel: number): number
 	local lv = math.clamp(towerLevel, 0, 12)
-	return lv * 0.03 -- up to +0.36 extra Headshot Multiplier!
+	local maxBonus = if lv >= 12 then 0.55 else 0
+	return lv * 0.03 + maxBonus
 end
 
 function Config.getShieldBonuses(shieldLevel: number, techLevel: number): (number, number, number)
@@ -1018,12 +1119,14 @@ function Config.getShieldBonuses(shieldLevel: number, techLevel: number): (numbe
 	if lv == 0 then
 		return 1.0, 1.0, 0
 	end
-	local rangedDamageMult = if lv >= 6
-		then math.clamp(0.80 - (lv - 5) * 0.075, 0.28, 0.80)
+	local isMax = (lv >= 12)
+	local rangedDamageMult = if isMax
+		then 0.15
+		elseif lv >= 6 then math.clamp(0.80 - (lv - 5) * 0.075, 0.28, 0.80)
 		else math.clamp(0.95 - lv * 0.03, 0.80, 0.95)
-	local innerVaultSlowMult = math.clamp(0.82 - lv * 0.032, 0.44, 0.82)
-	local innerLaserDps = (12 + lv * 9.5) * (1 + techLevel * 0.25)
-	return rangedDamageMult, innerVaultSlowMult, innerLaserDps
+	local innerVaultSlowMult = if isMax then 0.34 else math.clamp(0.82 - lv * 0.032, 0.44, 0.82)
+	local innerGateDps = (12 + lv * 9.5) * (1 + techLevel * 0.25) * (if isMax then 1.60 else 1.0)
+	return rangedDamageMult, innerVaultSlowMult, innerGateDps
 end
 
 function Config.getDroneStats(droneLevel: number, techLevel: number): (number, number, number, number)
@@ -1031,31 +1134,34 @@ function Config.getDroneStats(droneLevel: number, techLevel: number): (number, n
 	if lv == 0 then
 		return 0, 0, 4.0, 0
 	end
-	local droneCount = math.clamp(math.ceil(lv / 3), 1, 4)
+	local isMax = (lv >= 12)
+	local droneCount = if isMax then 5 else math.clamp(math.ceil(lv / 3), 1, 4)
 	local mult = 1 + techLevel * 0.25
-	local mortarSplashDmg = math.floor((52 + lv * 26) * mult + 0.5)
-	local mortarInterval = math.clamp(3.6 - lv * 0.14, 1.85, 3.6)
-	local droneBoltDmg = math.floor((16 + lv * 7.5) * mult + 0.5)
+	local mortarSplashDmg = math.floor((58 + lv * 28) * mult * (if isMax then 1.45 else 1.0) + 0.5)
+	local mortarInterval = if isMax then 1.45 else math.clamp(3.6 - lv * 0.14, 1.85, 3.6)
+	local droneBoltDmg = math.floor((18 + lv * 8.0) * mult * (if isMax then 1.40 else 1.0) + 0.5)
 	return droneCount, mortarSplashDmg, mortarInterval, droneBoltDmg
 end
 
 function Config.getCommandBonuses(commandLevel: number): (number, number)
 	local lv = math.clamp(commandLevel, 0, 12)
-	local blasterDamageMult = 1.0 + lv * 0.04 -- up to +48% Squad Blaster Damage!
-	local radarRadius = 115 + lv * 5.5 -- expands Mini-Map detection range from 115 -> 181 studs!
+	local isMax = (lv >= 12)
+	local blasterDamageMult = 1.0 + lv * 0.04 + (if isMax then 0.28 else 0)
+	local radarRadius = 115 + lv * 5.5 + (if isMax then 24 else 0)
 	return blasterDamageMult, radarRadius
 end
 
 function Config.getVaultMaxCrystals(_coreLevel: number): number
-	-- Always 8 / 8 Power Crystals in the Reactor Vault!
 	return 8
 end
 
 function Config.getCoreBonuses(coreLevel: number): (number, number, number)
 	local lv = math.clamp(coreLevel, 1, 16)
-	local playerHealPerSec = 5 + (lv - 1) * 2.6
-	local wallRegenPerSec = (lv - 1) * 4.5
-	local thiefTetherMult = math.clamp(1.0 - (lv - 1) * 0.024, 0.64, 1.0)
+	local isMax = (lv >= 16)
+	local mult = if isMax then 2.0 else 1.0
+	local playerHealPerSec = (5 + (lv - 1) * 2.6) * mult
+	local wallRegenPerSec = ((lv - 1) * 4.5) * mult
+	local thiefTetherMult = if isMax then 0.50 else math.clamp(1.0 - (lv - 1) * 0.024, 0.64, 1.0)
 	return playerHealPerSec, wallRegenPerSec, thiefTetherMult
 end
 
@@ -1075,13 +1181,29 @@ function Config.getUnlockedCheckpoints(highestStage: number): { number }
 	return list
 end
 
+-- Dynamic Rotating Multi-Sector Approaches (Wave 1 orients North; Wave 2+ rotates & expands across all 4 quadrants!)
 function Config.getStageDirections(stage: number, rawDifficulty: any?): { AttackDirection }
 	local s = math.max(1, math.floor(stage))
 	local d = Config.getDifficulty(rawDifficulty)
-	if s < d.Flank3Wave then
+	if s == 1 and d.Id == "Easy" then
 		return { "North" }
+	elseif s < d.Flank3Wave then
+		-- 2-front rotating pincer even on Wave 2 so aliens don't come from one static spot!
+		local pairsList: { { AttackDirection } } = {
+			{ "North", "East" },
+			{ "North", "West" },
+			{ "South", "East" },
+			{ "North", "South" },
+		}
+		return pairsList[((s - 1) % #pairsList) + 1]
 	elseif s < d.Siege360Wave then
-		return { "North", "West", "East" }
+		local triads: { { AttackDirection } } = {
+			{ "North", "West", "East" },
+			{ "South", "East", "North" },
+			{ "West", "South", "North" },
+			{ "East", "South", "West" },
+		}
+		return triads[((s - 1) % #triads) + 1]
 	else
 		return { "North", "South", "West", "East" }
 	end
@@ -1094,7 +1216,6 @@ Config.CratePrices = {
 	TenBoxesCash = 6200,
 }
 
--- Cash Supply Boxes (100% Game-Money items ONLY — Robux-Exclusive items never drop from cash boxes!)
 Config.CrateDrops = {
 	{
 		Kind = "Weapon",
@@ -1126,7 +1247,7 @@ Config.CrateDrops = {
 	{
 		Kind = "Grenade",
 		ItemId = "CryoGrenade",
-		Name = "Cryo Bomb",
+		Name = "Cryo Canister",
 		Rarity = "RARE",
 		Weight = 12,
 		OddsLabel = "12%",
@@ -1192,7 +1313,7 @@ Config.PremiumCards = {
 		Id = "OmegaDisruptorPass",
 		Name = "Omega Rail",
 		Rarity = "GODLY",
-		MultiplierTag = "2.3x Headshot",
+		MultiplierTag = "3.5x Headshot",
 		PreviewKind = "Weapon",
 		PreviewId = "OmegaDisruptor",
 		GamePassId = 2133493837,
@@ -1229,7 +1350,6 @@ function Config.getCashPackForShortfall(missingCash: number): CashPackDef
 	return Config.CashPacks[#Config.CashPacks]
 end
 
--- Genuine Difficulty-Aware Horde Progression (Easy Default, Medium +35%, Hard +85%)!
 function Config.getStageDefinition(stage: number, rawDifficulty: any?): {
 	Stage: number,
 	Difficulty: DifficultyId,
@@ -1240,19 +1360,21 @@ function Config.getStageDefinition(stage: number, rawDifficulty: any?): {
 	ClearBonusCash: number,
 	ClearBonusXP: number,
 	HasBoss: boolean,
+	HasColossusOverlord: boolean,
 }
 	local s = math.max(1, math.floor(stage))
 	local d = Config.getDifficulty(rawDifficulty)
 	local hasBoss = (s % 5 == 0)
+	local hasColossus = (s >= 10 and s % 5 == 0)
 	local baseTotal = if s == 1
 		then 8
 		elseif s == 2 then 14
 		elseif s == 3 then 21
 		elseif s == 4 then 28
 		elseif s == 5 then 36
-		else math.min(82, 28 + (s - 4) * 6)
+		else math.min(84, 28 + (s - 4) * 6)
 	if hasBoss and s > 5 then
-		baseTotal = math.min(90, baseTotal + 6)
+		baseTotal = math.min(92, baseTotal + 6)
 	end
 	local minWaveCount = if d.Id == "Easy" then 6 else 8
 	local total = math.clamp(math.floor(baseTotal * d.CountMult + 0.5), minWaveCount, 98)
@@ -1267,14 +1389,22 @@ function Config.getStageDefinition(stage: number, rawDifficulty: any?): {
 	local minAlive = if d.Id == "Easy" then 3 else 4
 	local maxAlive = math.clamp(math.floor(baseAlive * d.MaxAliveMult + 0.5), minAlive, 28)
 
-	local rawBonusCash = 240 + s * 125 + (if hasBoss then 750 else 0)
-	local rawBonusXP = 75 + s * 42 + (if hasBoss then 240 else 0)
+	local bossCashAdd = if hasColossus then 1650 elseif hasBoss then 750 else 0
+	local bossXpAdd = if hasColossus then 520 elseif hasBoss then 240 else 0
+	local rawBonusCash = 240 + s * 130 + bossCashAdd
+	local rawBonusXP = 75 + s * 44 + bossXpAdd
 	local bonusCash = math.max(100, math.floor(rawBonusCash * d.ClearCoinMult + 0.5))
 	local bonusXP = math.max(40, math.floor(rawBonusXP * d.XpMult + 0.5))
 
 	local dirs = Config.getStageDirections(s, d.Id)
-	local dirTag = if #dirs == 1 then "NORTH APPROACH" elseif #dirs == 3 then "3-SIDE FLANK" else "360 HORDE SIEGE"
-	if hasBoss then
+	local dirTag = if #dirs == 1
+		then "NORTH APPROACH"
+		elseif #dirs == 2 then "2-AVENUE PINCER"
+		elseif #dirs == 3 then "3-FLANK ASSAULT"
+		else "360 MULTI-STREET SIEGE"
+	if hasColossus then
+		dirTag = "GODZILLA OVERLORD TITAN"
+	elseif hasBoss then
 		dirTag = if #dirs == 4 then "OVERLORD 360 SIEGE" else "OVERLORD BOSS SIEGE"
 	end
 	return {
@@ -1287,6 +1417,7 @@ function Config.getStageDefinition(stage: number, rawDifficulty: any?): {
 		ClearBonusCash = bonusCash,
 		ClearBonusXP = bonusXP,
 		HasBoss = hasBoss,
+		HasColossusOverlord = hasColossus,
 	}
 end
 

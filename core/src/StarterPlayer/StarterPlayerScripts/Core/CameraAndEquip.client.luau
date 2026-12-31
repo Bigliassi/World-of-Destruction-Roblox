@@ -1,8 +1,9 @@
 --!strict
--- Own-Avatar Camera, Multi-Device Sprint (Run), Reload Trigger & Weapon Equip Controller:
+-- Own-Avatar Camera, Multi-Device Sprint (Run), Reload Trigger & Bulletproof Weapon Equip Watchdog:
 --   - Lobby ("Hangar"): Smooth 3rd-person Custom camera following THE PLAYER'S OWN ROBLOX AVATAR
---     inside the walkable 3D 4-Player Squad Command Hall + 1-tap / Shift / L3 Sprint into Squad Pods!
---   - City ("City"): Seamless 1st-Person / 3rd-Person combat camera on the Elevated 360° Rooftop Fortress,
+--     inside the walkable 3D Civil-Defense Command Warehouse + 1-tap / Shift / L3 Sprint into Squad Bays!
+--   - City ("City"): Seamless 1st-Person / 3rd-Person combat camera on the Human-Made 360° Stronghold,
+--     continuous 0.25s weapon-equip watchdog (so blasters NEVER vanish on iPad/Tablet!),
 --     dynamic Sprint FOV boost (70 -> 76), manual Reload anytime ([R] / [ButtonX] / HUD button),
 --     Grenade throw ([G] / [ButtonY]), and PC [LeftAlt] instant cursor unlock to click any HUD option!
 local Lighting = game:GetService("Lighting")
@@ -34,6 +35,7 @@ local sprintToggled = false
 local lastSentSprint: boolean? = nil
 local altCursorHeld = false
 local currentFov = BASE_FOV
+local cameraShakeMag = 0
 
 player:SetAttribute("CameraView", viewMode)
 player:SetAttribute("MenuOpen", false)
@@ -97,23 +99,60 @@ player:GetAttributeChangedSignal("EquippedArmor"):Connect(function()
 	syncSprintState(false)
 end)
 
+player:GetAttributeChangedSignal("OverlordStepShake"):Connect(function()
+	local pulse = tonumber(player:GetAttribute("OverlordStepShake")) or 0
+	if pulse > 0 then
+		cameraShakeMag = math.max(cameraShakeMag, math.min(0.45, pulse))
+	end
+end)
+
+local missingToolSince: number? = nil
+local lastServerRestoreReq = 0
+
 local function equipAvailableBlaster()
 	local character = player.Character
 	local humanoid = getHumanoid()
 	local backpack = player:FindFirstChildOfClass("Backpack")
 	if not character or not humanoid or not backpack or humanoid.Health <= 0 then
+		missingToolSince = nil
 		return
 	end
 	if (player:GetAttribute("Location") or "Hangar") ~= "City" or player:GetAttribute("IsDowned") == true then
+		missingToolSince = nil
 		return
 	end
-	if character:FindFirstChildOfClass("Tool") == nil then
-		local tool = backpack:FindFirstChildOfClass("Tool")
-		if tool then
+	local equippedTool = character:FindFirstChildOfClass("Tool")
+	if equippedTool ~= nil then
+		equippedTool.CanBeDropped = false
+		missingToolSince = nil
+		return
+	end
+
+	local tool = backpack:FindFirstChildOfClass("Tool")
+	if tool then
+		tool.CanBeDropped = false
+		missingToolSince = nil
+		pcall(function()
 			humanoid:EquipTool(tool)
+		end)
+	else
+		local now = os.clock()
+		if not missingToolSince then
+			missingToolSince = now
+		elseif (now - missingToolSince) >= 0.65 and (now - lastServerRestoreReq) >= 1.5 then
+			lastServerRestoreReq = now
+			Remotes.StageAction:FireServer("EnsureWeaponEquipped")
 		end
 	end
 end
+
+-- Continuous 0.25s Watchdog so if a tablet/iPad touch or state transition ever unequips the Tool, it re-equips immediately!
+task.spawn(function()
+	while true do
+		task.wait(0.25)
+		equipAvailableBlaster()
+	end
+end)
 
 local function requestThrowGrenade()
 	if (player:GetAttribute("Location") or "Hangar") ~= "City" or player:GetAttribute("IsDowned") == true then
@@ -250,10 +289,13 @@ for _, attr in { "Location", "ModalOpen", "IsDowned" } do
 		applyCameraState(viewMode == "ThirdPerson")
 		if attr == "Location" then
 			if player:GetAttribute("Location") == "City" then
-				task.delay(0.12, equipAvailableBlaster)
+				task.delay(0.08, equipAvailableBlaster)
+				task.delay(0.30, equipAvailableBlaster)
 			else
 				task.delay(0.08, frameLobbyCameraBehindAvatar)
 			end
+		elseif attr == "ModalOpen" and player:GetAttribute("ModalOpen") ~= true then
+			task.delay(0.05, equipAvailableBlaster)
 		elseif attr == "IsDowned" and player:GetAttribute("IsDowned") ~= true then
 			task.delay(0.12, equipAvailableBlaster)
 		end
@@ -261,7 +303,6 @@ for _, attr in { "Location", "ModalOpen", "IsDowned" } do
 end
 
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	-- Allow Shift Sprint and Alt Cursor Unlock even when GUI focus isn't typing into a TextBox
 	local typing = (UserInputService:GetFocusedTextBox() ~= nil)
 	if not typing then
 		if input.KeyCode == Enum.KeyCode.LeftShift or input.KeyCode == Enum.KeyCode.RightShift then
@@ -323,6 +364,19 @@ RunService.RenderStepped:Connect(function(dt: number)
 		local targetFov = if activelyRunning then SPRINT_FOV else BASE_FOV
 		currentFov += (targetFov - currentFov) * math.clamp(dt * 11, 0, 1)
 		camera.FieldOfView = currentFov
+
+		-- Subtle ground tremor when a Godzilla-sized Overlord Titan stomps nearby!
+		if cameraShakeMag > 0.005 and humanoid then
+			local rx = (math.random() - 0.5) * 2 * cameraShakeMag
+			local ry = (math.random() - 0.5) * 2 * cameraShakeMag
+			local baseOff = if location == "City" and viewMode == "ThirdPerson" then THIRD_PERSON_OFFSET else Vector3.zero
+			humanoid.CameraOffset = baseOff + Vector3.new(rx, ry, 0)
+			cameraShakeMag = math.max(0, cameraShakeMag - dt * 1.35)
+			if cameraShakeMag <= 0.005 then
+				cameraShakeMag = 0
+				humanoid.CameraOffset = baseOff
+			end
+		end
 	end
 
 	if location == "Hangar" or player:GetAttribute("ModalOpen") == true or altCursorHeld then
@@ -358,6 +412,12 @@ local function onCharacterAdded(character: Model)
 	if not humanoid then
 		return
 	end
+	character.ChildRemoved:Connect(function(removed: Instance)
+		if removed:IsA("Tool") then
+			-- Wait 0.08s after unequip frame completes, then auto-re-equip if still in City combat!
+			task.delay(0.08, equipAvailableBlaster)
+		end
+	end)
 	task.defer(function()
 		syncSprintState(true)
 		applyCameraState(viewMode == "ThirdPerson")
@@ -369,10 +429,10 @@ local function onCharacterAdded(character: Model)
 	if backpack then
 		backpack.ChildAdded:Connect(function(child: Instance)
 			if child:IsA("Tool") then
-				task.defer(equipAvailableBlaster)
+				task.delay(0.06, equipAvailableBlaster)
 			end
 		end)
-		task.defer(equipAvailableBlaster)
+		task.delay(0.06, equipAvailableBlaster)
 	end
 end
 

@@ -1,4 +1,5 @@
 --!nocheck
+local HttpService = game:GetService("HttpService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
@@ -24,7 +25,7 @@ function ViewModelController.new(blaster: Tool)
 	local worldMuzzle = blaster:FindFirstChild("MuzzleAttachment", true)
 
 	local viewModelName = blaster:GetAttribute(Constants.VIEW_MODEL_ATTRIBUTE)
-	local viewModelTemplate = viewModels[viewModelName]
+	local viewModelTemplate = viewModels:FindFirstChild(tostring(viewModelName)) or viewModels:FindFirstChild("PulsePistol") or viewModels:FindFirstChild("AutoBlaster")
 
 	local viewModel = viewModelTemplate:Clone()
 	local muzzle = viewModel:FindFirstChild("MuzzleAttachment", true)
@@ -50,8 +51,12 @@ function ViewModelController.new(blaster: Tool)
 		bindSoundsToAnimationEvents(animationTrack, sounds, audioTarget)
 	end
 
+	-- Unique RenderStep bind key per Tool instance so destroying/unequipping an old Tool NEVER unbinds a newly equipped Tool's ViewModel!
+	local uniqueBindName = Constants.VIEW_MODEL_BIND_NAME .. "_" .. HttpService:GenerateGUID(false)
+
 	local self = {
 		enabled = false,
+		bindName = uniqueBindName,
 		blaster = blaster,
 		handle = handle,
 		model = viewModel,
@@ -82,6 +87,9 @@ end
 
 function ViewModelController:update(deltaTime: number)
 	local activeCamera = Workspace.CurrentCamera or camera
+	if not activeCamera or not self.model then
+		return
+	end
 	local firstPerson = self:isFirstPerson()
 
 	-- In 1st person, show viewModel arms and hide character's held tool; in 3rd person, flip them.
@@ -89,13 +97,18 @@ function ViewModelController:update(deltaTime: number)
 	local viewModifier = if firstPerson then 0 else 1
 
 	for _, instance in self.toolInstances do
-		instance.LocalTransparencyModifier = toolModifier
+		if instance.Parent then
+			instance.LocalTransparencyModifier = toolModifier
+		end
 	end
 	for _, part in self.viewModelParts do
-		part.LocalTransparencyModifier = viewModifier
+		if part.Parent then
+			part.LocalTransparencyModifier = viewModifier
+		end
 	end
 
-	local moveSpeed = (self.handle.AssemblyLinearVelocity * Vector3.new(1, 0, 1)).Magnitude
+	local vel = if self.handle and self.handle.Parent then self.handle.AssemblyLinearVelocity else Vector3.zero
+	local moveSpeed = (vel * Vector3.new(1, 0, 1)).Magnitude
 	local bobbingSpeed = moveSpeed * Constants.VIEW_MODEL_BOBBING_SPEED
 	local bobbing = math.min(bobbingSpeed, 1)
 
@@ -126,6 +139,9 @@ end
 
 function ViewModelController:hideToolInstances()
 	local character = self.blaster.Parent
+	if not character then
+		return
+	end
 
 	table.insert(
 		self.connections,
@@ -152,7 +168,9 @@ end
 
 function ViewModelController:stopHidingToolInstances()
 	for _, instance in self.toolInstances do
-		instance.LocalTransparencyModifier = 0
+		if instance.Parent then
+			instance.LocalTransparencyModifier = 0
+		end
 	end
 	table.clear(self.toolInstances)
 	disconnectAndClear(self.connections)
@@ -201,7 +219,7 @@ function ViewModelController:enable()
 	self.enabled = true
 
 	RunService:BindToRenderStep(
-		Constants.VIEW_MODEL_BIND_NAME,
+		self.bindName,
 		Enum.RenderPriority.Camera.Value + 2,
 		function(deltaTime: number)
 			self:update(deltaTime)
@@ -220,8 +238,12 @@ function ViewModelController:disable()
 	end
 	self.enabled = false
 
-	RunService:UnbindFromRenderStep(Constants.VIEW_MODEL_BIND_NAME)
-	self.model.Parent = nil
+	pcall(function()
+		RunService:UnbindFromRenderStep(self.bindName)
+	end)
+	if self.model then
+		self.model.Parent = ReplicatedStorage
+	end
 	self:stopHidingToolInstances()
 
 	for _, animation in self.animations do
@@ -232,7 +254,9 @@ end
 function ViewModelController:destroy()
 	disconnectAndClear(self.connections)
 	self:disable()
-	self.model:Destroy()
+	if self.model then
+		self.model:Destroy()
+	end
 end
 
 return ViewModelController

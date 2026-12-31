@@ -1,7 +1,9 @@
 --!strict
 -- Per-player profile data, DataStore persistence ("User_" .. UserId with RTBF userIds metadata),
--- permanent Multi-Material Blasters, Avatar-Safe 3D Exo-Shield Harnesses, Grenades, & Armory Upgrades,
--- 106-level 8-Track 360° Stronghold levels, 5-Wave Boss Checkpoints, Supply Box rolling, and Cash/XP rewards.
+-- permanent Blasters with 10-Level Per-Weapon Upgrades & Max Mastery Bonuses,
+-- Avatar-Safe 3D Exo-Shield Harnesses, High-Impact Grenades, Armory Upgrades,
+-- 106-level 8-Track Human-Made Stronghold levels (with Max-Level Track Bonuses),
+-- 5-Wave Boss Checkpoints, Supply Box rolling, and In-Place Non-Destructive Weapon Equip Updates!
 local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -17,14 +19,14 @@ local LEGACY_STORE_NAME = "WODCoreProfile_v3"
 local coreShared = ReplicatedStorage:WaitForChild("Core")
 
 export type ShelterLevels = {
-	WallLevel: number, -- 1..15
-	TurretLevel: number, -- 0..15
-	TrapLevel: number, -- 0..12
-	TowerLevel: number, -- 0..12
-	ShieldLevel: number, -- 0..12
-	DroneLevel: number, -- 0..12
-	CommandLevel: number, -- 0..12
-	CoreLevel: number, -- 1..16
+	WallLevel: number,
+	TurretLevel: number,
+	TrapLevel: number,
+	TowerLevel: number,
+	ShieldLevel: number,
+	DroneLevel: number,
+	CommandLevel: number,
+	CoreLevel: number,
 }
 
 export type ProfileData = {
@@ -42,6 +44,7 @@ export type ProfileData = {
 	EquippedArmor: string,
 	EquippedGrenade: string,
 	OwnedWeapons: { [string]: boolean },
+	WeaponLevels: { [string]: number },
 	OwnedArmors: { [string]: boolean },
 	OwnedGrenades: { [string]: boolean },
 	OwnedPasses: { [string]: boolean },
@@ -99,6 +102,14 @@ local function makeBaselineShelter(techLv: number): ShelterLevels
 	}
 end
 
+local function makeDefaultWeaponLevels(): { [string]: number }
+	local map: { [string]: number } = {}
+	for _, w in Config.Weapons do
+		map[w.Id] = 1
+	end
+	return map
+end
+
 local function makeDefaultProfile(): ProfileData
 	return {
 		Coins = Config.Player.StartingCoins,
@@ -115,6 +126,7 @@ local function makeDefaultProfile(): ProfileData
 		EquippedArmor = "ScoutVest",
 		EquippedGrenade = "FragGrenade",
 		OwnedWeapons = { PulsePistol = true },
+		WeaponLevels = makeDefaultWeaponLevels(),
 		OwnedArmors = { ScoutVest = true },
 		OwnedGrenades = { FragGrenade = true },
 		OwnedPasses = {},
@@ -178,6 +190,18 @@ local function reconcile(raw: any): ProfileData
 		end
 	end
 	def.OwnedWeapons.PulsePistol = true
+	if type(raw.WeaponLevels) == "table" then
+		for k, v in raw.WeaponLevels do
+			if type(k) == "string" and type(v) == "number" and Config.getWeapon(k) then
+				def.WeaponLevels[k] = math.clamp(math.floor(v), 1, Config.WeaponMaxLevel)
+			end
+		end
+	end
+	for _, w in Config.Weapons do
+		if def.WeaponLevels[w.Id] == nil then
+			def.WeaponLevels[w.Id] = 1
+		end
+	end
 	if type(raw.OwnedArmors) == "table" then
 		for k, v in raw.OwnedArmors do
 			if type(k) == "string" and v == true and Config.getArmor(k) then
@@ -354,6 +378,7 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	player:SetAttribute("TutorialStep", data.TutorialStep)
 	player:SetAttribute("PreferredDifficulty", Config.normalizeDifficulty(data.PreferredDifficulty))
 	player:SetAttribute("EquippedWeapon", data.EquippedWeapon)
+	player:SetAttribute("EquippedWeaponLevel", data.WeaponLevels[data.EquippedWeapon] or 1)
 	player:SetAttribute("EquippedArmor", data.EquippedArmor)
 	player:SetAttribute("EquippedGrenade", data.EquippedGrenade)
 
@@ -372,12 +397,13 @@ function PlayerProfile.syncAttributesAndClient(player: Player)
 	Remotes.ProfileUpdated:FireClient(player, data)
 end
 
--- Attaches sleek Multi-Part Waist Shield Belt (on LowerTorso) + Back Reactor Turbine (on back +Z of UpperTorso).
--- Preserves all Exo_* detail sub-part Motor6Ds and NEVER touches the player's face, hair, or front shirt!
 local function attach3DArmorToCharacter(character: Model, armorId: string)
-	local old = character:FindFirstChild("Equipped3DArmorVest")
-	if old then
-		old:Destroy()
+	local existing = character:FindFirstChild("Equipped3DArmorVest")
+	if existing and existing:GetAttribute("ArmorId") == armorId then
+		return
+	end
+	if existing then
+		existing:Destroy()
 	end
 	local upperTorso = (character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")) :: BasePart?
 	local lowerTorso = (character:FindFirstChild("LowerTorso") or upperTorso) :: BasePart?
@@ -389,6 +415,7 @@ local function attach3DArmorToCharacter(character: Model, armorId: string)
 
 	local rig = template:Clone()
 	rig.Name = "Equipped3DArmorVest"
+	rig:SetAttribute("ArmorId", armorId)
 
 	local rootMounts: { { Part: BasePart, TargetName: string, SavedPos: Vector3, SavedRot: CFrame } } = {}
 	for _, part in rig:GetDescendants() do
@@ -439,6 +466,50 @@ function PlayerProfile.getTargetWalkSpeed(player: Player): number
 	return Config.getPlayerMoveSpeed(vestSpeed, sprinting)
 end
 
+local function applyComputedAttributesToTool(tool: Tool, data: ProfileData)
+	local wId = data.EquippedWeapon
+	local wDef = Config.getWeapon(wId)
+	if not wDef then
+		return
+	end
+	local wLv = data.WeaponLevels[wId] or 1
+	local pwrLv = data.Upgrades.BlasterPower or 0
+	local rofLv = data.Upgrades.RapidFire or 0
+	local cmdLv = math.max(data.Shelter.CommandLevel or 0, tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0)
+	local towLv = math.max(data.Shelter.TowerLevel or 0, tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0)
+
+	local computedDmg, computedRof, computedHs, computedMag, computedReload, isMax =
+		Config.getWeaponComputedStats(wId, wLv, pwrLv, rofLv, cmdLv, towLv)
+
+	local prevMag = tonumber(tool:GetAttribute("magazineSize")) or computedMag
+	local prevAmmo = tonumber(tool:GetAttribute("_ammo")) or prevMag
+
+	tool.CanBeDropped = false
+	tool:SetAttribute("WeaponId", wId)
+	tool:SetAttribute("WeaponLevel", wLv)
+	tool:SetAttribute("WeaponMaxed", isMax)
+	tool:SetAttribute("damage", computedDmg)
+	tool:SetAttribute("rateOfFire", computedRof)
+	tool:SetAttribute("headshotMultiplier", computedHs)
+	tool:SetAttribute("magazineSize", computedMag)
+	tool:SetAttribute("reloadTime", computedReload)
+	if wDef.Pellets then
+		tool:SetAttribute("raysPerShot", wDef.Pellets)
+		tool:SetAttribute("rayRadius", if wDef.Pellets >= 4 then 0.18 else 0.12)
+	else
+		tool:SetAttribute("rayRadius", 0.12)
+	end
+	local range = tonumber(tool:GetAttribute("range")) or 900
+	if range > 980 then
+		tool:SetAttribute("range", 980)
+	end
+
+	-- If magazine capacity grew from a weapon upgrade, top up the extra rounds cleanly without interrupting shooting!
+	if computedMag > prevMag then
+		tool:SetAttribute("_ammo", math.min(computedMag, prevAmmo + (computedMag - prevMag)))
+	end
+end
+
 function PlayerProfile.refreshEquippedToolBonuses(player: Player)
 	local data = profiles[player]
 	local character = player.Character
@@ -446,28 +517,11 @@ function PlayerProfile.refreshEquippedToolBonuses(player: Player)
 	if not data or not character then
 		return
 	end
-	local wDef = Config.getWeapon(data.EquippedWeapon)
-	if not wDef then
-		return
-	end
-	local pwrLv = data.Upgrades.BlasterPower or 0
-	local rofLv = data.Upgrades.RapidFire or 0
-	local cmdLv = math.max(data.Shelter.CommandLevel or 0, tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0)
-	local towLv = math.max(data.Shelter.TowerLevel or 0, tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0)
-	local cmdMult, _ = Config.getCommandBonuses(cmdLv)
-	local hsBonus = Config.getTowerHeadshotBonus(towLv)
-
-	local computedDmg = math.floor(wDef.BaseDamage * (1 + pwrLv * 0.22) * cmdMult + 0.5)
-	local computedRof = math.floor(wDef.BaseRateOfFire * (1 + rofLv * 0.14) + 0.5)
-	local computedHs = math.floor((wDef.HeadshotMultiplier + hsBonus) * 100 + 0.5) / 100
-
 	for _, container in { character :: Instance, backpack :: Instance } do
 		if container then
 			for _, ch in container:GetChildren() do
 				if ch:IsA("Tool") then
-					ch:SetAttribute("damage", computedDmg)
-					ch:SetAttribute("rateOfFire", computedRof)
-					ch:SetAttribute("headshotMultiplier", computedHs)
+					applyComputedAttributesToTool(ch, data)
 				end
 			end
 		end
@@ -496,11 +550,63 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 
 	attach3DArmorToCharacter(character, data.EquippedArmor)
 
+	local inCityCombat = ((player:GetAttribute("Location") or "Hangar") == "City")
+		and (player:GetAttribute("IsDowned") ~= true)
+
+	if not inCityCombat then
+		local oldOffhand = character:FindFirstChild("EquippedOffhandPistol")
+		if oldOffhand then
+			oldOffhand:Destroy()
+		end
+		for _, child in character:GetChildren() do
+			if child:IsA("Tool") then
+				child:Destroy()
+			end
+		end
+		for _, child in backpack:GetChildren() do
+			if child:IsA("Tool") then
+				child:Destroy()
+			end
+		end
+		return
+	end
+
+	-- CRITICAL TABLET FIX: If the player ALREADY holds the exact requested weapon Tool,
+	-- NEVER destroy and recreate it (which caused the gun & touch FIRE button to vanish mid-fight)!
+	local currentCharTool = character:FindFirstChildOfClass("Tool")
+	local currentBagTool = backpack:FindFirstChildOfClass("Tool")
+	local matchingTool: Tool? = nil
+	if currentCharTool and (currentCharTool.Name == data.EquippedWeapon or currentCharTool:GetAttribute("WeaponId") == data.EquippedWeapon) then
+		matchingTool = currentCharTool
+	elseif currentBagTool and (currentBagTool.Name == data.EquippedWeapon or currentBagTool:GetAttribute("WeaponId") == data.EquippedWeapon) then
+		matchingTool = currentBagTool
+	end
+
+	if matchingTool then
+		for _, child in character:GetChildren() do
+			if child:IsA("Tool") and child ~= matchingTool then
+				child:Destroy()
+			end
+		end
+		for _, child in backpack:GetChildren() do
+			if child:IsA("Tool") and child ~= matchingTool then
+				child:Destroy()
+			end
+		end
+		applyComputedAttributesToTool(matchingTool, data)
+		if matchingTool.Parent == backpack and humanoid.Health > 0 then
+			pcall(function()
+				humanoid:EquipTool(matchingTool)
+			end)
+		end
+		return
+	end
+
+	-- Otherwise weapon selection actually changed (or player just deployed to City): equip fresh Tool cleanly!
 	local oldOffhand = character:FindFirstChild("EquippedOffhandPistol")
 	if oldOffhand then
 		oldOffhand:Destroy()
 	end
-
 	for _, child in character:GetChildren() do
 		if child:IsA("Tool") then
 			child:Destroy()
@@ -512,45 +618,22 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 		end
 	end
 
-	if (player:GetAttribute("Location") or "Hangar") ~= "City" or player:GetAttribute("IsDowned") == true then
-		return
-	end
-
 	local weaponTools = ServerStorage:FindFirstChild("WeaponTools")
 	local template = weaponTools and (weaponTools:FindFirstChild(data.EquippedWeapon) or weaponTools:FindFirstChild("PulsePistol") or weaponTools:FindFirstChild("AutoBlaster"))
 	if template and template:IsA("Tool") then
 		local tool = template:Clone()
-		local wDef = Config.getWeapon(data.EquippedWeapon)
-		local baseDmg = (wDef and wDef.BaseDamage) or tonumber(tool:GetAttribute("damage")) or 22
-		local baseRof = (wDef and wDef.BaseRateOfFire) or tonumber(tool:GetAttribute("rateOfFire")) or 420
-		local hsMult = (wDef and wDef.HeadshotMultiplier) or 2.0
-		local pwrLv = data.Upgrades.BlasterPower or 0
-		local rofLv = data.Upgrades.RapidFire or 0
-		local cmdLv = math.max(data.Shelter.CommandLevel or 0, tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0)
-		local towLv = math.max(data.Shelter.TowerLevel or 0, tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0)
-		local cmdMult, _ = Config.getCommandBonuses(cmdLv)
-		local hsBonus = Config.getTowerHeadshotBonus(towLv)
-
-		tool:SetAttribute("damage", math.floor(baseDmg * (1 + pwrLv * 0.22) * cmdMult + 0.5))
-		tool:SetAttribute("rateOfFire", math.floor(baseRof * (1 + rofLv * 0.14) + 0.5))
-		tool:SetAttribute("headshotMultiplier", math.floor((hsMult + hsBonus) * 100 + 0.5) / 100)
-		if wDef and wDef.Pellets then
-			tool:SetAttribute("raysPerShot", wDef.Pellets)
-		end
-		local range = tonumber(tool:GetAttribute("range")) or 900
-		if range > 980 then
-			tool:SetAttribute("range", 980)
-		end
+		tool.Name = data.EquippedWeapon
+		applyComputedAttributesToTool(tool, data)
 		local magSize = math.max(1, tonumber(tool:GetAttribute("magazineSize")) or 32)
-		tool:SetAttribute("magazineSize", magSize)
 		tool:SetAttribute("_ammo", magSize)
 		tool:SetAttribute("_reloading", false)
 		tool.Parent = backpack
 		if humanoid.Health > 0 then
-			humanoid:EquipTool(tool)
+			pcall(function()
+				humanoid:EquipTool(tool)
+			end)
 		end
 
-		-- Attach Left-Hand Akimbo Pistol in 3rd-person when DualPistols ("Twin Pistols") is equipped!
 		if data.EquippedWeapon == "DualPistols" and weaponTools then
 			local offTemplate = weaponTools:FindFirstChild("OffhandDualPistol")
 			local leftHand = (character:FindFirstChild("LeftHand") or character:FindFirstChild("LeftLowerArm") or character:FindFirstChild("Left Arm")) :: BasePart?

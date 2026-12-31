@@ -43,6 +43,7 @@ function TouchInputController.new(blaster: Tool)
 		blaster = blaster,
 		gui = touchGui,
 		enabled = false,
+		shootInputObject = nil,
 		connections = {},
 	}
 	setmetatable(self, TouchInputController)
@@ -55,12 +56,37 @@ function TouchInputController:updateScale()
 	self.gui.UIScale.Scale = if isSmallScreen then Constants.UI_SMALL_SCREEN_SCALE else 1
 end
 
+function TouchInputController:cancelActiveTouch()
+	if self.shootInputObject ~= nil then
+		self.shootInputObject = nil
+		if self.blaster and self.blaster.Parent then
+			self.blaster:Deactivate()
+		end
+	end
+end
+
+function TouchInputController:refreshTouchVisibility()
+	local isTouch = (InputCategorizer.getLastInputCategory() == InputCategorizer.InputCategory.Touch)
+		or (UserInputService.PreferredInput == Enum.PreferredInput.Touch)
+	local inCombat = (tostring(player:GetAttribute("Location") or "Hangar") == "City")
+		and (player:GetAttribute("ModalOpen") ~= true)
+		and (player:GetAttribute("IsDowned") ~= true)
+	if self.enabled and isTouch and inCombat then
+		self.gui.Enabled = true
+		self.blaster.ManualActivationOnly = true
+	else
+		self:cancelActiveTouch()
+		self.gui.Enabled = false
+		self.blaster.ManualActivationOnly = false
+	end
+end
+
 function TouchInputController:enableTouchInput()
-	self.gui.Enabled = true
-	self.blaster.ManualActivationOnly = true
+	self:refreshTouchVisibility()
 end
 
 function TouchInputController:disableTouchInput()
+	self:cancelActiveTouch()
 	self.gui.Enabled = false
 	self.blaster.ManualActivationOnly = false
 end
@@ -69,7 +95,6 @@ function TouchInputController:onReloadButtonInput(inputObject: InputObject?)
 	if inputObject and inputObject.UserInputType ~= Enum.UserInputType.Touch and inputObject.UserInputType ~= Enum.UserInputType.MouseButton1 then
 		return
 	end
-
 	if self.reloadCallback then
 		self.reloadCallback()
 	end
@@ -77,6 +102,9 @@ end
 
 function TouchInputController:onShootButtonInput(inputObject: InputObject)
 	if inputObject.UserInputType ~= Enum.UserInputType.Touch and inputObject.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		return
+	end
+	if player:GetAttribute("MenuOpen") == true then
 		return
 	end
 
@@ -87,7 +115,9 @@ end
 function TouchInputController:onInputEnded(inputObject: InputObject)
 	if self.shootInputObject == inputObject then
 		self.shootInputObject = nil
-		self.blaster:Deactivate()
+		if self.blaster and self.blaster.Parent then
+			self.blaster:Deactivate()
+		end
 	end
 end
 
@@ -104,10 +134,26 @@ function TouchInputController:enable()
 
 	table.insert(
 		self.connections,
-		InputCategorizer.lastInputCategoryChanged:Connect(function(lastInputCategory)
-			self:onLastInputCategoryChanged(lastInputCategory)
+		InputCategorizer.lastInputCategoryChanged:Connect(function()
+			self:refreshTouchVisibility()
 		end)
 	)
+
+	table.insert(
+		self.connections,
+		UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
+			self:refreshTouchVisibility()
+		end)
+	)
+
+	for _, attr in { "Location", "ModalOpen", "IsDowned" } do
+		table.insert(
+			self.connections,
+			player:GetAttributeChangedSignal(attr):Connect(function()
+				self:refreshTouchVisibility()
+			end)
+		)
+	end
 
 	table.insert(
 		self.connections,
@@ -123,6 +169,13 @@ function TouchInputController:enable()
 				return
 			end
 			self:onShootButtonInput(inputObject)
+		end)
+	)
+
+	table.insert(
+		self.connections,
+		self.gui.Buttons.ShootButton.InputEnded:Connect(function(inputObject: InputObject)
+			self:onInputEnded(inputObject)
 		end)
 	)
 
@@ -150,8 +203,7 @@ function TouchInputController:enable()
 		end)
 	)
 
-	local lastInputCategory = InputCategorizer.getLastInputCategory()
-	self:onLastInputCategoryChanged(lastInputCategory)
+	self:refreshTouchVisibility()
 	self:updateScale()
 end
 
@@ -165,12 +217,8 @@ function TouchInputController:disable()
 	disconnectAndClear(self.connections)
 end
 
-function TouchInputController:onLastInputCategoryChanged(lastInputCategory)
-	if lastInputCategory == InputCategorizer.InputCategory.Touch then
-		self:enableTouchInput()
-	else
-		self:disableTouchInput()
-	end
+function TouchInputController:onLastInputCategoryChanged()
+	self:refreshTouchVisibility()
 end
 
 function TouchInputController:destroy()

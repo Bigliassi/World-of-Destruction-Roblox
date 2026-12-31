@@ -1,10 +1,11 @@
 --!strict
--- Walkable 3D Earth Defense Command Center UI + 360° Stronghold & 8-Crystal Defense HUD (Core v5):
---   - Effortless Option Selection across Tablet (Touch), PC (Keyboard & Mouse + [Alt] cursor), and PS5 (Gamepad D-Pad + Auto-Focus + L1/R1/L2/R2 tabs)!
---   - Live 360° Side Mini-Map Tactical Radar (N/S/E/W, 4 Wall Breach Bars, 8-Crystal Core, Local/Squad Dots, Alien Dots, Pulsing Spawn Rings, Boss & Thief Markers!)
---   - Paused Intermission "START WAVE X >>" HUD Banner & Modal Choice (waves NEVER auto-start while upgrading!)
---   - Animated 3D Floor Runway Chevrons & Golden Guide Beam showing players where to go in Lobby & Between Waves
---   - 8-Track (106 Total Levels!) Multi-Part Stronghold Builder Modal (2x4 grid) + 8 / 8 Glowing Crystal Vault HUD!
+-- Walkable 3D Human Warehouse Defense Command Center UI + 360° Urban Military Stronghold & 8-Crystal Defense HUD (Cloud Version 21):
+--   - Zero Aim Assist: Pure crosshair precision with exact per-limb 3.0x-4.0x Headshot feedback!
+--   - Unified Single-Button "MENU" Navigation (eliminates redundant Armory/Base/Shop/Options HUD clutter while keeping all tabs inside one clean dashboard!)
+--   - 100% In-Place Reactive Modal Updates (zero destroyed buttons on ProfileUpdated/ShelterHP ticks, zero dropped clicks, zero cursor reset!)
+--   - 10-Level Per-Weapon Upgrades + Weapon Max Mastery Bonuses on all 9 Blasters!
+--   - 106-Level 8-Track Human-Made Stronghold Builder with Max-Level Base Bonuses on every track!
+--   - Effortless Option Selection across Tablet (Touch), PC (Keyboard & Mouse), and PS5 (Gamepad D-Pad + Virtual Cursor + L1/R1/L2/R2)!
 local ContentProvider = game:GetService("ContentProvider")
 local GamepadService = game:GetService("GamepadService")
 local GuiService = game:GetService("GuiService")
@@ -27,6 +28,11 @@ local coreShared = ReplicatedStorage:WaitForChild("Core")
 local BASE_X = Config.Fortress.CenterX
 local BASE_Z = Config.Fortress.CenterZ
 
+local defaultWeaponLevels: { [string]: number } = {}
+for _, w in Config.Weapons do
+	defaultWeaponLevels[w.Id] = 1
+end
+
 local profile: any = {
 	Coins = Config.Player.StartingCoins,
 	Level = 1,
@@ -42,6 +48,7 @@ local profile: any = {
 	EquippedArmor = "ScoutVest",
 	EquippedGrenade = "FragGrenade",
 	OwnedWeapons = { PulsePistol = true },
+	WeaponLevels = defaultWeaponLevels,
 	OwnedArmors = { ScoutVest = true },
 	OwnedGrenades = { FragGrenade = true },
 	OwnedPasses = {},
@@ -60,12 +67,15 @@ local profile: any = {
 }
 
 local activeModal: string? = nil
+local lastMainMenuTab: string = "Loadout"
 local activeShopTab: "Boxes" | "Premium" | "Cash" = "Boxes"
 local activeLoadoutTab: "Weapons" | "Armors" | "Grenades" = "Weapons"
-local busyAction = false
+local inFlightActions: { [string]: boolean } = {}
 local latestWipeInfo: any = nil
 local latestPodState: any = nil
 local defaultModalFocus: GuiObject? = nil
+local activeModalRefreshInPlace: (() -> ())? = nil
+local headerCashTextRef: TextLabel? = nil
 
 local MAIN_MENU_ORDER: { string } = { "Loadout", "Base", "Shop", "Rewards", "Options" }
 
@@ -130,7 +140,8 @@ end
 
 local function constrainTextSize(lbl: TextLabel | TextButton, maxPx: number, minPx: number?)
 	lbl.TextScaled = true
-	local tc = Instance.new("UITextSizeConstraint")
+	local existing = lbl:FindFirstChildOfClass("UITextSizeConstraint")
+	local tc = existing or Instance.new("UITextSizeConstraint")
 	tc.MaxTextSize = maxPx
 	tc.MinTextSize = minPx or 9
 	tc.Parent = lbl
@@ -183,6 +194,14 @@ end
 local refreshAll: () -> () = function() end
 local setModal: (name: string?) -> () = function() end
 
+local function openUnifiedMenu()
+	if activeModal ~= nil and table.find(MAIN_MENU_ORDER, activeModal) ~= nil then
+		setModal(nil)
+	else
+		setModal(lastMainMenuTab)
+	end
+end
+
 local function triggerManualReload()
 	local n = (tonumber(player:GetAttribute("ReloadTrigger")) or 0) + 1
 	player:SetAttribute("ReloadTrigger", n)
@@ -219,6 +238,9 @@ local function selectDifficultyChoice(diffId: Config.DifficultyId, fromPod: bool
 	end
 	Remotes.StageAction:FireServer(if fromPod then "SelectPodDifficulty" else "SelectDifficulty", normalized)
 	refreshAll()
+	if activeModalRefreshInPlace then
+		activeModalRefreshInPlace()
+	end
 end
 
 local function cycleDifficultyChoice(fromPod: boolean)
@@ -244,7 +266,17 @@ local function sumProfileStrongholdLevels(s: any): number
 		+ (tonumber(s.CoreLevel) or 1)
 end
 
--- Crimson Non-Obstructive Damage Edge Vignette when hit by Alien Attacks!
+local function getWeaponLevelFromProfile(weaponId: string): number
+	if type(profile.WeaponLevels) == "table" then
+		local lv = tonumber(profile.WeaponLevels[weaponId])
+		if lv then
+			return math.clamp(math.floor(lv), 1, Config.WeaponMaxLevel)
+		end
+	end
+	return 1
+end
+
+-- Crimson Non-Obstructive Damage Edge Vignette when hit by Alien Attacks
 local damageVignette = Instance.new("Frame")
 damageVignette.Name = "DamageEdgeVignette"
 damageVignette.Size = UDim2.fromScale(1, 1)
@@ -277,7 +309,7 @@ local toastLabel = Instance.new("TextLabel")
 toastLabel.Name = "ToastBanner"
 toastLabel.AnchorPoint = Vector2.new(0.5, 0)
 toastLabel.Position = UDim2.new(0.5, 0, 0, 162)
-toastLabel.Size = UDim2.fromOffset(470, 38)
+toastLabel.Size = UDim2.fromOffset(490, 38)
 toastLabel.BackgroundColor3 = UIStyle.Colors.PanelHeader
 toastLabel.Font = Enum.Font.GothamBlack
 toastLabel.TextColor3 = UIStyle.Colors.TextGold
@@ -326,29 +358,38 @@ local function promptRobuxShortfall(missingCash: number)
 	end)
 end
 
+-- Per-key non-blocking shop invocation: never drops clicks on other items and never resets cursor!
 local function invokeShop(category: string, itemId: string): boolean
-	if busyAction then
+	local actionKey = category .. ":" .. itemId
+	if inFlightActions[actionKey] then
 		return false
 	end
-	busyAction = true
+	inFlightActions[actionKey] = true
 	local ok, success, message = pcall(function()
 		return Remotes.ShopAction:InvokeServer(category, itemId)
 	end)
-	busyAction = false
+	inFlightActions[actionKey] = nil
 	if ok and type(message) == "string" then
 		local missingStr = string.match(message, "^NEED_CASH:(%d+)$")
 		if missingStr then
 			promptRobuxShortfall(tonumber(missingStr) or 500)
 			return false
-		elseif message ~= "" then
+		elseif message ~= "" and message ~= "ROBUX_ONLY" then
 			showToast(message, if success then "Green" else "Red")
 		end
 	end
-	return ok and success == true
+	if ok and success == true then
+		refreshAll()
+		if activeModalRefreshInPlace then
+			activeModalRefreshInPlace()
+		end
+		return true
+	end
+	return false
 end
 
 -- =========================================================
--- 1. WALKABLE 3D EARTH DEFENSE COMMAND LOBBY OVERLAY
+-- 1. WALKABLE 3D HUMAN WAREHOUSE COMMAND LOBBY OVERLAY
 -- =========================================================
 local hangarRoot = Instance.new("Frame")
 hangarRoot.Name = "HangarScreen"
@@ -356,17 +397,16 @@ hangarRoot.Size = UDim2.fromScale(1, 1)
 hangarRoot.BackgroundTransparency = 1
 hangarRoot.Parent = screenGui
 
--- Top-Center Visual Step Guide Pill (single-line, clean command style, zero 2-line wrap!)
 local lobbyStepBanner = Instance.new("Frame")
 lobbyStepBanner.Name = "LobbyStepBanner"
 lobbyStepBanner.AnchorPoint = Vector2.new(0.5, 0)
 lobbyStepBanner.Position = UDim2.new(0.5, 0, 0, 12)
-lobbyStepBanner.Size = UDim2.fromOffset(520, 36)
+lobbyStepBanner.Size = UDim2.fromOffset(624, 36)
 lobbyStepBanner.BackgroundColor3 = UIStyle.Colors.PanelHeader
 lobbyStepBanner.BackgroundTransparency = 0.08
 lobbyStepBanner.Parent = hangarRoot
 UIStyle.addCorner(lobbyStepBanner, 12)
-UIStyle.addStroke(lobbyStepBanner, UIStyle.Colors.CyanShield, 2.0)
+UIStyle.addStroke(lobbyStepBanner, UIStyle.Colors.GoldTop, 2.0)
 
 local lobbyStepLbl = Instance.new("TextLabel")
 lobbyStepLbl.Position = UDim2.fromOffset(14, 0)
@@ -375,12 +415,11 @@ lobbyStepLbl.BackgroundTransparency = 1
 lobbyStepLbl.Font = Enum.Font.GothamBlack
 lobbyStepLbl.TextWrapped = false
 lobbyStepLbl.TextColor3 = UIStyle.Colors.TextWhite
-lobbyStepLbl.Text = "ARMORY (LEFT)   •   STRONGHOLD (RIGHT)   •   POD TO PLAY"
+lobbyStepLbl.Text = "ARMORY (LEFT)   •   FORTIFICATIONS (RIGHT)   •   SQUAD BAY TO PLAY"
 lobbyStepLbl.Parent = lobbyStepBanner
 constrainTextSize(lobbyStepLbl, 13, 8)
 UIStyle.addTextStroke(lobbyStepLbl, 1.5)
 
--- Top-left header positioned dynamically below Roblox Unibar at all window heights
 local topLeftBox = Instance.new("Frame")
 topLeftBox.Name = "UnitHeader"
 topLeftBox.Position = UDim2.fromOffset(20, 66)
@@ -428,9 +467,9 @@ unitNameLabel.BackgroundTransparency = 1
 unitNameLabel.Font = Enum.Font.GothamBlack
 unitNameLabel.TextXAlignment = Enum.TextXAlignment.Left
 unitNameLabel.TextColor3 = UIStyle.Colors.TextWhite
-unitNameLabel.Text = "PULSE CARBINE"
+unitNameLabel.Text = "PULSE PISTOL  (LV.1)"
 unitNameLabel.Parent = topLeftBox
-constrainTextSize(unitNameLabel, 25, 14)
+constrainTextSize(unitNameLabel, 24, 13)
 UIStyle.addTextStroke(unitNameLabel, 2.2)
 
 local unitRarityLabel = Instance.new("TextLabel")
@@ -629,12 +668,7 @@ for idx, track in Config.UpgradeTracks do
 end
 
 -- ============================================================================
--- 4-PLAYER SQUAD POD BOOTH SETUP WINDOW:
---   First player (Host) chooses:
---     1. MAX PLAYERS ALLOWED (1P | 2P | 3P | 4P)
---     2. DIFFICULTY (EASY [Default] | MEDIUM | HARD)
---     3. WAVE / CHECKPOINT
---     4. Clicks START -> THEN the 5-second countdown begins!
+-- 4-PLAYER SQUAD BAY SETUP WINDOW (Private Per-Squad Match Launcher!)
 -- ============================================================================
 local podPopup = Instance.new("Frame")
 podPopup.Name = "SquadPodPopup"
@@ -647,7 +681,7 @@ podPopup.Visible = false
 podPopup.ZIndex = 30
 podPopup.Parent = hangarRoot
 UIStyle.addCorner(podPopup, 18)
-local podPopupStroke = UIStyle.addStroke(podPopup, UIStyle.Colors.CyanShield, 2.8)
+local podPopupStroke = UIStyle.addStroke(podPopup, UIStyle.Colors.GoldTop, 2.8)
 
 local podHeaderLbl = Instance.new("TextLabel")
 podHeaderLbl.Position = UDim2.fromOffset(16, 7)
@@ -655,14 +689,13 @@ podHeaderLbl.Size = UDim2.new(1, -32, 0, 22)
 podHeaderLbl.BackgroundTransparency = 1
 podHeaderLbl.Font = Enum.Font.GothamBlack
 podHeaderLbl.TextWrapped = false
-podHeaderLbl.TextColor3 = UIStyle.Colors.CyanShield
-podHeaderLbl.Text = "SQUAD POD 1  •  CHOOSE PLAYERS & DIFFICULTY, THEN CLICK START"
+podHeaderLbl.TextColor3 = UIStyle.Colors.TextGold
+podHeaderLbl.Text = "SQUAD BAY 1  •  CHOOSE PLAYERS & DIFFICULTY, THEN CLICK START"
 podHeaderLbl.ZIndex = 31
 podHeaderLbl.Parent = podPopup
 constrainTextSize(podHeaderLbl, 15, 9)
 UIStyle.addTextStroke(podHeaderLbl, 1.6)
 
--- Row 1: PLAYERS ALLOWED (1P | 2P | 3P | 4P)
 local podMaxRow = Instance.new("Frame")
 podMaxRow.Name = "PodMaxPlayersRow"
 podMaxRow.Position = UDim2.fromOffset(14, 34)
@@ -704,7 +737,7 @@ for pCount = 1, 4 do
 
 	mBtn.Activated:Connect(function()
 		if latestPodState and latestPodState.IsHost == false then
-			showToast("Only the Pod Host can change player limit!", "Gold")
+			showToast("Only the Squad Leader can change player limit!", "Gold")
 			return
 		end
 		if latestPodState then
@@ -728,7 +761,6 @@ local function refreshPodMaxButtons(selMax: number)
 end
 refreshPodMaxButtons(4)
 
--- Row 2: DIFFICULTY (EASY [Default] | MEDIUM | HARD)
 local podDiffRow = Instance.new("Frame")
 podDiffRow.Name = "PodDifficultyRow"
 podDiffRow.Position = UDim2.fromOffset(14, 84)
@@ -792,7 +824,7 @@ for orderIdx, diffId in Config.DifficultyOrder do
 
 	dBtn.Activated:Connect(function()
 		if latestPodState and latestPodState.IsHost == false then
-			showToast("Only the Pod Host can change difficulty!", "Gold")
+			showToast("Only the Squad Leader can change difficulty!", "Gold")
 			return
 		end
 		selectDifficultyChoice(diffId, true)
@@ -817,7 +849,6 @@ local function refreshPodDifficultyButtons(selectedDiff: Config.DifficultyId)
 end
 refreshPodDifficultyButtons(Config.DefaultDifficulty)
 
--- Row 3: STARTING WAVE / CHECKPOINT
 local podStageStrip = Instance.new("Frame")
 podStageStrip.Position = UDim2.fromOffset(14, 140)
 podStageStrip.Size = UDim2.new(1, -28, 0, 44)
@@ -832,7 +863,6 @@ podStageLayout.VerticalAlignment = Enum.VerticalAlignment.Center
 podStageLayout.Padding = UDim.new(0, 8)
 podStageLayout.Parent = podStageStrip
 
--- Row 4: MANUAL START BUTTON (starts 5s countdown!) + LEAVE POD
 local podDeployNowBtn = Instance.new("TextButton")
 podDeployNowBtn.Name = "PodDeployNowBtn"
 podDeployNowBtn.Position = UDim2.fromOffset(16, 198)
@@ -841,7 +871,7 @@ podDeployNowBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 podDeployNowBtn.Font = Enum.Font.GothamBlack
 podDeployNowBtn.TextWrapped = false
 podDeployNowBtn.TextColor3 = Color3.new(1, 1, 1)
-podDeployNowBtn.Text = "START"
+podDeployNowBtn.Text = "START SQUAD MATCH"
 podDeployNowBtn.ZIndex = 31
 podDeployNowBtn.Parent = podPopup
 constrainTextSize(podDeployNowBtn, 17, 10)
@@ -860,7 +890,6 @@ podDeployNowBtn.Activated:Connect(function()
 		return
 	end
 	if latestPodState.CountdownStarted == true then
-		-- Allow host to deploy immediately if already counting down, or let countdown finish
 		Remotes.StageAction:FireServer("DeployPodNow")
 	else
 		Remotes.StageAction:FireServer("StartPodCountdown")
@@ -875,7 +904,7 @@ podLeaveBtn.Size = UDim2.fromOffset(158, 52)
 podLeaveBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 podLeaveBtn.Font = Enum.Font.GothamBlack
 podLeaveBtn.TextColor3 = UIStyle.Colors.TextWhite
-podLeaveBtn.Text = "LEAVE POD"
+podLeaveBtn.Text = "LEAVE BAY"
 podLeaveBtn.ZIndex = 31
 podLeaveBtn.Parent = podPopup
 constrainTextSize(podLeaveBtn, 15, 11)
@@ -891,10 +920,12 @@ podLeaveBtn.Activated:Connect(function()
 end)
 
 local podStageChoicesCache: { number } = { 1 }
+local lastRenderedPodStageKey = ""
 
 Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	if type(state) ~= "table" or state.InPod ~= true then
 		latestPodState = nil
+		lastRenderedPodStageKey = ""
 		podPopup.Visible = false
 		lobbyStepBanner.Visible = true
 		return
@@ -916,8 +947,8 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 
 	if started then
 		podHeaderLbl.Text = string.format(
-			"%s  •  %s  •  %d / %d PLAYERS  •  STARTING IN %ds",
-			tostring(state.PodTitle or "SQUAD POD"),
+			"%s  •  %s  •  %d / %d PLAYERS  •  LAUNCHING IN %ds",
+			tostring(state.PodTitle or "SQUAD BAY"),
 			podDiffDef.Name,
 			podCount,
 			podMax,
@@ -928,29 +959,23 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 		podStartGrad.Enabled = false
 		podStartStroke.Color = Color3.new(1, 1, 1)
 		podDeployNowBtn.Text = if isHost
-			then string.format("STARTING IN %ds  (DEPLOY NOW)", secs)
-			else string.format("STARTING IN %ds...", secs)
+			then string.format("LAUNCHING IN %ds  (START NOW)", secs)
+			else string.format("LAUNCHING IN %ds...", secs)
 	else
 		podHeaderLbl.Text = if isHost
-			then string.format("%s  •  %d / %d PLAYERS  •  SELECT OPTIONS & CLICK START", tostring(state.PodTitle or "SQUAD POD"), podCount, podMax)
-			else string.format("%s  •  %d / %d PLAYERS  •  HOST: %s", tostring(state.PodTitle or "SQUAD POD"), podCount, podMax, string.upper(tostring(state.HostName or "LEADER")))
-		podHeaderLbl.TextColor3 = UIStyle.Colors.CyanShield
+			then string.format("%s  •  %d / %d PLAYERS  •  SELECT OPTIONS & CLICK START", tostring(state.PodTitle or "SQUAD BAY"), podCount, podMax)
+			else string.format("%s  •  %d / %d PLAYERS  •  HOST: %s", tostring(state.PodTitle or "SQUAD BAY"), podCount, podMax, string.upper(tostring(state.HostName or "LEADER")))
+		podHeaderLbl.TextColor3 = UIStyle.Colors.TextGold
 		if isHost then
 			podDeployNowBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 			podStartGrad.Enabled = true
 			podStartStroke.Color = UIStyle.Colors.GoldTop
-			podDeployNowBtn.Text = "START"
+			podDeployNowBtn.Text = "START SQUAD MATCH"
 		else
 			podDeployNowBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 			podStartGrad.Enabled = false
 			podStartStroke.Color = UIStyle.Colors.StrokeDark
 			podDeployNowBtn.Text = "WAITING FOR HOST TO START..."
-		end
-	end
-
-	for _, ch in podStageStrip:GetChildren() do
-		if ch:IsA("TextButton") then
-			ch:Destroy()
 		end
 	end
 
@@ -974,130 +999,124 @@ Remotes.PodState.OnClientEvent:Connect(function(state: any)
 	table.sort(stageChoices)
 	podStageChoicesCache = stageChoices
 
-	for _, stNum in stageChoices do
-		local isSel = (stNum == selStage)
-		local chip = Instance.new("TextButton")
-		chip.Name = "PodStageChip_" .. tostring(stNum)
-		chip.Size = UDim2.fromOffset(108, 44)
-		chip.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
-		chip.Font = Enum.Font.GothamBlack
-		chip.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
-		chip.Text = if (stNum - 1) % 5 == 0 then string.format("CP WAVE %d", stNum) else string.format("WAVE %d", stNum)
-		chip.ZIndex = 32
-		chip.Parent = podStageStrip
-		constrainTextSize(chip, 13, 9)
-		UIStyle.addCorner(chip, 10)
-		UIStyle.addStroke(chip, UIStyle.Colors.StrokeDark, 1.8)
-		chip.Activated:Connect(function()
-			Remotes.StageAction:FireServer("SelectPodStage", stNum)
-		end)
+	-- Only rebuild stage chips when choices or selected stage actually change (never every 0.15s tick!)
+	local keyParts = { tostring(selStage) }
+	for _, s in stageChoices do
+		table.insert(keyParts, tostring(s))
+	end
+	local stageKey = table.concat(keyParts, ",")
+	if stageKey ~= lastRenderedPodStageKey then
+		lastRenderedPodStageKey = stageKey
+		for _, ch in podStageStrip:GetChildren() do
+			if ch:IsA("TextButton") then
+				ch:Destroy()
+			end
+		end
+		for _, stNum in stageChoices do
+			local isSel = (stNum == selStage)
+			local chip = Instance.new("TextButton")
+			chip.Name = "PodStageChip_" .. tostring(stNum)
+			chip.Size = UDim2.fromOffset(108, 44)
+			chip.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+			chip.Font = Enum.Font.GothamBlack
+			chip.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
+			chip.Text = if (stNum - 1) % 5 == 0 then string.format("CP WAVE %d", stNum) else string.format("WAVE %d", stNum)
+			chip.ZIndex = 32
+			chip.Parent = podStageStrip
+			constrainTextSize(chip, 13, 9)
+			UIStyle.addCorner(chip, 10)
+			UIStyle.addStroke(chip, UIStyle.Colors.StrokeDark, 1.8)
+			chip.Activated:Connect(function()
+				Remotes.StageAction:FireServer("SelectPodStage", stNum)
+			end)
+		end
 	end
 end)
 
--- Bottom 5-Button Dock: Armory | Base (106 Lv) | Shop | Rewards | Options
-local bottomDock = Instance.new("Frame")
-bottomDock.Name = "NavDock"
-bottomDock.AnchorPoint = Vector2.new(0, 1)
-bottomDock.Position = UDim2.new(0, 20, 1, -18)
-bottomDock.Size = UDim2.fromOffset(446, 74)
-bottomDock.BackgroundColor3 = UIStyle.Colors.PanelHeader
-bottomDock.BackgroundTransparency = 0.06
-bottomDock.Parent = hangarRoot
-UIStyle.addCorner(bottomDock, 16)
-UIStyle.addStroke(bottomDock, UIStyle.Colors.StrokeDark, 2.5)
-UIStyle.addGradient(bottomDock, Color3.fromRGB(52, 64, 88), Color3.fromRGB(30, 38, 54), 90)
+-- ============================================================================
+-- UNIFIED SINGLE "MENU" BUTTON IN LOBBY (Replaces 5 redundant buttons pointing to the same dashboard!)
+-- ============================================================================
+local lobbyMenuBtn = Instance.new("TextButton")
+lobbyMenuBtn.Name = "MenuDockBtn"
+lobbyMenuBtn.AnchorPoint = Vector2.new(0, 1)
+lobbyMenuBtn.Position = UDim2.new(0, 20, 1, -18)
+lobbyMenuBtn.Size = UDim2.fromOffset(224, 74)
+lobbyMenuBtn.BackgroundColor3 = UIStyle.Colors.PanelHeader
+lobbyMenuBtn.AutoButtonColor = true
+lobbyMenuBtn.Text = ""
+lobbyMenuBtn.Parent = hangarRoot
+UIStyle.addCorner(lobbyMenuBtn, 16)
+UIStyle.addStroke(lobbyMenuBtn, UIStyle.Colors.GoldTop, 2.5)
+UIStyle.addGradient(lobbyMenuBtn, Color3.fromRGB(62, 74, 96), Color3.fromRGB(34, 42, 58), 90)
+registerGlyph(lobbyMenuBtn, Enum.KeyCode.ButtonR3, Vector2.new(0, 0), UDim2.fromOffset(6, 6), 20)
 
-local function makeDockButton(
-	index: number,
-	titleText: string,
-	iconColor: Color3,
-	iconTag: string,
-	padKey: Enum.KeyCode?,
-	onClick: () -> ()
-): (TextButton, TextLabel)
-	local btn = Instance.new("TextButton")
-	btn.Name = titleText .. "DockBtn"
-	btn.Position = UDim2.fromOffset(6 + (index - 1) * 87, 6)
-	btn.Size = UDim2.fromOffset(84, 62)
-	btn.BackgroundTransparency = 1
-	btn.Text = ""
-	btn.Parent = bottomDock
+local menuIconBox = Instance.new("Frame")
+menuIconBox.AnchorPoint = Vector2.new(0, 0.5)
+menuIconBox.Position = UDim2.new(0, 12, 0.5, 0)
+menuIconBox.Size = UDim2.fromOffset(44, 46)
+menuIconBox.BackgroundColor3 = UIStyle.Colors.GoldTop
+menuIconBox.Parent = lobbyMenuBtn
+UIStyle.addCorner(menuIconBox, 10)
+UIStyle.addStroke(menuIconBox, UIStyle.Colors.StrokeDark, 1.8)
 
-	local iconBox = Instance.new("Frame")
-	iconBox.AnchorPoint = Vector2.new(0.5, 0)
-	iconBox.Position = UDim2.new(0.5, 0, 0, 4)
-	iconBox.Size = UDim2.fromOffset(44, 30)
-	iconBox.BackgroundColor3 = iconColor
-	iconBox.Parent = btn
-	UIStyle.addCorner(iconBox, 8)
-	UIStyle.addStroke(iconBox, UIStyle.Colors.StrokeDark, 1.8)
-
-	local iconTxt = Instance.new("TextLabel")
-	iconTxt.Size = UDim2.fromScale(1, 1)
-	iconTxt.BackgroundTransparency = 1
-	iconTxt.Font = Enum.Font.GothamBlack
-	iconTxt.TextSize = 11
-	iconTxt.TextColor3 = Color3.new(1, 1, 1)
-	iconTxt.Text = iconTag
-	iconTxt.Parent = iconBox
-	UIStyle.addTextStroke(iconTxt, 1.4)
-
-	local lbl = Instance.new("TextLabel")
-	lbl.AnchorPoint = Vector2.new(0.5, 1)
-	lbl.Position = UDim2.new(0.5, 0, 1, -3)
-	lbl.Size = UDim2.new(1, -2, 0, 18)
-	lbl.BackgroundTransparency = 1
-	lbl.Font = Enum.Font.GothamBlack
-	lbl.TextColor3 = UIStyle.Colors.TextWhite
-	lbl.Text = titleText
-	lbl.Parent = btn
-	constrainTextSize(lbl, 13, 9)
-	UIStyle.addTextStroke(lbl, 1.4)
-
-	local badge = Instance.new("TextLabel")
-	badge.Name = "NotifBadge"
-	badge.AnchorPoint = Vector2.new(1, 0)
-	badge.Position = UDim2.new(1, -4, 0, 0)
-	badge.Size = UDim2.fromOffset(22, 22)
-	badge.BackgroundColor3 = UIStyle.Colors.RedClose
-	badge.Font = Enum.Font.GothamBlack
-	badge.TextSize = 12
-	badge.TextColor3 = Color3.new(1, 1, 1)
-	badge.Text = "1"
-	badge.Visible = false
-	badge.Parent = btn
-	UIStyle.addCorner(badge, 11)
-	UIStyle.addStroke(badge, UIStyle.Colors.StrokeDark, 1.6)
-
-	if padKey then
-		registerGlyph(btn, padKey, Vector2.new(0, 0), UDim2.fromOffset(2, 1), 18)
-	end
-
-	btn.Activated:Connect(onClick)
-	return btn, badge
+for barIdx = 1, 3 do
+	local hBar = Instance.new("Frame")
+	hBar.AnchorPoint = Vector2.new(0.5, 0.5)
+	hBar.Position = UDim2.new(0.5, 0, 0, 13 + (barIdx - 1) * 10)
+	hBar.Size = UDim2.fromOffset(24, 5)
+	hBar.BackgroundColor3 = UIStyle.Colors.StrokeDark
+	hBar.BorderSizePixel = 0
+	hBar.Parent = menuIconBox
+	UIStyle.addCorner(hBar, 2)
 end
 
-makeDockButton(1, "Armory", Color3.fromRGB(84, 198, 72), "GUN", Enum.KeyCode.DPadLeft, function()
-	setModal("Loadout")
-end)
-makeDockButton(2, "Stronghold", Color3.fromRGB(68, 174, 248), "106LV", Enum.KeyCode.DPadDown, function()
-	setModal("Base")
-end)
-makeDockButton(3, "Shop", Color3.fromRGB(238, 86, 78), "R$", Enum.KeyCode.DPadRight, function()
-	setModal("Shop")
-end)
-local _, rewardsBadge = makeDockButton(4, "Rewards", Color3.fromRGB(244, 182, 56), "BOX", nil, function()
-	setModal("Rewards")
-end)
-makeDockButton(5, "Options", Color3.fromRGB(142, 118, 250), "SET", Enum.KeyCode.ButtonR3, function()
-	setModal("Options")
-end)
+local menuTitleLbl = Instance.new("TextLabel")
+menuTitleLbl.Position = UDim2.fromOffset(64, 10)
+menuTitleLbl.Size = UDim2.new(1, -74, 0, 28)
+menuTitleLbl.BackgroundTransparency = 1
+menuTitleLbl.Font = Enum.Font.GothamBlack
+menuTitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+menuTitleLbl.TextColor3 = Color3.new(1, 1, 1)
+menuTitleLbl.Text = "MENU [M]"
+menuTitleLbl.Parent = lobbyMenuBtn
+constrainTextSize(menuTitleLbl, 21, 13)
+UIStyle.addTextStroke(menuTitleLbl, 1.8)
+
+local menuSubLbl = Instance.new("TextLabel")
+menuSubLbl.Position = UDim2.fromOffset(64, 40)
+menuSubLbl.Size = UDim2.new(1, -72, 0, 20)
+menuSubLbl.BackgroundTransparency = 1
+menuSubLbl.Font = Enum.Font.GothamBold
+menuSubLbl.TextWrapped = false
+menuSubLbl.TextXAlignment = Enum.TextXAlignment.Left
+menuSubLbl.TextColor3 = UIStyle.Colors.TextGold
+menuSubLbl.Text = "ARMORY • BASE • SHOP"
+menuSubLbl.Parent = lobbyMenuBtn
+constrainTextSize(menuSubLbl, 11, 7)
+UIStyle.addTextStroke(menuSubLbl, 1.2)
+
+local rewardsBadge = Instance.new("TextLabel")
+rewardsBadge.Name = "NotifBadge"
+rewardsBadge.AnchorPoint = Vector2.new(1, 0)
+rewardsBadge.Position = UDim2.new(1, 6, 0, -6)
+rewardsBadge.Size = UDim2.fromOffset(24, 24)
+rewardsBadge.BackgroundColor3 = UIStyle.Colors.RedClose
+rewardsBadge.Font = Enum.Font.GothamBlack
+rewardsBadge.TextSize = 13
+rewardsBadge.TextColor3 = Color3.new(1, 1, 1)
+rewardsBadge.Text = "1"
+rewardsBadge.Visible = false
+rewardsBadge.Parent = lobbyMenuBtn
+UIStyle.addCorner(rewardsBadge, 12)
+UIStyle.addStroke(rewardsBadge, UIStyle.Colors.StrokeDark, 1.6)
+
+lobbyMenuBtn.Activated:Connect(openUnifiedMenu)
 
 local freeGiftBtn = Instance.new("TextButton")
 freeGiftBtn.Name = "FreeGiftBtn"
 freeGiftBtn.AnchorPoint = Vector2.new(0, 1)
-freeGiftBtn.Position = UDim2.new(0, 476, 1, -18)
-freeGiftBtn.Size = UDim2.fromOffset(80, 74)
+freeGiftBtn.Position = UDim2.new(0, 254, 1, -18)
+freeGiftBtn.Size = UDim2.fromOffset(86, 74)
 freeGiftBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
 freeGiftBtn.Text = ""
 freeGiftBtn.Parent = hangarRoot
@@ -1144,61 +1163,7 @@ freeGiftBtn.Activated:Connect(function()
 	setModal("FreeGift")
 end)
 
-local cityPassBtn = Instance.new("TextButton")
-cityPassBtn.Name = "CityPassBtn"
-cityPassBtn.AnchorPoint = Vector2.new(0, 1)
-cityPassBtn.Position = UDim2.new(0, 566, 1, -18)
-cityPassBtn.Size = UDim2.fromOffset(186, 74)
-cityPassBtn.BackgroundColor3 = Color3.fromRGB(48, 128, 236)
-cityPassBtn.Text = ""
-cityPassBtn.Parent = hangarRoot
-UIStyle.addCorner(cityPassBtn, 16)
-UIStyle.addStroke(cityPassBtn, UIStyle.Colors.StrokeDark, 2.5)
-UIStyle.addGradient(cityPassBtn, Color3.fromRGB(78, 168, 255), Color3.fromRGB(36, 98, 212), 90)
-
-local cpHeader = Instance.new("TextLabel")
-cpHeader.Position = UDim2.fromOffset(14, 9)
-cpHeader.Size = UDim2.new(1, -28, 0, 16)
-cpHeader.BackgroundTransparency = 1
-cpHeader.Font = Enum.Font.GothamBlack
-cpHeader.TextSize = 12
-cpHeader.TextXAlignment = Enum.TextXAlignment.Left
-cpHeader.TextColor3 = Color3.fromRGB(224, 244, 255)
-cpHeader.Text = "BOSS CHECKPOINTS"
-cpHeader.Parent = cityPassBtn
-UIStyle.addTextStroke(cpHeader, 1.3)
-
-local cpTierLabel = Instance.new("TextLabel")
-cpTierLabel.Position = UDim2.fromOffset(14, 26)
-cpTierLabel.Size = UDim2.new(1, -28, 0, 22)
-cpTierLabel.BackgroundTransparency = 1
-cpTierLabel.Font = Enum.Font.GothamBlack
-cpTierLabel.TextXAlignment = Enum.TextXAlignment.Left
-cpTierLabel.TextColor3 = Color3.new(1, 1, 1)
-cpTierLabel.Text = "CP WAVE 1  (BEST 1)"
-cpTierLabel.Parent = cityPassBtn
-constrainTextSize(cpTierLabel, 15, 10)
-UIStyle.addTextStroke(cpTierLabel, 1.6)
-
-local cpBarBg = Instance.new("Frame")
-cpBarBg.Position = UDim2.fromOffset(14, 53)
-cpBarBg.Size = UDim2.new(1, -28, 0, 9)
-cpBarBg.BackgroundColor3 = UIStyle.Colors.CardDark
-cpBarBg.Parent = cityPassBtn
-UIStyle.addCorner(cpBarBg, 4)
-
-local cpBarFill = Instance.new("Frame")
-cpBarFill.Size = UDim2.fromScale(0.1, 1)
-cpBarFill.BackgroundColor3 = UIStyle.Colors.GoldTop
-cpBarFill.BorderSizePixel = 0
-cpBarFill.Parent = cpBarBg
-UIStyle.addCorner(cpBarFill, 4)
-
-cityPassBtn.Activated:Connect(function()
-	setModal("Options")
-end)
-
--- Pre-Deploy 1-Tap Difficulty Dock Card directly left of PLAY (74px tall, 100% clear of Mobile Touch JumpButton!)
+-- Pre-Deploy 1-Tap Difficulty Dock Card directly left of PLAY
 local lobbyDiffBar = Instance.new("Frame")
 lobbyDiffBar.Name = "LobbyDifficultyBar"
 lobbyDiffBar.AnchorPoint = Vector2.new(1, 1)
@@ -1375,7 +1340,6 @@ crystalStatusLbl.Parent = crystalBar
 constrainTextSize(crystalStatusLbl, 13, 9)
 UIStyle.addTextStroke(crystalStatusLbl, 1.4)
 
--- PAUSED INTERMISSION "START WAVE X >>" HUD ACTION BUTTON (Never auto-starts next wave!)
 local startNextWaveHudBtn = Instance.new("TextButton")
 startNextWaveHudBtn.Name = "StartNextWaveHudBtn"
 startNextWaveHudBtn.AnchorPoint = Vector2.new(0.5, 0)
@@ -1399,31 +1363,7 @@ startNextWaveHudBtn.Activated:Connect(function()
 	Remotes.StageAction:FireServer("StartNextWave")
 end)
 
--- Soft Aim-Assist Crosshair Lock Ring (illuminates when an alien is inside active Aim-Assist cone!)
-local aimAssistLockRing = Instance.new("Frame")
-aimAssistLockRing.Name = "AimAssistLockRing"
-aimAssistLockRing.AnchorPoint = Vector2.new(0.5, 0.5)
-aimAssistLockRing.Position = UDim2.fromScale(0.5, 0.5)
-aimAssistLockRing.Size = UDim2.fromOffset(34, 34)
-aimAssistLockRing.BackgroundTransparency = 1
-aimAssistLockRing.Visible = false
-aimAssistLockRing.ZIndex = 39
-aimAssistLockRing.Parent = cityRoot
-UIStyle.addCorner(aimAssistLockRing, 17)
-local aimAssistLockStroke = UIStyle.addStroke(aimAssistLockRing, UIStyle.Colors.CyanShield, 2.0, 0.25)
-
-player:GetAttributeChangedSignal("AimAssistLocked"):Connect(function()
-	local locked = (player:GetAttribute("AimAssistLocked") == true)
-		and (tostring(player:GetAttribute("Location") or "Hangar") == "City")
-		and (activeModal == nil)
-	aimAssistLockRing.Visible = locked
-	if locked then
-		local diffCol = Config.getDifficulty(getActiveCityDifficulty()).Color
-		aimAssistLockStroke.Color = diffCol
-	end
-end)
-
--- Non-obstructive Golden HEADSHOT! 2x Popup & Critical Crosshair Flash
+-- Non-obstructive Golden Exact-Headshot 3x+ Popup & Critical Crosshair Flash (Zero Aim-Assist Ring!)
 local critCrosshairRing = Instance.new("Frame")
 critCrosshairRing.Name = "CritCrosshairFlash"
 critCrosshairRing.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1440,13 +1380,13 @@ local headshotPopup = Instance.new("TextLabel")
 headshotPopup.Name = "HeadshotPopup"
 headshotPopup.AnchorPoint = Vector2.new(0, 0.5)
 headshotPopup.Position = UDim2.new(0.5, 42, 0.46, 0)
-headshotPopup.Size = UDim2.fromOffset(210, 32)
+headshotPopup.Size = UDim2.fromOffset(220, 32)
 headshotPopup.BackgroundTransparency = 1
 headshotPopup.Font = Enum.Font.GothamBlack
 headshotPopup.TextSize = 19
 headshotPopup.TextXAlignment = Enum.TextXAlignment.Left
 headshotPopup.TextColor3 = UIStyle.Colors.GoldTop
-headshotPopup.Text = "HEADSHOT! 2x"
+headshotPopup.Text = "HEADSHOT! 3x"
 headshotPopup.Visible = false
 headshotPopup.ZIndex = 42
 headshotPopup.Parent = cityRoot
@@ -1485,7 +1425,7 @@ Remotes.HitFeedback.OnClientEvent:Connect(function(dmg: any, isHeadshot: any, is
 	end
 end)
 
--- Top-Left City Status Box (dynamically positioned below Roblox Unibar at all window heights)
+-- Top-Left City Status Box
 local cityStatus = Instance.new("Frame")
 cityStatus.Name = "CityStatus"
 cityStatus.Position = UDim2.fromOffset(16, 66)
@@ -1560,7 +1500,7 @@ wallTextLbl.Parent = wallBarBg
 UIStyle.addTextStroke(wallTextLbl, 1.2)
 
 -- =========================================================
--- LIVE 360° SIDE MINI-MAP TACTICAL RADAR (Y = 158..310 — well above iPad TouchGui thumbstick!)
+-- LIVE 360° SIDE MINI-MAP TACTICAL RADAR
 -- =========================================================
 local miniMapFrame = Instance.new("Frame")
 miniMapFrame.Name = "TacticalMiniMap"
@@ -1575,7 +1515,6 @@ applyTopLeftSafeOffset()
 UIStyle.addCorner(miniMapFrame, 14)
 local miniMapStroke = UIStyle.addStroke(miniMapFrame, UIStyle.Colors.CyanShield, 2.2)
 
--- Subtle Radar Range Ring & Crosshair Axes
 local radarInnerRing = Instance.new("Frame")
 radarInnerRing.AnchorPoint = Vector2.new(0.5, 0.5)
 radarInnerRing.Position = UDim2.fromScale(0.5, 0.5)
@@ -1603,7 +1542,6 @@ radarAxisV.BackgroundTransparency = 0.45
 radarAxisV.BorderSizePixel = 0
 radarAxisV.Parent = miniMapFrame
 
--- N / S / W / E Cardinal Labels
 local function makeCompassTag(txt: string, anchor: Vector2, pos: UDim2, col: Color3)
 	local l = Instance.new("TextLabel")
 	l.AnchorPoint = anchor
@@ -1622,7 +1560,6 @@ makeCompassTag("S", Vector2.new(0.5, 1), UDim2.new(0.5, 0, 1, -2), UIStyle.Color
 makeCompassTag("W", Vector2.new(0, 0.5), UDim2.new(0, 3, 0.5, 0), UIStyle.Colors.TextMuted)
 makeCompassTag("E", Vector2.new(1, 0.5), UDim2.new(1, -3, 0.5, 0), UIStyle.Colors.TextMuted)
 
--- Center 4-Wall Stronghold Perimeter Bars + Cyan 8-Crystal Core Diamond
 local radarWallNorth = Instance.new("Frame")
 radarWallNorth.AnchorPoint = Vector2.new(0.5, 0.5)
 radarWallNorth.Position = UDim2.new(0.5, 0, 0.5, -16)
@@ -1669,7 +1606,6 @@ radarVaultGem.BorderSizePixel = 0
 radarVaultGem.ZIndex = 5
 radarVaultGem.Parent = miniMapFrame
 
--- Local Player Directional Arrow + Co-op Teammate Pool + Pre-Allocated Alien & Spawn-Pulse Pools (0 GC per frame!)
 local localPlayerBlip = Instance.new("Frame")
 localPlayerBlip.Name = "LocalPlayerBlip"
 localPlayerBlip.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -1735,12 +1671,14 @@ for i = 1, 12 do
 	table.insert(spawnPulsePool, { Ring = sr, Stroke = st })
 end
 
--- TOP-RIGHT IN-GAME QUICK OPTIONS CLUSTER
+-- =========================================================
+-- CONSOLIDATED TOP-RIGHT IN-GAME BAR: VIEW | MENU | LOBBY (1 Clean Row!)
+-- =========================================================
 local cityTopRightMenu = Instance.new("Frame")
 cityTopRightMenu.Name = "InGameOptionsCluster"
 cityTopRightMenu.AnchorPoint = Vector2.new(1, 0)
 cityTopRightMenu.Position = UDim2.new(1, -16, 0, 10)
-cityTopRightMenu.Size = UDim2.fromOffset(312, 98)
+cityTopRightMenu.Size = UDim2.fromOffset(316, 48)
 cityTopRightMenu.BackgroundTransparency = 1
 cityTopRightMenu.Parent = cityRoot
 
@@ -1782,7 +1720,7 @@ end
 local cityViewBtn = makeCityMenuBtn(
 	"CityViewBtn",
 	UDim2.fromOffset(0, 0),
-	106,
+	102,
 	UIStyle.Colors.CardDark,
 	nil,
 	nil,
@@ -1792,29 +1730,23 @@ local cityViewBtn = makeCityMenuBtn(
 	toggleCameraView
 )
 
-local cityOptionsBtn = makeCityMenuBtn(
-	"CityOptionsBtn",
-	UDim2.fromOffset(112, 0),
-	98,
-	UIStyle.Colors.PurpleTop,
-	UIStyle.Colors.PurpleTop,
-	UIStyle.Colors.PurpleBottom,
+local cityMenuBtn = makeCityMenuBtn(
+	"CityMenuBtn",
+	UDim2.fromOffset(108, 0),
+	114,
+	UIStyle.Colors.GoldTop,
+	UIStyle.Colors.GoldTop,
+	UIStyle.Colors.GoldBottom,
 	Color3.new(1, 1, 1),
 	"MENU [M]",
 	Enum.KeyCode.ButtonR3,
-	function()
-		if activeModal == "Options" then
-			setModal(nil)
-		else
-			setModal("Options")
-		end
-	end
+	openUnifiedMenu
 )
 
 local returnGarageBtn = makeCityMenuBtn(
 	"ReturnGarageBtn",
-	UDim2.fromOffset(216, 0),
-	96,
+	UDim2.fromOffset(228, 0),
+	88,
 	UIStyle.Colors.PanelHeader,
 	nil,
 	nil,
@@ -1824,63 +1756,6 @@ local returnGarageBtn = makeCityMenuBtn(
 	function()
 		setModal(nil)
 		Remotes.StageAction:FireServer("ReturnHangar")
-	end
-)
-
-local cityArmoryBtn = makeCityMenuBtn(
-	"CityArmoryBtn",
-	UDim2.fromOffset(0, 52),
-	100,
-	UIStyle.Colors.GreenTop,
-	UIStyle.Colors.GreenTop,
-	UIStyle.Colors.GreenBottom,
-	Color3.new(1, 1, 1),
-	"GUNS [1]",
-	Enum.KeyCode.DPadLeft,
-	function()
-		if activeModal == "Loadout" then
-			setModal(nil)
-		else
-			setModal("Loadout")
-		end
-	end
-)
-
-local buildBaseBtn = makeCityMenuBtn(
-	"BuildBaseBtn",
-	UDim2.fromOffset(106, 52),
-	112,
-	UIStyle.Colors.BlueTop,
-	UIStyle.Colors.BlueTop,
-	UIStyle.Colors.BlueBottom,
-	Color3.new(1, 1, 1),
-	"BASE [B]",
-	Enum.KeyCode.DPadDown,
-	function()
-		if activeModal == "Base" then
-			setModal(nil)
-		else
-			setModal("Base")
-		end
-	end
-)
-
-local cityShopBtn = makeCityMenuBtn(
-	"CityShopBtn",
-	UDim2.fromOffset(224, 52),
-	88,
-	Color3.fromRGB(238, 86, 78),
-	Color3.fromRGB(248, 102, 94),
-	Color3.fromRGB(198, 56, 52),
-	Color3.new(1, 1, 1),
-	"SHOP [3]",
-	Enum.KeyCode.DPadRight,
-	function()
-		if activeModal == "Shop" then
-			setModal(nil)
-		else
-			setModal("Shop")
-		end
 	end
 )
 
@@ -1948,7 +1823,7 @@ reloadAmmoLbl.Size = UDim2.new(1, -16, 0, 18)
 reloadAmmoLbl.BackgroundTransparency = 1
 reloadAmmoLbl.Font = Enum.Font.GothamBlack
 reloadAmmoLbl.TextColor3 = UIStyle.Colors.CyanShield
-reloadAmmoLbl.Text = "32 / 32 AMMO"
+reloadAmmoLbl.Text = "18 / 18 AMMO"
 reloadAmmoLbl.ZIndex = 3
 reloadAmmoLbl.Parent = cityReloadBtn
 constrainTextSize(reloadAmmoLbl, 12, 9)
@@ -1974,7 +1849,7 @@ registerGlyph(throwGrenadeBtn, Enum.KeyCode.ButtonY, Vector2.new(1, 0), UDim2.ne
 throwGrenadeBtn.Activated:Connect(triggerThrowGrenade)
 
 -- =========================================================
--- 3. NON-BLOCKING SPOTLIGHT GUIDANCE + LIVE 3D GUIDE BEAM!
+-- 3. NON-BLOCKING SPOTLIGHT GUIDANCE + WARM 3D GUIDE BEAM
 -- =========================================================
 local tutorialCallout = Instance.new("Frame")
 tutorialCallout.Name = "TutorialCallout"
@@ -1992,7 +1867,7 @@ tutorialText.Size = UDim2.new(1, -16, 1, 0)
 tutorialText.BackgroundTransparency = 1
 tutorialText.Font = Enum.Font.GothamBlack
 tutorialText.TextColor3 = Color3.fromRGB(26, 22, 12)
-tutorialText.Text = "STEP IN POD OR TAP PLAY!"
+tutorialText.Text = "STEP IN BAY OR TAP PLAY!"
 tutorialText.ZIndex = 46
 tutorialText.Parent = tutorialCallout
 constrainTextSize(tutorialText, 14, 10)
@@ -2003,7 +1878,6 @@ playPulseStroke.Thickness = 3.5
 playPulseStroke.Enabled = false
 playPulseStroke.Parent = playBtn
 
--- Client-only 3D Golden Guide Beam showing players where to walk in Lobby & Calm Intermissions!
 local guideTargetPart = Instance.new("Part")
 guideTargetPart.Name = "__LocalGuideAnchor"
 guideTargetPart.Size = Vector3.new(0.4, 0.4, 0.4)
@@ -2026,21 +1900,21 @@ guideBeam.Name = "VisualObjectiveGuideBeam"
 guideBeam.Attachment0 = guideAtt0
 guideBeam.Attachment1 = guideAtt1
 guideBeam.FaceCamera = true
-guideBeam.Width0 = 0.85
-guideBeam.Width1 = 1.15
-guideBeam.LightEmission = 0.85
+guideBeam.Width0 = 0.70
+guideBeam.Width1 = 0.95
+guideBeam.LightEmission = 0.55
 guideBeam.LightInfluence = 0
-guideBeam.Color = ColorSequence.new(Color3.fromRGB(255, 216, 74), Color3.fromRGB(84, 240, 255))
+guideBeam.Color = ColorSequence.new(Color3.fromRGB(244, 198, 78), Color3.fromRGB(224, 172, 62))
 guideBeam.Transparency = NumberSequence.new({
-	NumberSequenceKeypoint.new(0, 0.35),
-	NumberSequenceKeypoint.new(0.5, 0.12),
-	NumberSequenceKeypoint.new(1, 0.25),
+	NumberSequenceKeypoint.new(0, 0.45),
+	NumberSequenceKeypoint.new(0.5, 0.22),
+	NumberSequenceKeypoint.new(1, 0.35),
 })
 guideBeam.Enabled = false
 guideBeam.Parent = guideTargetPart
 
 -- =========================================================
--- 4. MODALS (Armory, 106-Level 8-Track Stronghold Builder, Shop, Rewards, Options, Free Gift, Unbox, Stage Result, Second Chance)
+-- 4. UNIFIED FLICKER-FREE MODALS (In-Place Reactive Updaters — Zero Button Destruction or Cursor Resets!)
 -- =========================================================
 local modalBackdrop = Instance.new("TextButton")
 modalBackdrop.Name = "ModalBackdrop"
@@ -2072,11 +1946,14 @@ modalHost.Parent = screenGui
 
 local function clearModalHost()
 	defaultModalFocus = nil
+	activeModalRefreshInPlace = nil
+	headerCashTextRef = nil
 	for _, c in modalHost:GetChildren() do
 		c:Destroy()
 	end
 end
 
+-- Only engages gamepad selection when first opening a modal or pressing gamepad bumpers — NEVER warps an active cursor!
 local function focusModalForGamepad(forceGamepad: boolean?)
 	if activeModal == nil then
 		GuiService.SelectedObject = nil
@@ -2092,18 +1969,19 @@ local function focusModalForGamepad(forceGamepad: boolean?)
 		if activeModal == nil then
 			return
 		end
+		-- CRITICAL CURSOR FIX: If GamepadCursorEnabled is ALREADY active, NEVER call EnableGamepadCursor(target),
+		-- which would snap the player's cursor back to defaultModalFocus!
+		if GamepadService.GamepadCursorEnabled then
+			return
+		end
 		local target = if defaultModalFocus and defaultModalFocus.Parent and defaultModalFocus.Visible
 			then defaultModalFocus
 			else nil
 		pcall(function()
 			GamepadService:EnableGamepadCursor(target)
 		end)
-		if target then
+		if target and not GamepadService.GamepadCursorEnabled then
 			GuiService.SelectedObject = target
-		else
-			pcall(function()
-				GuiService:Select(modalHost)
-			end)
 		end
 	end)
 end
@@ -2115,7 +1993,7 @@ local function makeOuterPanel(
 	showCashHeader: boolean,
 	allowClose: boolean?,
 	showQuickNav: boolean?
-): Frame
+): (Frame, TextLabel)
 	modalHost.Size = UDim2.fromOffset(width, height)
 	local panel = Instance.new("Frame")
 	panel.Name = "ModalPanel"
@@ -2135,25 +2013,27 @@ local function makeOuterPanel(
 	header.Parent = panel
 	UIStyle.addCorner(header, 18)
 
-	local titleWidthScale = if showQuickNav then 0.34 elseif showCashHeader then 0.65 else 0.85
+	local titleWidthScale = if showQuickNav then 0.31 elseif showCashHeader then 0.65 else 0.85
 	local titleLbl = Instance.new("TextLabel")
+	titleLbl.Name = "ModalTitleLbl"
 	titleLbl.Position = UDim2.fromOffset(18, 0)
 	titleLbl.Size = UDim2.new(titleWidthScale, 0, 1, 0)
 	titleLbl.BackgroundTransparency = 1
 	titleLbl.Font = Enum.Font.GothamBlack
+	titleLbl.TextWrapped = false
 	titleLbl.TextXAlignment = Enum.TextXAlignment.Left
 	titleLbl.TextColor3 = UIStyle.Colors.TextGold
 	titleLbl.Text = headerTitle
 	titleLbl.ZIndex = 24
 	titleLbl.Parent = header
-	constrainTextSize(titleLbl, 22, 12)
+	constrainTextSize(titleLbl, 21, 10)
 	UIStyle.addTextStroke(titleLbl, 2.2)
 
 	if showQuickNav then
 		local navStrip = Instance.new("Frame")
 		navStrip.Name = "QuickMenuStrip"
 		navStrip.AnchorPoint = Vector2.new(0.5, 0.5)
-		navStrip.Position = UDim2.new(0.54, 0, 0.5, 0)
+		navStrip.Position = UDim2.new(0.555, 0, 0.5, 0)
 		navStrip.Size = UDim2.fromOffset(396, 44)
 		navStrip.BackgroundTransparency = 1
 		navStrip.ZIndex = 24
@@ -2212,6 +2092,7 @@ local function makeOuterPanel(
 		UIStyle.makeCashIcon(hCash, 22, UDim2.new(0, 10, 0.5, 0)).ZIndex = 25
 
 		local hcText = Instance.new("TextLabel")
+		hcText.Name = "HeaderCashValue"
 		hcText.Position = UDim2.fromOffset(36, 0)
 		hcText.Size = UDim2.new(1, -70, 1, 0)
 		hcText.BackgroundTransparency = 1
@@ -2223,6 +2104,7 @@ local function makeOuterPanel(
 		hcText.Parent = hCash
 		constrainTextSize(hcText, 17, 10)
 		UIStyle.addTextStroke(hcText, 1.5)
+		headerCashTextRef = hcText
 
 		local plusBadge = Instance.new("TextLabel")
 		plusBadge.AnchorPoint = Vector2.new(1, 0.5)
@@ -2251,12 +2133,34 @@ local function makeOuterPanel(
 		registerGlyph(closeBtn, Enum.KeyCode.ButtonB, Vector2.new(0, 1), UDim2.new(0, -4, 1, 4), 18)
 	end
 	refreshGamepadGlyphs()
-	return panel
+	return panel, titleLbl
 end
 
+local function updateSegmentedBarInPlace(barRow: Frame, baseVal: number, candVal: number?, fillColor: Color3)
+	for _, ch in barRow:GetChildren() do
+		if ch:IsA("Frame") then
+			local segIdx = ch.LayoutOrder
+			if candVal ~= nil then
+				if candVal > baseVal and segIdx > baseVal and segIdx <= candVal then
+					ch.BackgroundColor3 = UIStyle.Colors.TickDelta
+				elseif segIdx <= math.min(baseVal, candVal) then
+					ch.BackgroundColor3 = fillColor
+				else
+					ch.BackgroundColor3 = UIStyle.Colors.TickEmpty
+				end
+			else
+				ch.BackgroundColor3 = if segIdx <= baseVal then fillColor else UIStyle.Colors.TickEmpty
+			end
+		end
+	end
+end
+
+-- ============================================================================
+-- ARMORY & GEAR MODAL (9 Blasters with 10-Level Weapon Upgrades + Max Mastery Bonus, 4 Shields, 3 Grenades)
+-- ============================================================================
 local function renderLoadoutModal()
 	clearModalHost()
-	local panel = makeOuterPanel(956, 504, "ARMORY & GEAR", true, true, true)
+	local panel, _ = makeOuterPanel(956, 548, "ARMORY & UPGRADES", true, true, true)
 
 	local tabs = {
 		{ Id = "Weapons", Label = string.format("BLASTERS (%d)", #Config.Weapons) },
@@ -2267,8 +2171,8 @@ local function renderLoadoutModal()
 		local isSel = (activeLoadoutTab == tabInfo.Id)
 		local tBtn = Instance.new("TextButton")
 		tBtn.Name = "Tab_" .. tabInfo.Id
-		tBtn.Position = UDim2.fromOffset(22 + (i - 1) * 194, 65)
-		tBtn.Size = UDim2.fromOffset(184, 44)
+		tBtn.Position = UDim2.fromOffset(22 + (i - 1) * 194, 64)
+		tBtn.Size = UDim2.fromOffset(184, 42)
 		tBtn.BackgroundColor3 = if isSel then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelInner
 		tBtn.Font = Enum.Font.GothamBlack
 		tBtn.TextColor3 = if isSel then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
@@ -2285,9 +2189,10 @@ local function renderLoadoutModal()
 		end
 
 		tBtn.Activated:Connect(function()
-			activeLoadoutTab = tabInfo.Id :: any
-			renderLoadoutModal()
-			focusModalForGamepad()
+			if activeLoadoutTab ~= tabInfo.Id then
+				activeLoadoutTab = tabInfo.Id :: any
+				renderLoadoutModal()
+			end
 		end)
 	end
 
@@ -2301,25 +2206,9 @@ local function renderLoadoutModal()
 		elseif kind == "Grenade" then Config.Grenades
 		else Config.Weapons
 
-	local equippedId = if kind == "Armor"
-		then profile.EquippedArmor
-		elseif kind == "Grenade" then profile.EquippedGrenade
-		else profile.EquippedWeapon
-
-	local equippedDef: any = if kind == "Armor"
-		then Config.getArmor(equippedId)
-		elseif kind == "Grenade" then Config.getGrenade(equippedId)
-		else Config.getWeapon(equippedId)
-
-	local baseStats = if equippedDef then equippedDef.Stats else { Armor = 5, Power = 5, FireRate = 5, Speed = 5 }
-	local ownedMap = if kind == "Armor"
-		then profile.OwnedArmors
-		elseif kind == "Grenade" then profile.OwnedGrenades
-		else profile.OwnedWeapons
-
 	local count = #list
 	local useScroll = (count > 5)
-	local cardWidth = if useScroll then 176 elseif count == 5 then 176 elseif count == 4 then 218 else 288
+	local cardWidth = if useScroll then 182 elseif count == 5 then 176 elseif count == 4 then 218 else 288
 	local gap = 10
 
 	local cardsContainer: GuiObject
@@ -2327,13 +2216,13 @@ local function renderLoadoutModal()
 	if useScroll then
 		local sf = Instance.new("ScrollingFrame")
 		sf.Name = "CardsScroll"
-		sf.Position = UDim2.fromOffset(16, 114)
-		sf.Size = UDim2.fromOffset(924, 376)
+		sf.Position = UDim2.fromOffset(16, 112)
+		sf.Size = UDim2.fromOffset(924, 424)
 		sf.BackgroundTransparency = 1
 		sf.BorderSizePixel = 0
 		sf.ScrollingDirection = Enum.ScrollingDirection.X
 		sf.ScrollBarThickness = 7
-		sf.ScrollBarImageColor3 = UIStyle.Colors.CyanShield
+		sf.ScrollBarImageColor3 = UIStyle.Colors.GoldTop
 		sf.CanvasSize = UDim2.fromOffset(count * (cardWidth + gap) + 8, 0)
 		sf.ZIndex = 23
 		sf.Parent = panel
@@ -2342,42 +2231,66 @@ local function renderLoadoutModal()
 	else
 		local fr = Instance.new("Frame")
 		fr.Name = "CardsRow"
-		fr.Position = UDim2.fromOffset(18, 114)
-		fr.Size = UDim2.fromOffset(920, 376)
+		fr.Position = UDim2.fromOffset(18, 112)
+		fr.Size = UDim2.fromOffset(920, 424)
 		fr.BackgroundTransparency = 1
 		fr.ZIndex = 23
 		fr.Parent = panel
 		cardsContainer = fr
 	end
 
-	local equippedIdx = 1
-	for idx, item in list do
-		local isEq = (item.Id == equippedId)
-		if isEq then
-			equippedIdx = idx
-		end
+	local statSpecs = {
+		{ Key = "Armor", Label = "HP", Color = Color3.fromRGB(56, 182, 255) },
+		{ Key = "Power", Label = "DMG", Color = Color3.fromRGB(242, 92, 84) },
+		{ Key = "FireRate", Label = "ROF", Color = Color3.fromRGB(255, 208, 68) },
+		{ Key = "Speed", Label = "SPD", Color = Color3.fromRGB(116, 228, 104) },
+	}
 
+	local cardUpdaters: { () -> () } = {}
+	local initialEquippedIdx = 1
+
+	for idx, item in list do
 		local card = Instance.new("Frame")
 		card.Name = "Card_" .. item.Id
 		card.Position = UDim2.fromOffset(2 + (idx - 1) * (cardWidth + gap), 2)
-		card.Size = UDim2.fromOffset(cardWidth, 360)
+		card.Size = UDim2.fromOffset(cardWidth, 408)
 		card.BackgroundColor3 = UIStyle.Colors.PanelInner
 		card.ZIndex = 23
 		card.Parent = cardsContainer
 		UIStyle.addCorner(card, 14)
-		UIStyle.addStroke(card, if isEq then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark, if isEq then 2.8 else 2.2)
+		local cardStroke = UIStyle.addStroke(card, UIStyle.Colors.StrokeDark, 2.2)
 
 		local cTitle = Instance.new("TextLabel")
 		cTitle.Position = UDim2.fromOffset(8, 5)
-		cTitle.Size = UDim2.new(1, -16, 0, 21)
+		cTitle.Size = UDim2.new(1, if kind == "Weapon" then -68 else -16, 0, 20)
 		cTitle.BackgroundTransparency = 1
 		cTitle.Font = Enum.Font.GothamBlack
+		cTitle.TextWrapped = false
+		cTitle.TextXAlignment = if kind == "Weapon" then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center
 		cTitle.TextColor3 = UIStyle.Colors.TextWhite
 		cTitle.Text = item.Name
 		cTitle.ZIndex = 24
 		cTitle.Parent = card
-		constrainTextSize(cTitle, 17, 11)
+		constrainTextSize(cTitle, 15, 9)
 		UIStyle.addTextStroke(cTitle, 1.8)
+
+		local wLvPill: TextLabel? = nil
+		if kind == "Weapon" then
+			local lp = Instance.new("TextLabel")
+			lp.Name = "WeaponLevelPill"
+			lp.AnchorPoint = Vector2.new(1, 0)
+			lp.Position = UDim2.new(1, -7, 0, 5)
+			lp.Size = UDim2.fromOffset(56, 19)
+			lp.BackgroundColor3 = UIStyle.Colors.CardDark
+			lp.Font = Enum.Font.GothamBlack
+			lp.TextColor3 = UIStyle.Colors.TextGold
+			lp.Text = "LV.1/10"
+			lp.ZIndex = 25
+			lp.Parent = card
+			constrainTextSize(lp, 10, 8)
+			UIStyle.addCorner(lp, 7)
+			wLvPill = lp
+		end
 
 		local catText = if kind == "Weapon" and type(item.CategoryTag) == "string"
 			then item.CategoryTag
@@ -2389,6 +2302,7 @@ local function renderLoadoutModal()
 		catLbl.Size = UDim2.new(1, -16, 0, 14)
 		catLbl.BackgroundTransparency = 1
 		catLbl.Font = Enum.Font.GothamBlack
+		catLbl.TextXAlignment = if kind == "Weapon" then Enum.TextXAlignment.Left else Enum.TextXAlignment.Center
 		catLbl.TextColor3 = if item.RobuxOnly == true then UIStyle.Colors.TextGold else UIStyle.Colors.CyanShield
 		catLbl.Text = string.upper(tostring(catText))
 		catLbl.ZIndex = 24
@@ -2397,8 +2311,8 @@ local function renderLoadoutModal()
 		UIStyle.addTextStroke(catLbl, 1.2)
 
 		local vpBox = Instance.new("Frame")
-		vpBox.Position = UDim2.fromOffset(9, 43)
-		vpBox.Size = UDim2.new(1, -18, 0, 112)
+		vpBox.Position = UDim2.fromOffset(9, 42)
+		vpBox.Size = UDim2.new(1, -18, 0, 102)
 		vpBox.BackgroundColor3 = Config.RarityColors[item.Rarity] or Color3.fromRGB(90, 110, 140)
 		vpBox.ZIndex = 24
 		vpBox.Parent = card
@@ -2408,10 +2322,10 @@ local function renderLoadoutModal()
 
 		local rarLbl = Instance.new("TextLabel")
 		rarLbl.Position = UDim2.fromOffset(7, 4)
-		rarLbl.Size = UDim2.fromOffset(72, 17)
+		rarLbl.Size = UDim2.fromOffset(64, 16)
 		rarLbl.BackgroundTransparency = 1
 		rarLbl.Font = Enum.Font.GothamBlack
-		rarLbl.TextSize = 11
+		rarLbl.TextSize = 10
 		rarLbl.TextXAlignment = Enum.TextXAlignment.Left
 		rarLbl.TextColor3 = Color3.new(1, 1, 1)
 		rarLbl.Text = item.Rarity
@@ -2419,24 +2333,18 @@ local function renderLoadoutModal()
 		rarLbl.Parent = vpBox
 		UIStyle.addTextStroke(rarLbl, 1.4)
 
-		local pellets = if kind == "Weapon" then (tonumber(item.Pellets) or 1) else 1
-		local badgeText = if kind == "Armor"
-			then string.format("x%.1f Cash", item.CashMultiplier)
-			elseif kind == "Grenade" then string.format("%d DMG", item.Damage)
-			elseif pellets > 1 then string.format("%dx%d DMG", item.BaseDamage, pellets)
-			else string.format("%d DMG", item.BaseDamage)
-
 		local multPill = Instance.new("TextLabel")
+		multPill.Name = "StatBadgePill"
 		multPill.AnchorPoint = Vector2.new(1, 0)
 		multPill.Position = UDim2.new(1, -5, 0, 4)
-		multPill.Size = UDim2.fromOffset(74, 17)
+		multPill.Size = UDim2.fromOffset(92, 17)
 		multPill.BackgroundColor3 = UIStyle.Colors.CardDark
 		multPill.Font = Enum.Font.GothamBlack
 		multPill.TextColor3 = UIStyle.Colors.TextGold
-		multPill.Text = badgeText
+		multPill.Text = ""
 		multPill.ZIndex = 26
 		multPill.Parent = vpBox
-		constrainTextSize(multPill, 10, 8)
+		constrainTextSize(multPill, 10, 7)
 		UIStyle.addCorner(multPill, 8)
 
 		local vp = Instance.new("ViewportFrame")
@@ -2446,17 +2354,12 @@ local function renderLoadoutModal()
 		vp.Parent = vpBox
 		UIStyle.populateViewport(vp, kind, item.Id)
 
-		local statSpecs = {
-			{ Key = "Armor", Label = "HP", Color = Color3.fromRGB(56, 182, 255) },
-			{ Key = "Power", Label = "DMG", Color = Color3.fromRGB(242, 92, 84) },
-			{ Key = "FireRate", Label = "ROF", Color = Color3.fromRGB(255, 208, 68) },
-			{ Key = "Speed", Label = "SPD", Color = Color3.fromRGB(116, 228, 104) },
-		}
+		local barRowsByKey: { [string]: Frame } = {}
 		for sIdx, st in statSpecs do
-			local yPos = 163 + (sIdx - 1) * 22
+			local yPos = 150 + (sIdx - 1) * 20
 			local sTag = Instance.new("TextLabel")
 			sTag.Position = UDim2.fromOffset(9, yPos)
-			sTag.Size = UDim2.fromOffset(30, 15)
+			sTag.Size = UDim2.fromOffset(30, 14)
 			sTag.BackgroundTransparency = 1
 			sTag.Font = Enum.Font.GothamBlack
 			sTag.TextSize = 10
@@ -2466,14 +2369,12 @@ local function renderLoadoutModal()
 			sTag.ZIndex = 24
 			sTag.Parent = card
 
-			local baseVal = baseStats[st.Key] or 5
-			local candVal = item.Stats[st.Key] or 5
 			local barRow = UIStyle.makeSegmentedBar(
 				card,
 				UDim2.fromOffset(40, yPos + 2),
-				UDim2.new(1, -50, 0, 11),
-				if isEq then candVal else baseVal,
-				if isEq then nil else candVal,
+				UDim2.new(1, -50, 0, 10),
+				item.Stats[st.Key] or 5,
+				nil,
 				st.Color
 			)
 			barRow.ZIndex = 24
@@ -2482,62 +2383,84 @@ local function renderLoadoutModal()
 					seg.ZIndex = 24
 				end
 			end
+			barRowsByKey[st.Key] = barRow
 		end
 
-		local isOwned = ownedMap and ownedMap[item.Id] == true
-		local isRobuxOnly = (item.RobuxOnly == true) and (item.GamePassId ~= nil)
-		local hasCoins = (profile.Coins or 0) >= (item.CostCoins or 0)
+		-- Max Mastery Bonus / Item Summary Strip
+		local bonusStrip = Instance.new("Frame")
+		bonusStrip.Name = "MasteryBonusBox"
+		bonusStrip.Position = UDim2.fromOffset(9, 232)
+		bonusStrip.Size = UDim2.new(1, -18, 0, 42)
+		bonusStrip.BackgroundColor3 = UIStyle.Colors.CardDark
+		bonusStrip.ZIndex = 24
+		bonusStrip.Parent = card
+		UIStyle.addCorner(bonusStrip, 9)
+		local bonusStroke = UIStyle.addStroke(bonusStrip, UIStyle.Colors.StrokeDark, 1.4)
+
+		local bonusLbl = Instance.new("TextLabel")
+		bonusLbl.Position = UDim2.fromOffset(6, 3)
+		bonusLbl.Size = UDim2.new(1, -12, 1, -6)
+		bonusLbl.BackgroundTransparency = 1
+		bonusLbl.Font = Enum.Font.GothamBlack
+		bonusLbl.TextWrapped = true
+		bonusLbl.TextXAlignment = Enum.TextXAlignment.Left
+		bonusLbl.TextColor3 = UIStyle.Colors.TextMuted
+		bonusLbl.Text = if kind == "Weapon" then tostring(item.MaxBonusSummary or "") else tostring(item.Tagline or "")
+		bonusLbl.ZIndex = 25
+		bonusLbl.Parent = bonusStrip
+		constrainTextSize(bonusLbl, 10, 7)
+
+		-- Per-Weapon Upgrade Button (visible on owned Blasters!)
+		local upgWeaponBtn: TextButton? = nil
+		local upgWeaponStroke: UIStroke? = nil
+		if kind == "Weapon" then
+			local uBtn = Instance.new("TextButton")
+			uBtn.Name = "UpgradeWeaponBtn"
+			uBtn.Position = UDim2.fromOffset(9, 280)
+			uBtn.Size = UDim2.new(1, -18, 0, 56)
+			uBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+			uBtn.Font = Enum.Font.GothamBlack
+			uBtn.TextWrapped = false
+			uBtn.TextColor3 = Color3.new(1, 1, 1)
+			uBtn.Text = "UPGRADE +1"
+			uBtn.Visible = false
+			uBtn.ZIndex = 24
+			uBtn.Parent = card
+			constrainTextSize(uBtn, 13, 8)
+			UIStyle.addCorner(uBtn, 11)
+			upgWeaponStroke = UIStyle.addStroke(uBtn, UIStyle.Colors.StrokeDark, 2.0)
+			UIStyle.addTextStroke(uBtn, 1.5)
+
+			uBtn.Activated:Connect(function()
+				local curWepLv = getWeaponLevelFromProfile(item.Id)
+				if curWepLv >= Config.WeaponMaxLevel then
+					return
+				end
+				invokeShop("WeaponUpgrade", item.Id)
+			end)
+			upgWeaponBtn = uBtn
+		end
 
 		local actBtn = Instance.new("TextButton")
 		actBtn.Name = "ActionBtn"
-		actBtn.Position = UDim2.fromOffset(9, 290)
+		actBtn.Position = UDim2.fromOffset(9, 342)
 		actBtn.Size = UDim2.new(1, -18, 0, 56)
 		actBtn.Font = Enum.Font.GothamBlack
+		actBtn.TextWrapped = false
 		actBtn.ZIndex = 24
 		actBtn.Parent = card
-		constrainTextSize(actBtn, 16, 10)
+		constrainTextSize(actBtn, 15, 9)
 		UIStyle.addCorner(actBtn, 12)
+		local actStroke = UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
+		UIStyle.addTextStroke(actBtn, 1.5)
 
-		if isEq then
-			actBtn.BackgroundColor3 = UIStyle.Colors.CardDark
-			actBtn.TextColor3 = UIStyle.Colors.TextGold
-			actBtn.Text = "EQUIPPED"
-			UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
-		elseif isOwned then
-			actBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
-			actBtn.TextColor3 = Color3.fromRGB(28, 22, 10)
-			actBtn.Text = "EQUIP"
-			UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
-		elseif isRobuxOnly then
-			-- STRICT ROBUX-ONLY ITEM: Never purchasable with game coins!
-			actBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
-			actBtn.TextColor3 = Color3.new(1, 1, 1)
-			actBtn.Text = string.format("R$ %d", item.PriceRobux or 399)
-			UIStyle.addStroke(actBtn, UIStyle.Colors.GoldTop, 2.2)
-			UIStyle.addGradient(actBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
-			UIStyle.addTextStroke(actBtn, 1.6)
-		elseif hasCoins then
-			actBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
-			actBtn.TextColor3 = Color3.new(1, 1, 1)
-			actBtn.Text = "$" .. UIStyle.formatComma(item.CostCoins)
-			UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
-			UIStyle.addTextStroke(actBtn, 1.5)
-		else
-			actBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
-			actBtn.TextColor3 = UIStyle.Colors.TextWhite
-			actBtn.Text = "$" .. UIStyle.formatComma(item.CostCoins)
-			UIStyle.addStroke(actBtn, UIStyle.Colors.StrokeDark, 2.0)
-			UIStyle.addTextStroke(actBtn, 1.4)
+		if defaultModalFocus == nil then
+			defaultModalFocus = upgWeaponBtn or actBtn
 		end
 
-		if defaultModalFocus == nil or (not isEq and isOwned) then
-			defaultModalFocus = actBtn
-		end
-
-		-- Auto-scroll horizontal blaster carousel when focusing via PS5 Gamepad D-Pad!
 		if scrollHolder then
 			local myX = (idx - 1) * (cardWidth + gap)
-			actBtn.SelectionGained:Connect(function()
+			local function keepCardVisible()
 				if scrollHolder and scrollHolder.Parent then
 					local curX = scrollHolder.CanvasPosition.X
 					local viewW = scrollHolder.AbsoluteWindowSize.X
@@ -2547,86 +2470,262 @@ local function renderLoadoutModal()
 						scrollHolder.CanvasPosition = Vector2.new(math.max(0, myX + cardWidth - viewW + 16), 0)
 					end
 				end
-			end)
+			end
+			actBtn.SelectionGained:Connect(keepCardVisible)
+			if upgWeaponBtn then
+				upgWeaponBtn.SelectionGained:Connect(keepCardVisible)
+			end
 		end
 
 		actBtn.Activated:Connect(function()
-			if isEq then
+			local curEqId = if kind == "Armor"
+				then profile.EquippedArmor
+				elseif kind == "Grenade" then profile.EquippedGrenade
+				else profile.EquippedWeapon
+			local curOwnedMap = if kind == "Armor"
+				then profile.OwnedArmors
+				elseif kind == "Grenade" then profile.OwnedGrenades
+				else profile.OwnedWeapons
+			local isOwnedNow = curOwnedMap and curOwnedMap[item.Id] == true
+			local isRobuxOnly = (item.RobuxOnly == true) and (item.GamePassId ~= nil)
+
+			if item.Id == curEqId and isOwnedNow then
 				return
 			end
-			if isRobuxOnly and not isOwned then
+			if isRobuxOnly and not isOwnedNow then
 				MarketplaceService:PromptGamePassPurchase(player, item.GamePassId)
 				return
 			end
-			if invokeShop(kind, item.Id) then
-				renderLoadoutModal()
-				focusModalForGamepad()
-			end
+			invokeShop(kind, item.Id)
 		end)
+
+		local function updateCardInPlace()
+			local equippedId = if kind == "Armor"
+				then profile.EquippedArmor
+				elseif kind == "Grenade" then profile.EquippedGrenade
+				else profile.EquippedWeapon
+			local ownedMap = if kind == "Armor"
+				then profile.OwnedArmors
+				elseif kind == "Grenade" then profile.OwnedGrenades
+				else profile.OwnedWeapons
+			local equippedDef: any = if kind == "Armor"
+				then Config.getArmor(equippedId)
+				elseif kind == "Grenade" then Config.getGrenade(equippedId)
+				else Config.getWeapon(equippedId)
+
+			local isEq = (item.Id == equippedId)
+			if isEq then
+				initialEquippedIdx = idx
+			end
+			local isOwned = ownedMap and ownedMap[item.Id] == true
+			local isRobuxOnly = (item.RobuxOnly == true) and (item.GamePassId ~= nil)
+			local coins = profile.Coins or 0
+			local hasCoins = coins >= (item.CostCoins or 0)
+
+			local wLv = if kind == "Weapon" then getWeaponLevelFromProfile(item.Id) else 1
+			local isMaxWep = (kind == "Weapon") and (wLv >= Config.WeaponMaxLevel)
+
+			cardStroke.Color = if isMaxWep
+				then UIStyle.Colors.GoldTop
+				elseif isEq then UIStyle.Colors.CyanShield
+				else UIStyle.Colors.StrokeDark
+			cardStroke.Thickness = if isEq or isMaxWep then 2.8 else 2.2
+
+			-- Live Stat Pill & Level Pill
+			if kind == "Weapon" then
+				local pwrLv = (profile.Upgrades and profile.Upgrades.BlasterPower) or 0
+				local rofLv = (profile.Upgrades and profile.Upgrades.RapidFire) or 0
+				local cmdLv = math.max(
+					(profile.Shelter and profile.Shelter.CommandLevel) or 0,
+					tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0
+				)
+				local towLv = math.max(
+					(profile.Shelter and profile.Shelter.TowerLevel) or 0,
+					tonumber(coreShared:GetAttribute("ShelterTowerLevel")) or 0
+				)
+				local cDmg, _, cHs, _, _, _ = Config.getWeaponComputedStats(item.Id, wLv, pwrLv, rofLv, cmdLv, towLv)
+				local pellets = tonumber(item.Pellets) or 1
+				multPill.Text = if pellets > 1
+					then string.format("%dx%d • %.1fx HS", cDmg, pellets, cHs)
+					else string.format("%d DMG • %.1fx", cDmg, cHs)
+
+				if wLvPill then
+					wLvPill.Text = if isMaxWep then "MAX 10" else string.format("LV.%d/%d", wLv, Config.WeaponMaxLevel)
+					wLvPill.BackgroundColor3 = if isMaxWep then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+					wLvPill.TextColor3 = if isMaxWep then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextGold
+				end
+
+				bonusLbl.Text = if isMaxWep
+					then ("ACTIVE! " .. tostring(item.MaxBonusSummary or ""))
+					else tostring(item.MaxBonusSummary or "")
+				bonusLbl.TextColor3 = if isMaxWep then UIStyle.Colors.TextGold else UIStyle.Colors.TextMuted
+				bonusStroke.Color = if isMaxWep then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark
+			elseif kind == "Armor" then
+				multPill.Text = string.format("x%.1f Cash", item.CashMultiplier)
+				bonusLbl.Text = tostring(item.Tagline or "")
+				bonusLbl.TextColor3 = UIStyle.Colors.TextWhite
+			else
+				multPill.Text = string.format("%d DMG", item.Damage)
+				bonusLbl.Text = tostring(item.Tagline or "")
+				bonusLbl.TextColor3 = UIStyle.Colors.TextWhite
+			end
+
+			-- Update 4 Segmented Stat Bars in-place (incorporating weapon level bonuses!)
+			local eqWepLv = if kind == "Weapon" then getWeaponLevelFromProfile(equippedId) else 1
+			local eqBonusSegs = math.floor(eqWepLv / 2)
+			local candBonusSegs = if kind == "Weapon" then math.floor(wLv / 2) else 0
+			local baseStats = if equippedDef then equippedDef.Stats else { Armor = 5, Power = 5, FireRate = 5, Speed = 5 }
+
+			for _, st in statSpecs do
+				local barRow = barRowsByKey[st.Key]
+				if barRow then
+					local boostEq = if kind == "Weapon" and (st.Key == "Power" or st.Key == "FireRate") then eqBonusSegs else 0
+					local boostCand = if kind == "Weapon" and (st.Key == "Power" or st.Key == "FireRate") then candBonusSegs else 0
+					local bVal = math.clamp((baseStats[st.Key] or 5) + boostEq, 1, 14)
+					local cVal = math.clamp((item.Stats[st.Key] or 5) + boostCand, 1, 14)
+					updateSegmentedBarInPlace(barRow, if isEq then cVal else bVal, if isEq then nil else cVal, st.Color)
+				end
+			end
+
+			-- Update Weapon Upgrade Button + Equip/Unlock Action Button IN-PLACE!
+			if kind == "Weapon" and upgWeaponBtn and upgWeaponStroke then
+				if isOwned then
+					upgWeaponBtn.Visible = true
+					upgWeaponBtn.Position = UDim2.fromOffset(9, 280)
+					upgWeaponBtn.Size = UDim2.new(1, -18, 0, 56)
+					actBtn.Position = UDim2.fromOffset(9, 342)
+					actBtn.Size = UDim2.new(1, -18, 0, 56)
+
+					if isMaxWep then
+						upgWeaponBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+						upgWeaponBtn.TextColor3 = UIStyle.Colors.TextGold
+						upgWeaponBtn.Text = "MAX BONUS ACTIVE!"
+						upgWeaponStroke.Color = UIStyle.Colors.GoldTop
+					else
+						local upCost = Config.getWeaponUpgradeCost(item.Id, wLv)
+						local canUp = coins >= upCost
+						upgWeaponBtn.BackgroundColor3 = if canUp then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate
+						upgWeaponBtn.TextColor3 = Color3.new(1, 1, 1)
+						upgWeaponBtn.Text = string.format("UPGRADE LV.%d ($%s)", wLv + 1, UIStyle.formatComma(upCost))
+						upgWeaponStroke.Color = if canUp then UIStyle.Colors.StrokeDark else UIStyle.Colors.StrokeDark
+					end
+				else
+					upgWeaponBtn.Visible = false
+					actBtn.Position = UDim2.fromOffset(9, 312)
+					actBtn.Size = UDim2.new(1, -18, 0, 68)
+				end
+			else
+				actBtn.Position = UDim2.fromOffset(9, 312)
+				actBtn.Size = UDim2.new(1, -18, 0, 68)
+			end
+
+			if isEq and isOwned then
+				actBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+				actBtn.TextColor3 = UIStyle.Colors.TextGold
+				actBtn.Text = "EQUIPPED"
+				actStroke.Color = UIStyle.Colors.CyanShield
+			elseif isOwned then
+				actBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
+				actBtn.TextColor3 = Color3.new(1, 1, 1)
+				actBtn.Text = "EQUIP"
+				actStroke.Color = UIStyle.Colors.StrokeDark
+			elseif isRobuxOnly then
+				actBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
+				actBtn.TextColor3 = Color3.new(1, 1, 1)
+				actBtn.Text = string.format("R$ %d", item.PriceRobux or 399)
+				actStroke.Color = UIStyle.Colors.GoldTop
+			elseif hasCoins then
+				actBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+				actBtn.TextColor3 = Color3.new(1, 1, 1)
+				actBtn.Text = "BUY  $" .. UIStyle.formatComma(item.CostCoins)
+				actStroke.Color = UIStyle.Colors.StrokeDark
+			else
+				actBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+				actBtn.TextColor3 = UIStyle.Colors.TextWhite
+				actBtn.Text = "BUY  $" .. UIStyle.formatComma(item.CostCoins)
+				actStroke.Color = UIStyle.Colors.StrokeDark
+			end
+		end
+
+		table.insert(cardUpdaters, updateCardInPlace)
+		updateCardInPlace()
 	end
 
-	if scrollHolder and equippedIdx > 3 then
-		scrollHolder.CanvasPosition = Vector2.new(math.max(0, (equippedIdx - 2) * (cardWidth + gap)), 0)
+	if scrollHolder and initialEquippedIdx > 3 then
+		scrollHolder.CanvasPosition = Vector2.new(math.max(0, (initialEquippedIdx - 2) * (cardWidth + gap)), 0)
+	end
+
+	activeModalRefreshInPlace = function()
+		if headerCashTextRef then
+			headerCashTextRef.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
+		end
+		for _, fn in cardUpdaters do
+			fn()
+		end
 	end
 	refreshGamepadGlyphs()
 end
 
 -- ============================================================================
--- 106-LEVEL 8-TRACK MULTI-PART STRONGHOLD BUILDER MODAL (2 ROWS x 4 COLUMNS!)
+-- 106-LEVEL 8-TRACK HUMAN-MADE STRONGHOLD BUILDER MODAL (With Max-Level Track Bonuses & In-Place Updates!)
 -- ============================================================================
 local function renderBaseModal()
 	clearModalHost()
-	local shelterData = profile.Shelter or {}
-	local totalLv = sumProfileStrongholdLevels(shelterData)
-	local headerTitle = string.format("STRONGHOLD (%d / %d)", totalLv, Config.Fortress.TotalMaxLevels)
-	local panel = makeOuterPanel(956, 534, headerTitle, true, true, true)
+	local initTotalLv = sumProfileStrongholdLevels(profile.Shelter or {})
+	local panel, modalTitleLbl = makeOuterPanel(
+		956,
+		560,
+		string.format("STRONGHOLD (%d / %d)", initTotalLv, Config.Fortress.TotalMaxLevels),
+		true,
+		true,
+		true
+	)
+
+	local trackUpdaters: { () -> () } = {}
 
 	for idx, track in Config.ShelterTracks do
 		local col = (idx - 1) % 4
 		local row = math.floor((idx - 1) / 4)
 		local card = Instance.new("Frame")
 		card.Name = "Card_" .. track.Id
-		card.Position = UDim2.fromOffset(18 + col * 232, 64 + row * 200)
-		card.Size = UDim2.fromOffset(224, 192)
+		card.Position = UDim2.fromOffset(18 + col * 232, 62 + row * 212)
+		card.Size = UDim2.fromOffset(224, 204)
 		card.BackgroundColor3 = UIStyle.Colors.PanelInner
 		card.ZIndex = 23
 		card.Parent = panel
 		UIStyle.addCorner(card, 13)
-		UIStyle.addStroke(card, UIStyle.Colors.StrokeDark, 2.2)
-
-		local curLv = tonumber(shelterData[track.Id]) or track.StartLevel
-		local tierName = Config.getShelterTierTitle(track.Id, curLv)
+		local cardStroke = UIStyle.addStroke(card, UIStyle.Colors.StrokeDark, 2.2)
 
 		local cTitle = Instance.new("TextLabel")
-		cTitle.Position = UDim2.fromOffset(9, 6)
-		cTitle.Size = UDim2.fromOffset(146, 20)
+		cTitle.Position = UDim2.fromOffset(9, 5)
+		cTitle.Size = UDim2.fromOffset(146, 19)
 		cTitle.BackgroundTransparency = 1
 		cTitle.Font = Enum.Font.GothamBlack
+		cTitle.TextWrapped = false
 		cTitle.TextXAlignment = Enum.TextXAlignment.Left
 		cTitle.TextColor3 = UIStyle.Colors.TextWhite
 		cTitle.Text = track.Name
 		cTitle.ZIndex = 24
 		cTitle.Parent = card
-		constrainTextSize(cTitle, 14, 10)
+		constrainTextSize(cTitle, 13, 8)
 		UIStyle.addTextStroke(cTitle, 1.5)
 
 		local lvPill = Instance.new("TextLabel")
 		lvPill.AnchorPoint = Vector2.new(1, 0)
-		lvPill.Position = UDim2.new(1, -8, 0, 6)
+		lvPill.Position = UDim2.new(1, -8, 0, 5)
 		lvPill.Size = UDim2.fromOffset(60, 19)
 		lvPill.BackgroundColor3 = UIStyle.Colors.CardDark
 		lvPill.Font = Enum.Font.GothamBlack
 		lvPill.TextColor3 = UIStyle.Colors.TextGold
-		lvPill.Text = string.format("%d/%d", curLv, track.MaxLevel)
+		lvPill.Text = string.format("0/%d", track.MaxLevel)
 		lvPill.ZIndex = 25
 		lvPill.Parent = card
-		constrainTextSize(lvPill, 11, 9)
+		constrainTextSize(lvPill, 11, 8)
 		UIStyle.addCorner(lvPill, 8)
 
-		-- Left 3D Preview Box inside Card
 		local vpBox = Instance.new("Frame")
-		vpBox.Position = UDim2.fromOffset(9, 30)
-		vpBox.Size = UDim2.fromOffset(82, 96)
+		vpBox.Position = UDim2.fromOffset(9, 28)
+		vpBox.Size = UDim2.fromOffset(80, 86)
 		vpBox.BackgroundColor3 = track.Color
 		vpBox.ZIndex = 24
 		vpBox.Parent = card
@@ -2641,23 +2740,23 @@ local function renderBaseModal()
 		vp.Parent = vpBox
 		UIStyle.populateViewport(vp, "Shelter", track.PreviewAsset)
 
-		-- Right Info Column inside Card
 		local tierLbl = Instance.new("TextLabel")
-		tierLbl.Position = UDim2.fromOffset(98, 30)
-		tierLbl.Size = UDim2.fromOffset(118, 22)
+		tierLbl.Position = UDim2.fromOffset(96, 27)
+		tierLbl.Size = UDim2.fromOffset(120, 20)
 		tierLbl.BackgroundTransparency = 1
 		tierLbl.Font = Enum.Font.GothamBlack
+		tierLbl.TextWrapped = false
 		tierLbl.TextXAlignment = Enum.TextXAlignment.Left
 		tierLbl.TextColor3 = UIStyle.Colors.TextGold
-		tierLbl.Text = tierName
+		tierLbl.Text = ""
 		tierLbl.ZIndex = 24
 		tierLbl.Parent = card
-		constrainTextSize(tierLbl, 13, 9)
+		constrainTextSize(tierLbl, 12, 7)
 		UIStyle.addTextStroke(tierLbl, 1.3)
 
 		local descLbl = Instance.new("TextLabel")
-		descLbl.Position = UDim2.fromOffset(98, 54)
-		descLbl.Size = UDim2.fromOffset(118, 54)
+		descLbl.Position = UDim2.fromOffset(96, 48)
+		descLbl.Size = UDim2.fromOffset(120, 52)
 		descLbl.BackgroundTransparency = 1
 		descLbl.Font = Enum.Font.GothamBold
 		descLbl.TextWrapped = true
@@ -2667,72 +2766,111 @@ local function renderBaseModal()
 		descLbl.Text = track.Summary
 		descLbl.ZIndex = 24
 		descLbl.Parent = card
-		constrainTextSize(descLbl, 11, 8)
+		constrainTextSize(descLbl, 10, 7)
 
 		local progressBg = Instance.new("Frame")
-		progressBg.Position = UDim2.fromOffset(98, 115)
-		progressBg.Size = UDim2.fromOffset(116, 9)
+		progressBg.Position = UDim2.fromOffset(96, 104)
+		progressBg.Size = UDim2.fromOffset(118, 9)
 		progressBg.BackgroundColor3 = UIStyle.Colors.TickEmpty
 		progressBg.ZIndex = 24
 		progressBg.Parent = card
 		UIStyle.addCorner(progressBg, 4)
 
 		local progressFill = Instance.new("Frame")
-		progressFill.Size = UDim2.fromScale(math.clamp(curLv / math.max(1, track.MaxLevel), 0.06, 1), 1)
+		progressFill.Size = UDim2.fromScale(0.1, 1)
 		progressFill.BackgroundColor3 = track.Color
 		progressFill.BorderSizePixel = 0
 		progressFill.ZIndex = 24
 		progressFill.Parent = progressBg
 		UIStyle.addCorner(progressFill, 4)
 
-		local isMax = (curLv >= track.MaxLevel)
-		local cost = Config.getShelterUpgradeCost(track.Id, curLv)
-		local canAfford = (profile.Coins or 0) >= cost
+		-- Max-Level Extra Base Bonus Strip
+		local maxBonusLbl = Instance.new("TextLabel")
+		maxBonusLbl.Name = "MaxBonusLabel"
+		maxBonusLbl.Position = UDim2.fromOffset(9, 118)
+		maxBonusLbl.Size = UDim2.new(1, -18, 0, 24)
+		maxBonusLbl.BackgroundTransparency = 1
+		maxBonusLbl.Font = Enum.Font.GothamBlack
+		maxBonusLbl.TextWrapped = true
+		maxBonusLbl.TextXAlignment = Enum.TextXAlignment.Left
+		maxBonusLbl.TextColor3 = UIStyle.Colors.CyanShield
+		maxBonusLbl.Text = track.MaxBonusLabel
+		maxBonusLbl.ZIndex = 24
+		maxBonusLbl.Parent = card
+		constrainTextSize(maxBonusLbl, 10, 7)
+		UIStyle.addTextStroke(maxBonusLbl, 1.1)
 
 		local upBtn = Instance.new("TextButton")
 		upBtn.Name = "ActionBtn_" .. track.Id
-		upBtn.Position = UDim2.fromOffset(9, 134)
-		upBtn.Size = UDim2.new(1, -18, 0, 50)
+		upBtn.Position = UDim2.fromOffset(9, 146)
+		upBtn.Size = UDim2.new(1, -18, 0, 49)
 		upBtn.Font = Enum.Font.GothamBlack
+		upBtn.TextWrapped = false
 		upBtn.ZIndex = 24
 		upBtn.Parent = card
-		constrainTextSize(upBtn, if isMax or canAfford then 15 else 13, 10)
+		constrainTextSize(upBtn, 14, 8)
 		UIStyle.addCorner(upBtn, 11)
-		UIStyle.addStroke(upBtn, UIStyle.Colors.StrokeDark, 2.0)
-
-		if isMax then
-			upBtn.BackgroundColor3 = UIStyle.Colors.CardDark
-			upBtn.TextColor3 = UIStyle.Colors.TextGold
-			upBtn.Text = "MAXED"
-		elseif canAfford then
-			upBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
-			upBtn.TextColor3 = Color3.new(1, 1, 1)
-			upBtn.Text = string.format("BUILD +1 LV  ($%s)", UIStyle.formatComma(cost))
-			UIStyle.addTextStroke(upBtn, 1.5)
-		else
-			upBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
-			upBtn.TextColor3 = UIStyle.Colors.TextWhite
-			upBtn.Text = string.format("BUILD +1 LV  ($%s)", UIStyle.formatComma(cost))
-			UIStyle.addTextStroke(upBtn, 1.4)
-		end
+		local upStroke = UIStyle.addStroke(upBtn, UIStyle.Colors.StrokeDark, 2.0)
+		UIStyle.addTextStroke(upBtn, 1.5)
 
 		if defaultModalFocus == nil then
 			defaultModalFocus = upBtn
 		end
 
 		upBtn.Activated:Connect(function()
-			if not isMax then
-				if invokeShop("ShelterUpgrade", track.Id) then
-					renderBaseModal()
-					focusModalForGamepad()
-				end
+			local sData = profile.Shelter or {}
+			local curLv = tonumber(sData[track.Id]) or track.StartLevel
+			if curLv < track.MaxLevel then
+				invokeShop("ShelterUpgrade", track.Id)
 			end
 		end)
+
+		local function updateTrackInPlace()
+			local sData = profile.Shelter or {}
+			local curLv = tonumber(sData[track.Id]) or track.StartLevel
+			local isMax = (curLv >= track.MaxLevel)
+			local cost = Config.getShelterUpgradeCost(track.Id, curLv)
+			local canAfford = (profile.Coins or 0) >= cost
+
+			cardStroke.Color = if isMax then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark
+			cardStroke.Thickness = if isMax then 2.8 else 2.2
+
+			lvPill.Text = if isMax then "MAX" else string.format("%d/%d", curLv, track.MaxLevel)
+			lvPill.BackgroundColor3 = if isMax then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+			lvPill.TextColor3 = if isMax then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextGold
+
+			tierLbl.Text = Config.getShelterTierTitle(track.Id, curLv)
+			progressFill.Size = UDim2.fromScale(math.clamp(curLv / math.max(1, track.MaxLevel), 0.06, 1), 1)
+			progressFill.BackgroundColor3 = if isMax then UIStyle.Colors.GoldTop else track.Color
+
+			maxBonusLbl.Text = if isMax then ("ACTIVE! " .. track.MaxBonusLabel) else track.MaxBonusLabel
+			maxBonusLbl.TextColor3 = if isMax then UIStyle.Colors.TextGold else UIStyle.Colors.CyanShield
+
+			if isMax then
+				upBtn.BackgroundColor3 = UIStyle.Colors.CardDark
+				upBtn.TextColor3 = UIStyle.Colors.TextGold
+				upBtn.Text = "MAX BONUS ACTIVE!"
+				upStroke.Color = UIStyle.Colors.GoldTop
+			elseif canAfford then
+				upBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+				upBtn.TextColor3 = Color3.new(1, 1, 1)
+				upBtn.Text = string.format("BUILD +1 LV  ($%s)", UIStyle.formatComma(cost))
+				upStroke.Color = UIStyle.Colors.StrokeDark
+			else
+				upBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
+				upBtn.TextColor3 = UIStyle.Colors.TextWhite
+				upBtn.Text = string.format("BUILD +1 LV  ($%s)", UIStyle.formatComma(cost))
+				upStroke.Color = UIStyle.Colors.StrokeDark
+			end
+		end
+
+		table.insert(trackUpdaters, updateTrackInPlace)
+		updateTrackInPlace()
 	end
 
-	-- Bottom 4-Wall Integrity, Quick Repair & "START WAVE X >>" Intermission Strip!
+	-- Bottom 4-Wall Integrity, Quick Repair & "START WAVE X >>" Intermission Strip (Updated 100% In-Place!)
 	local repairBar = Instance.new("Frame")
-	repairBar.Position = UDim2.fromOffset(18, 468)
+	repairBar.Position = UDim2.fromOffset(18, 492)
 	repairBar.Size = UDim2.new(1, -36, 0, 56)
 	repairBar.BackgroundColor3 = UIStyle.Colors.PanelHeader
 	repairBar.ZIndex = 23
@@ -2740,85 +2878,112 @@ local function renderBaseModal()
 	UIStyle.addCorner(repairBar, 13)
 	UIStyle.addStroke(repairBar, UIStyle.Colors.StrokeDark, 2.0)
 
-	local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1920
-	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
-	local anyBreached = (coreShared:GetAttribute("ShelterBreached") == true)
-	local inIntermission = (tostring(player:GetAttribute("Location") or "Hangar") == "City")
-		and (tostring(coreShared:GetAttribute("Phase") or "") == "StageCleared")
-
 	local statusTxt = Instance.new("TextLabel")
 	statusTxt.Position = UDim2.fromOffset(16, 0)
-	statusTxt.Size = UDim2.new(1, if inIntermission then -450 else -246, 1, 0)
+	statusTxt.Size = UDim2.new(1, -246, 1, 0)
 	statusTxt.BackgroundTransparency = 1
 	statusTxt.Font = Enum.Font.GothamBlack
 	statusTxt.TextXAlignment = Enum.TextXAlignment.Left
-	statusTxt.TextColor3 = if anyBreached then UIStyle.Colors.RedClose else UIStyle.Colors.CyanShield
-	statusTxt.Text = if anyBreached
-		then string.format("WALL BREACH DETECTED! (%d / %d HP)", sHp, sMax)
-		else string.format("4-SIDE STRONGHOLD WALLS: %d / %d HP", sHp, sMax)
+	statusTxt.TextColor3 = UIStyle.Colors.CyanShield
+	statusTxt.Text = "4-SIDE STRONGHOLD WALLS: 100%"
 	statusTxt.ZIndex = 24
 	statusTxt.Parent = repairBar
 	constrainTextSize(statusTxt, 14, 10)
 	UIStyle.addTextStroke(statusTxt, 1.4)
 
-	local needRepair = (sHp < sMax)
 	local repBtn = Instance.new("TextButton")
 	repBtn.Name = "RepairWallBtn"
 	repBtn.AnchorPoint = Vector2.new(1, 0.5)
-	repBtn.Position = UDim2.new(1, if inIntermission then -218 else -10, 0.5, 0)
+	repBtn.Position = UDim2.new(1, -10, 0.5, 0)
 	repBtn.Size = UDim2.fromOffset(214, 46)
-	repBtn.BackgroundColor3 = if not needRepair then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop
+	repBtn.BackgroundColor3 = UIStyle.Colors.CardSlate
 	repBtn.Font = Enum.Font.GothamBlack
-	repBtn.TextColor3 = if not needRepair then UIStyle.Colors.TextMuted else Color3.fromRGB(28, 22, 10)
-	repBtn.Text = if not needRepair then "ALL 4 WALLS AT 100%" else string.format("REPAIR WALLS ($%d)", Config.ShelterRepairCost)
+	repBtn.TextWrapped = false
+	repBtn.TextColor3 = UIStyle.Colors.TextMuted
+	repBtn.Text = "ALL 4 WALLS AT 100%"
 	repBtn.ZIndex = 24
 	repBtn.Parent = repairBar
-	constrainTextSize(repBtn, 14, 10)
+	constrainTextSize(repBtn, 14, 9)
 	UIStyle.addCorner(repBtn, 10)
 	UIStyle.addStroke(repBtn, UIStyle.Colors.StrokeDark, 1.8)
 
-	if anyBreached then
-		defaultModalFocus = repBtn
-	end
-
 	repBtn.Activated:Connect(function()
-		if needRepair then
-			if invokeShop("RepairShelter", "Full") then
-				renderBaseModal()
-				focusModalForGamepad()
-			end
+		local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1920
+		local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
+		if sHp < sMax then
+			invokeShop("RepairShelter", "Full")
 		end
 	end)
 
-	if inIntermission then
-		local nextW = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or 1) + 1)
-		local startBtn = Instance.new("TextButton")
-		startBtn.Name = "BaseStartNextWaveBtn"
-		startBtn.AnchorPoint = Vector2.new(1, 0.5)
-		startBtn.Position = UDim2.new(1, -10, 0.5, 0)
-		startBtn.Size = UDim2.fromOffset(198, 46)
-		startBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
-		startBtn.Font = Enum.Font.GothamBlack
-		startBtn.TextColor3 = Color3.new(1, 1, 1)
-		startBtn.Text = string.format("START WAVE %d >>", nextW)
-		startBtn.ZIndex = 24
-		startBtn.Parent = repairBar
-		constrainTextSize(startBtn, 15, 10)
-		UIStyle.addCorner(startBtn, 10)
-		UIStyle.addStroke(startBtn, UIStyle.Colors.GoldTop, 2.0)
-		UIStyle.addGradient(startBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
-		UIStyle.addTextStroke(startBtn, 1.5)
+	local startBtn = Instance.new("TextButton")
+	startBtn.Name = "BaseStartNextWaveBtn"
+	startBtn.AnchorPoint = Vector2.new(1, 0.5)
+	startBtn.Position = UDim2.new(1, -10, 0.5, 0)
+	startBtn.Size = UDim2.fromOffset(198, 46)
+	startBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
+	startBtn.Font = Enum.Font.GothamBlack
+	startBtn.TextColor3 = Color3.new(1, 1, 1)
+	startBtn.Text = "START WAVE 2 >>"
+	startBtn.Visible = false
+	startBtn.ZIndex = 24
+	startBtn.Parent = repairBar
+	constrainTextSize(startBtn, 15, 10)
+	UIStyle.addCorner(startBtn, 10)
+	UIStyle.addStroke(startBtn, UIStyle.Colors.GoldTop, 2.0)
+	UIStyle.addGradient(startBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
+	UIStyle.addTextStroke(startBtn, 1.5)
 
-		startBtn.Activated:Connect(function()
-			setModal(nil)
-			Remotes.StageAction:FireServer("StartNextWave")
-		end)
+	startBtn.Activated:Connect(function()
+		setModal(nil)
+		Remotes.StageAction:FireServer("StartNextWave")
+	end)
+
+	local function updateRepairBarInPlace()
+		local totalLv = sumProfileStrongholdLevels(profile.Shelter or {})
+		modalTitleLbl.Text = string.format("STRONGHOLD (%d / %d)", totalLv, Config.Fortress.TotalMaxLevels)
+		if headerCashTextRef then
+			headerCashTextRef.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
+		end
+
+		local sHp = tonumber(coreShared:GetAttribute("ShelterHP")) or 1920
+		local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
+		local anyBreached = (coreShared:GetAttribute("ShelterBreached") == true)
+		local inIntermission = (tostring(player:GetAttribute("Location") or "Hangar") == "City")
+			and (tostring(coreShared:GetAttribute("Phase") or "") == "StageCleared")
+
+		statusTxt.Size = UDim2.new(1, if inIntermission then -450 else -246, 1, 0)
+		statusTxt.TextColor3 = if anyBreached then UIStyle.Colors.RedClose else UIStyle.Colors.CyanShield
+		statusTxt.Text = if anyBreached
+			then string.format("WALL BREACH DETECTED! (%d / %d HP)", sHp, sMax)
+			else string.format("4-SIDE STRONGHOLD WALLS: %d / %d HP", sHp, sMax)
+
+		local needRepair = (sHp < sMax)
+		repBtn.Position = UDim2.new(1, if inIntermission then -218 else -10, 0.5, 0)
+		repBtn.BackgroundColor3 = if not needRepair then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop
+		repBtn.TextColor3 = if not needRepair then UIStyle.Colors.TextMuted else Color3.fromRGB(28, 22, 10)
+		repBtn.Text = if not needRepair then "ALL 4 WALLS AT 100%" else string.format("REPAIR WALLS ($%d)", Config.ShelterRepairCost)
+
+		startBtn.Visible = inIntermission
+		if inIntermission then
+			local nextW = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or 1) + 1)
+			startBtn.Text = string.format("START WAVE %d >>", nextW)
+		end
+	end
+
+	updateRepairBarInPlace()
+
+	activeModalRefreshInPlace = function()
+		for _, fn in trackUpdaters do
+			fn()
+		end
+		updateRepairBarInPlace()
 	end
 end
 
 local function renderShopModal()
 	clearModalHost()
-	local panel = makeOuterPanel(920, 480, "SHOP", true, true, true)
+	local panel, _ = makeOuterPanel(920, 480, "SHOP", true, true, true)
+	local shopUpdaters: { () -> () } = {}
 
 	local tabs = {
 		{ Id = "Boxes", Label = "SUPPLY BOX" },
@@ -2884,9 +3049,10 @@ local function renderShopModal()
 		end
 
 		tabBtn.Activated:Connect(function()
-			activeShopTab = t.Id :: any
-			renderShopModal()
-			focusModalForGamepad()
+			if activeShopTab ~= t.Id then
+				activeShopTab = t.Id :: any
+				renderShopModal()
+			end
 		end)
 	end
 
@@ -2995,11 +3161,10 @@ local function renderShopModal()
 			bTitle.Parent = bCard
 			UIStyle.addTextStroke(bTitle, 1.8)
 
-			local canAfford = (profile.Coins or 0) >= b.Cash
 			local cashBtn = Instance.new("TextButton")
 			cashBtn.Position = UDim2.fromOffset(14, 52)
 			cashBtn.Size = UDim2.new(1, -28, 0, 58)
-			cashBtn.BackgroundColor3 = if canAfford then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate
+			cashBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 			cashBtn.Font = Enum.Font.GothamBlack
 			cashBtn.TextSize = 20
 			cashBtn.TextColor3 = Color3.new(1, 1, 1)
@@ -3016,6 +3181,11 @@ local function renderShopModal()
 
 			cashBtn.Activated:Connect(function()
 				invokeShop("BuyCrateCash", b.Count)
+			end)
+
+			table.insert(shopUpdaters, function()
+				local canAfford = (profile.Coins or 0) >= b.Cash
+				cashBtn.BackgroundColor3 = if canAfford then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate
 			end)
 
 			local rbxBtn = Instance.new("TextButton")
@@ -3127,32 +3297,38 @@ local function renderShopModal()
 				end
 			end
 
-			local owned = profile.OwnedPasses and profile.OwnedPasses[pCard.Id] == true
 			local buyBtn = Instance.new("TextButton")
 			buyBtn.Position = UDim2.fromOffset(12, 310)
 			buyBtn.Size = UDim2.new(1, -24, 0, 58)
-			buyBtn.BackgroundColor3 = if owned then UIStyle.Colors.CardDark else UIStyle.Colors.PurpleTop
+			buyBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 			buyBtn.Font = Enum.Font.GothamBlack
 			buyBtn.TextSize = 20
-			buyBtn.TextColor3 = if owned then UIStyle.Colors.TextGold else Color3.new(1, 1, 1)
-			buyBtn.Text = if owned then "OWNED" else string.format("R$ %d", pCard.PriceRobux)
+			buyBtn.TextColor3 = Color3.new(1, 1, 1)
+			buyBtn.Text = string.format("R$ %d", pCard.PriceRobux)
 			buyBtn.ZIndex = 25
 			buyBtn.Parent = card
 			UIStyle.addCorner(buyBtn, 12)
 			UIStyle.addStroke(buyBtn, UIStyle.Colors.StrokeDark, 2.0)
-			if not owned then
-				UIStyle.addGradient(buyBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
-				UIStyle.addTextStroke(buyBtn, 1.7)
-			end
+			local buyGrad = UIStyle.addGradient(buyBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
+			UIStyle.addTextStroke(buyBtn, 1.7)
 
 			if defaultModalFocus == nil then
 				defaultModalFocus = buyBtn
 			end
 
 			buyBtn.Activated:Connect(function()
-				if not owned then
+				local ownedNow = profile.OwnedPasses and profile.OwnedPasses[pCard.Id] == true
+				if not ownedNow then
 					MarketplaceService:PromptGamePassPurchase(player, pCard.GamePassId)
 				end
+			end)
+
+			table.insert(shopUpdaters, function()
+				local ownedNow = profile.OwnedPasses and profile.OwnedPasses[pCard.Id] == true
+				buyGrad.Enabled = not ownedNow
+				buyBtn.BackgroundColor3 = if ownedNow then UIStyle.Colors.CardDark else UIStyle.Colors.PurpleTop
+				buyBtn.TextColor3 = if ownedNow then UIStyle.Colors.TextGold else Color3.new(1, 1, 1)
+				buyBtn.Text = if ownedNow then "OWNED" else string.format("R$ %d", pCard.PriceRobux)
 			end)
 		end
 
@@ -3225,6 +3401,16 @@ local function renderShopModal()
 			end)
 		end
 	end
+
+	activeModalRefreshInPlace = function()
+		if headerCashTextRef then
+			headerCashTextRef.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
+		end
+		for _, fn in shopUpdaters do
+			fn()
+		end
+	end
+	activeModalRefreshInPlace()
 	refreshGamepadGlyphs()
 end
 
@@ -3241,14 +3427,11 @@ end
 
 local function renderRewardsModal()
 	clearModalHost()
-	local panel = makeOuterPanel(920, 470, "PRIZES", true, true, true)
-	local nextClaimIdx = getNextClaimableRewardIndex()
+	local panel, _ = makeOuterPanel(920, 470, "PRIZES", true, true, true)
+	local rewardUpdaters: { () -> () } = {}
 
 	for _, cardDef in Config.RewardCards do
 		local key = "Card_" .. tostring(cardDef.Index)
-		local claimed = profile.ClaimedRewards and profile.ClaimedRewards[key] == true
-		local unlocked = (profile.HighestStage or 0) >= cardDef.RequiredStage
-
 		local tile = Instance.new("TextButton")
 		tile.AutoButtonColor = true
 		tile.Text = ""
@@ -3267,9 +3450,7 @@ local function renderRewardsModal()
 		end
 		tile.Parent = panel
 		UIStyle.addCorner(tile, 14)
-
-		local isReady = (not claimed and unlocked)
-		UIStyle.addStroke(tile, if isReady then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark, if isReady then 3.2 else 2.0)
+		local tileStroke = UIStyle.addStroke(tile, UIStyle.Colors.StrokeDark, 2.0)
 
 		local tTop = Instance.new("TextLabel")
 		tTop.Position = UDim2.fromOffset(0, 8)
@@ -3303,20 +3484,32 @@ local function renderRewardsModal()
 		subLbl.Size = UDim2.new(1, -12, 0, 22)
 		subLbl.BackgroundTransparency = 1
 		subLbl.Font = Enum.Font.GothamBlack
-		subLbl.TextColor3 = if claimed then UIStyle.Colors.TextCash else UIStyle.Colors.TextWhite
-		subLbl.Text = if claimed then "CLAIMED" elseif unlocked then cardDef.Subtitle else ("CLEAR WAVE " .. tostring(cardDef.RequiredStage))
+		subLbl.TextColor3 = UIStyle.Colors.TextWhite
+		subLbl.Text = cardDef.Subtitle
 		subLbl.ZIndex = 25
 		subLbl.Parent = tile
 		constrainTextSize(subLbl, 15, 10)
 		UIStyle.addTextStroke(subLbl, 1.5)
 
 		tile.Activated:Connect(function()
-			if isReady then
-				if invokeShop("ClaimReward", tostring(cardDef.Index)) then
-					renderRewardsModal()
-					focusModalForGamepad()
-				end
+			local claimedNow = profile.ClaimedRewards and profile.ClaimedRewards[key] == true
+			local unlockedNow = (profile.HighestStage or 0) >= cardDef.RequiredStage
+			if not claimedNow and unlockedNow then
+				invokeShop("ClaimReward", tostring(cardDef.Index))
 			end
+		end)
+
+		table.insert(rewardUpdaters, function()
+			local claimedNow = profile.ClaimedRewards and profile.ClaimedRewards[key] == true
+			local unlockedNow = (profile.HighestStage or 0) >= cardDef.RequiredStage
+			local readyNow = (not claimedNow and unlockedNow)
+			tileStroke.Color = if readyNow then UIStyle.Colors.GoldTop else UIStyle.Colors.StrokeDark
+			tileStroke.Thickness = if readyNow then 3.2 else 2.0
+			subLbl.TextColor3 = if claimedNow then UIStyle.Colors.TextCash else UIStyle.Colors.TextWhite
+			subLbl.Text = if claimedNow
+				then "CLAIMED"
+				elseif unlockedNow then cardDef.Subtitle
+				else ("CLEAR WAVE " .. tostring(cardDef.RequiredStage))
 		end)
 	end
 
@@ -3324,39 +3517,48 @@ local function renderRewardsModal()
 	claimBtn.AnchorPoint = Vector2.new(0.5, 1)
 	claimBtn.Position = UDim2.new(0.5, 0, 1, -16)
 	claimBtn.Size = UDim2.fromOffset(360, 56)
-	claimBtn.BackgroundColor3 = if nextClaimIdx then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+	claimBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 	claimBtn.Font = Enum.Font.GothamBlack
-	claimBtn.TextColor3 = if nextClaimIdx then Color3.new(1, 1, 1) else UIStyle.Colors.TextMuted
-	claimBtn.Text = if nextClaimIdx then "CLAIM REWARD" else "PLAY WAVES TO UNLOCK"
+	claimBtn.TextColor3 = UIStyle.Colors.TextMuted
+	claimBtn.Text = "PLAY WAVES TO UNLOCK"
 	claimBtn.ZIndex = 25
 	claimBtn.Parent = panel
 	constrainTextSize(claimBtn, 22, 13)
 	UIStyle.addCorner(claimBtn, 14)
 	UIStyle.addStroke(claimBtn, UIStyle.Colors.StrokeDark, 2.5)
-	if nextClaimIdx then
-		UIStyle.addGradient(claimBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
-		UIStyle.addTextStroke(claimBtn, 2.0)
-	end
+	local claimGrad = UIStyle.addGradient(claimBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
+	UIStyle.addTextStroke(claimBtn, 2.0)
 	defaultModalFocus = claimBtn
 
 	claimBtn.Activated:Connect(function()
 		local idx = getNextClaimableRewardIndex()
-		if idx and invokeShop("ClaimReward", tostring(idx)) then
-			renderRewardsModal()
-			focusModalForGamepad()
+		if idx then
+			invokeShop("ClaimReward", tostring(idx))
 		end
 	end)
+
+	activeModalRefreshInPlace = function()
+		if headerCashTextRef then
+			headerCashTextRef.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
+		end
+		for _, fn in rewardUpdaters do
+			fn()
+		end
+		local nextClaimIdx = getNextClaimableRewardIndex()
+		claimGrad.Enabled = (nextClaimIdx ~= nil)
+		claimBtn.BackgroundColor3 = if nextClaimIdx then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+		claimBtn.TextColor3 = if nextClaimIdx then Color3.new(1, 1, 1) else UIStyle.Colors.TextMuted
+		claimBtn.Text = if nextClaimIdx then "CLAIM REWARD" else "PLAY WAVES TO UNLOCK"
+	end
+	activeModalRefreshInPlace()
 end
 
 local function renderOptionsModal()
 	clearModalHost()
-	local panel = makeOuterPanel(920, 566, "OPTIONS", true, true, true)
+	local panel, _ = makeOuterPanel(920, 566, "OPTIONS", true, true, true)
+	local optionUpdaters: { () -> () } = {}
 
-	local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
-	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
-	local isSprinting = (player:GetAttribute("ClientSprinting") == true)
-
-	local function makeOptionCard(xOff: number, title: string, desc: string, btnText: string, btnCol: Color3, onAct: () -> ()): TextButton
+	local function makeOptionCard(xOff: number, title: string, desc: string, onAct: () -> ()): (TextButton, TextLabel, TextLabel)
 		local card = Instance.new("Frame")
 		card.Position = UDim2.fromOffset(xOff, 74)
 		card.Size = UDim2.fromOffset(282, 174)
@@ -3395,10 +3597,10 @@ local function renderOptionsModal()
 		local btn = Instance.new("TextButton")
 		btn.Position = UDim2.fromOffset(14, 106)
 		btn.Size = UDim2.new(1, -28, 0, 54)
-		btn.BackgroundColor3 = btnCol
+		btn.BackgroundColor3 = UIStyle.Colors.BlueTop
 		btn.Font = Enum.Font.GothamBlack
 		btn.TextColor3 = Color3.new(1, 1, 1)
-		btn.Text = btnText
+		btn.Text = ""
 		btn.ZIndex = 25
 		btn.Parent = card
 		constrainTextSize(btn, 17, 11)
@@ -3406,55 +3608,43 @@ local function renderOptionsModal()
 		UIStyle.addStroke(btn, UIStyle.Colors.StrokeDark, 2.0)
 		UIStyle.addTextStroke(btn, 1.6)
 		btn.Activated:Connect(onAct)
-		return btn
+		return btn, tLbl, dLbl
 	end
 
-	local camBtn = makeOptionCard(
+	local camBtn, _, _ = makeOptionCard(
 		20,
 		"COMBAT CAMERA",
 		"Switch between 1st-Person aiming and 3rd-Person avatar view anytime.",
-		if camView == "FirstPerson" then "ACTIVE: 1ST PERSON" else "ACTIVE: 3RD PERSON",
-		UIStyle.Colors.BlueTop,
 		function()
 			toggleCameraView()
-			renderOptionsModal()
-			focusModalForGamepad()
+			if activeModalRefreshInPlace then
+				activeModalRefreshInPlace()
+			end
 		end
 	)
 	defaultModalFocus = camBtn
 
-	makeOptionCard(
+	local runBtn, _, _ = makeOptionCard(
 		318,
 		"RUN / SPRINT MODE",
 		"Toggle fast running on Tablet (RUN), PC (Shift), or PS5 (L3 Left Stick).",
-		if isSprinting then "RUNNING: ON (FAST)" else "RUNNING: OFF (WALK)",
-		if isSprinting then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate,
 		function()
 			triggerToggleSprint()
 			task.delay(0.05, function()
-				if activeModal == "Options" then
-					renderOptionsModal()
-					focusModalForGamepad()
+				if activeModal == "Options" and activeModalRefreshInPlace then
+					activeModalRefreshInPlace()
 				end
 			end)
 		end
 	)
 
-	local giftClaimed = (profile.FreeGiftClaimed == true)
-	makeOptionCard(
+	local thirdBtn, thirdTitle, thirdDesc = makeOptionCard(
 		616,
-		if inHangar then "STARTER FREE GIFT" else "MANUAL RELOAD",
-		if inHangar
-			then "Claim 1 free Supply Box + $600 bonus cash to upgrade your gear!"
-			else "Reload anytime with [R] on PC, [Square] on PS5, or tap RELOAD!",
-		if inHangar
-			then (if giftClaimed then "GIFT CLAIMED" else "OPEN FREE GIFT")
-			else "RELOAD BLASTER NOW",
-		if inHangar
-			then (if giftClaimed then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop)
-			else UIStyle.Colors.PurpleTop,
+		"STARTER FREE GIFT",
+		"",
 		function()
-			if inHangar then
+			local inHangarNow = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+			if inHangarNow then
 				setModal("FreeGift")
 			else
 				setModal(nil)
@@ -3463,7 +3653,6 @@ local function renderOptionsModal()
 		end
 	)
 
-	-- Difficulty & Progression Mode Card (EASY is Default!)
 	local diffCard = Instance.new("Frame")
 	diffCard.Position = UDim2.fromOffset(20, 258)
 	diffCard.Size = UDim2.fromOffset(880, 86)
@@ -3473,10 +3662,6 @@ local function renderOptionsModal()
 	UIStyle.addCorner(diffCard, 14)
 	UIStyle.addStroke(diffCard, UIStyle.Colors.StrokeDark, 2.2)
 
-	local curPrefDiff = getPreferredDifficulty()
-	local activeCityDiff = getActiveCityDifficulty()
-	local shownDiff = if inHangar then curPrefDiff else activeCityDiff
-
 	local diffHeader = Instance.new("TextLabel")
 	diffHeader.Position = UDim2.fromOffset(16, 8)
 	diffHeader.Size = UDim2.new(1, -32, 0, 20)
@@ -3484,22 +3669,20 @@ local function renderOptionsModal()
 	diffHeader.Font = Enum.Font.GothamBlack
 	diffHeader.TextXAlignment = Enum.TextXAlignment.Left
 	diffHeader.TextColor3 = UIStyle.Colors.TextGold
-	diffHeader.Text = if inHangar
-		then "SELECT DEPLOYMENT DIFFICULTY  (EASY IS DEFAULT  •  HIGHER = MORE CASH & XP!)"
-		else string.format("ACTIVE RUN: %s  (NEXT LOBBY DEPLOYMENT: %s)", string.upper(activeCityDiff), string.upper(curPrefDiff))
+	diffHeader.Text = ""
 	diffHeader.ZIndex = 25
 	diffHeader.Parent = diffCard
 	constrainTextSize(diffHeader, 14, 10)
 	UIStyle.addTextStroke(diffHeader, 1.4)
 
+	local optDiffBtns: { [string]: { Btn: TextButton, Stroke: UIStroke } } = {}
 	for idx, diffId in Config.DifficultyOrder do
 		local dDef = Config.getDifficulty(diffId)
-		local isSel = (diffId == curPrefDiff)
 		local optDiffBtn = Instance.new("TextButton")
 		optDiffBtn.Name = "OptionsDiff_" .. diffId
 		optDiffBtn.Position = UDim2.fromOffset(16 + (idx - 1) * 286, 33)
 		optDiffBtn.Size = UDim2.fromOffset(276, 44)
-		optDiffBtn.BackgroundColor3 = if isSel then dDef.Color else UIStyle.Colors.CardDark
+		optDiffBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 		optDiffBtn.Font = Enum.Font.GothamBlack
 		optDiffBtn.TextColor3 = Color3.new(1, 1, 1)
 		optDiffBtn.Text = if diffId == "Easy"
@@ -3509,16 +3692,14 @@ local function renderOptionsModal()
 		optDiffBtn.Parent = diffCard
 		constrainTextSize(optDiffBtn, 14, 10)
 		UIStyle.addCorner(optDiffBtn, 11)
-		UIStyle.addStroke(optDiffBtn, if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark, if isSel then 2.4 else 1.8)
+		local oStroke = UIStyle.addStroke(optDiffBtn, UIStyle.Colors.StrokeDark, 1.8)
 		UIStyle.addTextStroke(optDiffBtn, 1.5)
 
 		optDiffBtn.Activated:Connect(function()
 			selectDifficultyChoice(diffId, false)
-			renderOptionsModal()
-			focusModalForGamepad()
 		end)
+		optDiffBtns[diffId] = { Btn = optDiffBtn, Stroke = oStroke }
 	end
-	local _ = shownDiff
 
 	local stageCard = Instance.new("Frame")
 	stageCard.Position = UDim2.fromOffset(20, 352)
@@ -3572,14 +3753,12 @@ local function renderOptionsModal()
 	end
 	table.sort(choices)
 
-	local curSel = math.max(1, tonumber(profile.CurrentStage) or 1)
 	for _, stNum in choices do
-		local isCur = (stNum == curSel)
 		local sBtn = Instance.new("TextButton")
 		sBtn.Size = UDim2.fromOffset(132, 52)
-		sBtn.BackgroundColor3 = if isCur then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+		sBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 		sBtn.Font = Enum.Font.GothamBlack
-		sBtn.TextColor3 = if isCur then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
+		sBtn.TextColor3 = UIStyle.Colors.TextWhite
 		sBtn.Text = if (stNum - 1) % 5 == 0 then string.format("CP WAVE %d", stNum) else string.format("WAVE %d", stNum)
 		sBtn.ZIndex = 26
 		sBtn.Parent = chipRow
@@ -3591,41 +3770,101 @@ local function renderOptionsModal()
 			setModal(nil)
 			Remotes.StageAction:FireServer("Deploy", stNum, getPreferredDifficulty())
 		end)
+
+		table.insert(optionUpdaters, function()
+			local curSel = math.max(1, tonumber(profile.CurrentStage) or 1)
+			local isCur = (stNum == curSel)
+			sBtn.BackgroundColor3 = if isCur then UIStyle.Colors.GoldTop else UIStyle.Colors.CardDark
+			sBtn.TextColor3 = if isCur then Color3.fromRGB(28, 22, 10) else UIStyle.Colors.TextWhite
+		end)
 	end
 
 	local primaryBottomBtn = Instance.new("TextButton")
 	primaryBottomBtn.AnchorPoint = Vector2.new(0.5, 1)
 	primaryBottomBtn.Position = UDim2.new(0.5, 0, 1, -16)
 	primaryBottomBtn.Size = UDim2.fromOffset(440, 58)
-	primaryBottomBtn.BackgroundColor3 = if inHangar then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelHeader
+	primaryBottomBtn.BackgroundColor3 = UIStyle.Colors.GoldTop
 	primaryBottomBtn.Font = Enum.Font.GothamBlack
-	primaryBottomBtn.TextColor3 = if inHangar then Color3.new(1, 1, 1) else UIStyle.Colors.TextGold
-	primaryBottomBtn.Text = if inHangar
-		then string.format("DEPLOY WAVE %d (%s)", curSel, string.upper(getPreferredDifficulty()))
-		else "RETURN TO 3D COMMAND LOBBY"
+	primaryBottomBtn.TextColor3 = Color3.new(1, 1, 1)
+	primaryBottomBtn.Text = ""
 	primaryBottomBtn.ZIndex = 25
 	primaryBottomBtn.Parent = panel
 	constrainTextSize(primaryBottomBtn, 20, 12)
 	UIStyle.addCorner(primaryBottomBtn, 14)
 	UIStyle.addStroke(primaryBottomBtn, UIStyle.Colors.StrokeDark, 2.5)
-	if inHangar then
-		UIStyle.addGradient(primaryBottomBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
-	end
+	local primaryGrad = UIStyle.addGradient(primaryBottomBtn, UIStyle.Colors.GoldTop, UIStyle.Colors.GoldBottom, 90)
 	UIStyle.addTextStroke(primaryBottomBtn, 1.8)
 
 	primaryBottomBtn.Activated:Connect(function()
+		local inHangarNow = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+		local curSel = math.max(1, tonumber(profile.CurrentStage) or 1)
 		setModal(nil)
-		if inHangar then
+		if inHangarNow then
 			Remotes.StageAction:FireServer("Deploy", curSel, getPreferredDifficulty())
 		else
 			Remotes.StageAction:FireServer("ReturnHangar")
 		end
 	end)
+
+	activeModalRefreshInPlace = function()
+		if headerCashTextRef then
+			headerCashTextRef.Text = "$" .. UIStyle.formatComma(profile.Coins or 0)
+		end
+		local inHangar = (tostring(player:GetAttribute("Location") or "Hangar") == "Hangar")
+		local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
+		local isSprinting = (player:GetAttribute("ClientSprinting") == true)
+		local giftClaimed = (profile.FreeGiftClaimed == true)
+
+		camBtn.Text = if camView == "FirstPerson" then "ACTIVE: 1ST PERSON" else "ACTIVE: 3RD PERSON"
+		runBtn.Text = if isSprinting then "RUNNING: ON (FAST)" else "RUNNING: OFF (WALK)"
+		runBtn.BackgroundColor3 = if isSprinting then UIStyle.Colors.GreenTop else UIStyle.Colors.CardSlate
+
+		thirdTitle.Text = if inHangar then "STARTER FREE GIFT" else "MANUAL RELOAD"
+		thirdDesc.Text = if inHangar
+			then "Claim 1 free Supply Box + $600 bonus cash to upgrade your gear!"
+			else "Reload anytime with [R] on PC, [Square] on PS5, or tap RELOAD!"
+		thirdBtn.Text = if inHangar
+			then (if giftClaimed then "GIFT CLAIMED" else "OPEN FREE GIFT")
+			else "RELOAD BLASTER NOW"
+		thirdBtn.BackgroundColor3 = if inHangar
+			then (if giftClaimed then UIStyle.Colors.CardSlate else UIStyle.Colors.GoldTop)
+			else UIStyle.Colors.PurpleTop
+
+		local curPrefDiff = getPreferredDifficulty()
+		local activeCityDiff = getActiveCityDifficulty()
+		diffHeader.Text = if inHangar
+			then "SELECT DEPLOYMENT DIFFICULTY  (EASY IS DEFAULT  •  HIGHER = MORE CASH & XP!)"
+			else string.format("ACTIVE RUN: %s  (NEXT LOBBY DEPLOYMENT: %s)", string.upper(activeCityDiff), string.upper(curPrefDiff))
+
+		for _, diffId in Config.DifficultyOrder do
+			local dDef = Config.getDifficulty(diffId)
+			local entry = optDiffBtns[diffId]
+			if entry then
+				local isSel = (diffId == curPrefDiff)
+				entry.Btn.BackgroundColor3 = if isSel then dDef.Color else UIStyle.Colors.CardDark
+				entry.Stroke.Color = if isSel then Color3.new(1, 1, 1) else UIStyle.Colors.StrokeDark
+				entry.Stroke.Thickness = if isSel then 2.4 else 1.8
+			end
+		end
+
+		for _, fn in optionUpdaters do
+			fn()
+		end
+
+		local curSel = math.max(1, tonumber(profile.CurrentStage) or 1)
+		primaryGrad.Enabled = inHangar
+		primaryBottomBtn.BackgroundColor3 = if inHangar then UIStyle.Colors.GoldTop else UIStyle.Colors.PanelHeader
+		primaryBottomBtn.TextColor3 = if inHangar then Color3.new(1, 1, 1) else UIStyle.Colors.TextGold
+		primaryBottomBtn.Text = if inHangar
+			then string.format("DEPLOY WAVE %d (%s)", curSel, string.upper(curPrefDiff))
+			else "RETURN TO 3D COMMAND LOBBY"
+	end
+	activeModalRefreshInPlace()
 end
 
 local function renderFreeGiftModal()
 	clearModalHost()
-	local panel = makeOuterPanel(560, 360, "FREE GIFT!", false, true, false)
+	local panel, _ = makeOuterPanel(560, 360, "FREE GIFT!", false, true, false)
 
 	local banner = Instance.new("Frame")
 	banner.Position = UDim2.fromOffset(26, 76)
@@ -3652,7 +3891,7 @@ local function renderFreeGiftModal()
 	constrainTextSize(bText, 21, 13)
 	UIStyle.addTextStroke(bText, 1.8)
 
-	local steps = { "1. GUARD 8 CRYSTALS!", "2. LAND 2X HEADSHOTS!", "3. BUILD 106-LV STRONGHOLD!" }
+	local steps = { "1. GUARD 8 CRYSTALS!", "2. LAND 3X HEADSHOTS!", "3. MAX WEAPONS & BASE!" }
 	for i, sText in steps do
 		local box = Instance.new("Frame")
 		box.Position = UDim2.fromOffset(26 + (i - 1) * 172, 156)
@@ -3677,31 +3916,37 @@ local function renderFreeGiftModal()
 		UIStyle.addTextStroke(lbl, 1.5)
 	end
 
-	local claimed = (profile.FreeGiftClaimed == true)
 	local claimBtn = Instance.new("TextButton")
 	claimBtn.AnchorPoint = Vector2.new(0.5, 1)
 	claimBtn.Position = UDim2.new(0.5, 0, 1, -18)
 	claimBtn.Size = UDim2.fromOffset(260, 56)
-	claimBtn.BackgroundColor3 = if claimed then UIStyle.Colors.CardDark else UIStyle.Colors.GreenTop
+	claimBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
 	claimBtn.Font = Enum.Font.GothamBlack
 	claimBtn.TextSize = 24
-	claimBtn.TextColor3 = if claimed then UIStyle.Colors.TextMuted else Color3.new(1, 1, 1)
-	claimBtn.Text = if claimed then "CLAIMED!" else "CLAIM!"
+	claimBtn.TextColor3 = Color3.new(1, 1, 1)
+	claimBtn.Text = "CLAIM!"
 	claimBtn.ZIndex = 25
 	claimBtn.Parent = panel
 	UIStyle.addCorner(claimBtn, 14)
 	UIStyle.addStroke(claimBtn, UIStyle.Colors.StrokeDark, 2.5)
-	if not claimed then
-		UIStyle.addGradient(claimBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
-		UIStyle.addTextStroke(claimBtn, 1.9)
-	end
+	local claimGrad = UIStyle.addGradient(claimBtn, UIStyle.Colors.GreenTop, UIStyle.Colors.GreenBottom, 90)
+	UIStyle.addTextStroke(claimBtn, 1.9)
 	defaultModalFocus = claimBtn
 
 	claimBtn.Activated:Connect(function()
-		if not claimed then
+		if not (profile.FreeGiftClaimed == true) then
 			invokeShop("ClaimFreeGift", "Starter")
 		end
 	end)
+
+	activeModalRefreshInPlace = function()
+		local claimed = (profile.FreeGiftClaimed == true)
+		claimGrad.Enabled = not claimed
+		claimBtn.BackgroundColor3 = if claimed then UIStyle.Colors.CardDark else UIStyle.Colors.GreenTop
+		claimBtn.TextColor3 = if claimed then UIStyle.Colors.TextMuted else Color3.new(1, 1, 1)
+		claimBtn.Text = if claimed then "CLAIMED!" else "CLAIM!"
+	end
+	activeModalRefreshInPlace()
 end
 
 local lastUnboxed: { any } = {}
@@ -3714,7 +3959,7 @@ local function renderUnboxModal()
 		setModal(nil)
 		return
 	end
-	local panel = makeOuterPanel(480, 370, "BOX OPENED!", false, true, false)
+	local panel, _ = makeOuterPanel(480, 370, "BOX OPENED!", false, true, false)
 
 	local vpCard = Instance.new("Frame")
 	vpCard.AnchorPoint = Vector2.new(0.5, 0)
@@ -3769,7 +4014,6 @@ local function renderUnboxModal()
 	end)
 end
 
--- Paused Intermission Wave Clear Modal: NEVER auto-starts next wave!
 local function renderStageResultModal()
 	clearModalHost()
 	if not lastStageResult then
@@ -3780,7 +4024,7 @@ local function renderStageResultModal()
 	local stageNum = tonumber(lastStageResult.Stage) or 1
 	local nextWaveNum = tonumber(lastStageResult.NextWave) or (stageNum + 1)
 	local header = if victory then string.format("WAVE %d CLEARED!", stageNum) else string.format("WAVE %d ENDED", stageNum)
-	local panel = makeOuterPanel(580, 344, header, false, true, false)
+	local panel, _ = makeOuterPanel(580, 344, header, false, true, false)
 
 	local infoBox = Instance.new("Frame")
 	infoBox.Position = UDim2.fromOffset(24, 72)
@@ -3818,8 +4062,8 @@ local function renderStageResultModal()
 	subMsg.TextWrapped = true
 	subMsg.TextColor3 = if cpUnlocked then UIStyle.Colors.TextGold else UIStyle.Colors.TextWhite
 	subMsg.Text = if cpUnlocked
-		then string.format("BOSS DEFEATED! PERMANENT CHECKPOINT WAVE %d UNLOCKED! Take all the time you need to upgrade before Wave %d!", cpUnlocked, nextWaveNum)
-		else string.format("INTERMISSION PAUSED: Take all the time you want to build your 106-Level Stronghold & gear up! Wave %d only starts when you press START!", nextWaveNum)
+		then string.format("OVERLORD DEFEATED! PERMANENT CHECKPOINT WAVE %d UNLOCKED! Upgrade your weapons & base before Wave %d!", cpUnlocked, nextWaveNum)
+		else string.format("INTERMISSION PAUSED: Upgrade your Weapon Mastery & Stronghold inside MENU! Wave %d only starts when you press START!", nextWaveNum)
 	subMsg.ZIndex = 25
 	subMsg.Parent = infoBox
 	constrainTextSize(subMsg, 13, 10)
@@ -3831,7 +4075,7 @@ local function renderStageResultModal()
 	prepBtn.BackgroundColor3 = UIStyle.Colors.BlueTop
 	prepBtn.Font = Enum.Font.GothamBlack
 	prepBtn.TextColor3 = Color3.new(1, 1, 1)
-	prepBtn.Text = "UPGRADE STRONGHOLD"
+	prepBtn.Text = "OPEN UPGRADE MENU"
 	prepBtn.ZIndex = 25
 	prepBtn.Parent = panel
 	constrainTextSize(prepBtn, 17, 11)
@@ -3874,10 +4118,7 @@ local function renderSecondChanceModal()
 		setModal(nil)
 		return
 	end
-	local reason = tostring(latestWipeInfo.Reason or "ALL 8 POWER CRYSTALS STOLEN!")
-	local secs = tonumber(latestWipeInfo.Seconds) or 6
-	local cp = tonumber(latestWipeInfo.Checkpoint) or 1
-	local panel = makeOuterPanel(560, 354, string.format("SECOND CHANCE?  (%ds)", secs), false, false, false)
+	local panel, titleLbl = makeOuterPanel(560, 354, "SECOND CHANCE?", false, false, false)
 
 	local box = Instance.new("Frame")
 	box.Position = UDim2.fromOffset(24, 74)
@@ -3894,7 +4135,7 @@ local function renderSecondChanceModal()
 	rLbl.BackgroundTransparency = 1
 	rLbl.Font = Enum.Font.GothamBlack
 	rLbl.TextColor3 = Color3.fromRGB(255, 118, 118)
-	rLbl.Text = reason
+	rLbl.Text = ""
 	rLbl.ZIndex = 25
 	rLbl.Parent = box
 	constrainTextSize(rLbl, 23, 13)
@@ -3907,10 +4148,7 @@ local function renderSecondChanceModal()
 	sub.Font = Enum.Font.GothamBold
 	sub.TextWrapped = true
 	sub.TextColor3 = UIStyle.Colors.TextWhite
-	sub.Text = string.format(
-		"Save your current wave right now (restores Power Crystals, 100%% Walls & +$500), OR return to Checkpoint Wave %d keeping 100%% of your Cash, Blasters & Shield Rigs!",
-		cp
-	)
+	sub.Text = ""
 	sub.ZIndex = 25
 	sub.Parent = box
 	constrainTextSize(sub, 14, 10)
@@ -3920,11 +4158,12 @@ local function renderSecondChanceModal()
 	reviveBtn.Size = UDim2.new(1, -48, 0, 56)
 	reviveBtn.BackgroundColor3 = UIStyle.Colors.PurpleTop
 	reviveBtn.Font = Enum.Font.GothamBlack
+	reviveBtn.TextWrapped = false
 	reviveBtn.TextColor3 = Color3.new(1, 1, 1)
 	reviveBtn.Text = string.format("RESTORE CRYSTALS & CONTINUE (R$ %d)", Config.Fortress.SecondChanceRobux)
 	reviveBtn.ZIndex = 25
 	reviveBtn.Parent = panel
-	constrainTextSize(reviveBtn, 18, 11)
+	constrainTextSize(reviveBtn, 18, 9)
 	UIStyle.addCorner(reviveBtn, 14)
 	UIStyle.addStroke(reviveBtn, UIStyle.Colors.GoldTop, 2.4)
 	UIStyle.addGradient(reviveBtn, UIStyle.Colors.PurpleTop, UIStyle.Colors.PurpleBottom, 90)
@@ -3941,7 +4180,7 @@ local function renderSecondChanceModal()
 	skipBtn.BackgroundColor3 = UIStyle.Colors.CardDark
 	skipBtn.Font = Enum.Font.GothamBlack
 	skipBtn.TextColor3 = UIStyle.Colors.TextMuted
-	skipBtn.Text = string.format("RETURN TO CHECKPOINT WAVE %d", cp)
+	skipBtn.Text = "RETURN TO CHECKPOINT"
 	skipBtn.ZIndex = 25
 	skipBtn.Parent = panel
 	constrainTextSize(skipBtn, 14, 10)
@@ -3951,6 +4190,23 @@ local function renderSecondChanceModal()
 	skipBtn.Activated:Connect(function()
 		Remotes.StageAction:FireServer("GiveUpSecondChance")
 	end)
+
+	activeModalRefreshInPlace = function()
+		if not latestWipeInfo then
+			return
+		end
+		local reason = tostring(latestWipeInfo.Reason or "ALL 8 POWER CRYSTALS STOLEN!")
+		local secs = tonumber(latestWipeInfo.Seconds) or 6
+		local cp = tonumber(latestWipeInfo.Checkpoint) or 1
+		titleLbl.Text = string.format("SECOND CHANCE?  (%ds)", secs)
+		rLbl.Text = reason
+		sub.Text = string.format(
+			"Save your current wave right now (restores Power Crystals, 100%% Walls & +$500), OR return to Checkpoint Wave %d keeping 100%% of your Cash, Weapons & Upgrades!",
+			cp
+		)
+		skipBtn.Text = string.format("RETURN TO CHECKPOINT WAVE %d", cp)
+	end
+	activeModalRefreshInPlace()
 end
 
 Remotes.WipePrompt.OnClientEvent:Connect(function(info: any)
@@ -3963,8 +4219,9 @@ Remotes.WipePrompt.OnClientEvent:Connect(function(info: any)
 	end
 	latestWipeInfo = info
 	if activeModal == "SecondChance" then
-		renderSecondChanceModal()
-		focusModalForGamepad()
+		if activeModalRefreshInPlace then
+			activeModalRefreshInPlace()
+		end
 	else
 		setModal("SecondChance")
 	end
@@ -3972,12 +4229,18 @@ end)
 
 Remotes.OpenModal.OnClientEvent:Connect(function(modalName: any)
 	if type(modalName) == "string" and modalName ~= "" and activeModal ~= "SecondChance" then
-		setModal(modalName)
+		if activeModal ~= modalName then
+			setModal(modalName)
+		end
 	end
 end)
 
 setModal = function(name: string?)
+	local wasClosed = (activeModal == nil)
 	activeModal = name
+	if name ~= nil and table.find(MAIN_MENU_ORDER, name) ~= nil then
+		lastMainMenuTab = name
+	end
 	player:SetAttribute("ModalOpen", name ~= nil)
 	modalBackdrop.Visible = (name ~= nil)
 	modalHost.Visible = (name ~= nil)
@@ -4012,7 +4275,9 @@ setModal = function(name: string?)
 		renderSecondChanceModal()
 	end
 	refreshAll()
-	focusModalForGamepad()
+	if wasClosed then
+		focusModalForGamepad()
+	end
 end
 
 -- =========================================================
@@ -4025,14 +4290,12 @@ local function cycleSubTab(delta: number)
 		local nextIdx = ((curIdx - 1 + delta) % #order) + 1
 		activeLoadoutTab = order[nextIdx]
 		renderLoadoutModal()
-		focusModalForGamepad()
 	elseif activeModal == "Shop" then
 		local order: { "Boxes" | "Premium" | "Cash" } = { "Boxes", "Premium", "Cash" }
 		local curIdx = table.find(order, activeShopTab) or 1
 		local nextIdx = ((curIdx - 1 + delta) % #order) + 1
 		activeShopTab = order[nextIdx]
 		renderShopModal()
-		focusModalForGamepad()
 	end
 end
 
@@ -4071,27 +4334,15 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 			return
 		elseif kc == Enum.KeyCode.ButtonL1 then
 			cycleSubTab(-1)
-			if fromPad then
-				focusModalForGamepad(true)
-			end
 			return
 		elseif kc == Enum.KeyCode.ButtonR1 then
 			cycleSubTab(1)
-			if fromPad then
-				focusModalForGamepad(true)
-			end
 			return
 		elseif kc == Enum.KeyCode.ButtonL2 then
 			cycleMainMenu(-1)
-			if fromPad then
-				focusModalForGamepad(true)
-			end
 			return
 		elseif kc == Enum.KeyCode.ButtonR2 then
 			cycleMainMenu(1)
-			if fromPad then
-				focusModalForGamepad(true)
-			end
 			return
 		elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
 			setModal(nil)
@@ -4135,7 +4386,12 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		return
 	end
 
-	if kc == Enum.KeyCode.One or kc == Enum.KeyCode.DPadLeft then
+	if kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
+		openUnifiedMenu()
+		if fromPad then
+			focusModalForGamepad(true)
+		end
+	elseif kc == Enum.KeyCode.One or kc == Enum.KeyCode.DPadLeft then
 		setModal("Loadout")
 		if fromPad then
 			focusModalForGamepad(true)
@@ -4152,11 +4408,6 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 		end
 	elseif kc == Enum.KeyCode.Four then
 		setModal("Rewards")
-	elseif kc == Enum.KeyCode.M or kc == Enum.KeyCode.ButtonR3 then
-		setModal("Options")
-		if fromPad then
-			focusModalForGamepad(true)
-		end
 	elseif kc == Enum.KeyCode.CapsLock then
 		triggerToggleSprint()
 	elseif (not inHangar) and phase == "StageCleared" and (kc == Enum.KeyCode.F or kc == Enum.KeyCode.Return or kc == Enum.KeyCode.ButtonR1) then
@@ -4189,7 +4440,6 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 				pcall(function()
 					GamepadService:EnableGamepadCursor(playBtn)
 				end)
-				GuiService.SelectedObject = playBtn
 			end
 		elseif podPopup.Visible and (kc == Enum.KeyCode.ButtonL1 or kc == Enum.KeyCode.ButtonR1) then
 			if #podStageChoicesCache > 1 and latestPodState then
@@ -4220,8 +4470,10 @@ refreshAll = function()
 	end
 
 	local wDef = Config.getWeapon(profile.EquippedWeapon or "PulsePistol") or Config.Weapons[1]
+	local wLv = getWeaponLevelFromProfile(wDef.Id)
 	local aDef = Config.getArmor(profile.EquippedArmor or "ScoutVest") or Config.Armors[1]
-	unitNameLabel.Text = string.upper(wDef.Name)
+	local lvSuffix = if wLv >= Config.WeaponMaxLevel then " [MAX]" else string.format(" (LV.%d)", wLv)
+	unitNameLabel.Text = string.upper(wDef.Name) .. lvSuffix
 	local mult = aDef.CashMultiplier * (if profile.OwnedPasses and (profile.OwnedPasses.DoubleCash or profile.OwnedPasses.VIPBundle) then 2 else 1)
 	unitRarityLabel.Text = string.format("%s  -  CASH x%.1f", string.upper(aDef.Name), mult)
 	unitRarityLabel.TextColor3 = Config.RarityColors[wDef.Rarity] or UIStyle.Colors.TextMuted
@@ -4269,7 +4521,6 @@ refreshAll = function()
 	local curStage = math.max(1, profile.CurrentStage or 1)
 	local prefDiff = getPreferredDifficulty()
 	local prefDiffDef = Config.getDifficulty(prefDiff)
-	local stageDef = Config.getStageDefinition(curStage, prefDiff)
 	playSubtitle.Text = string.format("%s  •  WAVE %d (%s)", prefDiffDef.Name, curStage, prefDiffDef.RewardTag)
 	for _, diffId in Config.DifficultyOrder do
 		local pill = lobbyDiffPills[diffId]
@@ -4284,8 +4535,6 @@ refreshAll = function()
 	if podPopup.Visible and latestPodState then
 		refreshPodDifficultyButtons(Config.normalizeDifficulty(latestPodState.SelectedDifficulty or prefDiff))
 	end
-	cpTierLabel.Text = string.format("CP WAVE %d  (BEST %d)", cpStage, math.max(1, profile.HighestStage or 1))
-	cpBarFill.Size = UDim2.fromScale(math.clamp(((profile.HighestStage or 0) % 5) / 5, 0.12, 1), 1)
 
 	local camView = tostring(player:GetAttribute("CameraView") or "FirstPerson")
 	local short = if camView == "FirstPerson" then "1ST" else "3RD"
@@ -4293,7 +4542,6 @@ refreshAll = function()
 
 	local pref = UserInputService.PreferredInput
 	local sprinting = (player:GetAttribute("ClientSprinting") == true)
-	local totalBaseLv = tonumber(coreShared:GetAttribute("ShelterTotalLevel")) or sumProfileStrongholdLevels(profile.Shelter)
 
 	if sprinting then
 		hangarRunBtn.BackgroundColor3 = UIStyle.Colors.GreenTop
@@ -4327,20 +4575,24 @@ refreshAll = function()
 		end
 	end
 
-	if pref == Enum.PreferredInput.Gamepad or pref == Enum.PreferredInput.Touch then
-		cityViewBtn.Text = "VIEW: " .. short
-		cityOptionsBtn.Text = "OPTIONS"
-		returnGarageBtn.Text = "LOBBY"
-		cityArmoryBtn.Text = "ARMORY"
-		buildBaseBtn.Text = string.format("BASE %d/%d", totalBaseLv, Config.Fortress.TotalMaxLevels)
-		cityShopBtn.Text = "SHOP"
+	if pref == Enum.PreferredInput.Touch then
+		lobbyMenuBtn.Position = UDim2.new(0, 198, 1, -18)
+		freeGiftBtn.Position = UDim2.new(0, 432, 1, -18)
 	else
-		cityViewBtn.Text = short .. " [TAB]"
-		cityOptionsBtn.Text = "MENU [M]"
+		lobbyMenuBtn.Position = UDim2.new(0, 20, 1, -18)
+		freeGiftBtn.Position = UDim2.new(0, 254, 1, -18)
+	end
+
+	if pref == Enum.PreferredInput.Gamepad or pref == Enum.PreferredInput.Touch then
+		menuTitleLbl.Text = "MENU"
+		cityViewBtn.Text = "VIEW: " .. short
+		cityMenuBtn.Text = "MENU"
 		returnGarageBtn.Text = "LOBBY"
-		cityArmoryBtn.Text = "GUNS [1]"
-		buildBaseBtn.Text = string.format("BASE %d/%d [B]", totalBaseLv, Config.Fortress.TotalMaxLevels)
-		cityShopBtn.Text = "SHOP [3]"
+	else
+		menuTitleLbl.Text = "MENU [M]"
+		cityViewBtn.Text = short .. " [TAB]"
+		cityMenuBtn.Text = "MENU [M]"
+		returnGarageBtn.Text = "LOBBY"
 	end
 
 	-- 4-Side Perimeter Wall Integrity on City HUD & Mini-Map
@@ -4348,7 +4600,7 @@ refreshAll = function()
 	local sMax = math.max(1, tonumber(coreShared:GetAttribute("ShelterMaxHP")) or 1920)
 	local anyBreached = (coreShared:GetAttribute("ShelterBreached") == true)
 	if anyBreached then
-		wallTextLbl.Text = "WALL BREACHED! [BASE]"
+		wallTextLbl.Text = "WALL BREACHED! [MENU]"
 		wallBarFill.BackgroundColor3 = UIStyle.Colors.RedClose
 		wallBarFill.Size = UDim2.fromScale(math.clamp(sHp / sMax, 0.15, 1), 1)
 	else
@@ -4400,7 +4652,7 @@ refreshAll = function()
 		miniMapStroke.Color = UIStyle.Colors.CyanShield
 	end
 
-	-- Stage / Boss / Calm Intermission Banner + Manual "START WAVE X >>" HUD Button!
+	-- Stage / Boss / Calm Intermission Banner
 	local nextWaveNum = tonumber(coreShared:GetAttribute("NextWaveNumber")) or ((tonumber(coreShared:GetAttribute("Stage")) or curStage) + 1)
 	local bossActive = (coreShared:GetAttribute("BossActive") == true)
 	local activeCityDiff = getActiveCityDifficulty()
@@ -4416,7 +4668,7 @@ refreshAll = function()
 			startNextWaveHudBtn.Text = string.format("TAP: START WAVE %d >>", nextWaveNum)
 		end
 		local clearedNum = tonumber(coreShared:GetAttribute("Stage")) or math.max(1, nextWaveNum - 1)
-		stageTitleLbl.Text = string.format("[%s] WAVE %d CLEARED  -  UPGRADE & PREPARE!", cityDiffDef.Name, clearedNum)
+		stageTitleLbl.Text = string.format("[%s] WAVE %d CLEARED  -  OPEN MENU TO UPGRADE!", cityDiffDef.Name, clearedNum)
 		stageTitleLbl.TextColor3 = UIStyle.Colors.TextCash
 		stageBannerStroke.Color = UIStyle.Colors.GreenTop
 		stageBarFill.BackgroundColor3 = UIStyle.Colors.GreenTop
@@ -4448,23 +4700,23 @@ refreshAll = function()
 	if inHangar and activeModal == nil and tut == 0 and not podPopup.Visible then
 		tutorialCallout.AnchorPoint = Vector2.new(1, 1)
 		tutorialCallout.Position = UDim2.new(1, -20, 1, -102)
-		tutorialText.Text = "WALK IN POD OR TAP PLAY!"
+		tutorialText.Text = "WALK IN BAY OR TAP PLAY!"
 		tutorialCallout.Visible = true
 	elseif (not inHangar) and activeModal == nil and tut == 1 and not inIntermission then
 		tutorialCallout.AnchorPoint = Vector2.new(0.5, 0)
 		tutorialCallout.Position = UDim2.new(0.5, 0, 0, 108)
 		if pref == Enum.PreferredInput.Gamepad then
-			tutorialText.Text = "AIM FOR HEADSHOTS [R2]!"
+			tutorialText.Text = "AIM FOR 3X HEADSHOTS [R2]!"
 		elseif pref == Enum.PreferredInput.Touch then
-			tutorialText.Text = "TAP FIRE - GUARD 8 CRYSTALS!"
+			tutorialText.Text = "AIM AT HEAD FOR 3X DMG!"
 		else
-			tutorialText.Text = "AIM FOR 2X HEADSHOTS!"
+			tutorialText.Text = "AIM AT HEAD FOR 3X HEADSHOTS!"
 		end
 		tutorialCallout.Visible = true
-	elseif inHangar and activeModal == nil and tut == 2 and (profile.Coins or 0) >= 180 then
-		tutorialCallout.AnchorPoint = Vector2.new(1, 0)
-		tutorialCallout.Position = UDim2.new(1, -314, 0, 74)
-		tutorialText.Text = "UPGRADE BLASTER ->"
+	elseif inHangar and activeModal == nil and tut == 2 and (profile.Coins or 0) >= 150 then
+		tutorialCallout.AnchorPoint = Vector2.new(0, 1)
+		tutorialCallout.Position = UDim2.new(0, 20, 1, -100)
+		tutorialText.Text = "OPEN MENU TO UPGRADE!"
 		tutorialCallout.Visible = true
 	else
 		tutorialCallout.Visible = false
@@ -4499,24 +4751,6 @@ if player.Character then
 	task.spawn(bindCharacterHealth, player.Character)
 end
 
--- Cache Lobby Floor Runway Chevrons for smooth traveling wave animation
-local cachedLobbyChevrons: { { Part: BasePart, Step: number } } = {}
-task.spawn(function()
-	local cw = Workspace:WaitForChild("Core", 10)
-	local hs = cw and cw:WaitForChild("HangarStage", 10)
-	local cf = hs and hs:WaitForChild("LobbyGuideChevrons", 10)
-	if cf then
-		for _, ch in cf:GetChildren() do
-			if ch:IsA("BasePart") then
-				table.insert(cachedLobbyChevrons, {
-					Part = ch,
-					Step = tonumber(ch:GetAttribute("StepIndex")) or 1,
-				})
-			end
-		end
-	end
-end)
-
 local function mapWorldToRadar(worldPos: Vector3, radarRange: number): UDim2
 	local dx = (worldPos.X - BASE_X) / radarRange
 	local dz = (worldPos.Z - BASE_Z) / radarRange
@@ -4546,35 +4780,24 @@ RunService.RenderStepped:Connect(function()
 		startWaveStroke.Thickness = 2.6 + math.sin(tClock * 5.5) * 0.8
 	end
 
-	-- Animate 3D Lobby Runway Floor Chevrons + Live 3D Guide Beam (Lobby & Calm Intermission!)
 	local myChar = player.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
-
-	if inHangar and #cachedLobbyChevrons > 0 then
-		local waveHead = (tClock * 4.2) % 7
-		for _, entry in cachedLobbyChevrons do
-			if entry.Part.Parent then
-				local dist = math.abs(entry.Step - waveHead)
-				entry.Part.Transparency = if dist < 1.1 then 0.02 else 0.42
-			end
-		end
-	end
 
 	if myRoot and activeModal == nil then
 		if inHangar and not podPopup.Visible then
 			guideAtt0.Parent = myRoot
 			guideAtt0.Position = Vector3.new(0, -1.8, 0)
 			local goal = if (profile.Coins or 0) >= 180 and (tonumber(profile.TutorialStep) or 0) >= 2
-				then Vector3.new(390.5, 500.6, 1206) -- Guide to Stronghold Builder Booth
-				else Vector3.new(329.0, 500.9, 1180) -- Guide to Squad Pod 1
+				then Vector3.new(390.5, 500.6, 1206)
+				else Vector3.new(329.0, 500.9, 1180)
 			guideTargetPart.Position = goal
 			guideBeam.Enabled = ((myRoot.Position - goal).Magnitude > 6.5)
 		elseif (not inHangar) and phase == "StageCleared" then
 			guideAtt0.Parent = myRoot
 			guideAtt0.Position = Vector3.new(0, -1.8, 0)
 			local goal = if (profile.Coins or 0) >= 180
-				then Vector3.new(291.5, 11.4, 206.8) -- Rooftop Upgrade Console
-				else Vector3.new(276.5, 11.5, 189.2) -- Rooftop Wave Command Beacon
+				then Vector3.new(291.5, 11.4, 206.8)
+				else Vector3.new(276.5, 11.5, 189.2)
 			guideTargetPart.Position = goal
 			guideBeam.Enabled = ((myRoot.Position - goal).Magnitude > 5.2)
 		else
@@ -4587,7 +4810,7 @@ RunService.RenderStepped:Connect(function()
 	if cityRoot.Visible then
 		local pref = UserInputService.PreferredInput
 
-		-- 1. UPDATE LIVE 360° SIDE MINI-MAP RADAR!
+		-- 1. UPDATE LIVE 360° SIDE MINI-MAP RADAR
 		local cmdLv = tonumber(coreShared:GetAttribute("ShelterCommandLevel")) or 0
 		local _, radarRange = Config.getCommandBonuses(cmdLv)
 
@@ -4637,6 +4860,7 @@ RunService.RenderStepped:Connect(function()
 						slot.Dot.Position = radarPos
 
 						local isBoss = (z:GetAttribute("IsBoss") == true)
+						local isColossus = (z:GetAttribute("IsColossus") == true)
 						local carrying = (tonumber(z:GetAttribute("CarriedCrystalSocket")) or 0) > 0
 						if carrying then
 							local blink = (math.floor(tClock * 9) % 2 == 0)
@@ -4645,6 +4869,12 @@ RunService.RenderStepped:Connect(function()
 							slot.Corner.CornerRadius = UDim.new(0, 2)
 							slot.Dot.BackgroundColor3 = if blink then Color3.fromRGB(255, 232, 74) else Color3.fromRGB(255, 64, 92)
 							slot.Stroke.Color = Color3.new(1, 1, 1)
+						elseif isColossus then
+							slot.Dot.Size = UDim2.fromOffset(15, 15)
+							slot.Dot.Rotation = 45
+							slot.Corner.CornerRadius = UDim.new(0, 3)
+							slot.Dot.BackgroundColor3 = Color3.fromRGB(255, 128, 36)
+							slot.Stroke.Color = UIStyle.Colors.GoldTop
 						elseif isBoss then
 							slot.Dot.Size = UDim2.fromOffset(12, 12)
 							slot.Dot.Rotation = 45
@@ -4660,7 +4890,6 @@ RunService.RenderStepped:Connect(function()
 						end
 						slot.Dot.Visible = true
 
-						-- Pulsing Spawn-Portal Alert Ring on Mini-Map for 2.2s whenever an alien pops up!
 						local spawnedAt = tonumber(z:GetAttribute("SpawnedServerTime")) or 0
 						local age = nowServer - spawnedAt
 						if age >= 0 and age <= 2.2 and pulseUsed < #spawnPulsePool then
@@ -4686,8 +4915,8 @@ RunService.RenderStepped:Connect(function()
 		end
 
 		-- 2. Live Reload & Ammo State on Bottom-Center RELOAD Button
-		local ammo = tonumber(player:GetAttribute("EquippedAmmo")) or 32
-		local maxAmmo = math.max(1, tonumber(player:GetAttribute("EquippedMaxAmmo")) or 32)
+		local ammo = tonumber(player:GetAttribute("EquippedAmmo")) or 18
+		local maxAmmo = math.max(1, tonumber(player:GetAttribute("EquippedMaxAmmo")) or 18)
 		local isReloading = (player:GetAttribute("IsReloading") == true)
 		local reloadKeyTag = if pref == Enum.PreferredInput.KeyboardAndMouse then " [R]" else ""
 
@@ -4737,22 +4966,14 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
+-- CRITICAL FIX: ProfileUpdated & coreShared attribute changes update open modals 100% IN-PLACE!
+-- NEVER calls clearModalHost() or destroys active buttons while the player is hovering/clicking!
 Remotes.ProfileUpdated.OnClientEvent:Connect(function(newData: any)
 	if type(newData) == "table" then
 		profile = newData
 		refreshAll()
-		if activeModal == "Shop" then
-			renderShopModal()
-		elseif activeModal == "Loadout" then
-			renderLoadoutModal()
-		elseif activeModal == "Base" then
-			renderBaseModal()
-		elseif activeModal == "Rewards" then
-			renderRewardsModal()
-		elseif activeModal == "Options" then
-			renderOptionsModal()
-		elseif activeModal == "FreeGift" then
-			renderFreeGiftModal()
+		if activeModalRefreshInPlace then
+			activeModalRefreshInPlace()
 		end
 	end
 end)
@@ -4779,7 +5000,12 @@ player:GetAttributeChangedSignal("Location"):Connect(function()
 	refreshAll()
 end)
 for _, attr in { "CameraView", "IsDowned", "ClientSprinting", "PreferredDifficulty" } do
-	player:GetAttributeChangedSignal(attr):Connect(refreshAll)
+	player:GetAttributeChangedSignal(attr):Connect(function()
+		refreshAll()
+		if activeModalRefreshInPlace then
+			activeModalRefreshInPlace()
+		end
+	end)
 end
 for _, attr in {
 	"Difficulty",
@@ -4790,6 +5016,7 @@ for _, attr in {
 	"AliensLeft",
 	"AliensTotal",
 	"BossActive",
+	"BossName",
 	"BossHP",
 	"BossMaxHP",
 	"ShelterHP",
@@ -4797,6 +5024,7 @@ for _, attr in {
 	"ShelterBreached",
 	"ShelterTotalLevel",
 	"ShelterCommandLevel",
+	"ShelterTowerLevel",
 	"Breached_North",
 	"Breached_South",
 	"Breached_West",
@@ -4811,15 +5039,15 @@ for _, attr in {
 } do
 	coreShared:GetAttributeChangedSignal(attr):Connect(function()
 		refreshAll()
-		if activeModal == "Base" then
-			renderBaseModal()
+		if activeModalRefreshInPlace then
+			activeModalRefreshInPlace()
 		end
 	end)
 end
 
 UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
 	refreshAll()
-	if activeModal ~= nil then
+	if activeModal ~= nil and UserInputService.PreferredInput == Enum.PreferredInput.Gamepad then
 		focusModalForGamepad()
 	elseif UserInputService.PreferredInput ~= Enum.PreferredInput.Gamepad then
 		GuiService.SelectedObject = nil
@@ -4834,6 +5062,9 @@ task.spawn(function()
 		profile = fetched
 	end
 	refreshAll()
+	if activeModalRefreshInPlace then
+		activeModalRefreshInPlace()
+	end
 end)
 
 refreshAll()

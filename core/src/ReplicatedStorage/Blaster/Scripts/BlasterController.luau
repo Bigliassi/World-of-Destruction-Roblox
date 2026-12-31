@@ -1,14 +1,9 @@
-local CollectionService = game:GetService("CollectionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
-local Config = require(ReplicatedStorage.Core.Config)
 local Constants = require(ReplicatedStorage.Blaster.Constants)
-local AimAssistController = require(script.Parent.AimAssistController)
-local AimAssistEnum = require(script.Parent.AimAssistController.AimAssistEnum)
 local TouchInputController = require(script.Parent.TouchInputController)
 local CameraRecoiler = require(script.Parent.CameraRecoiler)
 local ViewModelController = require(script.Parent.ViewModelController)
@@ -20,107 +15,16 @@ local drawRayResults = require(script.Parent.Parent.Utility.drawRayResults)
 local castRays = require(script.Parent.Parent.Utility.castRays)
 
 local player = Players.LocalPlayer
-local coreShared = ReplicatedStorage:WaitForChild("Core")
 local remotes = ReplicatedStorage.Blaster.Remotes
 local shootRemote = remotes.Shoot
 local reloadRemote = remotes.Reload
 
 local random = Random.new()
 
-local function getActiveAimProfile(): Config.AimAssistProfile
-	return Config.getAimAssist(coreShared:GetAttribute("Difficulty"))
-end
-
--- Finds the closest visible alive alien inside the active difficulty's Aim-Assist cone (strongest on Easy!)
-local function findMagneticAlienAimPoint(originPos: Vector3, lookDir: Vector3, maxRange: number): (Vector3?, Model?)
-	local aliensFolder = Workspace:FindFirstChild("Aliens")
-	if not aliensFolder then
-		return nil, nil
-	end
-
-	local profile = getActiveAimProfile()
-	local pref = UserInputService.PreferredInput
-	local coneDeg = if pref == Enum.PreferredInput.Touch or pref == Enum.PreferredInput.Gamepad
-		then profile.TouchPadConeDeg
-		else profile.MouseConeDeg
-	if coneDeg <= 0.05 then
-		return nil, nil
-	end
-
-	local maxAngleRad = math.rad(coneDeg)
-	local bestAngle = maxAngleRad
-	local bestPoint: Vector3? = nil
-	local bestModel: Model? = nil
-
-	local losParams = RaycastParams.new()
-	losParams.FilterType = Enum.RaycastFilterType.Exclude
-	local exclude: { Instance } = { aliensFolder }
-	if player.Character then
-		table.insert(exclude, player.Character)
-	end
-	for _, taggedEx in CollectionService:GetTagged("RayExclude") do
-		table.insert(exclude, taggedEx)
-	end
-	losParams.FilterDescendantsInstances = exclude
-	losParams.IgnoreWater = true
-
-	local effectiveRange = math.min(maxRange, profile.Range)
-
-	for _, alien in aliensFolder:GetChildren() do
-		if not alien:IsA("Model") then
-			continue
-		end
-		local hum = alien:FindFirstChildOfClass("Humanoid")
-		local root = alien:FindFirstChild("HumanoidRootPart") :: BasePart?
-		if not hum or not root or hum.Health <= 0 then
-			continue
-		end
-
-		local torso = (alien:FindFirstChild("UpperTorso") or root) :: BasePart
-		local head = alien:FindFirstChild("Head") :: BasePart?
-		local chestPos = torso.Position + Vector3.new(0, 0.25, 0)
-		local headPos = if head then head.Position else (chestPos + Vector3.new(0, 1.15, 0))
-
-		-- Evaluate angle against both head and upper chest; blend toward head based on difficulty HeadBias!
-		local toChest = chestPos - originPos
-		local dist = toChest.Magnitude
-		if dist < 1.5 or dist > effectiveRange then
-			continue
-		end
-
-		local angleChest = lookDir:Angle(toChest.Unit)
-		local toHead = headPos - originPos
-		local angleHead = lookDir:Angle(toHead.Unit)
-		local minAngle = math.min(angleChest, angleHead)
-
-		if minAngle < bestAngle then
-			local targetPt = if angleHead <= angleChest * 1.15
-				then chestPos:Lerp(headPos, math.clamp(profile.HeadBias + 0.25, 0, 1))
-				else chestPos:Lerp(headPos, profile.HeadBias * 0.65)
-			local delta = targetPt - originPos
-			local blockHit = Workspace:Raycast(originPos, delta, losParams)
-			if blockHit == nil then
-				bestAngle = minAngle
-				bestPoint = targetPt
-				bestModel = alien
-			end
-		end
-	end
-
-	if bestPoint then
-		local desiredUnit = (bestPoint - originPos).Unit
-		local blendedDir = lookDir:Lerp(desiredUnit, profile.MagnetStrength).Unit
-		return originPos + blendedDir * (bestPoint - originPos).Magnitude, bestModel
-	end
-
-	return nil, nil
-end
-
 local BlasterController = {}
 BlasterController.__index = BlasterController
 
 function BlasterController.new(blaster: Tool)
-	local aimAssistController = AimAssistController.new()
 	local viewModelController = ViewModelController.new(blaster)
 	local guiController = GuiController.new(blaster)
 	local touchInputController = TouchInputController.new(blaster)
@@ -128,7 +32,6 @@ function BlasterController.new(blaster: Tool)
 
 	local self = {
 		blaster = blaster,
-		aimAssistController = aimAssistController,
 		viewModelController = viewModelController,
 		guiController = guiController,
 		touchInputController = touchInputController,
@@ -136,10 +39,13 @@ function BlasterController.new(blaster: Tool)
 		activated = false,
 		equipped = false,
 		shooting = false,
-		ammo = blaster:GetAttribute(Constants.AMMO_ATTRIBUTE),
-		reloading = blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE),
+		lastShotAt = 0,
+		ammo = tonumber(blaster:GetAttribute(Constants.AMMO_ATTRIBUTE))
+			or tonumber(blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE))
+			or 32,
+		reloading = (blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE) == true),
 		connections = {},
-		shootHaptic = blaster:FindFirstChild("Haptics"):FindFirstChild("ShootHaptic"),
+		shootHaptic = blaster:FindFirstChild("Haptics") and blaster.Haptics:FindFirstChild("ShootHaptic"),
 	}
 	setmetatable(self, BlasterController)
 
@@ -149,7 +55,7 @@ function BlasterController.new(blaster: Tool)
 end
 
 function BlasterController:isHumanoidAlive(): boolean
-	return self.humanoid and self.humanoid.Health > 0
+	return self.humanoid ~= nil and self.humanoid.Health > 0
 end
 
 function BlasterController:canShoot(): boolean
@@ -160,7 +66,10 @@ function BlasterController:canShoot(): boolean
 end
 
 function BlasterController:syncAmmoAttributes()
-	local magazineSize = tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32
+	local magazineSize = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
+	if self.ammo > magazineSize then
+		self.ammo = magazineSize
+	end
 	player:SetAttribute("EquippedAmmo", self.ammo)
 	player:SetAttribute("EquippedMaxAmmo", magazineSize)
 	player:SetAttribute("IsReloading", self.reloading == true)
@@ -170,13 +79,16 @@ function BlasterController:canReload(): boolean
 	if player:GetAttribute("MenuOpen") == true then
 		return false
 	end
-	local magazineSize = tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32
+	local magazineSize = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
 	return self:isHumanoidAlive() and self.equipped and self.ammo < magazineSize and not self.reloading
 end
 
 function BlasterController:recoil()
 	local recoilMin = self.blaster:GetAttribute(Constants.RECOIL_MIN_ATTRIBUTE)
 	local recoilMax = self.blaster:GetAttribute(Constants.RECOIL_MAX_ATTRIBUTE)
+	if not recoilMin or not recoilMax then
+		return
+	end
 
 	local xDif = recoilMax.X - recoilMin.X
 	local yDif = recoilMax.Y - recoilMin.Y
@@ -184,7 +96,6 @@ function BlasterController:recoil()
 	local y = recoilMin.Y + random:NextNumber() * yDif
 
 	local recoil = Vector2.new(math.rad(-x), math.rad(y))
-
 	CameraRecoiler.recoil(recoil)
 end
 
@@ -194,24 +105,26 @@ function BlasterController:shoot()
 		return
 	end
 
-	local spread = self.blaster:GetAttribute(Constants.SPREAD_ATTRIBUTE)
-	local raysPerShot = self.blaster:GetAttribute(Constants.RAYS_PER_SHOT_ATTRIBUTE)
+	local spread = tonumber(self.blaster:GetAttribute(Constants.SPREAD_ATTRIBUTE)) or 1.0
+	local raysPerShot = math.max(1, tonumber(self.blaster:GetAttribute(Constants.RAYS_PER_SHOT_ATTRIBUTE)) or 1)
 	local range = math.min(tonumber(self.blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)) or 900, 1000)
-	local rayRadius = self.blaster:GetAttribute(Constants.RAY_RADIUS_ATTRIBUTE)
+	local rayRadius = tonumber(self.blaster:GetAttribute(Constants.RAY_RADIUS_ATTRIBUTE)) or 0.12
 
+	self.lastShotAt = os.clock()
 	self.viewModelController:playShootAnimation()
 	self.characterAnimationController:playShootAnimation()
 	self:recoil()
 
-	self.ammo -= 1
+	self.ammo = math.max(0, self.ammo - 1)
 	self.guiController:setAmmo(self.ammo)
 	self:syncAmmoAttributes()
 
 	local now = Workspace:GetServerTimeNow()
 	local origin = camera.CFrame
 
-	-- In 3rd person, advance the ray origin forward along the center-reticle ray to the character plane
-	-- so shots go dead-center through the crosshair, pass server distance validation, and never hit behind the character.
+	-- In 3rd person, advance the ray origin forward along the exact center-reticle ray to the character plane
+	-- so shots go dead-straight through the crosshair (ZERO aim assist magnetism!), pass server distance validation,
+	-- and never hit objects behind the character.
 	local character = player.Character
 	local primaryPart = character and character.PrimaryPart
 	if primaryPart then
@@ -223,17 +136,6 @@ function BlasterController:shoot()
 				origin.UpVector
 			)
 		end
-	end
-
-	-- Keep touch camera-assist active even while tapping the FIRE button on mobile/tablet!
-	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
-		self.aimAssistController:updateTouchEligibility()
-	end
-
-	-- Difficulty-Scaled Magnetic Aim Assist (Strongest on Easy so young players & tablet/gamepad shooters hit reliably!)
-	local assistedPoint, _ = findMagneticAlienAimPoint(origin.Position, origin.LookVector, range)
-	if assistedPoint then
-		origin = CFrame.lookAt(origin.Position, assistedPoint)
 	end
 
 	local rayDirections = getRayDirections(origin, raysPerShot, math.rad(spread), now)
@@ -261,7 +163,9 @@ function BlasterController:shoot()
 	local muzzlePosition = self.viewModelController:getMuzzlePosition()
 	drawRayResults(muzzlePosition, rayResults)
 
-	self.shootHaptic:Play()
+	if self.shootHaptic then
+		self.shootHaptic:Play()
+	end
 end
 
 function BlasterController:startShooting()
@@ -269,9 +173,17 @@ function BlasterController:startShooting()
 		return
 	end
 
-	if self.ammo == 0 then
+	if self.ammo <= 0 then
 		self:reload()
 		return
+	end
+
+	local rateOfFire = math.max(30, tonumber(self.blaster:GetAttribute(Constants.RATE_OF_FIRE_ATTRIBUTE)) or 300)
+	local interval = 60 / rateOfFire
+
+	-- Anti-wedge recovery: if a previous delayed semi/auto loop got interrupted on mobile/tablet, clear stale shooting flag
+	if self.shooting and (os.clock() - self.lastShotAt) > (interval + 0.25) then
+		self.shooting = false
 	end
 
 	if not self:canShoot() or self.shooting then
@@ -279,26 +191,26 @@ function BlasterController:startShooting()
 	end
 
 	local fireMode = self.blaster:GetAttribute(Constants.FIRE_MODE_ATTRIBUTE)
-	local rateOfFire = self.blaster:GetAttribute(Constants.RATE_OF_FIRE_ATTRIBUTE)
 
 	if fireMode == Constants.FIRE_MODE.SEMI then
 		self.shooting = true
 		self:shoot()
-		task.delay(60 / rateOfFire, function()
+		task.delay(interval, function()
 			self.shooting = false
-			if self.ammo == 0 then
+			if self.ammo <= 0 and self.equipped then
 				self:reload()
 			end
 		end)
-	elseif fireMode == Constants.FIRE_MODE.AUTO then
+	else
 		task.spawn(function()
 			self.shooting = true
 			while self.activated and self:canShoot() do
+				local curRof = math.max(30, tonumber(self.blaster:GetAttribute(Constants.RATE_OF_FIRE_ATTRIBUTE)) or rateOfFire)
 				self:shoot()
-				task.wait(60 / rateOfFire)
+				task.wait(60 / curRof)
 			end
 			self.shooting = false
-			if self.ammo == 0 then
+			if self.ammo <= 0 and self.equipped then
 				self:reload()
 			end
 		end)
@@ -310,8 +222,8 @@ function BlasterController:reload()
 		return
 	end
 
-	local reloadTime = self.blaster:GetAttribute(Constants.RELOAD_TIME_ATTRIBUTE)
-	local magazineSize = self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)
+	local reloadTime = math.max(0.25, tonumber(self.blaster:GetAttribute(Constants.RELOAD_TIME_ATTRIBUTE)) or 1.2)
+	local magazineSize = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
 
 	self.viewModelController:playReloadAnimation(reloadTime)
 	self.characterAnimationController:playReloadAnimation(reloadTime)
@@ -324,7 +236,8 @@ function BlasterController:reload()
 	reloadRemote:FireServer(self.blaster)
 
 	self.reloadTask = task.delay(reloadTime, function()
-		self.ammo = magazineSize
+		local latestMag = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or magazineSize)
+		self.ammo = latestMag
 		self.reloading = false
 		self.reloadTask = nil
 		player:SetAttribute("ReloadEndsAt", 0)
@@ -339,10 +252,10 @@ function BlasterController:activate()
 		return
 	end
 	if self.activated then
+		if not self.shooting and self:canShoot() then
+			self:startShooting()
+		end
 		return
-	end
-	if UserInputService.PreferredInput == Enum.PreferredInput.Touch then
-		self.aimAssistController:updateTouchEligibility()
 	end
 	self.activated = true
 	self:startShooting()
@@ -355,51 +268,22 @@ function BlasterController:deactivate()
 	self.activated = false
 end
 
-function BlasterController:applyDifficultyAimAssistSettings()
-	local prof = getActiveAimProfile()
-	self.range = prof.Range
-	self.fov = prof.Fov
-	self.friction = prof.Friction
-	self.tracking = prof.Tracking
-	self.centering = tonumber(self.blaster:GetAttribute(Constants.AIM_ASSIST_CENTERING_STRENGTH_ATTRIBUTE)) or 0
-
-	self.aimAssistController:setSubject(Workspace.CurrentCamera)
-	self.aimAssistController:setRange(self.range)
-	self.aimAssistController:setFieldOfView(self.fov)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Friction, self.friction)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Tracking, self.tracking)
-	self.aimAssistController:setMethodStrength(AimAssistEnum.AimAssistMethod.Centering, self.centering)
-end
-
 function BlasterController:equip()
 	if self.equipped then
 		return
 	end
 	self.equipped = true
+	self.shooting = false
+	self.activated = false
 
 	local magSize = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
 	local rawAmmo = tonumber(self.blaster:GetAttribute(Constants.AMMO_ATTRIBUTE)) or magSize
 	self.ammo = math.clamp(rawAmmo, 0, magSize)
 	self.reloading = (self.blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE) == true)
 	player:SetAttribute("ReloadEndsAt", 0)
+	player:SetAttribute("AimAssistLocked", false)
 	self:syncAmmoAttributes()
 
-	self.aimAssistController:addTargetTag(Constants.AIM_ASSIST_TARGET_TAG)
-	self.aimAssistController:addPlayerTargets(true, true)
-	self:applyDifficultyAimAssistSettings()
-	self.aimAssistController:setEasingFunc(
-		AimAssistEnum.AimAssistEasingAttribute.Distance,
-		function(distance: number): number
-			if distance < Constants.AIM_ASSIST_MIN_RANGE then
-				return 0
-			else
-				return 1
-			end
-		end
-	)
-	self.aimAssistController:setDebug(false)
-
-	self.aimAssistController:enable()
 	self.viewModelController:enable()
 
 	self.guiController:setAmmo(self.ammo)
@@ -409,29 +293,7 @@ function BlasterController:equip()
 	self.touchInputController:enable()
 	self.characterAnimationController:enable()
 
-	self.humanoid = self.blaster.Parent:FindFirstChildOfClass("Humanoid")
-
-	if self.lockStepConn then
-		self.lockStepConn:Disconnect()
-	end
-	self.lockStepConn = RunService.RenderStepped:Connect(function()
-		if not self.equipped or player:GetAttribute("MenuOpen") == true then
-			if player:GetAttribute("AimAssistLocked") == true then
-				player:SetAttribute("AimAssistLocked", false)
-			end
-			return
-		end
-		local cam = Workspace.CurrentCamera
-		if not cam then
-			return
-		end
-		local range = math.min(tonumber(self.blaster:GetAttribute(Constants.RANGE_ATTRIBUTE)) or 900, 1000)
-		local pt, _ = findMagneticAlienAimPoint(cam.CFrame.Position, cam.CFrame.LookVector, range)
-		local locked = (pt ~= nil)
-		if (player:GetAttribute("AimAssistLocked") == true) ~= locked then
-			player:SetAttribute("AimAssistLocked", locked)
-		end
-	end)
+	self.humanoid = self.blaster.Parent and self.blaster.Parent:FindFirstChildOfClass("Humanoid")
 end
 
 function BlasterController:unequip()
@@ -439,13 +301,10 @@ function BlasterController:unequip()
 		return
 	end
 	self.equipped = false
-
-	if self.lockStepConn then
-		self.lockStepConn:Disconnect()
-		self.lockStepConn = nil
-	end
+	self.shooting = false
 	player:SetAttribute("AimAssistLocked", false)
 
+	self.touchInputController:cancelActiveTouch()
 	self:deactivate()
 
 	if self.reloadTask then
@@ -456,8 +315,6 @@ function BlasterController:unequip()
 	player:SetAttribute("IsReloading", false)
 	player:SetAttribute("ReloadEndsAt", 0)
 
-	self.aimAssistController:setDebug(false)
-	self.aimAssistController:disable()
 	self.viewModelController:disable()
 	self.guiController:disable()
 	self.touchInputController:disable()
@@ -493,8 +350,21 @@ function BlasterController:initialize()
 		self.connections,
 		player:GetAttributeChangedSignal("MenuOpen"):Connect(function()
 			if player:GetAttribute("MenuOpen") == true then
+				self.touchInputController:cancelActiveTouch()
 				self:deactivate()
 			end
+		end)
+	)
+	table.insert(
+		self.connections,
+		self.blaster:GetAttributeChangedSignal(Constants.MAGAZINE_SIZE_ATTRIBUTE):Connect(function()
+			local newMag = math.max(1, tonumber(self.blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE)) or 32)
+			local serverAmmo = tonumber(self.blaster:GetAttribute(Constants.AMMO_ATTRIBUTE))
+			if serverAmmo and serverAmmo >= self.ammo then
+				self.ammo = math.min(newMag, serverAmmo)
+			end
+			self.guiController:setAmmo(self.ammo)
+			self:syncAmmoAttributes()
 		end)
 	)
 	table.insert(
@@ -523,33 +393,6 @@ function BlasterController:initialize()
 	)
 	table.insert(
 		self.connections,
-		UserInputService.InputChanged:Connect(function(inputObject: InputObject, _)
-			if
-				inputObject.UserInputType == Enum.UserInputType.Gamepad1
-				and (inputObject.KeyCode == Enum.KeyCode.Thumbstick1 or inputObject.KeyCode == Enum.KeyCode.Thumbstick2)
-			then
-				self.aimAssistController:updateGamepadEligibility(inputObject.KeyCode, inputObject.Position)
-			end
-		end)
-	)
-	table.insert(
-		self.connections,
-		UserInputService.TouchPan:Connect(function()
-			self.aimAssistController:updateTouchEligibility()
-		end)
-	)
-
-	table.insert(
-		self.connections,
-		coreShared:GetAttributeChangedSignal("Difficulty"):Connect(function()
-			if self.equipped then
-				self:applyDifficultyAimAssistSettings()
-			end
-		end)
-	)
-
-	table.insert(
-		self.connections,
 		player:GetAttributeChangedSignal("ReloadTrigger"):Connect(function()
 			if self.equipped then
 				self:reload()
@@ -574,7 +417,6 @@ end
 function BlasterController:destroy()
 	self:unequip()
 	disconnectAndClear(self.connections)
-	self.aimAssistController:destroy()
 	self.viewModelController:destroy()
 	self.touchInputController:destroy()
 	self.characterAnimationController:destroy()

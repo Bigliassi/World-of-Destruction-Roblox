@@ -1,6 +1,6 @@
 --!strict
--- Handles player profile lifecycle, ShopAction purchases/equips (5 Blasters, 4 Exo-Shield Harnesses, 3 Grenades,
--- 4 Armory Upgrades, 106 levels across 8 Stronghold Upgrade Tracks & Wall Repairs, Supply Boxes, Rewards, FreeGift),
+-- Handles player profile lifecycle, ShopAction purchases/equips (9 Blasters, Per-Weapon Lv.1-10 Upgrades + Max Mastery,
+-- 4 Exo-Shield Harnesses, 3 High-Impact Grenades, 4 Armory Upgrades, 106 levels across 8 Stronghold Tracks + Max Track Bonuses),
 -- automatic "NEED_CASH:<shortfall>" return for seamless Robux Cash Pack top-up prompts,
 -- GamePass unlocks, and Developer Product receipts (including 49 R$ Second Chance Revive).
 local CollectionService = game:GetService("CollectionService")
@@ -34,8 +34,8 @@ local function emitStrongholdUpgradeSound()
 
 	local ap = Instance.new("AudioPlayer")
 	ap.Asset = Config.Audio.StrongholdPowerUp
-	ap.Volume = 1.4
-	ap.PlaybackSpeed = 1.08
+	ap.Volume = 1.3
+	ap.PlaybackSpeed = 1.06
 	ap.Parent = host
 
 	local ae = Instance.new("AudioEmitter")
@@ -145,12 +145,46 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 			end
 			data.Coins -= def.CostCoins
 			data.OwnedWeapons[itemId] = true
+			if (data.WeaponLevels[itemId] or 0) < 1 then
+				data.WeaponLevels[itemId] = 1
+			end
 		end
 		data.EquippedWeapon = itemId
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
 		PlayerProfile.applyCharacterLoadout(player)
 		return true, "Equipped " .. def.Name
+
+	elseif category == "WeaponUpgrade" then
+		local def = Config.getWeapon(itemId)
+		if not def then
+			return false, "Unknown blaster"
+		end
+		if not data.OwnedWeapons[itemId] then
+			return false, "Unlock " .. def.Name .. " first!"
+		end
+		local curLv = math.clamp(math.floor(data.WeaponLevels[itemId] or 1), 1, Config.WeaponMaxLevel)
+		if curLv >= Config.WeaponMaxLevel then
+			return false, "WEAPON AT MAX LEVEL!"
+		end
+		local cost = Config.getWeaponUpgradeCost(itemId, curLv)
+		if data.Coins < cost then
+			return shortfallReply(data.Coins, cost)
+		end
+		data.Coins -= cost
+		local nextLv = curLv + 1
+		data.WeaponLevels[itemId] = nextLv
+		if data.TutorialStep < 3 then
+			data.TutorialStep = 3
+		end
+		PlayerProfile.markDirty(player)
+		PlayerProfile.syncAttributesAndClient(player)
+		-- Update blaster attributes IN-PLACE without destroying/unequipping the weapon!
+		PlayerProfile.refreshEquippedToolBonuses(player)
+		if nextLv >= Config.WeaponMaxLevel then
+			return true, string.format("MAX LV.%d MASTERY UNLOCKED: %s!", nextLv, def.Name)
+		end
+		return true, string.format("%s UPGRADED TO LV.%d/%d!", def.Name, nextLv, Config.WeaponMaxLevel)
 
 	elseif category == "Armor" then
 		local def = Config.getArmor(itemId)
@@ -215,7 +249,9 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		end
 		PlayerProfile.markDirty(player)
 		PlayerProfile.syncAttributesAndClient(player)
+		-- Update health/speed/weapon stats without destroying the equipped blaster!
 		PlayerProfile.applyCharacterLoadout(player)
+		PlayerProfile.refreshEquippedToolBonuses(player)
 		if itemId == "ShelterCore" then
 			ShelterState.rebuildFromPlayers(true)
 			emitStrongholdUpgradeSound()
@@ -246,6 +282,9 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		ShelterState.rebuildFromPlayers(true)
 		if (player:GetAttribute("Location") or "Hangar") == "City" then
 			emitStrongholdUpgradeSound()
+		end
+		if nextLv >= track.MaxLevel then
+			return true, string.format("MAX BONUS UNLOCKED: %s!", track.Name)
 		end
 		return true, "BUILT: " .. Config.getShelterTierTitle(itemId, nextLv)
 
@@ -377,7 +416,7 @@ end)
 
 -- Live Universe 10794658101 Developer Products
 local productRewards: { [number]: { Cash: number, XP: number } } = {
-	[3752829129] = { Cash = 1500, XP = 50 }, -- Also powers 49 R$ Second Chance Revive when a Core Wipe prompt is active!
+	[3752829129] = { Cash = 1500, XP = 50 },
 	[3752829117] = { Cash = 3800, XP = 180 },
 	[3752829378] = { Cash = 9500, XP = 350 },
 	[3752829124] = { Cash = 28000, XP = 1000 },
