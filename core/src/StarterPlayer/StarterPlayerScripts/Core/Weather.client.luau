@@ -68,12 +68,28 @@ rain.Parent = canopy
 
 local targetSnow = 28
 local targetRain = 0
+local targetOutdoorDensity = 0.28
+local INDOOR_LOBBY_DENSITY = 0.08
+
+local function applyLocationAtmosphere()
+	if not atmosphere then
+		return
+	end
+	local inCity = (player:GetAttribute("Location") or "Hangar") == "City"
+	atmosphere.Density = if inCity then targetOutdoorDensity else INDOOR_LOBBY_DENSITY
+end
+
+player:GetAttributeChangedSignal("Location"):Connect(applyLocationAtmosphere)
+applyLocationAtmosphere()
 
 RunService.Heartbeat:Connect(function()
 	local inCity = (player:GetAttribute("Location") or "Hangar") == "City"
 	if not inCity then
 		snow.Enabled = false
 		rain.Enabled = false
+		if atmosphere and atmosphere.Density ~= INDOOR_LOBBY_DENSITY then
+			atmosphere.Density = INDOOR_LOBBY_DENSITY
+		end
 		return
 	end
 	snow.Enabled = true
@@ -99,11 +115,12 @@ task.spawn(function()
 		local state = STATES[index]
 		targetSnow = state.snowRate
 		targetRain = state.rainRate
+		targetOutdoorDensity = state.density
 		local tweenInfo = TweenInfo.new(8, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
 		if clouds then
 			TweenService:Create(clouds, tweenInfo, { Cover = state.cloudCover }):Play()
 		end
-		if atmosphere then
+		if atmosphere and (player:GetAttribute("Location") or "Hangar") == "City" then
 			TweenService:Create(atmosphere, tweenInfo, { Density = state.density }):Play()
 		end
 		task.wait(state.holdSeconds)

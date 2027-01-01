@@ -281,7 +281,6 @@ function BlasterController:equip()
 	self.ammo = math.clamp(rawAmmo, 0, magSize)
 	self.reloading = (self.blaster:GetAttribute(Constants.RELOADING_ATTRIBUTE) == true)
 	player:SetAttribute("ReloadEndsAt", 0)
-	player:SetAttribute("AimAssistLocked", false)
 	self:syncAmmoAttributes()
 
 	self.viewModelController:enable()
@@ -302,7 +301,6 @@ function BlasterController:unequip()
 	end
 	self.equipped = false
 	self.shooting = false
-	player:SetAttribute("AimAssistLocked", false)
 
 	self.touchInputController:cancelActiveTouch()
 	self:deactivate()

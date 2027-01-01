@@ -21,6 +21,9 @@ local events = ServerScriptService.Blaster.Events
 local taggedEvent = events.Tagged
 local eliminatedEvent = events.Eliminated
 
+-- Server-side fire-rate guard (weak keys so dropped/destroyed blasters are cleaned up automatically).
+local lastShotAt: { [Tool]: number } = setmetatable({}, { __mode = "k" }) :: any
+
 -- Exact Per-Limb Headshot Check:
 -- Casts directly against ONLY the target alien model. If the shot hits UpperTorso, LowerTorso, arms, legs,
 -- or body armor first, it is strictly a BODY SHOT (1.0x). Only a direct hit on Head / AlienSculptedHead
@@ -80,6 +83,13 @@ local function onShootEvent(
 	if not validateShot(player, timestamp, blaster, origin) then
 		return
 	end
+
+	local rof = tonumber(blaster:GetAttribute(Constants.RATE_OF_FIRE_ATTRIBUTE)) or 600
+	local prevShot = lastShotAt[blaster]
+	if prevShot and (timestamp - prevShot) < (60 / math.max(1, rof)) * 0.75 then
+		return
+	end
+	lastShotAt[blaster] = timestamp
 
 	local spread = blaster:GetAttribute(Constants.SPREAD_ATTRIBUTE)
 	local raysPerShot = blaster:GetAttribute(Constants.RAYS_PER_SHOT_ATTRIBUTE)
@@ -191,7 +201,8 @@ local function onReloadEvent(player: Player, blaster: Tool)
 	local reloadTask
 	local ancestryChangedConnection
 
-	reloadTask = task.delay(reloadTime, function()
+	-- Finish slightly early on the server so the first shots after the client's reload are never rejected.
+	reloadTask = task.delay(math.max(0, reloadTime - 0.25), function()
 		local latestMag = blaster:GetAttribute(Constants.MAGAZINE_SIZE_ATTRIBUTE) or magazineSize
 		blaster:SetAttribute(Constants.AMMO_ATTRIBUTE, latestMag)
 		blaster:SetAttribute(Constants.RELOADING_ATTRIBUTE, false)

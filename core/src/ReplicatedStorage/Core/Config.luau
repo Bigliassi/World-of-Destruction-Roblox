@@ -557,7 +557,7 @@ Config.Weapons = {
 		BaseReloadTime = 1.25,
 		HeadshotMultiplier = 3.0,
 		UpgradeBaseCost = 220,
-		MaxBonusSummary = "MAX BONUS: +30% Akimbo DMG, 68-Rd Drums & 3.5x Headshot!",
+		MaxBonusSummary = "MAX BONUS: +30% Akimbo DMG, 81-Rd Drums & 3.5x Headshot!",
 		Stats = { Armor = 5, Power = 6, FireRate = 10, Speed = 10 },
 	},
 	{
@@ -874,6 +874,13 @@ Config.UpgradeTracks = {
 -- Every track grants a powerful EXTRA MAX-LEVEL MASTERY BONUS when maxed out!
 -- ============================================================================
 Config.ShelterRepairCost = 150
+
+-- Repairing costs more the more damage there is and the stronger the walls are (min $150).
+function Config.getShelterRepairCost(hp: number, maxHp: number, wallLevel: number): number
+	local missing = math.clamp(1 - (hp / math.max(1, maxHp)), 0, 1)
+	local raw = Config.ShelterRepairCost + missing * (300 + math.max(1, wallLevel) * 200)
+	return math.floor((raw + 5) / 10) * 10
+end
 
 Config.ShelterTracks = {
 	{

@@ -58,6 +58,8 @@ local PlayerProfile = {}
 
 local profiles: { [Player]: ProfileData } = {}
 local dirty: { [Player]: boolean } = {}
+-- If the DataStore could not be read, NEVER write a default profile over the player's real save.
+local loadFailed: { [Player]: boolean } = {}
 local shelterRefreshListeners: { () -> () } = {}
 local secondChanceCallback: ((Player) -> boolean)? = nil
 
@@ -541,9 +543,12 @@ function PlayerProfile.applyCharacterLoadout(player: Player)
 	local vestHp = if armorDef then armorDef.BonusHealth else 0
 	local armorLv = data.Upgrades.DefenderArmor or 0
 	local targetMaxHp = Config.Player.BaseHealth + vestHp + armorLv * 55
-	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0.4, 1) else 1
+	-- Keep the same health percentage (never a free heal when equipping/upgrading mid-fight).
+	local hpRatio = if humanoid.MaxHealth > 0 then math.clamp(humanoid.Health / humanoid.MaxHealth, 0, 1) else 1
 	humanoid.MaxHealth = targetMaxHp
-	humanoid.Health = math.max(humanoid.Health, math.floor(targetMaxHp * hpRatio))
+	if humanoid.Health > 0 then
+		humanoid.Health = math.max(1, math.floor(targetMaxHp * hpRatio + 0.5))
+	end
 	if player:GetAttribute("IsDowned") ~= true then
 		humanoid.WalkSpeed = PlayerProfile.getTargetWalkSpeed(player)
 	end
@@ -719,26 +724,33 @@ function PlayerProfile.openCrates(player: Player, count: number): { { Name: stri
 		end
 
 		local alreadyOwned = false
+		-- New drops are only auto-equipped over the free starter item (never downgrade a better/paid item).
 		if chosen.Kind == "Armor" then
 			if data.OwnedArmors[chosen.ItemId] then
 				alreadyOwned = true
 			else
 				data.OwnedArmors[chosen.ItemId] = true
-				data.EquippedArmor = chosen.ItemId
+				if data.EquippedArmor == "ScoutVest" then
+					data.EquippedArmor = chosen.ItemId
+				end
 			end
 		elseif chosen.Kind == "Grenade" then
 			if data.OwnedGrenades[chosen.ItemId] then
 				alreadyOwned = true
 			else
 				data.OwnedGrenades[chosen.ItemId] = true
-				data.EquippedGrenade = chosen.ItemId
+				if data.EquippedGrenade == "FragGrenade" then
+					data.EquippedGrenade = chosen.ItemId
+				end
 			end
 		else
 			if data.OwnedWeapons[chosen.ItemId] then
 				alreadyOwned = true
 			else
 				data.OwnedWeapons[chosen.ItemId] = true
-				data.EquippedWeapon = chosen.ItemId
+				if data.EquippedWeapon == "PulsePistol" then
+					data.EquippedWeapon = chosen.ItemId
+				end
 			end
 		end
 
@@ -781,18 +793,45 @@ function PlayerProfile.load(player: Player): ProfileData
 	coinVal.Parent = leaderstats
 
 	local loadedRaw: any = nil
+	local loadOk = true
 	if player.UserId > 0 then
 		local key = "User_" .. tostring(player.UserId)
 		if dataStore then
-			pcall(function()
-				loadedRaw = dataStore:GetAsync(key)
-			end)
+			local ok, res = false, nil
+			for attempt = 1, 3 do
+				ok, res = pcall(function()
+					return (dataStore :: GlobalDataStore):GetAsync(key)
+				end)
+				if ok or RunService:IsStudio() then
+					break
+				end
+				task.wait(attempt * 1.5)
+			end
+			if ok then
+				loadedRaw = res
+			else
+				loadOk = false
+			end
 		end
-		if loadedRaw == nil and legacyStore then
-			pcall(function()
-				loadedRaw = legacyStore:GetAsync(key)
+		if loadOk and loadedRaw == nil and legacyStore then
+			local ok2, res2 = pcall(function()
+				return (legacyStore :: GlobalDataStore):GetAsync(key)
 			end)
+			if ok2 then
+				loadedRaw = res2
+			else
+				loadOk = false
+			end
 		end
+	end
+	-- In Studio without API access every call fails: play normally but never save.
+	loadFailed[player] = not loadOk
+	if not loadOk and not RunService:IsStudio() then
+		task.delay(4, function()
+			if player.Parent then
+				Remotes.Toast:FireClient(player, "SAVE SERVICE BUSY - PLEASE REJOIN TO KEEP PROGRESS", "Red")
+			end
+		end)
 	end
 
 	local data = reconcile(loadedRaw)
@@ -822,27 +861,36 @@ function PlayerProfile.load(player: Player): ProfileData
 	return data
 end
 
-function PlayerProfile.save(player: Player, force: boolean)
+function PlayerProfile.save(player: Player, force: boolean): boolean
 	local data = profiles[player]
 	if not data then
-		return
+		return false
+	end
+	if loadFailed[player] then
+		return false
 	end
 	if not force and not dirty[player] then
-		return
+		return true
 	end
 	dirty[player] = false
 	if dataStore and player.UserId > 0 then
 		local key = "User_" .. tostring(player.UserId)
-		pcall(function()
-			dataStore:SetAsync(key, data, { player.UserId })
+		local ok = pcall(function()
+			(dataStore :: GlobalDataStore):SetAsync(key, data, { player.UserId })
 		end)
+		if not ok then
+			dirty[player] = true
+		end
+		return ok
 	end
+	return false
 end
 
 function PlayerProfile.release(player: Player)
 	PlayerProfile.save(player, true)
 	profiles[player] = nil
 	dirty[player] = nil
+	loadFailed[player] = nil
 	PlayerProfile.notifyShelterChanged()
 end
 

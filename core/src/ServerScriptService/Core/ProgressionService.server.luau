@@ -7,6 +7,7 @@ local CollectionService = game:GetService("CollectionService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local Workspace = game:GetService("Workspace")
 
@@ -263,7 +264,10 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 		if not track then
 			return false, "Unknown base upgrade"
 		end
-		local cur = (data.Shelter :: any)[itemId] or track.StartLevel
+		-- In co-op the base shows the BEST level among the squad, so never charge for levels already visible.
+		local own = (data.Shelter :: any)[itemId] or track.StartLevel
+		local shared = (ShelterState.getLevels() :: any)[itemId] or track.StartLevel
+		local cur = math.max(own, shared)
 		if cur >= track.MaxLevel then
 			return false, "MAX LEVEL"
 		end
@@ -291,9 +295,9 @@ Remotes.ShopAction.OnServerInvoke = function(player: Player, category: any, item
 	elseif category == "RepairShelter" then
 		local hp, maxHp = ShelterState.getHP()
 		if hp >= maxHp then
-			return false, "Perimeter walls already 100% HP!"
+			return false, "Walls are already at 100%!"
 		end
-		local cost = Config.ShelterRepairCost
+		local cost = Config.getShelterRepairCost(hp, maxHp, ShelterState.getLevels().WallLevel)
 		if data.Coins < cost then
 			return shortfallReply(data.Coins, cost)
 		end
@@ -449,7 +453,8 @@ MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): En
 	end
 
 	if usedAsSecondChance then
-		data.Coins += 500
+		-- Second Chance shares this product with the starter cash pack: the buyer always gets the full cash too.
+		data.Coins += reward.Cash
 	else
 		data.Coins += reward.Cash
 	end
@@ -461,8 +466,13 @@ MarketplaceService.ProcessReceipt = function(receiptInfo: { [string]: any }): En
 	end
 	PlayerProfile.markDirty(player)
 	PlayerProfile.syncAttributesAndClient(player)
-	PlayerProfile.save(player, true)
-	if not usedAsSecondChance then
+	if not RunService:IsStudio() and not PlayerProfile.save(player, true) then
+		-- Roblox will retry the receipt later; ProcessedReceipts prevents granting it twice.
+		return Enum.ProductPurchaseDecision.NotProcessedYet
+	end
+	if usedAsSecondChance then
+		Remotes.Toast:FireClient(player, string.format("SECOND CHANCE + $%s CASH!", tostring(reward.Cash)), "Gold")
+	else
 		Remotes.Toast:FireClient(player, string.format("+$%d CASH ADDED!", reward.Cash), "Gold")
 	end
 	return Enum.ProductPurchaseDecision.PurchaseGranted

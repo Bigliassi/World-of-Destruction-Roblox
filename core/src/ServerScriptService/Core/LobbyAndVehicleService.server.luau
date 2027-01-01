@@ -34,7 +34,10 @@ local BASE_X = Config.Fortress.CenterX
 local BASE_Z = Config.Fortress.CenterZ
 local GROUND_Y = Config.Fortress.GroundY
 
+-- Reserved (private) squad match server = launched from a lobby squad pod. In Studio, set the Workspace attribute
+-- "DebugSimulateReservedMatch" = true before pressing Play to test the private-match arrival flow locally.
 local isReservedMatchServer = (game.PrivateServerId ~= "" and game.PrivateServerOwnerId == 0)
+	or (RunService:IsStudio() and Workspace:GetAttribute("DebugSimulateReservedMatch") == true)
 
 local coreShared = ReplicatedStorage:WaitForChild("Core")
 coreShared:SetAttribute("IsReservedMatchServer", isReservedMatchServer)
@@ -55,14 +58,26 @@ local grenadeCooldowns: { [Player]: number } = {}
 local podLeaveSuppressionUntil: { [Player]: number } = {}
 local boothActiveByPlayer: { [Player]: string? } = {}
 local teleportingUntil: { [Player]: number } = {}
+local squadRetry: { [Player]: { Code: string, Data: any, Tries: number } } = {}
+local lobbyReturnTried: { [Player]: boolean } = {}
+local reservedLobbyJobId = ""
+local downSerial: { [Player]: number } = {}
 
 -- Squad isolation tracking (both for Reserved Match Servers and Studio/local fallback)
 local reservedMatchInitialized = false
+local reservedRosterFromTeleport = false
 local reservedMatchRoster: { [number]: boolean } = {}
-local reservedMatchMaxPlayers = 4
 local reservedMatchStage = 1
 local reservedMatchDifficulty: Config.DifficultyId = Config.DefaultDifficulty
 local reservedArrivalSlot = 0
+local reservedDeployed: { [number]: boolean } = {}
+local reservedFirstDeployAt: number? = nil
+local SQUAD_ASSEMBLE_TIMEOUT = 15.0
+
+if isReservedMatchServer then
+	-- AlienService waits for the whole squad before Wave 1 starts.
+	coreShared:SetAttribute("SquadAssembling", true)
+end
 
 local localSquadRoster: { [number]: boolean } = {}
 local localSquadMaxPlayers = 4
@@ -158,7 +173,8 @@ local function clearDownedVisuals(character: Model?)
 end
 
 local function sendToHangar(player: Player)
-	-- In a Private Reserved Squad Match Server, returning to Lobby sends the player back to a public Lobby server!
+	-- In a private squad match server, returning to the lobby sends the player back to the lobby server
+	-- the squad came from (so friends stay together), or any public lobby if that one is gone.
 	if isReservedMatchServer and not RunService:IsStudio() then
 		local now = os.clock()
 		if (teleportingUntil[player] or 0) > now then
@@ -167,13 +183,26 @@ local function sendToHangar(player: Player)
 		teleportingUntil[player] = now + 12.0
 		PlayerProfile.save(player, true)
 		Remotes.Toast:FireClient(player, "RETURNING TO COMMAND LOBBY...", "Gold")
-		local ok = pcall(function()
-			TeleportService:TeleportAsync(game.PlaceId, { player })
-		end)
-		if ok then
-			return
+		local ok = false
+		if reservedLobbyJobId ~= "" then
+			lobbyReturnTried[player] = true
+			local opts = Instance.new("TeleportOptions")
+			opts.ServerInstanceId = reservedLobbyJobId
+			ok = pcall(function()
+				TeleportService:TeleportAsync(game.PlaceId, { player }, opts)
+			end)
 		end
-		teleportingUntil[player] = nil
+		if not ok then
+			ok = pcall(function()
+				TeleportService:TeleportAsync(game.PlaceId, { player })
+			end)
+		end
+		if not ok then
+			-- Never drop the player into the empty lobby inside the private match server.
+			teleportingUntil[player] = nil
+			Remotes.Toast:FireClient(player, "LOBBY BUSY - PRESS LOBBY AGAIN!", "Red")
+		end
+		return
 	end
 
 	player:SetAttribute("IsDowned", false)
@@ -230,7 +259,13 @@ local function deployPlayerToCity(
 		player:SetAttribute("PreferredDifficulty", chosenDiff)
 	end
 
-	local startingFreshCityRun = (#getCityPlayers(true) == 0)
+	local startingFreshCityRun = true
+	for _, other in getCityPlayers(true) do
+		if other ~= player then
+			startingFreshCityRun = false
+			break
+		end
+	end
 	if startingFreshCityRun then
 		coreShared:SetAttribute("Difficulty", chosenDiff)
 		ShelterState.resetForNewRun()
@@ -307,8 +342,15 @@ local function launchIsolatedSquadMatch(
 	-- Live Public/VIP Lobby Server -> Spin up an isolated Reserved Match Server strictly for this squad!
 	if not RunService:IsStudio() and not isReservedMatchServer then
 		local squadIds: { number } = {}
+		-- Mark everyone as launching FIRST (saving yields), so the pod doesn't re-grab them meanwhile.
 		for _, p in validPlayers do
 			table.insert(squadIds, p.UserId)
+			teleportingUntil[p] = now + 20.0
+			p:SetAttribute("ActivePod", nil)
+			Remotes.PodState:FireClient(p, { InPod = false })
+			Remotes.Toast:FireClient(p, "LAUNCHING PRIVATE SQUAD MATCH...", "Green")
+		end
+		for _, p in validPlayers do
 			local pData = PlayerProfile.get(p)
 			if pData then
 				pData.PreferredDifficulty = chosenDiff
@@ -321,29 +363,34 @@ local function launchIsolatedSquadMatch(
 				PlayerProfile.syncAttributesAndClient(p)
 				PlayerProfile.save(p, true)
 			end
-			teleportingUntil[p] = now + 14.0
-			p:SetAttribute("ActivePod", nil)
-			Remotes.PodState:FireClient(p, { InPod = false })
-			Remotes.Toast:FireClient(p, "LAUNCHING PRIVATE SQUAD MATCH...", "Green")
 		end
 
-		local tpOpts = Instance.new("TeleportOptions")
-		tpOpts.ShouldReserveServer = true
-		tpOpts:SetTeleportData({
+		local tpData = {
 			AutoDeployMatch = true,
 			Stage = chosenStage,
 			Difficulty = chosenDiff,
 			MaxPlayers = squadCap,
 			SquadUserIds = squadIds,
-		})
+			LobbyJobId = game.JobId,
+		}
+		local tpOpts = Instance.new("TeleportOptions")
+		tpOpts.ShouldReserveServer = true
+		tpOpts:SetTeleportData(tpData)
 
-		local ok, err = pcall(function()
-			TeleportService:TeleportAsync(game.PlaceId, validPlayers, tpOpts)
+		local ok, result = pcall(function()
+			return TeleportService:TeleportAsync(game.PlaceId, validPlayers, tpOpts)
 		end)
 		if ok then
+			-- Remember the private server code so a squad member whose teleport fails can rejoin the SAME match.
+			local code = if typeof(result) == "Instance" then (result :: any).ReservedServerAccessCode else nil
+			if type(code) == "string" and code ~= "" then
+				for _, p in validPlayers do
+					squadRetry[p] = { Code = code, Data = tpData, Tries = 0 }
+				end
+			end
 			return
 		end
-		warn("[SquadMatch] TeleportAsync fallback:", err)
+		warn("[SquadMatch] TeleportAsync failed, using local match:", result)
 		for _, p in validPlayers do
 			teleportingUntil[p] = nil
 		end
@@ -386,8 +433,50 @@ end
 TeleportService.TeleportInitFailed:Connect(function(player: Player, teleportResult: Enum.TeleportResult, errorMessage: string)
 	teleportingUntil[player] = nil
 	warn("[SquadMatch] TeleportInitFailed:", player.Name, teleportResult.Name, errorMessage)
-	if player.Parent then
-		Remotes.Toast:FireClient(player, "TELEPORT RETRY NEEDED — STEP IN BAY AGAIN", "Red")
+	if not player.Parent then
+		return
+	end
+
+	-- Squad member whose teleport failed: retry into the SAME private match as their friends.
+	local info = squadRetry[player]
+	if info and info.Tries < 2 and not isReservedMatchServer then
+		info.Tries += 1
+		teleportingUntil[player] = os.clock() + 20
+		Remotes.Toast:FireClient(player, "RECONNECTING TO YOUR SQUAD...", "Gold")
+		task.delay(1.5, function()
+			if not player.Parent then
+				return
+			end
+			local opts = Instance.new("TeleportOptions")
+			opts.ReservedServerAccessCode = info.Code
+			opts:SetTeleportData(info.Data)
+			local ok = pcall(function()
+				TeleportService:TeleportAsync(game.PlaceId, { player }, opts)
+			end)
+			if not ok then
+				teleportingUntil[player] = nil
+			end
+		end)
+		return
+	end
+	squadRetry[player] = nil
+
+	-- Returning to the lobby from a private match: if the original lobby is full/closed, try any lobby.
+	if isReservedMatchServer then
+		if lobbyReturnTried[player] then
+			lobbyReturnTried[player] = nil
+			teleportingUntil[player] = os.clock() + 12
+			local ok = pcall(function()
+				TeleportService:TeleportAsync(game.PlaceId, { player })
+			end)
+			if ok then
+				return
+			end
+			teleportingUntil[player] = nil
+		end
+		Remotes.Toast:FireClient(player, "LOBBY BUSY - PRESS LOBBY AGAIN!", "Red")
+	else
+		Remotes.Toast:FireClient(player, "COULD NOT START - STEP IN THE BAY AGAIN!", "Red")
 	end
 end)
 
@@ -579,7 +668,7 @@ local function updateSquadPods(now: number)
 					local r = c and c:FindFirstChild("HumanoidRootPart") :: BasePart?
 					local h = c and c:FindFirstChildOfClass("Humanoid")
 					if r and h and h.Health > 0 then
-						local flat = Vector3.new(r.Position.X - pod.Center.X, 0, r.Position.Z - padCenterZOrPod(pod)).Magnitude
+						local flat = Vector3.new(r.Position.X - pod.Center.X, 0, r.Position.Z - pod.Center.Z).Magnitude
 						if flat <= pod.Radius and math.abs(r.Position.Y - pod.Center.Y) <= 8 then
 							physicallyInside[p] = true
 						end
@@ -749,10 +838,6 @@ local function updateSquadPods(now: number)
 	end
 end
 
-function padCenterZOrPod(pod: PodRuntime): number
-	return pod.Center.Z
-end
-
 Remotes.SprintAction.OnServerEvent:Connect(function(player: Player, rawSprint: any)
 	local wantSprint = (rawSprint == true) and (player:GetAttribute("IsDowned") ~= true)
 	player:SetAttribute("IsSprinting", wantSprint)
@@ -765,13 +850,17 @@ end)
 
 Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, arg1: any, arg2: any)
 	if action == "Deploy" then
+		if (player:GetAttribute("Location") or "Hangar") ~= "Hangar" then
+			return -- already in a match (prevents free mid-wave wall/crystal refills)
+		end
+		local podIdNow = tostring(player:GetAttribute("ActivePod") or "")
+		if podRuntimes[podIdNow] then
+			Remotes.Toast:FireClient(player, "YOU ARE IN A SQUAD BAY - THE HOST PRESSES START!", "Gold")
+			return
+		end
 		local st = if type(arg1) == "number" then arg1 else nil
 		local diffArg = if type(arg2) == "string" then arg2 elseif type(arg1) == "string" then arg1 else nil
-		if (player:GetAttribute("Location") or "Hangar") == "City" then
-			deployPlayerToCity(player, st, false, nil, diffArg)
-		else
-			launchIsolatedSquadMatch({ player }, st, diffArg, 1)
-		end
+		launchIsolatedSquadMatch({ player }, st, diffArg, 1)
 	elseif action == "NextStage" then
 		if (player:GetAttribute("Location") or "Hangar") ~= "City" then
 			launchIsolatedSquadMatch({ player }, nil, nil, 1)
@@ -820,14 +909,22 @@ Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any, 
 				deployPodSquad(pod)
 			end
 		else
-			launchIsolatedSquadMatch({ player }, nil, nil, 1)
+			if (player:GetAttribute("Location") or "Hangar") == "Hangar" then
+				launchIsolatedSquadMatch({ player }, nil, nil, 1)
+			end
 		end
 	elseif action == "SelectPodStage" then
 		local podId = tostring(player:GetAttribute("ActivePod") or "")
 		local pod = podRuntimes[podId]
 		if pod and type(arg1) == "number" and (pod.HostPlayer == player or pod.Occupants[1] == player) then
-			local data = PlayerProfile.get(player)
-			local maxAllowed = if data then math.max(1, data.HighestStage + 1) else 1
+			-- The bay offers checkpoints from the best-progressed squad member, so allow those.
+			local maxAllowed = 1
+			for _, op in pod.Occupants do
+				local d = PlayerProfile.get(op)
+				if d then
+					maxAllowed = math.max(maxAllowed, d.HighestStage + 1)
+				end
+			end
 			pod.SelectedStage = math.clamp(math.floor(arg1), 1, maxAllowed)
 			if pod.CountdownStarted then
 				pod.CountdownEndsAt = os.clock() + 5.0
@@ -864,6 +961,8 @@ local function enterDownedState(player: Player, character: Model, humanoid: Huma
 		return
 	end
 	player:SetAttribute("IsSprinting", false)
+	downSerial[player] = (downSerial[player] or 0) + 1
+	local mySerial = downSerial[player]
 	local standingOthers = 0
 	for _, other in getCityPlayers(false) do
 		if other ~= player then
@@ -938,6 +1037,9 @@ local function enterDownedState(player: Player, character: Model, humanoid: Huma
 	end
 
 	task.delay(10.0, function()
+		if downSerial[player] ~= mySerial then
+			return -- revived and downed again since then; that newer down has its own timer
+		end
 		if player.Parent and (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("IsDowned") == true then
 			if #getCityPlayers(false) > 0 and humanoid.Parent and humanoid.Health > 0 then
 				player:SetAttribute("IsDowned", false)
@@ -948,6 +1050,35 @@ local function enterDownedState(player: Player, character: Model, humanoid: Huma
 			end
 		end
 	end)
+end
+
+local function countRosterArrived(): (number, number)
+	local expected, deployedCount = 0, 0
+	for uid in reservedMatchRoster do
+		expected += 1
+		if reservedDeployed[uid] then
+			deployedCount += 1
+		end
+	end
+	return deployedCount, expected
+end
+
+local function refreshSquadAssembling()
+	if not isReservedMatchServer or coreShared:GetAttribute("SquadAssembling") ~= true then
+		return
+	end
+	local deployedCount, expected = countRosterArrived()
+	local timedOut = reservedFirstDeployAt ~= nil and (os.clock() - reservedFirstDeployAt) >= SQUAD_ASSEMBLE_TIMEOUT
+	if deployedCount > 0 and (deployedCount >= expected or timedOut) then
+		coreShared:SetAttribute("SquadAssembling", false)
+		for _, p in getCityPlayers(true) do
+			Remotes.Toast:FireClient(p, "SQUAD READY - DEFEND THE CRYSTALS!", "Green")
+		end
+	elseif deployedCount > 0 then
+		for _, p in getCityPlayers(true) do
+			Remotes.Toast:FireClient(p, string.format("WAITING FOR SQUAD (%d / %d)...", deployedCount, expected), "Gold")
+		end
+	end
 end
 
 local function autoDeployReservedMatchPlayer(player: Player)
@@ -975,43 +1106,62 @@ local function autoDeployReservedMatchPlayer(player: Player)
 		if tpData then
 			reservedMatchStage = math.max(1, tonumber(tpData.Stage) or (if prof then prof.CurrentStage else 1))
 			reservedMatchDifficulty = Config.normalizeDifficulty(tpData.Difficulty or (if prof then prof.PreferredDifficulty else nil))
-			reservedMatchMaxPlayers = math.clamp(tonumber(tpData.MaxPlayers) or 4, 1, 4)
-			if type(tpData.SquadUserIds) == "table" then
-				for _, uid in tpData.SquadUserIds do
-					local n = tonumber(uid)
-					if n then
-						reservedMatchRoster[n] = true
-					end
-				end
+			if type(tpData.LobbyJobId) == "string" then
+				reservedLobbyJobId = tpData.LobbyJobId
 			end
 		else
 			reservedMatchStage = if prof then math.max(1, prof.CurrentStage) else 1
 			reservedMatchDifficulty = if prof then Config.normalizeDifficulty(prof.PreferredDifficulty) else Config.DefaultDifficulty
-			reservedMatchMaxPlayers = 4
 		end
-		reservedMatchRoster[player.UserId] = true
+	end
+	-- Merge the squad roster from every arriving member's teleport data (whoever arrives first fills it in).
+	if tpData and type(tpData.SquadUserIds) == "table" then
+		for _, uid in tpData.SquadUserIds do
+			local n = tonumber(uid)
+			if n then
+				reservedMatchRoster[n] = true
+				reservedRosterFromTeleport = true
+			end
+		end
 	end
 
-	-- Reject any unexpected player who wasn't part of the booth squad that reserved this match server!
-	local authorized = reservedMatchRoster[player.UserId] == true
-	if not authorized or #getCityPlayers(true) >= reservedMatchMaxPlayers then
-		Remotes.Toast:FireClient(player, "PRIVATE SQUAD MATCH — RETURNING TO LOBBY...", "Gold")
+	-- Only someone who was NOT part of the squad that launched this match is sent back to the lobby.
+	-- (The arriving player is never counted against the squad's own size.)
+	local isSquadMember = (reservedMatchRoster[player.UserId] == true) or not reservedRosterFromTeleport
+	local deployedCount = 0
+	for _ in reservedDeployed do
+		deployedCount += 1
+	end
+	if not isSquadMember or (not reservedDeployed[player.UserId] and deployedCount >= 4) then
+		Remotes.Toast:FireClient(player, "THIS IS A PRIVATE SQUAD MATCH - RETURNING TO LOBBY...", "Gold")
 		pcall(function()
 			TeleportService:TeleportAsync(game.PlaceId, { player })
 		end)
 		return
 	end
+	reservedMatchRoster[player.UserId] = true
 
 	reservedArrivalSlot += 1
 	deployPlayerToCity(player, reservedMatchStage, false, ((reservedArrivalSlot - 1) % 4) + 1, reservedMatchDifficulty)
+	reservedDeployed[player.UserId] = true
+	if not reservedFirstDeployAt then
+		reservedFirstDeployAt = os.clock()
+		task.delay(SQUAD_ASSEMBLE_TIMEOUT + 0.1, refreshSquadAssembling)
+	end
+	refreshSquadAssembling()
 end
 
 local function hookPlayer(player: Player)
 	if isReservedMatchServer then
-		player:SetAttribute("Location", "City")
+		-- Arriving squad member: shown at the city spawn while the server finishes loading their profile.
+		-- ("Deploying" is deliberately NOT "City", so they are not counted until actually deployed.)
+		player:SetAttribute("Location", "Deploying")
 	end
 
 	player.CharacterAdded:Connect(function(character: Model)
+		-- A fresh body is never "downed" (prevents respawning unarmed and unrevivable).
+		player:SetAttribute("IsDowned", false)
+		player:SetAttribute("IsSprinting", false)
 		local humanoid = character:WaitForChild("Humanoid", 5) :: Humanoid?
 		if not humanoid then
 			return
@@ -1023,6 +1173,9 @@ local function hookPlayer(player: Player)
 				character:PivotTo(hangarSpawn.CFrame * CFrame.new(slot * 3.2, 3.2, 0))
 			else
 				character:PivotTo(cityDeploySpawn.CFrame + Vector3.new(0, 0.8, 0))
+				if (player:GetAttribute("Location") or "Hangar") == "City" then
+					PlayerProfile.applyCharacterLoadout(player)
+				end
 			end
 		end)
 
@@ -1059,6 +1212,10 @@ Players.PlayerRemoving:Connect(function(p: Player)
 	podFullToastUntil[p] = nil
 	boothActiveByPlayer[p] = nil
 	teleportingUntil[p] = nil
+	squadRetry[p] = nil
+	lobbyReturnTried[p] = nil
+	downSerial[p] = nil
+	reservedDeployed[p.UserId] = nil
 	task.defer(refreshLocalSquadLockIfEmpty)
 end)
 
@@ -1233,7 +1390,7 @@ Remotes.GrenadeAction.OnServerEvent:Connect(function(player: Player, rawOrigin: 
 		startPos = rawOrigin
 	end
 	local aimDir = root.CFrame.LookVector
-	if typeof(rawDir) == "Vector3" and rawDir.Magnitude > 0.05 then
+	if typeof(rawDir) == "Vector3" and rawDir.Magnitude > 0.05 and rawDir.Magnitude < 1e4 then
 		aimDir = rawDir.Unit
 	end
 
@@ -1375,8 +1532,7 @@ local function fireRotaryTurret(
 	muzzleStar.CanTouch = false
 	CollectionService:AddTag(muzzleStar, "RayExclude")
 	muzzleStar.Parent = Workspace
-	TweenService:Create(muzzleStar, TweenInfo.new(0.06), { Size = Vector3.new(1.35, 1.35, 1.35), Color = tracerColor, Transparency = 1 }):Play()
-	task.delay(0.08, function()
+	task.delay(0.07, function()
 		muzzleStar:Destroy()
 	end)
 
@@ -1396,8 +1552,7 @@ local function fireRotaryTurret(
 	CollectionService:AddTag(beam, "RayExclude")
 	beam.Parent = Workspace
 
-	TweenService:Create(beam, TweenInfo.new(0.07), { Transparency = 1 }):Play()
-	task.delay(0.09, function()
+	task.delay(0.08, function()
 		beam:Destroy()
 	end)
 
@@ -1511,7 +1666,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 			if tModel and tModel.Parent then
 				local lastShot = lastTurretShots[idx] or 0
 				if now - lastShot >= interval then
-					if fireRotaryTurret(idx, tModel, dmg, maxRange, tracerColor, cityPlayers[1]) then
+					if fireRotaryTurret(idx, tModel, dmg, maxRange, tracerColor, nil) then
 						lastTurretShots[idx] = now
 					else
 						lastTurretShots[idx] = now - interval * 0.65
@@ -1526,7 +1681,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 		local _, mortarDmg, mortarInterval, droneBoltDmg = Config.getDroneStats(lvls.DroneLevel, lvls.TechLevel)
 		if now - lastMortarShot >= mortarInterval then
 			local mPos = ShelterState.getMortarMuzzlePosition()
-			if mPos and fireRailMortarShell(mPos, mortarDmg, cityPlayers[1]) then
+			if mPos and fireRailMortarShell(mPos, mortarDmg, nil) then
 				lastMortarShot = now
 			else
 				lastMortarShot = now - mortarInterval * 0.7
@@ -1556,8 +1711,7 @@ RunService.Heartbeat:Connect(function(dt: number)
 					bolt.CFrame = CFrame.lookAt(tracerMid, hitP)
 					CollectionService:AddTag(bolt, "RayExclude")
 					bolt.Parent = Workspace
-					TweenService:Create(bolt, TweenInfo.new(0.07), { Transparency = 1 }):Play()
-					task.delay(0.09, function()
+					task.delay(0.08, function()
 						bolt:Destroy()
 					end)
 
@@ -1566,7 +1720,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 						emit3DSpatialAudio(dPos, Config.Audio.DronePlasmaBolt, 0.72, 1.25, 130, 1.1)
 					end
 
-					bz:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
 					bz:SetAttribute("LastDamageOrigin", dPos)
 					bh:TakeDamage(droneBoltDmg)
 				end
@@ -1612,7 +1765,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 							if chebyshev >= innerR and chebyshev <= outerR then
 								z:SetAttribute("SlowMult", slowMult)
 								z:SetAttribute("SlowUntil", now + 0.9)
-								z:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
 								zh:TakeDamage(tickDmg)
 							end
 						end
@@ -1633,7 +1785,6 @@ RunService.Heartbeat:Connect(function(dt: number)
 							if chebyshev <= 12.2 then
 								z:SetAttribute("SlowMult", innerSlow)
 								z:SetAttribute("SlowUntil", now + 0.9)
-								z:SetAttribute("LastDamagerUserId", cityPlayers[1].UserId)
 								zh:TakeDamage(gateDmg)
 							end
 						end

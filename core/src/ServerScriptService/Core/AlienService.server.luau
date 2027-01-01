@@ -7,6 +7,7 @@
 --   - GODZILLA-SIZED COLOSSAL OVERLORD TITAN WAVES (Waves 10, 15, 20, 25+): ~65-stud-tall Kaiju Overlord
 --     striding down wide city avenues with seismic ground-tremor footsteps & 5-orb volcanic plasma barrages!
 local CollectionService = game:GetService("CollectionService")
+local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -63,7 +64,10 @@ if not aliveFolder then
 	aliveFolder = f
 end
 
+local cityDeploySpawn = coreWorld:WaitForChild("CityDeploySpawn") :: BasePart
+
 local aliveCount = 0
+local checkpointPausePending = false
 local wipePending = false
 local wipeSecondChanceBought = false
 local wipeForceSkip = false
@@ -200,6 +204,16 @@ local function getCityPlayers(includeDowned: boolean): { Player }
 	return list
 end
 
+-- True while any player belongs to the city match, even if their character is mid-respawn.
+local function anyPlayerAssignedToCity(): boolean
+	for _, p in Players:GetPlayers() do
+		if (p:GetAttribute("Location") or "Hangar") == "City" then
+			return true
+		end
+	end
+	return false
+end
+
 local function damagePlayerWithFeedback(targetPlayer: Player, targetHum: Humanoid, damage: number, attackerPos: Vector3, kind: string)
 	if targetHum.Health <= 0 then
 		return
@@ -210,7 +224,15 @@ local function damagePlayerWithFeedback(targetPlayer: Player, targetHum: Humanoi
 		local rangedMult, _, _ = Config.getShieldBonuses(lvls.ShieldLevel, lvls.TechLevel)
 		finalDmg = math.max(2, math.floor(damage * rangedMult + 0.5))
 	end
-	targetHum:TakeDamage(finalDmg)
+	-- A hit that would kill a defender in the city puts them into the DOWNED (revivable) state instead,
+	-- so they never respawn stuck as "downed" without a blaster.
+	if (targetPlayer:GetAttribute("Location") or "Hangar") == "City" and targetHum.Health - finalDmg <= 4 then
+		if targetHum.Health > 4 then
+			targetHum.Health = 4
+		end
+	else
+		targetHum:TakeDamage(finalDmg)
+	end
 	if targetPlayer.Parent then
 		Remotes.PlayerDamaged:FireClient(targetPlayer, finalDmg, attackerPos, kind)
 	end
@@ -241,7 +263,7 @@ PlayerProfile.setSecondChanceHandler(function(buyer: Player): boolean
 				PlayerProfile.applyCharacterLoadout(p)
 			end
 			Remotes.WipePrompt:FireClient(p, { Closed = true })
-			Remotes.Toast:FireClient(p, buyer.DisplayName .. " ACTIVATED SECOND CHANCE! CRYSTALS & WALLS RESTORED!", "Gold")
+			Remotes.Toast:FireClient(p, buyer.DisplayName .. " USED SECOND CHANCE! WALLS REPAIRED & CRYSTALS RECOVERED!", "Gold")
 		end
 	end
 
@@ -277,27 +299,37 @@ local function requestManualNextWave(starter: Player)
 	if (starter:GetAttribute("Location") or "Hangar") ~= "City" then
 		return
 	end
-	if tostring(coreShared:GetAttribute("Phase") or "") == "StageCleared" then
+	local phase = tostring(coreShared:GetAttribute("Phase") or "")
+	if phase == "StageCleared" or phase == "CheckpointReady" then
 		manualNextWaveStarterName = starter.DisplayName
 		manualNextWaveRequested = true
 	end
 end
 
+local wipePromptHoldUntil = 0
+
 Remotes.StageAction.OnServerEvent:Connect(function(player: Player, action: any)
 	if action == "GiveUpSecondChance" and wipePending then
-		wipeForceSkip = true
+		-- Never let a teammate cancel while someone is looking at the Robux purchase window.
+		if os.clock() >= wipePromptHoldUntil then
+			wipeForceSkip = true
+		else
+			Remotes.Toast:FireClient(player, "A TEAMMATE IS USING SECOND CHANCE - PLEASE WAIT!", "Gold")
+		end
+	elseif action == "SecondChancePrompting" and wipePending then
+		wipePromptHoldUntil = os.clock() + 25
 	elseif action == "StartNextWave" or action == "NextStage" then
 		requestManualNextWave(player)
-	elseif action == "Deploy" then
-		task.defer(function()
-			if player.Parent then
-				requestManualNextWave(player)
-			end
-		end)
 	elseif action == "EnsureWeaponEquipped" then
 		if (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("IsDowned") ~= true then
 			PlayerProfile.applyCharacterLoadout(player)
 		end
+	end
+end)
+
+MarketplaceService.PromptProductPurchaseFinished:Connect(function(_userId: number, productId: number, isPurchased: boolean)
+	if productId == Config.Fortress.SecondChanceProductId and not isPurchased then
+		wipePromptHoldUntil = 0
 	end
 end)
 
@@ -330,6 +362,14 @@ local function setWaveBeaconReady(ready: boolean, nextWaveNum: number)
 	if orb then
 		orb.Color = if ready then Color3.fromRGB(118, 196, 98) else Color3.fromRGB(92, 98, 104)
 		orb.Transparency = if ready then 0.08 else 0.35
+	end
+	-- The "START NEXT WAVE WHEN READY" sign only shows while the squad can actually start a wave.
+	if beacon then
+		for _, d in beacon:GetDescendants() do
+			if d:IsA("BillboardGui") then
+				d.Enabled = ready
+			end
+		end
 	end
 end
 
@@ -1135,7 +1175,7 @@ local function attachAlienHealthBar(model: Model, archetype: Config.ZombieArchet
 			bb.Enabled = true
 		end
 		fill.Size = UDim2.fromScale(ratio, 1)
-		if archetype.IsBoss then
+		if archetype.IsBoss and model:GetAttribute("OwnsBossBar") == true then
 			coreShared:SetAttribute("BossHP", math.max(0, math.floor(hp + 0.5)))
 		end
 	end)
@@ -1243,10 +1283,20 @@ local function spawnWaveAlien(
 	playAlienSpawnPortalVFX(groundPos, archetype, model, spawnIndex)
 
 	if archetype.IsBoss then
-		coreShared:SetAttribute("BossActive", true)
-		coreShared:SetAttribute("BossName", archetype.DisplayName)
-		coreShared:SetAttribute("BossMaxHP", maxHp)
-		coreShared:SetAttribute("BossHP", maxHp)
+		model:SetAttribute("BossDisplayName", archetype.DisplayName)
+		-- Only ONE boss drives the top boss bar at a time (escorts never overwrite the Titan's bar).
+		if coreShared:GetAttribute("BossActive") ~= true or isCol then
+			for _, other in (aliveFolder :: Folder):GetChildren() do
+				if other ~= model then
+					other:SetAttribute("OwnsBossBar", nil)
+				end
+			end
+			model:SetAttribute("OwnsBossBar", true)
+			coreShared:SetAttribute("BossActive", true)
+			coreShared:SetAttribute("BossName", archetype.DisplayName)
+			coreShared:SetAttribute("BossMaxHP", maxHp)
+			coreShared:SetAttribute("BossHP", maxHp)
+		end
 	end
 
 	local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator")
@@ -1326,20 +1376,28 @@ local function spawnWaveAlien(
 		handledRemoval = true
 		aliveCount = math.max(0, aliveCount - 1)
 		if archetype.IsBoss then
-			-- Only clear BossActive if no other boss remains alive
-			local anotherBoss = false
+			-- Hand the boss bar to another living boss, or clear it if none remain.
+			local nextBoss: Model? = nil
+			local nextHum: Humanoid? = nil
 			for _, other in (aliveFolder :: Folder):GetChildren() do
 				if other ~= model and other:GetAttribute("IsBoss") == true then
 					local oh = other:FindFirstChildOfClass("Humanoid")
 					if oh and oh.Health > 0 then
-						anotherBoss = true
+						nextBoss = other :: Model
+						nextHum = oh
 						break
 					end
 				end
 			end
-			if not anotherBoss then
+			if not nextBoss then
 				coreShared:SetAttribute("BossActive", false)
+			elseif model:GetAttribute("OwnsBossBar") == true and nextHum then
+				nextBoss:SetAttribute("OwnsBossBar", true)
+				coreShared:SetAttribute("BossName", tostring(nextBoss:GetAttribute("BossDisplayName") or "ALIEN OVERLORD"))
+				coreShared:SetAttribute("BossMaxHP", math.floor(nextHum.MaxHealth + 0.5))
+				coreShared:SetAttribute("BossHP", math.floor(nextHum.Health + 0.5))
 			end
+			model:SetAttribute("OwnsBossBar", nil)
 		end
 		local hb = model:FindFirstChild("ZombieHealthBar")
 		if hb then
@@ -1364,8 +1422,8 @@ local function spawnWaveAlien(
 			else
 				ShelterState.returnCrystal(carriedSock)
 				for _, p in getCityPlayers(true) do
-					Remotes.Toast:FireClient(p, "POWER CRYSTAL SAVED! +$45 BONUS!", "Green")
-					PlayerProfile.awardRewards(p, 45, 22, true)
+					local gotCash = PlayerProfile.awardRewards(p, 45, 22, true)
+					Remotes.Toast:FireClient(p, string.format("POWER CRYSTAL SAVED! +$%d", gotCash), "Green")
 				end
 			end
 		end
@@ -1392,8 +1450,11 @@ local function spawnWaveAlien(
 			elseif killer and killer.Parent then
 				PlayerProfile.awardRewards(killer, killCoins, killXP, true)
 			else
-				for _, p in getCityPlayers(true) do
-					PlayerProfile.awardRewards(p, killCoins, killXP, true)
+				-- Base defenses (turrets, trench, mortar, copters) made the kill: share the bounty fairly.
+				local squad = getCityPlayers(true)
+				local share = math.max(1, math.floor(killCoins / math.max(1, #squad) + 0.5))
+				for _, p in squad do
+					PlayerProfile.awardRewards(p, share, killXP, true)
 				end
 			end
 
@@ -1438,15 +1499,39 @@ local function spawnWaveAlien(
 	task.spawn(function()
 		local lastAttack = 0
 		local lastRanged = os.clock() - math.random() * 1.8
+		-- Stuck watchdog: an alien that makes no progress for a while is nudged toward the base, and
+		-- removed as a last resort, so a wave can never hang on "1 ALIEN LEFT".
+		local lastProgressPos = root.Position
+		local lastProgressAt = os.clock()
+		local stuckNudges = 0
 
 		while humanoid.Health > 0 and model.Parent do
 			if wipePending then
+				lastProgressAt = os.clock()
 				humanoid:MoveTo(root.Position)
 				task.wait(0.25)
 				continue
 			end
 
 			local now = os.clock()
+			if (root.Position - lastProgressPos).Magnitude > 2.5 or attacking then
+				lastProgressPos = root.Position
+				lastProgressAt = now
+			end
+			if now - lastProgressAt > 16 then
+				stuckNudges += 1
+				if stuckNudges >= 4 then
+					model:Destroy()
+					return
+				end
+				local toVault = Vector3.new(BASE_X - root.Position.X, 0, BASE_Z - root.Position.Z)
+				local stepDir = if toVault.Magnitude > 1 then toVault.Unit else Vector3.new(0, 0, 1)
+				local nudgeTarget = root.Position + stepDir * math.min(14, math.max(4, toVault.Magnitude - 30))
+				local ground = findGroundPosition(Vector3.new(nudgeTarget.X, GROUND_Y + 2, nudgeTarget.Z))
+				model:PivotTo(CFrame.lookAt(ground + Vector3.new(0, rootYOffset, 0), Vector3.new(BASE_X, ground.Y + rootYOffset, BASE_Z)))
+				lastProgressPos = root.Position
+				lastProgressAt = now
+			end
 			local carriedSocket = tonumber(model:GetAttribute("CarriedCrystalSocket"))
 			local isCarrying = (carriedSocket ~= nil and carriedSocket > 0)
 
@@ -1468,6 +1553,7 @@ local function spawnWaveAlien(
 			local distFromVault = flatFromVault.Magnitude
 
 			if model:GetAttribute("TutorialTarget") == true and distFromVault <= 44 then
+				lastProgressAt = now
 				humanoid:MoveTo(root.Position)
 				root.CFrame = CFrame.lookAt(root.Position, Vector3.new(BASE_X, root.Position.Y, BASE_Z))
 				task.wait(0.2)
@@ -1530,6 +1616,7 @@ local function spawnWaveAlien(
 			if groundDefender and math.abs(groundDefender.root.Position.Y - root.Position.Y) <= maxVertGap then
 				local flatDistPlayer = Vector3.new(groundDefender.root.Position.X - root.Position.X, 0, groundDefender.root.Position.Z - root.Position.Z).Magnitude
 				if flatDistPlayer <= triggerRange then
+					lastProgressAt = now
 					humanoid:MoveTo(root.Position)
 					if now - lastAttack >= archetype.AttackCooldown then
 						lastAttack = now
@@ -1579,6 +1666,7 @@ local function spawnWaveAlien(
 				local slotReach = if isCol then 10.5 else 4.5
 
 				if distToSlot <= slotReach then
+					lastProgressAt = now
 					humanoid:MoveTo(root.Position)
 					if now - lastAttack >= archetype.AttackCooldown then
 						lastAttack = now
@@ -1619,6 +1707,7 @@ local function spawnWaveAlien(
 			local availCrystal = ShelterState.getAvailableVaultCrystal()
 			if availCrystal ~= nil and archetype.CanStealCrystal then
 				if distFromVault <= Config.Fortress.VaultGrabRadius then
+					lastProgressAt = now
 					if ShelterState.stealCrystal(availCrystal, model) then
 						model:SetAttribute("CarriedCrystalSocket", availCrystal)
 						local hb = model:FindFirstChild("ZombieHealthBar") :: BillboardGui?
@@ -1773,6 +1862,12 @@ end
 
 local function clearAllAliens()
 	for _, child in (aliveFolder :: Folder):GetChildren() do
+		-- Silently put back any crystal a thief was carrying (no "CRYSTAL SAVED" bonus during a reset).
+		local sock = tonumber(child:GetAttribute("CarriedCrystalSocket"))
+		if sock and sock > 0 then
+			child:SetAttribute("CarriedCrystalSocket", nil)
+			ShelterState.returnCrystal(sock)
+		end
 		child:Destroy()
 	end
 	aliveCount = 0
@@ -1794,7 +1889,9 @@ local function runWipeSecondChanceSequence(activeStage: number, reasonText: stri
 	end
 	local checkpoint = Config.getCheckpointForHighestStage(topHighest)
 
-	for sec = 6, 1, -1 do
+	wipePromptHoldUntil = 0
+	local sec = 10
+	while sec >= 1 do
 		if wipeSecondChanceBought or wipeForceSkip or #getCityPlayers(true) == 0 then
 			break
 		end
@@ -1814,7 +1911,12 @@ local function runWipeSecondChanceSequence(activeStage: number, reasonText: stri
 			end
 			task.wait(0.1)
 		end
+		-- The countdown pauses while a player has the Robux purchase window open.
+		if os.clock() >= wipePromptHoldUntil then
+			sec -= 1
+		end
 	end
+	wipePromptHoldUntil = 0
 
 	local saved = wipeSecondChanceBought
 	wipePending = false
@@ -1826,11 +1928,19 @@ local function runWipeSecondChanceSequence(activeStage: number, reasonText: stri
 	end
 
 	clearAllAliens()
-	for _, p in getCityPlayers(true) do
+	-- In a private squad match server there is no working lobby, so the squad stays together in the city
+	-- and restarts from its checkpoint after a calm pause (they press START when ready).
+	local stayInCity = (coreShared:GetAttribute("IsReservedMatchServer") == true)
+	if stayInCity then
+		checkpointPausePending = true
+	end
+	for slotIdx, p in getCityPlayers(true) do
 		Remotes.WipePrompt:FireClient(p, { Closed = true })
 		p:SetAttribute("IsDowned", false)
 		p:SetAttribute("IsSprinting", false)
-		p:SetAttribute("Location", "Hangar")
+		if not stayInCity then
+			p:SetAttribute("Location", "Hangar")
+		end
 		local cp = PlayerProfile.resetRunToCheckpoint(p)
 		local c = p.Character
 		local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -1844,10 +1954,14 @@ local function runWipeSecondChanceSequence(activeStage: number, reasonText: stri
 				rg:Destroy()
 			end
 			h.Health = h.MaxHealth
-			c:PivotTo(hangarSpawn.CFrame + Vector3.new((p.UserId % 4 - 1.5) * 3.0, 3.2, 0))
+			if stayInCity then
+				c:PivotTo(cityDeploySpawn.CFrame * CFrame.new(((slotIdx - 1) % 4 - 1.5) * 2.4, 0.5, 0))
+			else
+				c:PivotTo(hangarSpawn.CFrame + Vector3.new((p.UserId % 4 - 1.5) * 3.0, 3.2, 0))
+			end
 		end
 		PlayerProfile.applyCharacterLoadout(p)
-		Remotes.Toast:FireClient(p, string.format("CHECKPOINT WAVE %d READY - ALL CASH & GEAR KEPT!", cp), "Gold")
+		Remotes.Toast:FireClient(p, string.format("BACK TO CHECKPOINT WAVE %d - CASH & GEAR KEPT. REBUILD YOUR BASE!", cp), "Gold")
 	end
 	ShelterState.resetForNewRun()
 	return false
@@ -1907,12 +2021,49 @@ task.spawn(function()
 	while true do
 		local cityAll = getCityPlayers(true)
 		if #cityAll == 0 then
+			if anyPlayerAssignedToCity() then
+				-- Everyone is respawning for a moment: keep the run, don't reset it.
+				task.wait(0.25)
+				continue
+			end
 			clearAllAliens()
 			manualNextWaveRequested = false
 			setWaveBeaconReady(false, 1)
 			setStageAttributes("WaitingInHangar", 1, 0, 0, "NORTH APPROACH")
 			task.wait(0.25)
 			continue
+		end
+
+		-- Private squad server: wait (max ~15s) until every squad member who launched together has arrived.
+		if coreShared:GetAttribute("SquadAssembling") == true then
+			setStageAttributes("Assembling", 1, 0, 0, "SQUAD ARRIVING")
+			task.wait(0.25)
+			continue
+		end
+
+		-- After a wipe inside a private squad server: calm pause at the checkpoint until a player presses START.
+		if checkpointPausePending then
+			checkpointPausePending = false
+			local cpStage = 1
+			for _, p in cityAll do
+				local prof = PlayerProfile.get(p)
+				if prof and prof.CurrentStage > cpStage then
+					cpStage = prof.CurrentStage
+				end
+			end
+			manualNextWaveRequested = false
+			manualNextWaveStarterName = ""
+			coreShared:SetAttribute("NextWaveNumber", cpStage)
+			setStageAttributes("CheckpointReady", cpStage, 0, 0, "CHECKPOINT")
+			setWaveBeaconReady(true, cpStage)
+			while not manualNextWaveRequested and #getCityPlayers(true) > 0 do
+				task.wait(0.15)
+			end
+			setWaveBeaconReady(false, cpStage)
+			if #getCityPlayers(true) == 0 then
+				continue
+			end
+			cityAll = getCityPlayers(true)
 		end
 
 		reloadSpawnPoints()
@@ -1972,6 +2123,10 @@ task.spawn(function()
 		while remaining > 0 do
 			local present = getCityPlayers(true)
 			if #present == 0 then
+				if anyPlayerAssignedToCity() then
+					task.wait(0.25)
+					continue
+				end
 				abortedByWipe = true
 				break
 			end
@@ -2016,10 +2171,15 @@ task.spawn(function()
 							Remotes.Toast:FireClient(p, string.format("COLOSSAL OVERLORD TITAN SPOTTED (%s AVENUE)!", string.upper(planEntry.Dir)), "Red")
 						end
 					end
-					spawnWaveAlien(archId, activeStage, activeDifficulty, spawned, planEntry.Point, planEntry.Dir, slowFirst, function()
+					local spawnOk, spawnErr = pcall(spawnWaveAlien, archId, activeStage, activeDifficulty, spawned, planEntry.Point, planEntry.Dir, slowFirst, function()
 						remaining = math.max(0, remaining - 1)
 						setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies, stageDef.DirectionTag)
 					end)
+					if not spawnOk then
+						warn("[AlienService] spawn failed:", spawnErr)
+						remaining = math.max(0, remaining - 1)
+						setStageAttributes("Fighting", activeStage, remaining, stageDef.TotalZombies, stageDef.DirectionTag)
+					end
 				else
 					remaining = math.max(0, remaining - 1)
 				end
@@ -2033,6 +2193,18 @@ task.spawn(function()
 				task.wait(spawnGap)
 			else
 				task.wait(0.18)
+			end
+		end
+
+		if not abortedByWipe and #getCityPlayers(true) > 0 then
+			local postStanding = getCityPlayers(false)
+			local postCrystals = ShelterState.getTotalRemainingCrystals()
+			if postCrystals <= 0 or #postStanding == 0 then
+				local reason = if postCrystals <= 0 then "ALL 8 POWER CRYSTALS STOLEN!" else "ALL DEFENDERS DOWN!"
+				local rescued = runWipeSecondChanceSequence(activeStage, reason)
+				if not rescued then
+					abortedByWipe = true
+				end
 			end
 		end
 
@@ -2083,7 +2255,10 @@ task.spawn(function()
 					local unlockedNewCP = (newCP > prevCP)
 					local earnedCash, earnedXP = PlayerProfile.awardRewards(p, stageDef.ClearBonusCash, stageDef.ClearBonusXP, true)
 					if unlockedNewCP then
-						Remotes.Toast:FireClient(p, string.format("BOSS DEFEATED! CHECKPOINT WAVE %d UNLOCKED!", newCP), "Gold")
+						local cpMsg = if stageDef.HasBoss
+							then string.format("BOSS DEFEATED! CHECKPOINT WAVE %d UNLOCKED!", newCP)
+							else string.format("CHECKPOINT WAVE %d UNLOCKED!", newCP)
+						Remotes.Toast:FireClient(p, cpMsg, "Gold")
 					end
 					Remotes.StageResult:FireClient(p, {
 						Victory = true,

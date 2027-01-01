@@ -214,8 +214,13 @@ local function applyCameraState(popOutZoom: boolean?)
 
 	if location == "Hangar" then
 		player.CameraMode = Enum.CameraMode.Classic
-		player.CameraMinZoomDistance = 6.5
 		player.CameraMaxZoomDistance = 18
+		player.CameraMinZoomDistance = 11.5
+		task.delay(0.08, function()
+			if tostring(player:GetAttribute("Location") or "Hangar") == "Hangar" then
+				player.CameraMinZoomDistance = 6.5
+			end
+		end)
 		if humanoid then
 			humanoid.CameraOffset = Vector3.zero
 			humanoid.AutoRotate = true
@@ -324,7 +329,7 @@ UserInputService.InputBegan:Connect(function(input: InputObject, processed: bool
 	end
 
 	if input.KeyCode == Enum.KeyCode.Tab or input.KeyCode == Enum.KeyCode.V then
-		if (player:GetAttribute("Location") or "Hangar") == "City" then
+		if (player:GetAttribute("Location") or "Hangar") == "City" and player:GetAttribute("ModalOpen") ~= true then
 			toggleViewMode()
 		end
 	elseif input.KeyCode == Enum.KeyCode.DPadUp then
@@ -407,7 +412,20 @@ RunService.RenderStepped:Connect(function(dt: number)
 	end
 end)
 
+local function silenceSelfRevivePrompt(character: Model)
+	local function checkDesc(inst: Instance)
+		if inst:IsA("ProximityPrompt") and inst.Name == "TeammateRevivePrompt" then
+			inst.MaxActivationDistance = 0
+		end
+	end
+	for _, d in character:GetDescendants() do
+		checkDesc(d)
+	end
+	character.DescendantAdded:Connect(checkDesc)
+end
+
 local function onCharacterAdded(character: Model)
+	silenceSelfRevivePrompt(character)
 	local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
 	if not humanoid then
 		return

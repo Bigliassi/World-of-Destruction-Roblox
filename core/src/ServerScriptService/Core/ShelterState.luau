@@ -1231,7 +1231,7 @@ function ShelterState.rebuildFromPlayers(playFlash: boolean?)
 		else
 			sideHP[dir] = math.min(sideMaxHP, sideHP[dir] or sideMaxHP)
 		end
-		if (sideHP[dir] or 0) <= 0 and playFlash then
+		if (sideHP[dir] or 0) <= 0 and playFlash and delta > 0 then
 			sideHP[dir] = sideMaxHP
 		end
 	end

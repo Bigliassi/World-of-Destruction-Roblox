@@ -10,7 +10,7 @@ local POSITION_BUFFER_FACTOR = 0.4
 local function validateShot(player: Player, timestamp: number, blaster: Tool, origin: CFrame): boolean
 	-- Validate timestamp
 	local now = Workspace:GetServerTimeNow()
-	if timestamp > now then
+	if timestamp > now + 0.1 then
 		return false
 	end
 	if timestamp < now - TIMESTAMP_BUFFER_CONSTANT then
